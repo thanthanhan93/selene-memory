@@ -1,0 +1,218 @@
+import { existsSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+import { BANK, NO_BANK } from '../../infra/roots.mjs';
+import { cfg } from '../../infra/config.mjs';
+import { load2, clip, cap } from '../../infra/fs.mjs';
+import { orcaTerminalHandle, isOrcaDispatched, isValidHandle, readSessionHandle, resolveSessionRole, writeRoleEntry, markWorkerSession, botRoleFromCwd } from '../../entity/role-map.mjs';
+import { botContext } from '../../entity/bot.mjs';
+import { groupContextBlocks, groupListText, guideText, groupNotebook, groupDir, inboxText, meDroppedSectionsText } from '../../entity/group-memory.mjs';
+
+const GROUP_PROTOCOL = new URL('../../../prompts/group-protocol.md', import.meta.url);
+const BANK_BIN = fileURLToPath(new URL('../../bank.mjs', import.meta.url));
+const BANK_REF = fileURLToPath(new URL('../../../prompts/protocol', import.meta.url)).replace(/\/$/, '');
+/** @param {string} t */
+const resolve = t => t.trim().replaceAll('${MEMORY_BANK:-$HOME/bank}', BANK).replaceAll('${BANK_BIN}', BANK_BIN).replaceAll('${BANK_REF}', BANK_REF);
+export const groupProtocol = () => resolve(load2(GROUP_PROTOCOL));
+export const PROTOCOL_PART_LIMIT = 10000;
+
+const CLIS = ['claude', 'opencode', 'agy'];
+const WORKER_SUBS = ['rules', 'skills', 'protocol'];
+
+const SUBAGENT_WRAP = text => JSON.stringify({ hookSpecificOutput: { hookEventName: 'SubagentStart', additionalContext: text } });
+const SUBAGENT_TRUNC = '\n[truncated to fit hook output limit]';
+
+/** @param {string} text @param {number} maxChars */
+function cutLines(text, maxChars) {
+  if (text.length <= maxChars) return { text, kept: text.length };
+  if (maxChars <= SUBAGENT_TRUNC.length) return { text: SUBAGENT_TRUNC.slice(0, Math.max(0, maxChars)), kept: 0 };
+  const budget = maxChars - SUBAGENT_TRUNC.length;
+  let out = '';
+  for (const line of text.split('\n')) {
+    const next = out ? `${out}\n${line}` : line;
+    if (next.length > budget) break;
+    out = next;
+  }
+  if (!out) {
+    let n = budget;
+    if (n > 0 && /[\ud800-\udbff]/.test(text[n - 1])) n--;
+    out = text.slice(0, n);
+  }
+  return { text: out + SUBAGENT_TRUNC, kept: out.length };
+}
+
+/** @param {string[]} blocks @param {number} limit */
+function fitClaudeSubagent(blocks, limit) {
+  const full = blocks.join('\n\n');
+  if (SUBAGENT_WRAP(full).length <= limit) return { text: full, truncated: false, cut: [] };
+  const minKeep = blocks.map(b => Math.min(b.length, Math.min(b.split('\n')[0].length, 200) + SUBAGENT_TRUNC.length + 1));
+  const render = f => {
+    const cuts = blocks.map((b, i) => cutLines(b, Math.min(b.length, Math.max(minKeep[i], Math.floor(b.length * f)))));
+    return { text: cuts.map(c => c.text).join('\n\n'), cuts };
+  };
+  const cutOf = r => blocks.map((b, i) => ({ block: b, chars: b.length - r.cuts[i].kept })).filter(c => c.chars > 0);
+  let lo = 0, hi = 1, best = render(0);
+  if (SUBAGENT_WRAP(best.text).length > limit) return { text: best.text, truncated: true, cut: cutOf(best) };
+  for (let i = 0; i < 50; i++) {
+    const mid = (lo + hi) / 2;
+    const candidate = render(mid);
+    if (SUBAGENT_WRAP(candidate.text).length <= limit) { best = candidate; lo = mid; } else hi = mid;
+  }
+  return { text: best.text, truncated: true, cut: cutOf(best) };
+}
+
+/** @param {string} text @param {number} limit */
+function capGroupHook(text, limit) {
+  if (text.length < limit) return { text, cut: 0 };
+  const marker = '\n[truncated to output cap]\n';
+  const out = cap(text, limit);
+  const kept = out.endsWith(marker) ? out.length - marker.length : out.length;
+  return { text: out, cut: Math.max(0, text.length - kept) };
+}
+
+/** @param {string} block */
+function blockLabel(block) {
+  const head = block.split('\n')[0];
+  if (head === '# How I work (me.md)') return 'me.md';
+  const g = /^# Group (\S+) guide$/.exec(head);
+  if (g) return 'guide.md';
+  if (head === '# Groups') return 'groups list';
+  return head.slice(0, 40);
+}
+
+/** @param {string[]} args */
+function subagentMain(args) {
+  const cli = args[args.indexOf('--cli') + 1], worker = args.includes('--worker');
+  if (!args.includes('--cli') || !CLIS.includes(cli)) { console.error(`usage: bank context subagent --cli <${CLIS.join('|')}> [--worker]`); return 0; }
+  if (!existsSync(BANK)) return 0;
+  try {
+    const claude = cli === 'claude', sliceMax = cfg('context.slice_max_chars');
+    const blocks = groupContextBlocks({ cwd: process.cwd(), mode: worker ? 'worker' : 'subagent', bank: BANK });
+    let text = blocks.join('\n\n');
+    if (!text) return 0;
+    if (claude) {
+      const limit = Math.min(PROTOCOL_PART_LIMIT, sliceMax);
+      const fitted = fitClaudeSubagent(blocks, limit);
+      text = fitted.text;
+      if (fitted.truncated) {
+        const what = fitted.cut.map(c => `${c.chars} chars from ${blockLabel(c.block)}`).join(', ');
+        console.error(`bank: subagent context over ${limit} chars; truncated${what ? ` ${what}` : ''}`);
+      }
+    }
+    process.stdout.write(claude ? JSON.stringify({ hookSpecificOutput: { hookEventName: 'SubagentStart', additionalContext: text } }) : text + '\n');
+  } catch (e) { (cli === 'claude' ? console.error : console.log)(`bank: context subagent failed: ${clip(/** @type {Error} */ (e).message)}`); }
+  return 0;
+}
+
+/** @param {string[]} rest */
+function groupNotebookMain(rest) {
+  const name = rest[0];
+  if (!name) { console.error('usage: bank context group <name>'); return 0; }
+  if (!existsSync(BANK)) return 0;
+  if (!existsSync(groupDir(name, BANK))) { console.error(`bank: context group: unknown group ${name}`); return 0; }
+  const text = groupNotebook(name, BANK);
+  if (text) process.stdout.write(text + '\n');
+  return 0;
+}
+
+function defaultWorkerWhenOrca(roleInfo, handle, cwd, sessionId = '') {
+  if (roleInfo.hit && roleInfo.mode === 'main') return roleInfo;
+  if (roleInfo.mode === 'worker') return roleInfo;
+  if (botRoleFromCwd(cwd)) return roleInfo;
+  const h = isValidHandle(handle) ? handle : '';
+  const s = typeof sessionId === 'string' ? sessionId.trim() : '';
+  if (!h && !s) return roleInfo;
+  return isOrcaDispatched({ handle: h, sessionId: s }) ? { ...roleInfo, mode: 'worker' } : roleInfo;
+}
+
+/** @param {string[]} args */
+async function roleMain(args) {
+  const si = args.indexOf('--session'), sid = si >= 0 ? (args[si + 1] || '') : '';
+  if (!existsSync(BANK)) {
+    process.stdout.write(JSON.stringify({ hit: false, role: null, mode: 'main' }) + '\n');
+    return 0;
+  }
+  const handle = (sid ? readSessionHandle(sid, BANK) : '') || orcaTerminalHandle();
+  const sessionId = String(process.env.ORCA_AGENT_SESSION_ID || '').trim();
+  const r = defaultWorkerWhenOrca(await resolveSessionRole({ handle, cwd: process.cwd(), bank: BANK, source: 'opencode' }), handle, process.cwd(), sessionId);
+  if (r.hit && r.role && sid) markWorkerSession(sid, BANK, r.role);
+  const botCtx = !handle && r.hit && r.role && r.mode !== 'worker' && botRoleFromCwd(process.cwd()) === r.role ? botContext(r.role) : null;
+  process.stdout.write(JSON.stringify({ hit: r.hit, role: r.role, mode: r.mode, ...(botCtx ? { context: botCtx } : {}) }) + '\n');
+  return 0;
+}
+
+async function leadMain() {
+  if (!existsSync(BANK)) return 0;
+  const handle = orcaTerminalHandle();
+  const sessionId = String(process.env.ORCA_AGENT_SESSION_ID || '').trim();
+  const prev = defaultWorkerWhenOrca(await resolveSessionRole({ handle, cwd: process.cwd(), bank: BANK, source: 'context lead', logMiss: false }), handle, process.cwd(), sessionId);
+  if (handle && isValidHandle(handle)) writeRoleEntry(handle, 'lead', { bank: BANK });
+  if (prev.mode !== 'worker') return 0;
+  const parts = [groupProtocol().trim(), meDroppedSectionsText(BANK), inboxText(process.cwd(), BANK)].filter(Boolean);
+  if (parts.length) process.stdout.write(parts.join('\n\n') + '\n');
+  return 0;
+}
+
+/** @param {string[]} args */
+export async function contextMain([sub, ...rest]) {
+  if (sub === 'lead') return leadMain();
+  if (sub === 'role') return roleMain(rest);
+  if (sub === 'subagent') return subagentMain(rest);
+  if (sub === 'group') return groupNotebookMain(rest);
+  if (!['rules', 'skills', 'glossary', 'protocol'].includes(sub)) {
+    console.error('usage: bank context <rules [--global] | skills | glossary [--inbox] [--group] | protocol [--part 1|2] [--group] | lead | group <name> | role [--session <id>] | subagent --cli <claude|opencode|agy> [--worker]>');
+    return 0;
+  }
+  const partArg = sub === 'protocol' && rest.includes('--part') ? rest[rest.indexOf('--part') + 1] : '';
+  if (sub === 'protocol' && rest.includes('--part') && partArg !== '1' && partArg !== '2') {
+    console.error('usage: bank context protocol [--part 1|2]');
+    return 0;
+  }
+  if (sub === 'rules' && !existsSync(BANK)) { console.error(NO_BANK); return 0; }
+  if (!existsSync(BANK)) return 0;
+  const handle = orcaTerminalHandle();
+  const sessionId = String(process.env.ORCA_AGENT_SESSION_ID || '').trim();
+  const roleInfo = defaultWorkerWhenOrca(await resolveSessionRole({ handle, cwd: process.cwd(), bank: BANK, source: `context ${sub}` }), handle, process.cwd(), sessionId);
+  if (roleInfo.mode === 'worker') {
+    if (!WORKER_SUBS.includes(sub)) return 0;
+  } else {
+    const botCtx = !handle && roleInfo.hit && roleInfo.role && botRoleFromCwd(process.cwd()) === roleInfo.role ? botContext(roleInfo.role) : null;
+    if (botCtx && !botCtx.includes(sub)) return 0;
+  }
+  try {
+    const limit = Math.min(PROTOCOL_PART_LIMIT, cfg('context.slice_max_chars'));
+    const cmdName = sub === 'glossary' && rest.includes('--inbox') ? 'glossary --inbox' : sub;
+    /** @param {string} text @param {string} label @param {boolean} [newline] */
+    const writeGroup = (text, label, newline = true) => {
+      const fitted = capGroupHook(text, limit);
+      if (fitted.cut > 0) console.error(`bank: context ${cmdName} over ${limit} chars; cut ${fitted.cut} chars from ${label}`);
+      process.stdout.write(newline ? fitted.text + '\n' : fitted.text);
+    };
+    if (sub === 'glossary') {
+      if (rest.includes('--inbox')) {
+        const text = inboxText(process.cwd(), BANK);
+        if (text) writeGroup(text, 'inbox');
+      } else {
+        const me = groupContextBlocks({ cwd: process.cwd(), mode: 'main', bank: BANK }).find(b => b.startsWith('# How I work (me.md)'));
+        const list = roleInfo.mode === 'worker' ? '' : groupListText(process.cwd(), BANK);
+        const parts = [me, list].filter(Boolean);
+        if (parts.length) writeGroup(parts.join('\n\n'), parts.length > 1 ? 'me.md and group list' : 'me.md');
+      }
+    } else if (sub === 'protocol') {
+      const guide = guideText(process.cwd(), BANK);
+      const out = roleInfo.mode === 'worker'
+        ? (partArg === '1' ? '' : (guide ? guide + '\n' : ''))
+        : partArg === '1' ? groupProtocol() : partArg === '2' ? (guide ? guide + '\n' : '') : [groupProtocol().trim(), guide].filter(Boolean).join('\n\n') + '\n';
+      const label = roleInfo.mode === 'worker' ? 'guide.md'
+        : partArg === '1' ? 'group protocol'
+          : partArg === '2' ? 'guide.md'
+            : 'group protocol and guide';
+      if (out) writeGroup(out, label, false);
+    } else if (sub === 'rules') {
+      if (roleInfo.mode === 'worker') {
+        const me = groupContextBlocks({ cwd: process.cwd(), mode: 'worker', bank: BANK }).find(b => b.startsWith('# How I work (me.md)'));
+        if (me) writeGroup(me, 'me.md');
+      }
+    }
+  } catch (e) { console.log(`bank: context ${sub} failed: ${clip(/** @type {Error} */ (e).message)}`); }
+  return 0;
+}

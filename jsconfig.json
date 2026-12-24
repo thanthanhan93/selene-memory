@@ -1,0 +1,16 @@
+{
+  "compilerOptions": {
+    "allowJs": true,
+    "checkJs": true,
+    "noEmit": true,
+    "strict": false,
+    "module": "nodenext",
+    "moduleResolution": "nodenext",
+    "target": "es2022",
+    "maxNodeModuleJsDepth": 0
+  },
+  "include": [
+    "bin/**/*.mjs",
+    "tools/**/*.mjs"
+  ]
+}

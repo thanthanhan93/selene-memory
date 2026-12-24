@@ -1,0 +1,100 @@
+PoC: /Users/than.an/workspace/luna-bank-framework/.worktrees/lbf-363-group-memory-poc
+New: /Users/than.an/workspace/selene-memory/.worktrees/sm-1-selene-memory-core-and-context
+Kinds: 7
+
+## one-group bot
+PASS bank context glossary
+PASS bank context glossary --inbox --group
+PASS bank context glossary --inbox
+PASS bank context protocol
+PASS bank context protocol --part 1
+PASS bank context protocol --part 2
+PASS bank context rules
+PASS bank context rules --global
+PASS bank context skills
+PASS bank context group cds
+PASS bank context group ops
+PASS bank context role
+
+## multi-group bot
+PASS bank context glossary
+PASS bank context glossary --inbox --group
+PASS bank context glossary --inbox
+PASS bank context protocol
+PASS bank context protocol --part 1
+PASS bank context protocol --part 2
+PASS bank context rules
+PASS bank context rules --global
+PASS bank context skills
+PASS bank context group cds
+PASS bank context group ops
+PASS bank context role
+
+## ordinary session in a repo
+PASS bank context glossary
+PASS bank context glossary --inbox --group
+PASS bank context glossary --inbox
+PASS bank context protocol
+PASS bank context protocol --part 1
+PASS bank context protocol --part 2
+PASS bank context rules
+PASS bank context rules --global
+PASS bank context skills
+PASS bank context group cds
+PASS bank context group ops
+PASS bank context role
+
+## repo outside every group
+PASS bank context glossary
+PASS bank context glossary --inbox --group
+PASS bank context glossary --inbox
+PASS bank context protocol
+PASS bank context protocol --part 1
+PASS bank context protocol --part 2
+PASS bank context rules
+PASS bank context rules --global
+PASS bank context skills
+PASS bank context group cds
+PASS bank context group ops
+PASS bank context role
+
+## Orca worker
+PASS bank context glossary
+PASS bank context glossary --inbox --group
+PASS bank context glossary --inbox
+PASS bank context protocol
+PASS bank context protocol --part 1
+PASS bank context protocol --part 2
+PASS bank context rules
+PASS bank context rules --global
+PASS bank context skills
+PASS bank context group cds
+PASS bank context group ops
+PASS bank context role
+PASS bank context protocol --part 1 --group
+PASS bank context protocol --part 2 --group
+PASS bank context subagent --cli opencode --worker
+PASS bank context subagent --cli claude --worker
+
+## subagent
+PASS bank context subagent --cli claude
+PASS bank context subagent --cli opencode
+PASS bank context subagent --cli agy
+PASS bank context subagent --cli opencode --worker
+
+## lead
+PASS bank context lead
+PASS bank context role
+PASS bank context glossary
+PASS bank context glossary --inbox --group
+PASS bank context glossary --inbox
+PASS bank context protocol
+PASS bank context protocol --part 1
+PASS bank context protocol --part 2
+PASS bank context rules
+PASS bank context rules --global
+PASS bank context skills
+PASS bank context group cds
+PASS bank context group ops
+
+RESULT: PASS (81/81 commands matched, 0 mismatch(es))

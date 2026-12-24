@@ -1,0 +1,555 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { SCRIPT, mkrepo, put, spawnBank, tmp } from '../../testkit.mjs';
+import { spawnProc } from '../../testkit/proc.mjs';
+import { writeRoleEntry, writeSessionHandle, writeSpawningMarker } from '../../entity/role-map.mjs';
+
+const envOf = (home, bank, extra = {}) => ({ ...process.env, HOME: home, MEMORY_BANK: bank, ...extra });
+const section = (heading, marker, n, width) => `${heading}\n` + Array.from({ length: n }, (_, i) => `- ${marker} line ${i} ${'x'.repeat(width)}`).join('\n') + '\n';
+
+function fixture(prefix) {
+  const base = tmp(prefix);
+  const home = join(base, 'home');
+  const bank = join(base, 'bank');
+  mkdirSync(home, { recursive: true });
+  const repo = mkrepo(prefix + 'repo');
+  put(bank, 'groups/cds/group.json', JSON.stringify({ repos: [repo], bots: [] }));
+  return { base, home, bank, repo };
+}
+
+function fakeOrca(dir, workers) {
+  mkdirSync(dir, { recursive: true });
+  const bin = join(dir, 'orca');
+  writeFileSync(bin, `#!/bin/sh\ncat <<'EOF'\n${JSON.stringify({ ok: true, result: { workers } })}\nEOF\n`);
+  chmodSync(bin, 0o755);
+  return dir;
+}
+
+test('context subagent --cli claude fits group blocks under 10000 and drops me.md Replies/Decisions; opencode and agy stay compact', () => {
+  const { home, bank, repo } = fixture('ctx-sub-');
+  const meText = [
+    section('## Replies', 'ME_REPLIES', 20, 70),
+    section('## Decisions', 'ME_DECISIONS', 20, 70),
+    section('## Before acting', 'ME_BEFORE', 12, 70),
+    section('## Evidence', 'ME_EVIDENCE', 10, 70),
+    section('## Delivery', 'ME_DELIVERY', 5, 70),
+  ].join('\n');
+  const guideText = section('## Guide', 'GUIDE_LINE', 75, 60);
+  put(bank, 'me.md', meText);
+  put(bank, 'groups/cds/guide.md', guideText);
+  const env = envOf(home, bank);
+  const r = spawnBank(['context', 'subagent', '--cli', 'claude'], { env, cwd: repo });
+  assert.equal(r.status, 0, r.stderr);
+  assert.ok(r.stdout.length <= 10000, `stdout ${r.stdout.length}`);
+  assert.equal(r.stderr, '');
+  const text = JSON.parse(r.stdout).hookSpecificOutput.additionalContext;
+  assert.match(text, /# How I work \(me\.md\)/);
+  assert.match(text, /# Group cds guide/);
+  assert.match(text, /GUIDE_LINE line 0 /);
+  assert.match(text, /GUIDE_LINE line 74 /);
+  assert.match(text, /## Before acting/);
+  assert.match(text, /ME_BEFORE line 11 /);
+  assert.match(text, /ME_DELIVERY line 4 /);
+  assert.doesNotMatch(text, /## Replies|ME_REPLIES/);
+  assert.doesNotMatch(text, /## Decisions|ME_DECISIONS/);
+  for (const cli of ['opencode', 'agy']) {
+    for (const extra of [[], ['--worker']]) {
+      const s = spawnBank(['context', 'subagent', '--cli', cli, ...extra], { env, cwd: repo });
+      assert.equal(s.status, 0, s.stderr);
+      assert.match(s.stdout, /# How I work \(me\.md\)/);
+      assert.match(s.stdout, /# Group cds guide/);
+      assert.match(s.stdout, /GUIDE_LINE line 74 /);
+      assert.doesNotMatch(s.stdout, /## Replies|ME_REPLIES|## Decisions|ME_DECISIONS|# Group memory protocol/);
+    }
+  }
+});
+
+test('context subagent --cli claude names cut pages on stderr when the compact blocks still exceed 10000', () => {
+  const { home, bank, repo } = fixture('ctx-cut-');
+  const lines = (marker, n, width) => Array.from({ length: n }, (_, i) => `- ${marker} line ${i} ${'x'.repeat(width)}`).join('\n') + '\n';
+  put(bank, 'me.md', '## Replies\n- replies go here\n\n## Evidence\n' + lines('BIG_ME', 120, 70));
+  put(bank, 'groups/cds/guide.md', '## Guide\n' + lines('BIG_GUIDE', 95, 70));
+  const r = spawnBank(['context', 'subagent', '--cli', 'claude'], { env: envOf(home, bank), cwd: repo });
+  assert.equal(r.status, 0, r.stderr);
+  assert.ok(r.stdout.length <= 10000, `stdout ${r.stdout.length}`);
+  const text = JSON.parse(r.stdout).hookSpecificOutput.additionalContext;
+  assert.match(text, /\[truncated to fit hook output limit\]/);
+  assert.match(r.stderr, /truncated/);
+  assert.match(r.stderr, /\d+ chars from me\.md/);
+  assert.match(r.stderr, /\d+ chars from guide\.md/);
+});
+
+test('Claude worker split: rules compact me, protocol part1 empty, part2 guide, glossary and inbox empty; main gets full me, inbox, protocol and guide', () => {
+  const { home, bank, repo } = fixture('ctx-split-');
+  const meText = [
+    section('## Replies', 'ME_REPLIES', 20, 70),
+    section('## Decisions', 'ME_DECISIONS', 20, 70),
+    section('## Before acting', 'ME_BEFORE', 12, 70),
+    section('## Evidence', 'ME_EVIDENCE', 10, 70),
+    section('## Delivery', 'ME_DELIVERY', 5, 70),
+  ].join('\n');
+  const guideText = section('## Guide', 'GUIDE_LINE', 75, 60);
+  put(bank, 'me.md', meText);
+  put(bank, 'groups/cds/guide.md', guideText);
+  writeFileSync(join(bank, 'groups/cds/inbox.jsonl'), JSON.stringify({ at: '2026-12-23T00:00:00.000Z', text: 'INBOX_OWNER_WORD' }) + '\n');
+  const env = envOf(home, bank);
+  const workerEnv = envOf(home, bank, { ORCA_TERMINAL_HANDLE: 'term_w' });
+  writeRoleEntry('term_w', 'implementer', { bank });
+  const hook = (args, e = env) => spawnBank(args, { env: e, cwd: repo });
+
+  const rules = hook(['context', 'rules'], workerEnv);
+  assert.equal(rules.status, 0, rules.stderr);
+  assert.ok(rules.stdout.length <= 10000, `rules stdout ${rules.stdout.length}`);
+  assert.match(rules.stdout, /# How I work \(me\.md\)/);
+  assert.doesNotMatch(rules.stdout, /## Replies|ME_REPLIES|## Decisions|ME_DECISIONS/);
+  assert.match(rules.stdout, /ME_BEFORE line 0 /);
+  assert.match(rules.stdout, /ME_DELIVERY line 4 /);
+  assert.doesNotMatch(rules.stdout, /# Group cds guide|GUIDE_LINE|INBOX_OWNER_WORD/);
+  const p1 = hook(['context', 'protocol', '--part', '1'], workerEnv);
+  assert.equal(p1.status, 0, p1.stderr);
+  assert.equal(p1.stdout, '');
+  const p2 = hook(['context', 'protocol', '--part', '2'], workerEnv);
+  assert.equal(p2.status, 0, p2.stderr);
+  assert.ok(p2.stdout.length <= 10000, `part2 stdout ${p2.stdout.length}`);
+  assert.match(p2.stdout, /# Group cds guide/);
+  assert.match(p2.stdout, /GUIDE_LINE line 0 /);
+  assert.match(p2.stdout, /GUIDE_LINE line 74 /);
+  assert.doesNotMatch(p2.stdout, /# How I work|## Replies|INBOX_OWNER_WORD/);
+  assert.equal(hook(['context', 'glossary'], workerEnv).stdout, '');
+  assert.equal(hook(['context', 'glossary', '--inbox', '--group'], workerEnv).stdout, '');
+  assert.equal(hook(['context', 'glossary', '--inbox'], workerEnv).stdout, '');
+  assert.equal(hook(['context', 'skills'], workerEnv).stdout, '');
+  for (const args of [['context', 'glossary'], ['context', 'glossary', '--inbox', '--group'], ['context', 'protocol', '--part', '1', '--group'], ['context', 'protocol', '--part', '2', '--group'], ['context', 'rules'], ['context', 'skills']]) {
+    const r = hook(args, workerEnv);
+    assert.equal(r.status, 0, args.join(' '));
+    assert.ok(r.stdout.length <= 10000, `${args.join(' ')} worker stdout ${r.stdout.length}`);
+  }
+
+  const mainGloss = hook(['context', 'glossary']);
+  assert.equal(mainGloss.status, 0, mainGloss.stderr);
+  assert.match(mainGloss.stdout, /# How I work \(me\.md\)/);
+  assert.match(mainGloss.stdout, /## Replies/);
+  assert.match(mainGloss.stdout, /ME_REPLIES line 0 /);
+  assert.match(mainGloss.stdout, /## Decisions/);
+  assert.match(mainGloss.stdout, /ME_DELIVERY line 4 /);
+  assert.doesNotMatch(mainGloss.stdout, /INBOX_OWNER_WORD|# Group cds guide|GUIDE_LINE/);
+  const mainInbox = hook(['context', 'glossary', '--inbox', '--group']);
+  assert.equal(mainInbox.status, 0, mainInbox.stderr);
+  assert.match(mainInbox.stdout, /## Said today[\s\S]*INBOX_OWNER_WORD/);
+  assert.doesNotMatch(mainInbox.stdout, /# How I work|ME_REPLIES|# Group cds guide|GUIDE_LINE/);
+  assert.match(hook(['context', 'protocol', '--part', '1']).stdout, /# Group memory protocol/);
+  assert.match(hook(['context', 'protocol', '--part', '1', '--group']).stdout, /# Group memory protocol/);
+  const mainP2 = hook(['context', 'protocol', '--part', '2']);
+  assert.match(mainP2.stdout, /# Group cds guide/);
+  assert.match(mainP2.stdout, /GUIDE_LINE line 74 /);
+  assert.doesNotMatch(mainP2.stdout, /# How I work|INBOX_OWNER_WORD/);
+  assert.deepEqual(hook(['context', 'protocol', '--part', '2', '--group']).stdout, mainP2.stdout);
+  assert.equal(hook(['context', 'rules']).stdout, '');
+  assert.equal(hook(['context', 'rules', '--global']).stdout, '');
+  assert.equal(hook(['context', 'skills']).stdout, '');
+  for (const args of [['context', 'glossary'], ['context', 'glossary', '--inbox', '--group'], ['context', 'protocol', '--part', '1'], ['context', 'protocol', '--part', '2'], ['context', 'rules'], ['context', 'skills']]) {
+    const r = hook(args);
+    assert.equal(r.status, 0, args.join(' '));
+    assert.ok(r.stdout.length <= 10000, `${args.join(' ')} main stdout ${r.stdout.length}`);
+  }
+});
+
+test('multi-group main gets me.md and the group list, inbox stays empty, and oversized me.md names the cut', () => {
+  const { home, bank, repo } = fixture('ctx-multi-');
+  put(bank, 'me.md', '## Replies\n- ME_MULTI_MARK\n');
+  put(bank, 'groups/cds/guide.md', '## Guide\n- GUIDE_CDS\n');
+  put(bank, 'groups/ops/group.json', JSON.stringify({ repos: [repo], bots: [] }));
+  put(bank, 'groups/ops/guide.md', '## Guide\n- GUIDE_OPS\n');
+  writeFileSync(join(bank, 'groups/cds/inbox.jsonl'), JSON.stringify({ at: '2026-12-23T00:00:00.000Z', text: 'INBOX_SHOULD_NOT_SHOW' }) + '\n');
+  const env = envOf(home, bank);
+  const main = spawnBank(['context', 'glossary'], { env, cwd: repo });
+  assert.equal(main.status, 0, main.stderr);
+  assert.ok(main.stdout.length <= 10000, `main stdout ${main.stdout.length}`);
+  assert.match(main.stdout, /# How I work \(me\.md\)/);
+  assert.match(main.stdout, /ME_MULTI_MARK/);
+  assert.match(main.stdout, /# Groups/);
+  assert.match(main.stdout, /bank context group <name>/);
+  assert.match(main.stdout, /- cds:/);
+  assert.match(main.stdout, /- ops:/);
+  assert.doesNotMatch(main.stdout, /INBOX_SHOULD_NOT_SHOW|GUIDE_CDS|GUIDE_OPS/);
+  for (const args of [['context', 'glossary', '--inbox'], ['context', 'glossary', '--inbox', '--group']]) {
+    const r = spawnBank(args, { env, cwd: repo });
+    assert.equal(r.status, 0, r.stderr);
+    assert.equal(r.stdout, '', args.join(' '));
+  }
+  writeRoleEntry('term_multi_w', 'implementer', { bank });
+  const workerEnv = envOf(home, bank, { ORCA_TERMINAL_HANDLE: 'term_multi_w' });
+  for (const args of [['context', 'glossary'], ['context', 'glossary', '--inbox']]) {
+    const r = spawnBank(args, { env: workerEnv, cwd: repo });
+    assert.equal(r.status, 0, `${args.join(' ')}: ${r.stderr}`);
+    assert.equal(r.stdout, '', args.join(' '));
+  }
+  const huge = '## Replies\n' + Array.from({ length: 140 }, (_, i) => `- BIG_MULTI_${i} ${'x'.repeat(70)}`).join('\n') + '\n';
+  put(bank, 'me.md', huge);
+  const capped = spawnBank(['context', 'glossary'], { env, cwd: repo });
+  assert.equal(capped.status, 0, capped.stderr);
+  assert.ok(capped.stdout.length <= 10000, `capped ${capped.stdout.length}`);
+  assert.match(capped.stderr, /bank: context glossary over 10000 chars; cut \d+ chars from me\.md and group list/);
+});
+
+test('oversized pages cap at 10000 and name the cut source on stderr', () => {
+  const { home, bank, repo } = fixture('ctx-cap-');
+  const meText = [
+    section('## Replies', 'ME_REPLIES', 20, 70),
+    section('## Decisions', 'ME_DECISIONS', 20, 70),
+    section('## Before acting', 'ME_BEFORE', 12, 70),
+    section('## Evidence', 'ME_EVIDENCE', 10, 70),
+    section('## Delivery', 'ME_DELIVERY', 5, 70),
+  ].join('\n');
+  const guideText = section('## Guide', 'GUIDE_LINE', 75, 60);
+  put(bank, 'me.md', meText);
+  put(bank, 'groups/cds/guide.md', guideText);
+  const inboxLines = Array.from({ length: 90 }, (_, i) => JSON.stringify({ at: '2026-12-23T00:00:00.000Z', text: `INBOX_LINE_${i} ${'y'.repeat(55)}` }));
+  writeFileSync(join(bank, 'groups/cds/inbox.jsonl'), inboxLines.join('\n') + '\n');
+  const env = envOf(home, bank);
+  const workerEnv = envOf(home, bank, { ORCA_TERMINAL_HANDLE: 'term_w' });
+  writeRoleEntry('term_w', 'implementer', { bank });
+  const hook = (args, e = env) => spawnBank(args, { env: e, cwd: repo });
+
+  const mainGloss = hook(['context', 'glossary']);
+  assert.ok(mainGloss.stdout.length <= 10000, `glossary ${mainGloss.stdout.length}`);
+  assert.match(mainGloss.stdout, /ME_REPLIES line 0 /);
+  assert.match(mainGloss.stdout, /ME_DELIVERY line 4 /);
+  assert.doesNotMatch(mainGloss.stdout, /INBOX_LINE_|GUIDE_LINE/);
+  const mainInbox = hook(['context', 'glossary', '--inbox', '--group']);
+  assert.ok(mainInbox.stdout.length <= 10000, `inbox ${mainInbox.stdout.length}`);
+  assert.match(mainInbox.stdout, /## Said today/);
+  assert.match(mainInbox.stdout, /INBOX_LINE_0 /);
+  assert.match(mainInbox.stdout, /INBOX_LINE_89 /);
+  assert.doesNotMatch(mainInbox.stdout, /# How I work|ME_REPLIES|GUIDE_LINE/);
+  assert.match(hook(['context', 'protocol', '--part', '2']).stdout, /GUIDE_LINE line 74 /);
+  const workerRules = hook(['context', 'rules'], workerEnv);
+  assert.match(workerRules.stdout, /ME_BEFORE line 0 /);
+  assert.doesNotMatch(workerRules.stdout, /## Replies|ME_REPLIES/);
+  assert.equal(hook(['context', 'glossary', '--inbox', '--group'], workerEnv).stdout, '');
+
+  const hugeInbox = Array.from({ length: 140 }, (_, i) => JSON.stringify({ at: '2026-12-23T00:00:00.000Z', text: `HUGE_INBOX_${i} ${'z'.repeat(75)}` }));
+  writeFileSync(join(bank, 'groups/cds/inbox.jsonl'), hugeInbox.join('\n') + '\n');
+  const cappedInbox = hook(['context', 'glossary', '--inbox', '--group']);
+  assert.equal(cappedInbox.status, 0, cappedInbox.stderr);
+  assert.ok(cappedInbox.stdout.length <= 10000, `capped inbox ${cappedInbox.stdout.length}`);
+  assert.match(cappedInbox.stdout, /HUGE_INBOX_0 /);
+  assert.match(cappedInbox.stdout, /\[truncated to output cap\]/);
+  assert.match(cappedInbox.stderr, /bank: context glossary --inbox over 10000 chars; cut \d+ chars from inbox/);
+  put(bank, 'me.md', '## Before acting\n' + Array.from({ length: 130 }, (_, i) => `- BIG_ME_${i} ${'m'.repeat(70)}`).join('\n'));
+  put(bank, 'groups/cds/guide.md', '## Guide\n' + Array.from({ length: 130 }, (_, i) => `- BIG_GUIDE_${i} ${'g'.repeat(70)}`).join('\n'));
+  /** @type {Array<[string[], any, RegExp]>} */
+  const capCases = [
+    [['context', 'glossary'], env, /me\.md/],
+    [['context', 'protocol', '--part', '2'], env, /guide\.md/],
+    [['context', 'protocol'], env, /group protocol and guide/],
+    [['context', 'rules'], workerEnv, /me\.md/],
+    [['context', 'protocol', '--part', '2'], workerEnv, /guide\.md/],
+  ];
+  for (const [args, e, from] of capCases) {
+    const r = hook(args, e);
+    assert.equal(r.status, 0, `${args.join(' ')}: ${r.stderr}`);
+    assert.ok(r.stdout.length <= 10000, `${args.join(' ')} stdout ${r.stdout.length}`);
+    assert.match(r.stderr, new RegExp(`bank: context ${args[1]} over 10000 chars; cut \\d+ chars from ${from.source}`));
+  }
+});
+
+test('missing bank prints nothing exit 0; usage and errors keep exact exit codes; context group prints notebooks', () => {
+  const missing = join(tmp('ctx-nobank-'), 'nobank');
+  const repo = mkrepo('ctx-mb');
+  for (const args of [['glossary'], ['protocol'], ['rules'], ['rules', '--global'], ['skills']]) {
+    const r = spawnBank(['context', ...args], { env: envOf(tmp('ctx-mb-home-'), missing), cwd: repo });
+    assert.equal(r.status, 0, args.join(' '));
+    assert.equal(r.stdout, '', args.join(' '));
+  }
+  for (const cli of ['claude', 'opencode', 'agy']) {
+    const r = spawnBank(['context', 'subagent', '--cli', cli], { env: envOf(tmp('ctx-mb-home-'), missing), cwd: repo });
+    assert.equal(r.status, 0, cli);
+    assert.equal(r.stdout, '', cli);
+    assert.equal(r.stderr, '', cli);
+  }
+  const { home, bank, repo: repo2 } = fixture('ctx-usage-');
+  const env = envOf(home, bank);
+  for (const args of [[], ['bogus']]) {
+    const r = spawnBank(['context', ...args], { env, cwd: repo2 });
+    assert.equal(r.status, 0);
+    assert.equal(r.stdout, '');
+    assert.match(r.stderr, /^usage: bank context </);
+    assert.doesNotMatch(r.stderr, /off\|on|agent <role>|\bindex\b|\bstatus\b/);
+  }
+  const badPart = spawnBank(['context', 'protocol', '--part', '3'], { env, cwd: repo2 });
+  assert.equal(badPart.status, 0);
+  assert.equal(badPart.stdout, '');
+  assert.match(badPart.stderr, /usage: bank context protocol \[--part 1\|2\]/);
+  for (const args of [['context', 'subagent'], ['context', 'subagent', '--cli', 'vim']]) {
+    const r = spawnBank(args, { env, cwd: repo2 });
+    assert.equal(r.status, 0);
+    assert.equal(r.stdout, '');
+    assert.match(r.stderr, /usage: bank context subagent --cli <claude\|opencode\|agy>/);
+  }
+  const noName = spawnBank(['context', 'group'], { env, cwd: repo2 });
+  assert.equal(noName.status, 0);
+  assert.match(noName.stderr, /usage: bank context group <name>/);
+  const unknown = spawnBank(['context', 'group', 'nope'], { env, cwd: repo2 });
+  assert.equal(unknown.status, 0);
+  assert.equal(unknown.stdout, '');
+  assert.match(unknown.stderr, /bank: context group: unknown group nope/);
+  put(bank, 'groups/cds/guide.md', '## Guide\n- GUIDE_NOTEBOOK\n');
+  writeFileSync(join(bank, 'groups/cds/inbox.jsonl'), JSON.stringify({ at: '2026-12-23T00:00:00.000Z', text: 'INBOX_NOTEBOOK' }) + '\n');
+  const known = spawnBank(['context', 'group', 'cds'], { env, cwd: repo2 });
+  assert.equal(known.status, 0, known.stderr);
+  assert.match(known.stdout, /# Group cds guide[\s\S]*GUIDE_NOTEBOOK[\s\S]*## Said today[\s\S]*INBOX_NOTEBOOK/);
+
+  const badBank = tmp('ctx-exc-');
+  put(badBank, 'me.md', '## Replies\n- x\n');
+  writeFileSync(join(badBank, 'groups'), 'not a directory\n');
+  const exc = spawnBank(['context', 'glossary'], { env: envOf(tmp('ctx-exc-home-'), badBank), cwd: repo2 });
+  assert.equal(exc.status, 0);
+  assert.equal(exc.stderr, '');
+  assert.match(exc.stdout, /^bank: context glossary failed: /);
+});
+
+test('role resolution: lead and worker handles, fail-open miss logging, session-handle map, and delayed registration poll', async t => {
+  const { home, bank, repo } = fixture('ctx-roles-');
+  put(bank, 'me.md', '## Replies\n- ME_REPLY\n\n## Before acting\n- ME_WORK\n');
+  put(bank, 'groups/cds/guide.md', '## Guide\n- GUIDE_LINE\n');
+  const env = envOf(home, bank);
+  const runWith = (extraEnv = {}) => envOf(home, bank, extraEnv);
+  const json = (r) => JSON.parse(r.stdout);
+
+  writeRoleEntry('term_lead1', 'lead', { bank });
+  const leadRole = spawnBank(['context', 'role'], { env: runWith({ ORCA_TERMINAL_HANDLE: 'term_lead1' }), cwd: repo });
+  assert.equal(leadRole.status, 0, leadRole.stderr);
+  assert.deepEqual(json(leadRole), { hit: true, role: 'lead', mode: 'main' });
+  const leadGloss = spawnBank(['context', 'glossary'], { env: runWith({ ORCA_TERMINAL_HANDLE: 'term_lead1' }), cwd: repo });
+  assert.match(leadGloss.stdout, /# How I work \(me\.md\)[\s\S]*ME_REPLY/);
+  assert.match(spawnBank(['context', 'protocol', '--part', '1'], { env: runWith({ ORCA_TERMINAL_HANDLE: 'term_lead1' }), cwd: repo }).stdout, /# Group memory protocol/);
+
+  for (const role of ['reviewer', 'implementer', 'researcher']) {
+    const handle = `term_${role}`;
+    writeRoleEntry(handle, role, { bank });
+    const wEnv = runWith({ ORCA_TERMINAL_HANDLE: handle });
+    assert.deepEqual(json(spawnBank(['context', 'role'], { env: wEnv, cwd: repo })), { hit: true, role, mode: 'worker' });
+    assert.equal(spawnBank(['context', 'glossary'], { env: wEnv, cwd: repo }).stdout, '');
+    assert.equal(spawnBank(['context', 'protocol', '--part', '1'], { env: wEnv, cwd: repo }).stdout, '');
+    assert.match(spawnBank(['context', 'protocol', '--part', '2'], { env: wEnv, cwd: repo }).stdout, /# Group cds guide/);
+    const rules = spawnBank(['context', 'rules'], { env: wEnv, cwd: repo }).stdout;
+    assert.match(rules, /# How I work \(me\.md\)/);
+    assert.doesNotMatch(rules, /## Replies|ME_REPLY/);
+    assert.equal(spawnBank(['context', 'skills'], { env: wEnv, cwd: repo }).stdout, '');
+    assert.equal(spawnBank(['context', 'glossary', '--inbox', '--group'], { env: wEnv, cwd: repo }).stdout, '');
+  }
+
+  const interactive = spawnBank(['context', 'glossary'], { env: runWith({ ORCA_TERMINAL_HANDLE: 'term_interactive', BANK_ROLE_MAP_WAIT_MS: '5000' }), cwd: repo });
+  assert.equal(interactive.status, 0, interactive.stderr);
+  assert.match(interactive.stdout, /ME_REPLY/);
+  assert.equal(interactive.stderr, '');
+  assert.equal(existsSync(join(bank, '.cache/role-map-misses.jsonl')), false);
+
+  writeSpawningMarker({ bank });
+  const miss = spawnBank(['context', 'glossary'], {
+    env: runWith({ ORCA_TERMINAL_HANDLE: 'term_unregistered', ORCA_AGENT_LAUNCH: 'launch-1', BANK_ROLE_MAP_WAIT_MS: '60', BANK_ROLE_MAP_POLL_MS: '15' }),
+    cwd: repo,
+  });
+  assert.equal(miss.status, 0, miss.stderr);
+  assert.match(miss.stdout, /ME_REPLY/);
+  assert.match(miss.stderr, /role-map: miss for term_unregistered/);
+  assert.match(readFileSync(join(bank, '.cache/role-map-misses.jsonl'), 'utf8'), /term_unregistered/);
+
+  writeRoleEntry('term_env_lead', 'lead', { bank });
+  writeRoleEntry('term_map_rev', 'reviewer', { bank });
+  writeSessionHandle('ses_map_wins', 'term_map_rev', { bank });
+  const mapped = spawnBank(['context', 'role', '--session', 'ses_map_wins'], { env: runWith({ ORCA_TERMINAL_HANDLE: 'term_env_lead' }), cwd: repo });
+  assert.equal(mapped.status, 0, mapped.stderr);
+  assert.deepEqual(json(mapped), { hit: true, role: 'reviewer', mode: 'worker' });
+  const unmapped = spawnBank(['context', 'role', '--session', 'ses_no_map'], { env: runWith({ ORCA_TERMINAL_HANDLE: 'term_env_lead' }), cwd: repo });
+  assert.equal(unmapped.status, 0, unmapped.stderr);
+  assert.deepEqual(json(unmapped), { hit: true, role: 'lead', mode: 'main' });
+
+  writeSpawningMarker({ bank });
+  const delayed = spawnProc(process.execPath, [SCRIPT, 'context', 'role', '--session', 'ses_late1'], {
+    env: runWith({ ORCA_TERMINAL_HANDLE: 'term_late', ORCA_AGENT_LAUNCH: 'launch-1', BANK_ROLE_MAP_WAIT_MS: '15000', BANK_ROLE_MAP_POLL_MS: '15' }),
+    cwd: repo, t,
+  });
+  setTimeout(() => writeRoleEntry('term_late', 'implementer', { bank }), 60);
+  const delayedRes = await delayed.done;
+  assert.equal(delayedRes.code, 0, delayedRes.err);
+  assert.deepEqual(JSON.parse(delayedRes.out), { hit: true, role: 'implementer', mode: 'worker' });
+  assert.match(readFileSync(join(bank, '.cache/role-map-worker-sessions'), 'utf8'), /^ses_late1\timplementer$/m);
+
+  writeRoleEntry('term_lead_ctx', 'lead', { bank });
+  const leadSession = spawnBank(['context', 'role', '--session', 'ses_lead1'], { env: runWith({ ORCA_TERMINAL_HANDLE: 'term_lead_ctx', ORCA_AGENT_LAUNCH: 'launch-1', BANK_ROLE_MAP_WAIT_MS: '500', BANK_ROLE_MAP_POLL_MS: '15' }), cwd: repo });
+  assert.equal(leadSession.status, 0, leadSession.stderr);
+  assert.deepEqual(json(leadSession), { hit: true, role: 'lead', mode: 'main' });
+  assert.match(readFileSync(join(bank, '.cache/role-map-worker-sessions'), 'utf8'), /^ses_lead1\tlead$/m);
+
+  const roleMiss = spawnBank(['context', 'role'], { env: runWith({ ORCA_TERMINAL_HANDLE: 'term_none', ORCA_AGENT_LAUNCH: 'launch-1', BANK_ROLE_MAP_WAIT_MS: '40', BANK_ROLE_MAP_POLL_MS: '10' }), cwd: repo });
+  assert.equal(roleMiss.status, 0);
+  assert.deepEqual(json(roleMiss), { hit: false, role: null, mode: 'main' });
+  assert.equal(env.MEMORY_BANK, bank);
+});
+
+test('Orca dispatched and pending workers default to worker context; unmatched pending, bots and owners stay main', () => {
+  const { base, home, bank, repo } = fixture('ctx-orca-');
+  const binDir = join(base, 'bin');
+  const botCwd = join(home, '.orca/bots/Orcafy');
+  mkdirSync(botCwd, { recursive: true });
+  writeFileSync(join(botCwd, 'bank-bot.json'), JSON.stringify({ name: 'Orcafy', repos: [repo], preset: 'cheap' }));
+  fakeOrca(binDir, [
+    { agentTerminalHandle: 'term_no_role', dispatchStatus: 'dispatched' },
+    { agentTerminalHandle: 'structworker_abc', dispatchStatus: 'dispatched', resource: { endpointIncarnation: 'structured:abc-123' } },
+    { agentTerminalHandle: 'term_pending', dispatchStatus: 'pending' },
+    { agentTerminalHandle: 'structworker_pending', dispatchStatus: 'pending', resource: { endpointIncarnation: 'structured:pending-123' } },
+    { agentTerminalHandle: 'term_other_pending', dispatchStatus: 'pending', resource: { endpointIncarnation: 'structured:other-999' } },
+  ]);
+  put(bank, 'me.md', '## Replies\n- ME_REPLY_MARK\n\n## Decisions\n- ME_DECISION_MARK\n\n## Before acting\n- ME_WORK_MARK\n');
+  put(bank, 'groups/cds/group.json', JSON.stringify({ repos: [repo], bots: [botCwd] }));
+  put(bank, 'groups/cds/guide.md', '## Guide\n- GUIDE_MARK\n');
+  writeFileSync(join(bank, 'groups/cds/inbox.jsonl'), JSON.stringify({ at: '2026-12-23T00:00:00.000Z', text: 'INBOX_MARK' }) + '\n');
+  const env = envOf(home, bank, { PATH: `${binDir}:${process.env.PATH}` });
+  const run = (args, extra, cwd = repo) => spawnBank(args, { env: { ...env, ...extra }, cwd });
+
+  const workerCases = [
+    { ORCA_TERMINAL_HANDLE: 'term_no_role', ORCA_AGENT_LAUNCH: 'launch-no-role' },
+    { ORCA_STRUCTURED_SESSION: '1', ORCA_AGENT_SESSION_ID: 'abc-123' },
+    { ORCA_TERMINAL_HANDLE: 'term_pending', ORCA_AGENT_LAUNCH: 'launch-pending' },
+    { ORCA_STRUCTURED_SESSION: '1', ORCA_AGENT_SESSION_ID: 'pending-123' },
+  ];
+  for (const extra of workerCases) {
+    const r = run(['context', 'role'], extra);
+    assert.equal(r.status, 0, r.stderr);
+    assert.equal(JSON.parse(r.stdout).mode, 'worker', JSON.stringify(extra));
+    const rules = run(['context', 'rules'], extra).stdout;
+    assert.match(rules, /ME_WORK_MARK/);
+    assert.doesNotMatch(rules, /ME_REPLY_MARK|ME_DECISION_MARK/);
+    const proto = run(['context', 'protocol'], extra).stdout;
+    assert.match(proto, /GUIDE_MARK/);
+    assert.doesNotMatch(proto, /# Group memory protocol/);
+    assert.equal(run(['context', 'protocol', '--part', '1'], extra).stdout, '');
+    assert.equal(run(['context', 'glossary'], extra).stdout, '');
+    assert.equal(run(['context', 'glossary', '--inbox', '--group'], extra).stdout, '');
+  }
+
+  const mainCases = [
+    { ORCA_TERMINAL_HANDLE: 'term_unmatched_pending', ORCA_AGENT_LAUNCH: 'launch-unmatched' },
+    { ORCA_STRUCTURED_SESSION: '1', ORCA_AGENT_SESSION_ID: 'unmatched-999' },
+    { ORCA_TERMINAL_HANDLE: 'term_owner', ORCA_AGENT_LAUNCH: 'launch-owner' },
+    {},
+  ];
+  for (const extra of mainCases) {
+    const r = run(['context', 'role'], extra);
+    assert.equal(r.status, 0, r.stderr);
+    assert.equal(JSON.parse(r.stdout).mode, 'main', JSON.stringify(extra));
+    assert.match(run(['context', 'glossary'], extra).stdout, /ME_REPLY_MARK/);
+    assert.match(run(['context', 'protocol', '--part', '1'], extra).stdout, /# Group memory protocol/);
+    assert.match(run(['context', 'glossary', '--inbox', '--group'], extra).stdout, /INBOX_MARK/);
+  }
+
+  writeRoleEntry('term_with_role', 'implementer', { bank });
+  const named = { ORCA_TERMINAL_HANDLE: 'term_with_role', ORCA_AGENT_LAUNCH: 'launch-role' };
+  assert.match(run(['context', 'rules'], named).stdout, /ME_WORK_MARK/);
+  assert.doesNotMatch(run(['context', 'protocol'], named).stdout, /# Group memory protocol/);
+  assert.equal(run(['context', 'glossary', '--inbox', '--group'], named).stdout, '');
+
+  const botEnv = { ORCA_TERMINAL_HANDLE: 'term_bot', ORCA_AGENT_LAUNCH: 'launch-bot' };
+  assert.equal(JSON.parse(run(['context', 'role'], botEnv, botCwd).stdout).mode, 'main');
+  assert.match(run(['context', 'glossary'], botEnv, botCwd).stdout, /ME_REPLY_MARK/);
+  assert.match(run(['context', 'protocol', '--part', '1'], botEnv, botCwd).stdout, /# Group memory protocol/);
+  assert.match(run(['context', 'glossary', '--inbox', '--group'], botEnv, botCwd).stdout, /INBOX_MARK/);
+});
+
+test('bots: OneBot one group, Orcafy multi group, static Reviewer worker mode, and repo outside every group', () => {
+  const base = tmp('ctx-bots-');
+  const home = join(base, 'home'), bank = join(base, 'bank'), repo = mkrepo('ctx-bots-repo'), outside = mkrepo('ctx-bots-out');
+  mkdirSync(home, { recursive: true });
+  const oneBot = join(home, '.orca/bots/OneBot'), orcafy = join(home, '.orca/bots/Orcafy'), reviewer = join(home, '.orca/bots/Reviewer');
+  for (const d of [oneBot, orcafy, reviewer]) mkdirSync(d, { recursive: true });
+  writeFileSync(join(oneBot, 'bank-bot.json'), JSON.stringify({ name: 'OneBot', repos: [repo], preset: 'cheap' }));
+  writeFileSync(join(orcafy, 'bank-bot.json'), JSON.stringify({ name: 'Orcafy', repos: [repo], preset: 'cheap' }));
+  put(bank, 'me.md', '## Replies\n- ME_REPLY_BOT\n\n## Before acting\n- ME_WORK_BOT\n');
+  put(bank, 'groups/cds/group.json', JSON.stringify({ repos: [repo], bots: [oneBot, reviewer, orcafy] }));
+  put(bank, 'groups/cds/guide.md', '## Guide\n- GUIDE_CDS\n');
+  put(bank, 'groups/ops/group.json', JSON.stringify({ repos: [], bots: [orcafy] }));
+  put(bank, 'groups/ops/guide.md', '## Guide\n- GUIDE_OPS\n');
+  writeFileSync(join(bank, 'groups/cds/inbox.jsonl'), JSON.stringify({ at: '2026-12-23T00:00:00.000Z', text: 'INBOX_CDS' }) + '\n');
+  const env = envOf(home, bank, { ORCA_TERMINAL_HANDLE: '', ORCA_AGENT_SESSION_ID: '' });
+  const runAt = (args, cwd) => spawnBank(args, { env, cwd });
+
+  const oneRole = runAt(['context', 'role'], oneBot);
+  assert.equal(oneRole.status, 0, oneRole.stderr);
+  assert.deepEqual(JSON.parse(oneRole.stdout), { hit: true, role: 'bot', mode: 'main', context: ['rules', 'skills', 'protocol', 'glossary'] });
+  assert.match(runAt(['context', 'glossary'], oneBot).stdout, /# How I work \(me\.md\)[\s\S]*ME_REPLY_BOT/);
+  assert.match(runAt(['context', 'glossary', '--inbox', '--group'], oneBot).stdout, /## Said today[\s\S]*INBOX_CDS/);
+  assert.match(runAt(['context', 'protocol', '--part', '1'], oneBot).stdout, /# Group memory protocol/);
+  assert.match(runAt(['context', 'protocol', '--part', '2'], oneBot).stdout, /# Group cds guide[\s\S]*GUIDE_CDS/);
+  assert.equal(runAt(['context', 'rules'], oneBot).stdout, '');
+
+  const multiRole = runAt(['context', 'role'], orcafy);
+  assert.equal(multiRole.status, 0, multiRole.stderr);
+  assert.deepEqual(JSON.parse(multiRole.stdout), { hit: true, role: 'bot', mode: 'main', context: ['rules', 'skills', 'protocol', 'glossary'] });
+  const multiGloss = runAt(['context', 'glossary'], orcafy).stdout;
+  assert.match(multiGloss, /ME_REPLY_BOT/);
+  assert.match(multiGloss, /# Groups/);
+  assert.match(multiGloss, /- cds:/);
+  assert.match(multiGloss, /- ops:/);
+  assert.doesNotMatch(multiGloss, /INBOX_CDS|GUIDE_CDS|GUIDE_OPS/);
+  assert.equal(runAt(['context', 'glossary', '--inbox', '--group'], orcafy).stdout, '');
+  assert.equal(runAt(['context', 'protocol', '--part', '2'], orcafy).stdout, '');
+
+  const revRole = runAt(['context', 'role'], reviewer);
+  assert.equal(revRole.status, 0, revRole.stderr);
+  assert.deepEqual(JSON.parse(revRole.stdout), { hit: true, role: 'reviewer', mode: 'worker' });
+  assert.equal(runAt(['context', 'glossary'], reviewer).stdout, '');
+  assert.equal(runAt(['context', 'protocol', '--part', '1'], reviewer).stdout, '');
+  assert.match(runAt(['context', 'protocol', '--part', '2'], reviewer).stdout, /# Group cds guide[\s\S]*GUIDE_CDS/);
+  const revRules = runAt(['context', 'rules'], reviewer).stdout;
+  assert.match(revRules, /# How I work \(me\.md\)/);
+  assert.doesNotMatch(revRules, /## Replies|ME_REPLY_BOT/);
+  assert.equal(runAt(['context', 'skills'], reviewer).stdout, '');
+
+  const outRole = runAt(['context', 'role'], outside);
+  assert.equal(outRole.status, 0, outRole.stderr);
+  assert.deepEqual(JSON.parse(outRole.stdout), { hit: false, role: null, mode: 'main' });
+  const outGloss = runAt(['context', 'glossary'], outside).stdout;
+  assert.match(outGloss, /ME_REPLY_BOT/);
+  assert.doesNotMatch(outGloss, /# Groups|INBOX_CDS|GUIDE_CDS/);
+  assert.equal(runAt(['context', 'glossary', '--inbox'], outside).stdout, '');
+  assert.equal(runAt(['context', 'rules'], outside).stdout, '');
+  assert.match(runAt(['context', 'protocol', '--part', '1'], outside).stdout, /# Group memory protocol/);
+  assert.equal(runAt(['context', 'protocol', '--part', '2'], outside).stdout, '');
+});
+
+test('context lead loads dropped me sections and inbox only for a promoted worker, then persists the lead role', () => {
+  const { base, home, bank, repo } = fixture('ctx-lead-');
+  const binDir = join(base, 'bin');
+  fakeOrca(binDir, [{ agentTerminalHandle: 'term_promoted_lead', dispatchStatus: 'dispatched' }]);
+  put(bank, 'me.md', '## Replies\n- ME_REPLY_LEAD\n\n## Decisions\n- ME_DECISION_LEAD\n\n## Before acting\n- ME_WORK_LEAD\n');
+  put(bank, 'groups/cds/guide.md', '## Guide\n- GUIDE_LEAD\n');
+  writeFileSync(join(bank, 'groups/cds/inbox.jsonl'), JSON.stringify({ at: '2026-12-23T00:00:00.000Z', text: 'INBOX_LEAD' }) + '\n');
+  const env = envOf(home, bank, { PATH: `${binDir}:${process.env.PATH}` });
+
+  writeRoleEntry('term_lead_start', 'lead', { bank });
+  const started = spawnBank(['context', 'lead'], { env: { ...env, ORCA_TERMINAL_HANDLE: 'term_lead_start', ORCA_AGENT_LAUNCH: 'launch-lead' }, cwd: repo });
+  assert.equal(started.status, 0, started.stderr);
+  assert.equal(started.stdout, '');
+
+  const promoted = { ...env, ORCA_TERMINAL_HANDLE: 'term_promoted_lead', ORCA_AGENT_LAUNCH: 'launch-worker-first' };
+  assert.equal(JSON.parse(spawnBank(['context', 'role'], { env: promoted, cwd: repo }).stdout).mode, 'worker');
+  const leadPromo = spawnBank(['context', 'lead'], { env: promoted, cwd: repo });
+  assert.equal(leadPromo.status, 0, leadPromo.stderr);
+  assert.match(leadPromo.stdout, /# Group memory protocol/);
+  assert.match(leadPromo.stdout, /## Replies\n- ME_REPLY_LEAD/);
+  assert.match(leadPromo.stdout, /## Decisions\n- ME_DECISION_LEAD/);
+  assert.match(leadPromo.stdout, /## Said today\n- INBOX_LEAD/);
+  assert.doesNotMatch(leadPromo.stdout, /ME_WORK_LEAD|GUIDE_LEAD/);
+
+  const afterRole = JSON.parse(spawnBank(['context', 'role'], { env: promoted, cwd: repo }).stdout);
+  assert.equal(afterRole.mode, 'main');
+  assert.equal(afterRole.role, 'lead');
+  assert.match(spawnBank(['context', 'glossary'], { env: promoted, cwd: repo }).stdout, /ME_REPLY_LEAD/);
+  assert.match(spawnBank(['context', 'protocol', '--part', '1'], { env: promoted, cwd: repo }).stdout, /# Group memory protocol/);
+  assert.match(spawnBank(['context', 'glossary', '--inbox', '--group'], { env: promoted, cwd: repo }).stdout, /INBOX_LEAD/);
+  assert.equal(spawnBank(['context', 'lead'], { env: promoted, cwd: repo }).stdout, '');
+});

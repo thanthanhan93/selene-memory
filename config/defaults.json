@@ -1,0 +1,21 @@
+{
+  "paths": {
+    "memory_bank": { "default": "", "env": "MEMORY_BANK" },
+    "orca_bots_dir": { "default": "", "env": "BANK_ORCA_BOTS_DIR" }
+  },
+  "context": {
+    "slice_max_chars": { "default": 20000, "env": "BANK_CTX_SLICE_MAX_CHARS" }
+  },
+  "timeouts": {
+    "git_ms": { "default": 2000, "env": "BANK_GIT_TIMEOUT_MS" },
+    "lock_stale_ms": { "default": 60000, "env": "BANK_LOCK_STALE_MS" },
+    "orca_ms": { "default": 2000, "env": "BANK_ORCA_TIMEOUT_MS" },
+    "role_map_wait_ms": { "default": 5000, "env": "BANK_ROLE_MAP_WAIT_MS" },
+    "role_map_spawning_ms": { "default": 15000, "env": "BANK_ROLE_MAP_SPAWNING_MS" },
+    "role_map_poll_ms": { "default": 50, "env": "BANK_ROLE_MAP_POLL_MS" }
+  },
+  "group_memory": {
+    "inbox_lock_wait_ms": { "default": 10000, "env": "BANK_GROUP_INBOX_LOCK_WAIT_MS" },
+    "inbox_lock_poll_ms": { "default": 20, "env": "BANK_GROUP_INBOX_LOCK_POLL_MS" }
+  }
+}

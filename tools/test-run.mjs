@@ -1,0 +1,71 @@
+import { mkdtempSync, readdirSync, realpathSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join, resolve } from 'node:path';
+import { spawnSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+
+const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
+const SKIP = new Set(['node_modules', '.cache', '.worktrees', '.git']);
+
+/** @param {{ baseEnv?: NodeJS.ProcessEnv, home?: string, bank?: string }} [opts] */
+export function buildTestEnv({ baseEnv = process.env, home, bank } = {}) {
+  /** @type {Record<string, string>} */
+  const env = {};
+  for (const [k, v] of Object.entries(baseEnv)) {
+    if (k.startsWith('BANK_') || k.startsWith('ORCA_') || k === 'NODE_TEST_CONTEXT') continue;
+    if (typeof v === 'string') env[k] = v;
+  }
+  env.HOME = home;
+  env.MEMORY_BANK = bank;
+  return env;
+}
+
+/** @param {string} dir @param {string} rel @param {string[]} out */
+function collectTests(dir, rel, out) {
+  let entries;
+  try { entries = readdirSync(dir, { withFileTypes: true }); } catch { return; }
+  for (const e of entries.sort((a, b) => a.name.localeCompare(b.name))) {
+    if (SKIP.has(e.name)) continue;
+    const r = rel ? `${rel}/${e.name}` : e.name;
+    if (e.isDirectory()) collectTests(join(dir, e.name), r, out);
+    else if (e.name.endsWith('.test.mjs')) out.push(r);
+  }
+}
+
+function main() {
+  /** @type {string[]} */
+  const tests = [];
+  for (const top of ['bin', 'tools']) collectTests(join(ROOT, top), top, tests);
+  const home = mkdtempSync(join(tmpdir(), 'selene-test-home-'));
+  const bank = mkdtempSync(join(tmpdir(), 'selene-test-bank-'));
+  const env = buildTestEnv({ baseEnv: process.env, home, bank });
+  try {
+    if (process.argv.includes('--print-env')) {
+      process.stdout.write(JSON.stringify(env) + '\n');
+      return 0;
+    }
+    if (!tests.length) {
+      console.error('test-run: no *.test.mjs files under bin/ or tools/');
+      return 1;
+    }
+    const r = spawnSync(process.execPath, ['--test', ...tests], { cwd: ROOT, env, stdio: 'inherit' });
+    if (r.error) {
+      console.error(`test-run: ${r.error.message}`);
+      return 1;
+    }
+    return r.status ?? (r.signal ? 1 : 0);
+  } finally {
+    for (const d of [home, bank]) {
+      try { rmSync(d, { recursive: true, force: true }); } catch {}
+    }
+  }
+}
+
+function isMain() {
+  try { return realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url)); }
+  catch { return false; }
+}
+
+if (isMain()) {
+  process.exit(main());
+}

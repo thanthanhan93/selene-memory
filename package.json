@@ -1,0 +1,13 @@
+{
+  "name": "selene-memory",
+  "version": "0.0.0",
+  "private": true,
+  "scripts": {
+    "test": "node tools/test-run.mjs"
+  },
+  "devDependencies": {
+    "@types/node": "26.6.11",
+    "eslint": "9.39.5",
+    "typescript": "7.0.2"
+  }
+}

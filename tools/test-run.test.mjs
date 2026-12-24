@@ -1,0 +1,93 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { spawnSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+import { buildTestEnv } from './test-run.mjs';
+import { mkrepo, put, spawnBank, tmp } from '../bin/testkit.mjs';
+
+const RUNNER = fileURLToPath(new URL('./test-run.mjs', import.meta.url));
+
+test('buildTestEnv sets temp HOME and MEMORY_BANK and drops inherited BANK_* and ORCA_* vars', () => {
+  const home = join(tmpdir(), 'test-run-home-x');
+  const bank = join(tmpdir(), 'test-run-bank-x');
+  const env = buildTestEnv({
+    baseEnv: { ...process.env, HOME: '/caller/home', MEMORY_BANK: '/caller/bank', BANK_FOO: '1', BANK_ORCA_BOTS_DIR: '/x', ORCA_TERMINAL_HANDLE: 'term_x', ORCA_AGENT_LAUNCH: 'l1', KEEP_ME: 'yes' },
+    home,
+    bank,
+  });
+  assert.equal(env.HOME, home);
+  assert.equal(env.MEMORY_BANK, bank);
+  assert.equal(env.KEEP_ME, 'yes');
+  assert.deepEqual(Object.keys(env).filter(k => k.startsWith('BANK_') || k.startsWith('ORCA_')), []);
+});
+
+test('--print-env prints a child env with a distinct temp HOME and MEMORY_BANK and no BANK_* or ORCA_* vars', () => {
+  const callerHome = tmp('caller-home-');
+  mkdirSync(join(callerHome, '.config/luna-bank/group-memory'), { recursive: true });
+  writeFileSync(join(callerHome, '.config/luna-bank/group-memory/state.json'), JSON.stringify({ on: true }));
+  const r = spawnSync(process.execPath, [RUNNER, '--print-env'], {
+    env: { ...process.env, HOME: callerHome, MEMORY_BANK: '/old/bank', BANK_FOO: 'x', ORCA_TERMINAL_HANDLE: 'term_x' },
+    encoding: 'utf8',
+  });
+  assert.equal(r.status, 0, r.stderr);
+  const env = JSON.parse(r.stdout);
+  assert.ok(env.HOME && env.HOME !== callerHome, `HOME ${env.HOME}`);
+  assert.ok(env.MEMORY_BANK && env.MEMORY_BANK !== '/old/bank', `MEMORY_BANK ${env.MEMORY_BANK}`);
+  assert.deepEqual(Object.keys(env).filter(k => k.startsWith('BANK_') || k.startsWith('ORCA_')), []);
+});
+
+test('a caller HOME holding group-memory state.json on does not change context output', () => {
+  const callerHome = tmp('caller-state-on-');
+  const cleanHome = tmp('clean-home-');
+  mkdirSync(join(callerHome, '.config/luna-bank/group-memory'), { recursive: true });
+  writeFileSync(join(callerHome, '.config/luna-bank/group-memory/state.json'), JSON.stringify({ on: true }));
+  const bank = tmp('ctx-bank-');
+  const repo = mkrepo('proj');
+  put(bank, 'me.md', '## Replies\n- ME_REPLY\n\n## Before acting\n- ME_WORK\n');
+  put(bank, 'groups/cds/group.json', JSON.stringify({ repos: [repo], bots: [] }));
+  put(bank, 'groups/cds/guide.md', '## Guide\n- GUIDE_LINE\n');
+  const runWith = (caller) => {
+    const home = tmp('run-home-');
+    const env = buildTestEnv({ baseEnv: { ...process.env, HOME: caller, BANK_FOO: '1', ORCA_TERMINAL_HANDLE: 'term_x' }, home, bank });
+    const r = spawnBank(['context', 'glossary'], { env, cwd: repo });
+    assert.equal(r.status, 0, r.stderr);
+    return { out: r.stdout, home: env.HOME };
+  };
+  const dirty = runWith(callerHome);
+  const clean = runWith(cleanHome);
+  assert.equal(dirty.out, clean.out);
+  assert.match(dirty.out, /ME_REPLY/);
+  assert.notEqual(dirty.home, callerHome);
+});
+
+test('test runner passes tests, propagates failure exit code, and removes its temp HOME and MEMORY_BANK', () => {
+  const repo = mkdtempSync(join(tmpdir(), 'run-repo-'));
+  mkdirSync(join(repo, 'tools'), { recursive: true });
+  mkdirSync(join(repo, 'bin'), { recursive: true });
+  copyFileSync(RUNNER, join(repo, 'tools/test-run.mjs'));
+  const out = join(repo, 'child-env.json');
+  writeFileSync(join(repo, 'bin/ok.test.mjs'), [
+    "import { test } from 'node:test';",
+    "import { writeFileSync } from 'node:fs';",
+    "test('ok', () => { writeFileSync(process.env.OUT_FILE, JSON.stringify({ home: process.env.HOME, bank: process.env.MEMORY_BANK, foo: process.env.BANK_FOO ?? null, orca: process.env.ORCA_TERMINAL_HANDLE ?? null })); });",
+  ].join('\n'));
+  const callerHome = tmp('caller-run-home-');
+  const env = { ...process.env, HOME: callerHome, MEMORY_BANK: '/old/bank', BANK_FOO: 'x', ORCA_TERMINAL_HANDLE: 'term_x', OUT_FILE: out };
+  const pass = spawnSync(process.execPath, [join(repo, 'tools/test-run.mjs')], { env, encoding: 'utf8' });
+  assert.equal(pass.status, 0, `${pass.stdout}${pass.stderr}`);
+  const child = JSON.parse(readFileSync(out, 'utf8'));
+  assert.ok(child.home && child.home !== callerHome);
+  assert.ok(child.bank && child.bank !== '/old/bank');
+  assert.equal(child.foo, null);
+  assert.equal(child.orca, null);
+  assert.equal(existsSync(child.home), false, 'temp HOME removed');
+  assert.equal(existsSync(child.bank), false, 'temp MEMORY_BANK removed');
+
+  writeFileSync(join(repo, 'bin/fail.test.mjs'), "import { test } from 'node:test';\ntest('fail', () => { throw new Error('boom'); });\n");
+  const fail = spawnSync(process.execPath, [join(repo, 'tools/test-run.mjs')], { env, encoding: 'utf8' });
+  assert.notEqual(fail.status, 0);
+  assert.match(`${fail.stdout}${fail.stderr}`, /boom/);
+});
