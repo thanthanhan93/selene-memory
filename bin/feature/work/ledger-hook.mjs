@@ -251,13 +251,22 @@ function lookupOrcaWorker(dispatchId, env, { needSpec = false, taskCache } = {})
   return { terminal, spec };
 }
 
+/** Item claimed by a branch; '' when the project or branch is unknown.
+ * @param {string} proj @param {string | undefined} br @param {string} bank */
+const claimedItem = (proj, br, bank) => (proj && br && br !== '?' && br !== 'HEAD' ? claimedBy(proj, br, bank) : '');
+
+/** Item the event's terminal is registered with, the terminal found by session id when no handle is given; '' when none.
+ * @param {string} handle @param {string} session @param {string} bank */
+function terminalItem(handle, session, bank) {
+  const terminal = handle || (session ? readSessionHandle(session, bank) : '');
+  return (terminal ? readRoleEntry(terminal, bank)?.item : '') || '';
+}
+
 /** Item for a dispatch: claim of the target worktree branch, else of the dispatcher's own branch, else the one open item id named in the spec.
  * @param {string} proj @param {string} bank @param {string} targetBranch @param {string} cwd @param {string} specText */
 function dispatchItem(proj, bank, targetBranch, cwd, specText) {
   if (!proj) return '';
-  /** @param {string | undefined} b */
-  const byBranch = b => (b && b !== '?' && b !== 'HEAD' ? claimedBy(proj, b, bank) : '');
-  const direct = byBranch(targetBranch) || (project(cwd) === proj ? byBranch(branch(cwd) || undefined) : '');
+  const direct = claimedItem(proj, targetBranch, bank) || (project(cwd) === proj ? claimedItem(proj, branch(cwd), bank) : '');
   if (direct) return direct;
   let ids;
   try { ids = new Set(readdirSync(bdir(proj, bank)).filter(f => f.endsWith('.md') && f !== 'README.md').map(f => f.slice(0, -3))); } catch { return ''; }
@@ -489,7 +498,7 @@ function handleOrcaWorkerDone(tokens, event, { bank, cwd, env, cli }) {
   const roleEntry = handle ? readRoleEntry(handle, bank) : null;
   let role = roleEntry?.role || undefined;
   const br = branch(cwd) || '';
-  let item = (proj && br && br !== '?' && br !== 'HEAD' ? claimedBy(proj, br, bank) : '') || roleEntry?.item || '';
+  let item = claimedItem(proj, br, bank) || roleEntry?.item || '';
   if (!role && dispatchRow.role && dispatchRow.role !== '?') role = dispatchRow.role;
   if (!item && dispatchRow.item) item = dispatchRow.item;
   if ((!role || !item) && dispatchId) {
@@ -502,6 +511,7 @@ function handleOrcaWorkerDone(tokens, event, { bank, cwd, env, cli }) {
       if (!item && proj) item = dispatchItem(proj, bank, br, cwd, looked.spec);
     }
   }
+  if (!item) item = terminalItem(handle, String(event.session_id || ''), bank);
   const report = parseReportFields(`${subject}\n${body}`);
   const detail = `dispatch=${dispatchId || '-'} role=${role || '?'} status=${outcome}${report.commit ? ` commit=${report.commit}` : ''}`;
   withLedgerLock(proj, () => {
@@ -510,11 +520,13 @@ function handleOrcaWorkerDone(tokens, event, { bank, cwd, env, cli }) {
     appendAction(
       {
         action: 'unit:done',
+        project: proj,
+        branch: br || '?',
         cli,
         session: event.session_id || '',
         ...(from ? { actor: from } : {}),
         ...(role ? { role } : {}),
-        ...(item ? { item } : {}),
+        item,
         detail,
         meta: { via: 'orca', child_session: event.session_id || null, dispatch_id: dispatchId, task_id: taskId, status: outcome, commit: report.commit, tests: report.tests },
       },
@@ -527,11 +539,13 @@ function handleOrcaWorkerDone(tokens, event, { bank, cwd, env, cli }) {
       appendAction(
         {
           action: 'review',
+          project: proj,
+          branch: br || '?',
           cli,
           session: event.session_id || '',
           ...(from ? { actor: from } : {}),
           role,
-          ...(item ? { item } : {}),
+          item,
           detail: `dispatch=${dispatchId || '-'} verdict=${report.verdict || '-'} range=${report.range || '-'}`,
           meta: {
             via: 'orca',
@@ -631,7 +645,12 @@ function handleSubagentStop(event, { bank, cwd, env, cli }) {
   const childSession = event.agent_id || null;
   const session = event.session_id ? String(event.session_id) : '';
   const proj = project(cwd);
+  const br = branch(cwd);
+  const claimed = claimedItem(proj, br, bank);
+  const fallbackItem = claimed || terminalItem(orcaTerminalHandle(env), session, bank);
   const actor = String(event.actor || orcaTerminalHandle(env) || '?');
+  const status = event.status ? String(event.status) : 'stopped';
+  const report = parseReportFields(event.last_assistant_message);
   withLedgerLock(proj, () => {
     const rows = readActions({ project: proj, bank });
     const first = childSession
@@ -641,19 +660,17 @@ function handleSubagentStop(event, { bank, cwd, env, cli }) {
     if (!first && !matched) return;
     let role = first ? first.role : normalizeRole(event.agent_type);
     if (matched?.role && matched.role !== '?' && isRefinableRole(role)) role = matched.role;
-    const br = branch(cwd) || '';
-    const claimed = br && br !== '?' && br !== 'HEAD' ? claimedBy(proj, br, bank) : '';
-    const item = first ? first.item || undefined : claimed || matched?.item || undefined;
-    const status = event.status ? String(event.status) : 'stopped';
-    const report = parseReportFields(event.last_assistant_message);
+    const item = (first ? first.item : claimed || matched?.item) || fallbackItem;
     if (!first) {
       appendAction(
         {
           action: 'unit:done',
+          project: proj,
+          branch: br || '?',
           cli,
           session: event.session_id || '',
           role,
-          ...(item !== undefined ? { item } : {}),
+          item,
           detail: `child=${childSession || '-'} role=${role} status=${status}${report.commit ? ` commit=${report.commit}` : ''}`,
           meta: { via: 'subagent', child_session: childSession, dispatch_id: null, status, commit: report.commit, tests: report.tests },
         },
@@ -666,10 +683,12 @@ function handleSubagentStop(event, { bank, cwd, env, cli }) {
       appendAction(
         {
           action: 'review',
+          project: proj,
+          branch: br || '?',
           cli,
           session: event.session_id || '',
           role,
-          ...(item !== undefined ? { item } : {}),
+          item,
           detail: `child=${childSession || '-'} verdict=${report.verdict || '-'} range=${report.range || '-'}`,
           meta: {
             via: 'subagent',
@@ -707,6 +726,8 @@ function handleSessionStop(event, { bank, cwd, env, cli }) {
   if (!REVIEWER_ROLES.has(role)) return;
   const report = parseReportFields(event.last_assistant_message);
   if (!(report.verdict || report.verdict_raw)) return;
+  const br = branch(cwd);
+  const item = claimedItem(proj, br, bank) || terminalItem(actor, sessionId, bank);
   withLedgerLock(proj, () => {
     const rows = readActions({ project: proj, bank });
     const latestReview = rows.filter(r => r.action === 'review' && r.cli === cli
@@ -716,10 +737,13 @@ function handleSessionStop(event, { bank, cwd, env, cli }) {
     appendAction(
       {
         action: 'review',
+        project: proj,
+        branch: br || '?',
         cli,
         session: sessionId,
         ...(actor ? { actor } : {}),
         role,
+        item,
         detail: `session=${sessionId || '-'} verdict=${report.verdict || '-'} range=${report.range || '-'}`,
         meta: {
           via: 'session',

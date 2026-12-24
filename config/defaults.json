@@ -51,6 +51,7 @@
     "worker_list_stop_pages_count": { "default": 3, "env": "BANK_BACKLOG_WORKER_LIST_STOP_PAGES_COUNT" }
   },
   "ledger": {
+    "lock_wait_ms": { "default": 2000, "env": "BANK_LEDGER_LOCK_WAIT_MS" },
     "detail_max_bytes": { "default": 200, "env": "BANK_LEDGER_DETAIL_MAX_BYTES" }
   },
   "search": {

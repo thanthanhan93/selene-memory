@@ -108,8 +108,8 @@ export function appendAction(event = {}, { bank = BANK, cwd = process.cwd(), env
       || (sessionRole && roleMode(sessionRole) ? sessionRole : '')
       || (session && readDispatcherSession(proj, bank)?.sessionId === session ? 'dispatcher' : '')
       || botRoleFromCwd(cwd));
-    const claimed = br && br !== '?' && br !== 'HEAD' ? claimedBy(proj, br, bank) : '';
-    const item = event.item !== undefined ? cleanToken(event.item) : (claimed || roleEntry?.item || '');
+    const claimed = () => (br !== '?' && br !== 'HEAD' ? claimedBy(proj, br, bank) : '');
+    const item = event.item !== undefined ? cleanToken(event.item) : (claimed() || roleEntry?.item || '');
     const detail = clipUtf8(cleanLine(event.detail), cfg('ledger.detail_max_bytes', env));
     const meta = event.meta && typeof event.meta === 'object' && !Array.isArray(event.meta) && Object.keys(event.meta).length > 0 ? event.meta : null;
 
@@ -125,22 +125,29 @@ export function appendAction(event = {}, { bank = BANK, cwd = process.cwd(), env
   }
 }
 
-/** Runs a read-check-append of one project's ledger while no other process runs one; a failure is reported and appends nothing.
+/** Runs a read-check-append of one project's ledger at most once, under the ledger lock when it is free within `ledger.lock_wait_ms`, else without it: a duplicate row is acceptable, a lost row is not. Failures are reported.
  * @param {string} proj @param {() => void} fn @param {{ bank?: string }} [opts] */
 export function withLedgerLock(proj, fn, { bank = BANK } = {}) {
   if (!proj || !isProjectName(proj) || !bank || !existsSync(bank)) return;
+  let started = false;
+  const runOnce = () => {
+    if (started) return;
+    started = true;
+    fn();
+  };
+  const report = (/** @type {unknown} */ e) => console.error(`bank: action-ledger: ${/** @type {Error} */ (e).message}`);
   try {
     initCacheDir(bank);
-    withLock(join(cacheRoot(bank), 'ledger', proj), fn, {
-      waitMs: cfg('timeouts.lock_wait_ms'),
+    withLock(join(cacheRoot(bank), 'ledger', proj), runOnce, {
+      waitMs: cfg('ledger.lock_wait_ms'),
       staleMs: cfg('timeouts.lock_stale_ms'),
       pollMs: cfg('timeouts.lock_poll_ms'),
       label: `ledger ${proj}`,
     });
   } catch (e) {
-    const err = /** @type {Error} */ (e);
-    console.error(`bank: action-ledger: ${err.message}`);
+    report(e);
   }
+  try { runOnce(); } catch (e) { report(e); }
 }
 
 /** @param {string | number | Date | null | undefined} since @param {Date | number} [now] */

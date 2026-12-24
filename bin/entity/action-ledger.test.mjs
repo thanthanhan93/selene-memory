@@ -14,6 +14,7 @@ import {
   detectCli,
   parseSinceMs,
   readActions,
+  withLedgerLock,
 } from './action-ledger.mjs';
 
 const DETAIL_MAX_BYTES = JSON.parse(readFileSync(new URL('../../config/defaults.json', import.meta.url), 'utf8')).ledger.detail_max_bytes.default;
@@ -169,6 +170,28 @@ test('appendAction fails open when bank is missing or ledger dir is unwritable',
     t.after(() => { try { chmodSync(workProj, 0o755); } catch {} });
     assert.equal(appendAction({ action: 'commit', detail: 'x' }, { bank, cwd: repo, env: cleanEnv() }), null);
   }
+});
+
+test('withLedgerLock runs a failing callback once and reports it, with the lock free or held', (t) => {
+  const { bank, proj } = makeSandbox(t);
+  process.env.BANK_LEDGER_LOCK_WAIT_MS = '1';
+  t.after(() => { delete process.env.BANK_LEDGER_LOCK_WAIT_MS; });
+  /** @type {string[]} */
+  const errors = [];
+  t.mock.method(console, 'error', (/** @type {string} */ m) => { errors.push(m); });
+  let calls = 0;
+  const failing = () => { calls++; throw new Error('append broke'); };
+
+  withLedgerLock(proj, failing, { bank });
+  assert.equal(calls, 1);
+  assert.deepEqual(errors, ['bank: action-ledger: append broke']);
+
+  errors.length = 0;
+  withLedgerLock(proj, () => withLedgerLock(proj, failing, { bank }), { bank });
+  assert.equal(calls, 2);
+  assert.equal(errors.length, 2);
+  assert.match(errors[0], /lock held by another writer/);
+  assert.equal(errors[1], 'bank: action-ledger: append broke');
 });
 
 test('clipUtf8, detectCli, appendAction, parseSinceMs, readActions edge cases', () => {

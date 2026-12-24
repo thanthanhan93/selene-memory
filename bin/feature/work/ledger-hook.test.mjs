@@ -54,15 +54,22 @@ function runHook(cli, payload, { cwd, env }) {
   });
 }
 
-/** @param {string} cli @param {Record<string, unknown>} payload @param {{ root: string, cwd: string, env: NodeJS.ProcessEnv, t: import('node:test').TestContext, count?: number }} opts */
-async function runHooksAtOnce(cli, payload, { root, cwd, env, t, count = 12 }) {
-  const input = join(root, 'event.json');
-  writeFileSync(input, JSON.stringify(payload));
-  const results = await Promise.all(Array.from({ length: count }, () => spawnProc(
-    '/bin/sh',
-    ['-c', 'input="$1"; shift; exec "$@" < "$input"', 'sh', input, process.execPath, SCRIPT, 'ledger-hook', '--cli', cli],
-    { cwd, env: { ...env, BANK_LOCK_WAIT_MS: '60000', BANK_GIT_TIMEOUT_MS: '60000' }, t },
-  ).done));
+/** @param {string} cli @param {Record<string, unknown>[]} payloads @param {{ root: string, cwd: string, env: NodeJS.ProcessEnv, t: import('node:test').TestContext }} opts */
+function runHooksAtOnce(cli, payloads, { root, cwd, env, t }) {
+  return Promise.all(payloads.map((payload, i) => {
+    const input = join(root, `event-${i}.json`);
+    writeFileSync(input, JSON.stringify(payload));
+    return spawnProc(
+      '/bin/sh',
+      ['-c', 'input="$1"; shift; exec "$@" < "$input"', 'sh', input, process.execPath, SCRIPT, 'ledger-hook', '--cli', cli],
+      { cwd, env, t },
+    ).done;
+  }));
+}
+
+/** @param {string} cli @param {Record<string, unknown>} payload @param {{ root: string, cwd: string, env: NodeJS.ProcessEnv, t: import('node:test').TestContext }} opts */
+async function runDuplicateHooksAtOnce(cli, payload, { root, cwd, env, t }) {
+  const results = await runHooksAtOnce(cli, Array.from({ length: 12 }, () => payload), { root, cwd, env: { ...env, BANK_GIT_TIMEOUT_MS: '60000' }, t });
   for (const r of results) assert.deepEqual([r.code, r.out, r.err], [0, '', '']);
 }
 
@@ -595,7 +602,7 @@ test('simultaneous duplicate subagent Stops write one unit:done and one review',
     tool_response: { agentId: 'child-race' },
   }, { cwd: wt, env });
   assert.equal(disp.status, 0, disp.stderr);
-  await runHooksAtOnce('claude', {
+  await runDuplicateHooksAtOnce('claude', {
     hook_event_name: 'SubagentStop',
     session_id: 'parent-race',
     cwd: wt,
@@ -608,7 +615,7 @@ test('simultaneous duplicate subagent Stops write one unit:done and one review',
 
 test('simultaneous duplicate session Stops write one review', async t => {
   const { root, bank, wt, proj, env } = makeSandbox();
-  await runHooksAtOnce('opencode', {
+  await runDuplicateHooksAtOnce('opencode', {
     hook_event_name: 'Stop',
     session_id: 'ses-race',
     cwd: wt,
@@ -629,7 +636,7 @@ test('simultaneous duplicate orca worker_done events write one unit:done and one
     tool_response: { stdout: JSON.stringify({ result: { dispatchId: 'ctx_ace1', terminal: 'term_race' } }) },
   }, { cwd: repo, env });
   assert.equal(start.status, 0, start.stderr);
-  await runHooksAtOnce('claude', {
+  await runDuplicateHooksAtOnce('claude', {
     hook_event_name: 'PostToolUse',
     session_id: 'worker-race',
     cwd: wt,
@@ -640,7 +647,21 @@ test('simultaneous duplicate orca worker_done events write one unit:done and one
   assert.deepEqual(rowsOf(bank, proj).map(r => r.action), ['dispatch', 'unit:done', 'review']);
 });
 
-test('a Stop that cannot take the ledger lock reports it, writes nothing and exits 0', () => {
+test('simultaneous distinct session Stops are all recorded on default timeouts', async t => {
+  const { root, bank, wt, proj, env } = makeSandbox();
+  const sessions = Array.from({ length: 24 }, (_, i) => `ses-distinct-${i}`);
+  const results = await runHooksAtOnce('opencode', sessions.map(session => ({
+    hook_event_name: 'Stop',
+    session_id: session,
+    cwd: wt,
+    agent: 'reviewer',
+    last_assistant_message: 'VERDICT: APPROVE\nREVIEWED: 1111111..2222222',
+  })), { root, cwd: wt, env, t });
+  assert.deepEqual(results.map(r => r.code), sessions.map(() => 0));
+  assert.deepEqual(rowsOf(bank, proj).map(r => r.session).sort(), [...sessions].sort());
+});
+
+test('a Stop that cannot take the ledger lock in time reports it and still records the review', () => {
   const { bank, wt, proj, env } = makeSandbox();
   withLedgerLock(proj, () => {
     const stop = runHook('opencode', {
@@ -649,11 +670,11 @@ test('a Stop that cannot take the ledger lock reports it, writes nothing and exi
       cwd: wt,
       agent: 'reviewer',
       last_assistant_message: 'VERDICT: APPROVE',
-    }, { cwd: wt, env: { ...env, BANK_LOCK_WAIT_MS: '1' } });
+    }, { cwd: wt, env: { ...env, BANK_LEDGER_LOCK_WAIT_MS: '1' } });
     assert.equal(stop.status, 0);
     assert.match(stop.stderr, /ledger demo-proj: lock held by another writer/);
   }, { bank });
-  assert.deepEqual(rowsOf(bank, proj), []);
+  assert.deepEqual(rowsOf(bank, proj).map(r => [r.action, r.session, r.branch, r.item]), [['review', 'ses-locked', 'feat-ledger', 'feat-ledger']]);
 });
 
 test('dropped kinds are never written: git commit/merge and log-close Bash events, backlog comment/todo, role-register', () => {
