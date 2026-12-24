@@ -1,9 +1,17 @@
 import { readFileSync, readdirSync, existsSync, statSync } from 'node:fs';
-import { join } from 'node:path';
+import { join, resolve, isAbsolute, sep } from 'node:path';
 import { inRoot } from './roots.mjs';
 import { cfg } from './config.mjs';
 
 const INDEX_W = 80;
+/** @param {string} root @param {string} rel */
+export function safePath(root, rel) {
+  if (typeof rel !== 'string' || !rel || isAbsolute(rel) || rel.split(/[\\/]/).some(s => s === '..')) return null;
+  const base = resolve(root), full = resolve(base, rel);
+  return full.startsWith(base + sep) ? full : null;
+}
+/** @param {string} d */
+export const mds = d => existsSync(d) ? readdirSync(d).filter(f => f.endsWith('.md')).sort() : [];
 
 /** @returns {string[]} @param {string} d @param {{ soft?: boolean, keep?: (rel: string) => boolean, rel?: string, root?: string }} [opts] */
 export const filesDeep = (d, { soft = false, keep = () => true, rel = '', root = d } = {}) => {
@@ -11,8 +19,6 @@ export const filesDeep = (d, { soft = false, keep = () => true, rel = '', root =
   let ents; try { ents = readdirSync(d, { withFileTypes: true }); } catch (e) { if (soft) return []; throw e; }
   return ents.flatMap(e => e.isDirectory() ? filesDeep(join(d, e.name), { soft, keep, rel: `${rel}${e.name}/`, root }) : keep(rel + e.name) && inRoot(root, join(d, e.name)) ? [rel + e.name] : []).sort();
 };
-/** @param {string} d */
-export const mds = d => existsSync(d) ? readdirSync(d).filter(f => f.endsWith('.md')).sort() : [];
 /** @param {string} d */
 export const mdsDeep = (d, { soft = false } = {}) => filesDeep(d, { soft, keep: f => f.endsWith('.md') });
 /** @param {string} p */

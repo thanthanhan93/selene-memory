@@ -1,4 +1,4 @@
-import { mkdirSync, writeFileSync, readFileSync, statSync, renameSync, rmSync } from 'node:fs';
+import { mkdirSync, writeFileSync, readFileSync, statSync, renameSync, rmSync, utimesSync } from 'node:fs';
 import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { cfg } from './config.mjs';
@@ -56,6 +56,20 @@ export function lockPid(dir) {
 }
 /** @param {string} dir @param {string | null} token */
 export function releaseLock(dir, token) { if (token && lockToken(dir) === token) rmSync(lockPath(dir), { recursive: true, force: true }); }
+/** @param {string} dir @param {string | null} token @param {number} [now] @param {number} [pid] */
+export function refreshLock(dir, token, now = Date.now(), pid = process.pid) {
+  if (!token || lockToken(dir) !== token) return false;
+  const t = now / 1000;
+  try {
+    if (pid !== null && lockPid(dir) !== pid) writeFileSync(lockPath(dir, 'pid'), String(pid));
+    utimesSync(lockPath(dir), t, t);
+    return true;
+  } catch (e) {
+    const err = /** @type {NodeJS.ErrnoException} */ (e);
+    if (err?.code !== 'ENOENT') console.error(`bank: refreshLock: ${err?.message}`);
+    return false;
+  }
+}
 
 /** @template T @param {string} dir @param {() => T} fn @param {{ waitMs: number, staleMs: number, pollMs: number, label?: string }} opts @returns {T} */
 export function withLock(dir, fn, { waitMs, staleMs, pollMs, label = dir }) {

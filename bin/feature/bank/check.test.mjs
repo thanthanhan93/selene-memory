@@ -3,7 +3,8 @@ import assert from 'node:assert/strict';
 import { join } from 'node:path';
 import { chmodSync, mkdirSync } from 'node:fs';
 import { tmp, put, g, mkbank, mkrepo, spawnBank, note } from '../../testkit.mjs';
-import { formatCheck, protocolProblems } from './check.mjs';
+import { ROOT } from '../../infra/roots.mjs';
+import { checkData, formatCheck, protocolProblems } from './check.mjs';
 
 const envOf = (home, bank, extra = {}) => ({ ...process.env, HOME: home, MEMORY_BANK: bank, ...extra });
 const checkRun = (bank, { cwd = process.cwd(), home = process.env.HOME, env = {} } = {}) => spawnBank(['check'], { env: envOf(home, bank, env), cwd });
@@ -275,6 +276,77 @@ test('protocolProblems: missing/empty protocol, missing ref and unnamed file err
   assert.deepEqual(protocolProblems(root), []);
   put(root, 'prompts/protocol/other.md', '# O\n');
   assert.deepEqual(protocolProblems(root), ['prompts/protocol/other.md: not named in prompts/group-protocol.md']);
+});
+
+test('check: registry checks pass on the repo and report an unknown role, CLI and model cell', () => {
+  const clean = tmp('chk-registry-ok-');
+  put(clean, 'prompts/group-protocol.md', 'Read ${BANK_REF}/knowledge.md and ${BANK_REF}/dispatch.md\n');
+  put(clean, 'prompts/protocol/knowledge.md', '# Knowledge\n');
+  put(clean, 'prompts/protocol/dispatch.md', [
+    '## Roles',
+    '| role | file |',
+    '| --- | --- |',
+    '| implementer | prompts/agents/implementer.md |',
+    '## Presets',
+    '| preset | implementer | lead |',
+    '| --- | --- | --- |',
+    '| cheap (default) | claude | claude |',
+    '',
+  ].join('\n'));
+  put(clean, 'prompts/agents/implementer.md', '# implementer\n');
+  put(clean, 'prompts/pstack/models.md', [
+    '## Models',
+    '| pstack role | claude | opencode | agy |',
+    '| --- | --- | --- | --- |',
+    '| feature | sonnet | m-o | m-a |',
+    '| lead | role-lead | - | - |',
+    '| implementer | role-implementer | - | - |',
+    '| session hook | on | on | on |',
+    '## Effort levels',
+    '| cli | carry | levels |',
+    '| --- | --- | --- |',
+    '| claude | `@level` | low, high |',
+    '| opencode | `#variant` | low, high |',
+    '| agy | `-<level>` id suffix | low, high |',
+    '',
+  ].join('\n'));
+  put(clean, 'prompts/pstack/version', '1.0.0\n');
+  assert.deepEqual(checkData({ root: clean }).bad, []);
+  assert.deepEqual(checkData({ root: ROOT }).bad, []);
+
+  const bad = tmp('chk-registry-bad-');
+  put(bad, 'prompts/group-protocol.md', 'Read ${BANK_REF}/knowledge.md and ${BANK_REF}/dispatch.md\n');
+  put(bad, 'prompts/protocol/knowledge.md', '# Knowledge\n');
+  put(bad, 'prompts/protocol/dispatch.md', [
+    '## Roles',
+    '| role | file |',
+    '| --- | --- |',
+    '| implementer | prompts/agents/implementer.md |',
+    '## Presets',
+    '| preset | implementer | ghost |',
+    '| --- | --- | --- |',
+    '| bad | unknowncli | agy |',
+    '',
+  ].join('\n'));
+  put(bad, 'prompts/agents/implementer.md', '# implementer\n');
+  put(bad, 'prompts/pstack/models.md', [
+    '## Models',
+    '| pstack role | claude | opencode | agy |',
+    '| --- | --- | --- | --- |',
+    '| feature | sonnet |  | - |',
+    '## Effort levels',
+    '| cli | carry | levels |',
+    '| --- | --- | --- |',
+    '| claude | `@level` | low, high |',
+    '| opencode | `#variant` | low, high |',
+    '| agy | `-<level>` id suffix | low, high |',
+    '',
+  ].join('\n'));
+  put(bad, 'prompts/pstack/version', '1.0.0\n');
+  const probs = checkData({ root: bad }).bad;
+  assert.ok(probs.includes('prompts/protocol/dispatch.md: preset "bad" names unknown role "ghost"'), probs.join('\n'));
+  assert.ok(probs.includes('prompts/protocol/dispatch.md: preset "bad" role "implementer" names unknown CLI "unknowncli"'), probs.join('\n'));
+  assert.ok(probs.includes('prompts/pstack/models.md: Models row "feature" has empty opencode cell (use "-" to omit)'), probs.join('\n'));
 });
 
 test('formatCheck groups warnings under headers and puts unmatched under Other; no groups keeps header only', () => {

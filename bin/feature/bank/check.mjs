@@ -13,6 +13,7 @@ import { readGuards, guardFoldersWithoutDecl } from '../../entity/guard.mjs';
 import { guardProblems, folderProblems } from '../../entity/guard-lint.mjs';
 import { runFixtures } from '../guard/guard-check.mjs';
 import { isStrictGroupJson, groupsRoot, groupDir, guidePath, inboxPath, casesPath, howtoDir, mePath, groupNotebook } from '../../entity/group-memory.mjs';
+import { registryProblems, versionProblems, PSTACK_MODELS_REL } from '../../entity/pstack-models.mjs';
 import { groupProtocol } from '../session/context.mjs';
 
 /** @typedef {{ group: string, session: number }} GroupSize */
@@ -43,7 +44,8 @@ export function protocolProblems(root = ROOT) {
   }
   let files = /** @type {string[]} */ ([]);
   try { files = readdirSync(dir).filter(f => f.endsWith('.md')).sort(); } catch {}
-  for (const f of files) if (!named.has(f)) bad.push(`prompts/protocol/${f}: not named in prompts/group-protocol.md`);
+  const allowedUnnamed = new Set(['backlog.md']);
+  for (const f of files) if (!named.has(f) && !allowedUnnamed.has(f)) bad.push(`prompts/protocol/${f}: not named in prompts/group-protocol.md`);
   return bad;
 }
 
@@ -254,6 +256,8 @@ function sessionSizes() {
 /** @param {{ root?: string }} [opts] @returns {CheckResult} */
 export function checkData({ root = ROOT } = {}) {
   const bad = protocolProblems(root);
+  bad.push(...registryProblems(load2(join(root, PSTACK_MODELS_REL)), root));
+  bad.push(...versionProblems(root));
   const warn = /** @type {string[]} */ ([]);
   const knowledge = knowledgeProblems();
   bad.push(...knowledge.bad);
