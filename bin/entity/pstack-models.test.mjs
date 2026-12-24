@@ -502,6 +502,51 @@ const MINIMAL_MODELS = [
   '',
 ].join('\n');
 
+test('registryProblems: flags a Roles row pstack need with no Models row', () => {
+  const d = tmp();
+  put(d, 'prompts/agents/implementer.md', '# implementer\n');
+  put(d, 'prompts/agents/reviewer.md', '# reviewer\n');
+  put(d, 'prompts/protocol/dispatch.md', [
+    '## Roles',
+    '| role | pstack need | file |',
+    '| --- | --- | --- |',
+    '| implementer | `feature`, `bug-fix` | prompts/agents/implementer.md |',
+    '| reviewer | `reviewer` | prompts/agents/reviewer.md |',
+    '',
+  ].join('\n'));
+  const withoutReviewer = [
+    '## Models',
+    '| pstack role | claude | opencode | agy |',
+    '| --- | --- | --- | --- |',
+    '| feature | sonnet | m-a | g-a |',
+    '| bug-fix | sonnet | m-a | g-a |',
+    EFFORT_SEC,
+    '',
+  ].join('\n');
+  assert.deepEqual(registryProblems(withoutReviewer, d), [
+    'prompts/protocol/dispatch.md: role "reviewer" pstack need "reviewer" has no row in prompts/pstack/models.md',
+  ]);
+
+  const withReviewer = [
+    '## Models',
+    '| pstack role | claude | opencode | agy |',
+    '| --- | --- | --- | --- |',
+    '| feature | sonnet | m-a | g-a |',
+    '| bug-fix | sonnet | m-a | g-a |',
+    '| reviewer | opus | m-b | g-b |',
+    EFFORT_SEC,
+    '',
+  ].join('\n');
+  assert.deepEqual(registryProblems(withReviewer, d), []);
+
+  const emptyCell = withReviewer.replace('| reviewer | opus | m-b | g-b |', '| reviewer | opus |  | g-b |');
+  const cellProbs = registryProblems(emptyCell, d);
+  assert.ok(
+    cellProbs.includes('prompts/pstack/models.md: Models row "reviewer" has empty opencode cell (use "-" to omit)'),
+    cellProbs.join('\n'),
+  );
+});
+
 test('registryProblems: flags an agent .md file on disk with no Roles row', () => {
   const d = tmp();
   put(d, 'prompts/agents/implementer.md', '# implementer\n');

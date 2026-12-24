@@ -226,6 +226,34 @@ function agentRegistryProblems(frameworkDir, roles, hasDispatch) {
   return bad;
 }
 
+/** @param {{ pstackRole?: string }[]} models @param {string} dispatchText */
+function roleModelProblems(models, dispatchText) {
+  const tab = parseTable(splitSections(dispatchText).get('Roles') ?? []);
+  if (!tab.header.includes('pstack need')) return [];
+  const needIdx = tab.header.indexOf('pstack need');
+  const roleIdx = Math.max(0, tab.header.indexOf('role'));
+  const modelRoles = new Set();
+  for (const row of models) {
+    for (const part of (row.pstackRole ?? '').split(',')) {
+      const name = part.trim();
+      if (name) modelRoles.add(name);
+    }
+  }
+  const bad = [];
+  for (const cells of tab.rows) {
+    const role = (cells[roleIdx] ?? '').trim();
+    for (const m of (cells[needIdx] ?? '').matchAll(/`([^`]+)`/g)) {
+      for (const part of m[1].split(',')) {
+        const token = part.trim();
+        if (token && !modelRoles.has(token)) {
+          bad.push(`prompts/protocol/dispatch.md: role "${role}" pstack need "${token}" has no row in prompts/pstack/models.md`);
+        }
+      }
+    }
+  }
+  return bad;
+}
+
 /** @param {string} text @param {string} frameworkDir */
 export function registryProblems(text, frameworkDir) {
   if (typeof text !== 'string' || !text.trim()) return ['prompts/pstack/models.md: missing or empty'];
@@ -275,6 +303,8 @@ export function registryProblems(text, frameworkDir) {
       }
     }
   }
+
+  bad.push(...roleModelProblems(models, dispatchText));
 
   const names = [...modelNames(models)].sort();
   if (!names.length) return bad;

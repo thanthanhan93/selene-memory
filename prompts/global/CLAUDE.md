@@ -53,13 +53,3 @@ This section owns user-facing reply style in every session; pstack poteto-mode's
 # graphify
 - **graphify** (installed `graphify` skill) - any input to knowledge graph. Trigger: `/graphify`
 When the user types `/graphify`, use the installed graphify skill or instructions before doing anything else.
-
-<!-- jetdev-skills:managed -->
-## jetdev skills
-
-The `jetdev` CLI is the source of truth for JET platform data. Use it before hand-rolling curl, acli, or lookups:
-- Technical docs for a service: `jetdev sonic-docs search <name>`, then `tree <entry>`, then `fetch <entry> <identifier>`; name the owning team from `jetdev metadata component <name>`
-- Who owns a component: `jetdev metadata component <name>`
-- Pipeline, Helix, agentic migration and anything else jetdev: load the `jetdev` skill
-- Service dependencies, blast radius, producers and consumers, owning teams: load the `jetdev-lens` skill, and give each owning team's Slack channel from `jetdev lens resolve --kind team`
-<!-- /jetdev-skills:managed -->

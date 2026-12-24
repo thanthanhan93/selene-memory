@@ -1,4 +1,4 @@
-// prompt-refs contract: every repo file path in CLAUDE.md, docs/policies and prompts exists at the repo root, and no scanned file names a retired command. Used by: node --test bin/
+// prompt-refs contract: every repo or framework-install file path in CLAUDE.md, docs/policies and prompts exists at the repo root, and no scanned file names a retired command. Used by: node --test bin/
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
@@ -8,11 +8,14 @@ import { fileURLToPath } from 'node:url';
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const SCAN_TARGETS = ['CLAUDE.md', 'docs/policies', 'prompts'];
 const EXAMPLE_MARKER = '<!-- example-path -->';
-const PATH_RE = /(?<![A-Za-z0-9_./~:-])((?:bin|tools|prompts|config|guards|docs\/policies|docs\/spec)\/[A-Za-z0-9_.-]+(?:\/[A-Za-z0-9_.-]+)*\.(?:mjs|json|js|ts|md|sh|html))(?![A-Za-z0-9_])/g;
+const PATH_RE = /(?<![A-Za-z0-9_./~:-])((?:bin|tools|prompts|config|guards|docs)\/[A-Za-z0-9_.-]+(?:\/[A-Za-z0-9_.-]+)*\.(?:mjs|json|js|ts|md|sh|html))(?![A-Za-z0-9_])/g;
+const FRAMEWORK_RE = /(?<![A-Za-z0-9_./~:-])(?:\$\{BANK_FRAMEWORK:-\$HOME\/\.config\/luna-bank\/framework\}|\$HOME\/\.config\/luna-bank\/framework|~\/\.config\/luna-bank\/framework|\$BANK_FRAMEWORK)\/([A-Za-z0-9_.-]+(?:\/[A-Za-z0-9_.-]+)*\.(?:mjs|json|js|ts|md|sh|html))(?![A-Za-z0-9_])/g;
+const MAP_PATH_RE = /^docs\/map(?:\.md|\/)/;
 const FENCE_RE = /^(\s*)(`{3,})/;
 const PLACEHOLDER_RE = /<[^>]*>|\$\{[^}]*\}|\*/;
 const DOC_EXT_RE = /\.(md|json|html)$/;
 const RETIRED_COMMANDS = [
+  /\bluna-bank-framework\b/,
   /--measure\b/,
   /\blog-sweep\b/,
   /\bclean-rules\b/,
@@ -43,9 +46,16 @@ export const extractPromptPaths = (file, text) => {
       continue;
     }
     if (line.includes(EXAMPLE_MARKER)) continue;
-    for (const m of line.matchAll(PATH_RE)) {
-      if (!PLACEHOLDER_RE.test(m[1])) out.push({ file, line: i + 1, ref: m[1] });
+    const hits = [];
+    for (const m of line.matchAll(FRAMEWORK_RE)) {
+      if (!PLACEHOLDER_RE.test(m[1])) hits.push({ idx: m.index, ref: m[1] });
     }
+    for (const m of line.matchAll(PATH_RE)) {
+      if (PLACEHOLDER_RE.test(m[1]) || MAP_PATH_RE.test(m[1])) continue;
+      hits.push({ idx: m.index, ref: m[1] });
+    }
+    hits.sort((a, b) => a.idx - b.idx);
+    for (const h of hits) out.push({ file, line: i + 1, ref: h.ref });
   }
   return out;
 };
@@ -81,20 +91,29 @@ export const scanFiles = (targets = SCAN_TARGETS) => targets.flatMap(walk);
 export const collectPromptPaths = (targets = SCAN_TARGETS) =>
   scanFiles(targets).flatMap(f => extractPromptPaths(f, readFileSync(resolve(root, f), 'utf8')));
 
-test('prompt-refs: extracts repo paths and skips foreign prefixes, placeholders, generic map paths, and example markers', () => {
+test('prompt-refs: extracts repo paths and framework-install paths, skips foreign prefixes, placeholders, generic map paths, and example markers', () => {
   const sample = [
     'See `bin/bank.mjs` and `prompts/agents/implementer.md`.',
-    'Ignore `~/.config/luna-bank/framework/prompts/pstack/models.md` and `audit/guards/ledger.json` and `a/bin/x.mjs`.',
-    'Ignore `bank:config/CLAUDE.md` but check `docs/policies/prompt-standards.md`.',
+    'Framework: `~/.config/luna-bank/framework/prompts/pstack/models.md`.',
+    'Home: `$HOME/.config/luna-bank/framework/bin/bank.mjs` and `$BANK_FRAMEWORK/bin/entity/pstack-models.mjs`.',
+    'Default: `node "${BANK_FRAMEWORK:-$HOME/.config/luna-bank/framework}/bin/bank.mjs"`.',
+    'Ignore `audit/guards/ledger.json` and `a/bin/x.mjs`.',
+    'Ignore `bank:config/CLAUDE.md` but check `docs/policies/prompt-standards.md` and `docs/missing-thing.md`.',
     'Example: `prompts/protocol/protocol.md` <!-- example-path -->',
-    'Dynamic: `prompts/agents/<role>.md` and `bin/feature/${dir}/x.mjs`.',
+    'Dynamic: `prompts/agents/<role>.md`, `~/.config/luna-bank/framework/prompts/agents/<role>.md` and `bin/feature/${dir}/x.mjs`.',
     'Generic map paths: `docs/map.md` and `docs/map/area.md`.',
   ].join('\n');
   assert.deepEqual(extractPromptPaths('docs/policies/x.md', sample), [
     { file: 'docs/policies/x.md', line: 1, ref: 'bin/bank.mjs' },
     { file: 'docs/policies/x.md', line: 1, ref: 'prompts/agents/implementer.md' },
-    { file: 'docs/policies/x.md', line: 3, ref: 'docs/policies/prompt-standards.md' },
+    { file: 'docs/policies/x.md', line: 2, ref: 'prompts/pstack/models.md' },
+    { file: 'docs/policies/x.md', line: 3, ref: 'bin/bank.mjs' },
+    { file: 'docs/policies/x.md', line: 3, ref: 'bin/entity/pstack-models.mjs' },
+    { file: 'docs/policies/x.md', line: 4, ref: 'bin/bank.mjs' },
+    { file: 'docs/policies/x.md', line: 6, ref: 'docs/policies/prompt-standards.md' },
+    { file: 'docs/policies/x.md', line: 6, ref: 'docs/missing-thing.md' },
   ]);
+  assert.deepEqual(extractPromptPaths('docs/policies/x.md', 'Generic map paths: `docs/map.md` and `docs/map/area.md`.\n'), []);
 });
 
 test('prompt-refs: standalone example-path marker skips next line or fenced block only', () => {
@@ -117,6 +136,7 @@ test('prompt-refs: standalone example-path marker skips next line or fenced bloc
 test('prompt-refs: missing static path fails resolution', () => {
   assert.equal(resolvePromptPath('bin/bank.mjs', root), null);
   assert.equal(resolvePromptPath('prompts/protocol/protocol.md', root), 'file missing: prompts/protocol/protocol.md');
+  assert.equal(resolvePromptPath('docs/missing-thing.md', root), 'file missing: docs/missing-thing.md');
 });
 
 test('prompt-refs: every repo file path in CLAUDE.md, docs/policies and prompts resolves at the repo root', t => {
@@ -131,12 +151,13 @@ test('prompt-refs: every repo file path in CLAUDE.md, docs/policies and prompts 
 });
 
 test('prompt-refs: retired command detector flags a sample and leaves a clean sample alone', () => {
-  const flagged = retiredCommands('Run `bank ui` on the status bullet.\nNever edit with --measure here.\n');
+  const flagged = retiredCommands('Run `bank ui` on the status bullet.\nNever edit with --measure here.\nThe luna-bank-framework repo moved.\n');
   assert.deepEqual(flagged, [
     { line: 1, match: 'bank ui' },
     { line: 2, match: '--measure' },
+    { line: 3, match: 'luna-bank-framework' },
   ]);
-  assert.deepEqual(retiredCommands('The bank project name heads the note.\n').length, 0);
+  assert.deepEqual(retiredCommands('The bank project name heads the note.\nThe luna-bank framework guide.\n').length, 0);
 });
 
 test('prompt-refs: scanned files name no retired command', t => {
