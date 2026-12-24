@@ -1,0 +1,5 @@
+{
+  "expect": "fire",
+  "event": { "hook_event_name": "SubagentStart", "session_id": "s1", "agent_id": "agent-fx-fire", "agent_type": "probe" },
+  "env": { "BANK_TOOL_CAP_TABLE": "{\"probe\":7}" }
+}

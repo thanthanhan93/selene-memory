@@ -11,4 +11,5 @@ export const COMMANDS = [
   { name: 'log-close', summary: 'stamp a session log closed', load: () => import('./cmd/log-close.mjs') },
   { name: 'recent', summary: 'session timeline across projects', load: () => import('./cmd/recent.mjs') },
   { name: 'context-check', summary: 'warn when session context passes its limit', load: () => import('./cmd/context-check.mjs') },
+  { name: 'guard', summary: 'run and inspect guards', load: () => import('./cmd/guard.mjs') },
 ];

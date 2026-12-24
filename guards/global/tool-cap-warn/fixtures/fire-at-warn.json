@@ -1,0 +1,16 @@
+{
+  "expect": "fire",
+  "event": {
+    "hook_event_name": "PostToolUse",
+    "session_id": "s1",
+    "agent_id": "agent-fx-fire",
+    "agent_type": "probe",
+    "tool_name": "Read",
+    "tool_input": {
+      "command": "ls"
+    }
+  },
+  "env": {
+    "BANK_TOOL_CAP_TABLE": "{\"probe\":1}"
+  }
+}

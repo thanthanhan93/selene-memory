@@ -1,6 +1,6 @@
 # selene-memory
 
-Group memory bank CLI: group context, inbox and lesson drop, search, check and sync.
+Group memory bank CLI: group context, inbox and lesson drop, search, check, sync, session logs, context check and guards.
 
 ## Commands
 

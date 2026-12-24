@@ -1,0 +1,11 @@
+{
+ "expect": "fire",
+ "event": {
+  "hook_event_name": "PostToolUse",
+  "tool_name": "Bash",
+  "tool_input": {
+   "command": "git status && gh-axi pr merge 293"
+  },
+  "cwd": "/home/x/proj"
+ }
+}

@@ -1,0 +1,11 @@
+{
+ "expect": "pass",
+ "event": {
+  "hook_event_name": "PostToolUse",
+  "tool_name": "Bash",
+  "tool_input": {
+   "command": "gh pr view 293"
+  },
+  "cwd": "/home/x/proj"
+ }
+}

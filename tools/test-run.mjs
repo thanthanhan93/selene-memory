@@ -35,7 +35,7 @@ function collectTests(dir, rel, out) {
 function main() {
   /** @type {string[]} */
   const tests = [];
-  for (const top of ['bin', 'tools']) collectTests(join(ROOT, top), top, tests);
+  for (const top of ['bin', 'tools', 'guards']) collectTests(join(ROOT, top), top, tests);
   const home = mkdtempSync(join(tmpdir(), 'selene-test-home-'));
   const bank = mkdtempSync(join(tmpdir(), 'selene-test-bank-'));
   const env = buildTestEnv({ baseEnv: process.env, home, bank });

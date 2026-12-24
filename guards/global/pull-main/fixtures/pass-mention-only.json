@@ -1,0 +1,11 @@
+{
+ "expect": "pass",
+ "event": {
+  "hook_event_name": "PostToolUse",
+  "tool_name": "Bash",
+  "tool_input": {
+   "command": "echo merged by gh pr merge earlier"
+  },
+  "cwd": "/home/x/proj"
+ }
+}
