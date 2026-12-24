@@ -3,6 +3,8 @@
 ## Models
 
 Reference, not a limit: start from these cells; with strong evidence from the task, the lead may use another model or effort on the same CLI and records why.
+On opencode, raise the effort of the role's model first.
+When that run also fails its check, hire the `escalation` model at `#low` and record why on the ticket; when it is refused for budget, use `jet-general/claude-sonnet-5-6#high`.
 
 | pstack role | claude | opencode | agy |
 | --- | --- | --- | --- |
