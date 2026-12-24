@@ -288,8 +288,8 @@ test('worker: a failed compact load retries next turn and an empty successful co
     const second = await contextText(p, sid);
     const third = await contextText(p, sid);
     assert.doesNotMatch(first, /BEFORE_ACTING_WORD|GUIDE_WORD/);
-    assert.equal(second, first);
-    assert.equal(third, first);
+    assert.doesNotMatch(second, /BEFORE_ACTING_WORD|GUIDE_WORD/);
+    assert.doesNotMatch(third, /BEFORE_ACTING_WORD|GUIDE_WORD/);
     assert.equal(compactCalls(emptyLog).length, 1);
     await p.dispose();
   });
@@ -328,8 +328,8 @@ test('subagent: a failed compact load retries next turn and an empty successful 
     const second = await contextText(p, sid);
     const third = await contextText(p, sid);
     assert.doesNotMatch(first, /BEFORE_ACTING_WORD|GUIDE_WORD/);
-    assert.equal(second, first);
-    assert.equal(third, first);
+    assert.doesNotMatch(second, /BEFORE_ACTING_WORD|GUIDE_WORD/);
+    assert.doesNotMatch(third, /BEFORE_ACTING_WORD|GUIDE_WORD/);
     assert.equal(compactCalls(emptyLog).length, 1);
     await p.dispose();
   });

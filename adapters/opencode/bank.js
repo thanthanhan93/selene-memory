@@ -52,7 +52,7 @@ const reportError = (cwd, prefix, detail) => {
 
 const bankEnv = (env, cwd, input, ...a) => {
   const c0 = adapterCfg();
-  if (c0 === null) return Promise.resolve('');
+  if (c0 === null) return Promise.resolve(undefined);
   const needsRoleWait = a[0] === 'context'
     && (env ? env.ORCA_TERMINAL_HANDLE : process.env.ORCA_TERMINAL_HANDLE)
     && process.env.ORCA_AGENT_LAUNCH;
@@ -61,7 +61,7 @@ const bankEnv = (env, cwd, input, ...a) => {
   return new Promise(ok => {
     const c = execFile('node', [SCRIPT, ...a], { cwd, encoding: 'utf8', timeout, ...(env ? { env } : {}) }, (e, out) => {
       if (e) reportError(cwd, 'bank:', e.message, { event: input?.hook_event_name || a[0], sid: input?.session_id });
-      ok(e ? '' : out.trim());
+      ok(e ? undefined : out.trim());
     });
     c.stdin.on('error', () => {});
     c.stdin.end(JSON.stringify(input));
@@ -231,8 +231,9 @@ async function systemText(W, sid) {
   const parts = await Promise.all(worker
     ? [W.bank(sid, cwd, undefined, 'context', 'subagent', '--cli', 'opencode', ...(subagent ? [] : ['--worker']))]
     : names.map(c => W.bank(sid, cwd, undefined, 'context', ...c.split(' '), ...(c === 'rules' ? ['--global'] : []))));
+  const failed = parts.some(p => p === undefined);
   t = parts.filter(Boolean).join('\n\n');
-  if (W.sessions.has(sid)) W.sys.set(sid, t);
+  if (!failed && W.sessions.has(sid)) W.sys.set(sid, t);
   return t;
 }
 
