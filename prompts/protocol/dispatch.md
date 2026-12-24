@@ -8,7 +8,7 @@ Registry: each framework role, its pstack need, and the file that defines it.
 
 | role | pstack need | file |
 | --- | --- | --- |
-| implementer | `feature, refactoring`, `bug-fix`, `perf-issue`; `escalation` after two failed reviews | prompts/agents/implementer.md |
+| implementer | `feature, refactoring`, `bug-fix`, `perf-issue`; `escalation` for the round authorized after two failed reviews | prompts/agents/implementer.md |
 | reviewer | `reviewer` | prompts/agents/reviewer.md |
 | researcher | `judgment and prose`, or `explore` | prompts/agents/researcher.md |
 | thinker | `judgment and prose`, or `strongest judgment` | prompts/agents/thinker.md |
