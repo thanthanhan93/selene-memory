@@ -32,7 +32,12 @@
     "orca_ms": { "default": 2000, "env": "BANK_ORCA_TIMEOUT_MS" },
     "role_map_wait_ms": { "default": 5000, "env": "BANK_ROLE_MAP_WAIT_MS" },
     "role_map_spawning_ms": { "default": 15000, "env": "BANK_ROLE_MAP_SPAWNING_MS" },
-    "role_map_poll_ms": { "default": 50, "env": "BANK_ROLE_MAP_POLL_MS" }
+    "role_map_poll_ms": { "default": 50, "env": "BANK_ROLE_MAP_POLL_MS" },
+    "gemini_ms": { "default": 180000, "env": "BANK_GEMINI_TIMEOUT_MS" },
+    "gemini_orca_ms": { "default": 15000, "env": "BANK_GEMINI_ORCA_TIMEOUT_MS" },
+    "gemini_poll_ms": { "default": 1500, "env": "BANK_GEMINI_POLL_MS" },
+    "gemini_lock_wait_ms": { "default": 10000, "env": "BANK_GEMINI_LOCK_WAIT_MS" },
+    "gemini_stable_polls_count": { "default": 2, "env": "BANK_GEMINI_STABLE_POLLS_COUNT" }
   },
   "search": {
     "candidate_pool_count": { "default": 20, "env": "BANK_SEARCH_CANDIDATE_POOL_COUNT" },

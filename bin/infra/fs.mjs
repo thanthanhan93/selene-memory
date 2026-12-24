@@ -1,9 +1,17 @@
 import { readFileSync, readdirSync, existsSync, statSync } from 'node:fs';
-import { join } from 'node:path';
+import { join, resolve, isAbsolute, sep } from 'node:path';
 import { inRoot } from './roots.mjs';
 import { cfg } from './config.mjs';
 
 const INDEX_W = 80;
+/** @param {string} root @param {string} rel */
+export function safePath(root, rel) {
+  if (typeof rel !== 'string' || !rel || isAbsolute(rel) || rel.split(/[\\/]/).some(s => s === '..')) return null;
+  const base = resolve(root), full = resolve(base, rel);
+  return full.startsWith(base + sep) ? full : null;
+}
+/** @param {string} d */
+export const mds = d => existsSync(d) ? readdirSync(d).filter(f => f.endsWith('.md')).sort() : [];
 
 /** @returns {string[]} @param {string} d @param {{ soft?: boolean, keep?: (rel: string) => boolean, rel?: string, root?: string }} [opts] */
 export const filesDeep = (d, { soft = false, keep = () => true, rel = '', root = d } = {}) => {
