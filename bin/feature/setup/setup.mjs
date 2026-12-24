@@ -329,16 +329,38 @@ export const skillsHome = (env = process.env, home = HOME) => {
   return d ? join(d, 'skills') : join(home, '.claude', 'skills');
 };
 
-/** @param {string} dir @param {Set<string>} live @param {(target: string) => string} [nameOf] */
+/** @param {string} dir @param {Set<string>} live @param {(target: string) => string} [nameOf] @returns {string[]} */
 function removeStaleFrameworkLinks(dir, live, nameOf = basename) {
-  if (!existsSync(dir)) return;
+  /** @type {string[]} */
+  const removed = [];
+  if (!existsSync(dir)) return removed;
   for (const name of readdirSync(dir)) {
     if (live.has(name)) continue;
     const p = join(dir, name);
     if (!staleFrameworkLink(p, nameOf)) continue;
+    removed.push(p);
     if (dryMode) { say('would remove', p); continue; }
     unlinkSync(p);
     say('removed', p);
+  }
+  return removed;
+}
+
+/** @param {string[]} dirs @param {string[]} targets @param {Set<string>} skip */
+function removeLinksPointingAt(dirs, targets, skip) {
+  if (!targets.length) return;
+  for (const dir of dirs) {
+    if (!existsSync(dir)) continue;
+    for (const name of readdirSync(dir)) {
+      const p = join(dir, name);
+      if (skip.has(p)) continue;
+      const raw = linkTargetOf(p);
+      if (!raw || !targets.some(t => raw === t || raw.startsWith(t + sep))) continue;
+      skip.add(p);
+      if (dryMode) { say('would remove', p); continue; }
+      unlinkSync(p);
+      say('removed', p);
+    }
   }
 }
 
@@ -385,10 +407,10 @@ function claudeLinks() {
   if (dupes) return null;
   removeLearnedSkillLinks();
   for (const [n, d] of skills) link(join(skillsHome(), n), d, true);
-  removeStaleFrameworkLinks(skillsHome(), new Set(skills.keys()));
+  const removedSkillLinks = removeStaleFrameworkLinks(skillsHome(), new Set(skills.keys()));
   removeStaleFrameworkLinks(join(HOME, '.claude', 'agents'), new Set());
   removeLegacyRulesLink();
-  return { skills, agents: [] };
+  return { skills, agents: [], removedSkillLinks };
 }
 
 /** @param {Map<string, string>} skills */
@@ -433,17 +455,20 @@ function syncOpencodeCliJson(cliJson) {
   catch (e) { const err = /** @type {Error} */ (e); say('failed', cliJson); console.error('bank: opencode cli.json:', err.message); conflicts++; }
 }
 
-function opencodeStep() {
+/** @param {string[]} removedSkillLinks */
+function opencodeStep(removedSkillLinks) {
   const oc = join(HOME, '.config', 'opencode');
   if (!existsSync(oc)) return;
   section('OpenCode');
   link(join(oc, 'plugins', 'memory-bank.js'), join(ROOT, 'adapters', 'opencode', 'bank.js'));
   link(join(oc, 'bank-session-handle'), join(ROOT, 'adapters', 'opencode', 'session-handle'), true);
   syncOpencodeCliJson(join(oc, 'cli.json'));
+  const removed = new Set();
   for (const [dir, links, nameOf] of /** @type {[string, Map<string, string>, (target: string) => string][]} */ ([['agents', opencodeAgentLinks(), basename], ['commands', opencodeCommandLinks(), commandLinkName]])) {
     for (const [name, target] of links) link(join(oc, dir, name), target);
-    removeStaleFrameworkLinks(join(oc, dir), new Set(links.keys()), nameOf);
+    for (const p of removeStaleFrameworkLinks(join(oc, dir), new Set(links.keys()), nameOf)) removed.add(p);
   }
+  removeLinksPointingAt([join(oc, 'commands'), join(oc, 'skills')], removedSkillLinks, removed);
 }
 
 function agyHooksStep() {
@@ -504,7 +529,7 @@ async function runSetup() {
   const pinnedVer = pstackPinStep(pstackCtx);
   if (pinnedVer) pstackStep(pstackCtx);
   pstackSheetsStep(pinnedVer, pstackCtx);
-  opencodeStep();
+  opencodeStep(claude.removedSkillLinks);
   agyHooksStep();
   botsStep(pstackCtx);
   agySkillsStep(claude.skills);
