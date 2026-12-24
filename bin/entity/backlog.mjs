@@ -303,6 +303,16 @@ export function setHeaderField(content, name, value) {
   ls.splice(after >= 0 ? after + 1 : 0, 0, `${name}: ${value}`);
   return head + ls.join('\n');
 }
+/** @param {string} content @param {string} name */
+export function removeHeaderField(content, name) {
+  const m = content.match(FM_RE), head = m ? m[0] : '', body = m ? content.slice(head.length) : content;
+  const ls = body.split(/\r?\n/), end = headerEnd(ls);
+  const idx = ls.slice(0, end).findIndex(l => new RegExp(`^${name}:`, 'i').test(l));
+  if (idx >= 0) ls.splice(idx, 1);
+  return head + ls.join('\n');
+}
+/** @param {string} content @param {string | null} parent */
+export const setParent = (content, parent) => parent === null ? removeHeaderField(content, 'Parent') : setHeaderField(content, 'Parent', parent);
 /** @param {string} content @param {string} intent */
 export const setIntent = (content, intent) => setHeaderField(content, 'Intent', intent);
 /** @param {string} content @param {string} cause */
@@ -546,6 +556,22 @@ export const parentOf = item => {
   }
   return null;
 };
+/** @param {string} proj @param {string} id @param {string} [bank] @returns {string[]} ids named by Parent: above id, across open and done records */
+export function parentAncestors(proj, id, bank = BANK) {
+  const out = [];
+  const seen = new Set([id]);
+  let cur = id;
+  while (cur) {
+    const rec = resolveItemFile(proj, cur, bank);
+    const p = rec ? load(rec.file) : null;
+    const parent = p ? parentOf(p) : null;
+    if (!parent || seen.has(parent)) break;
+    seen.add(parent);
+    out.push(parent);
+    cur = parent;
+  }
+  return out;
+}
 /** @param {string} proj @param {string} [bank] */
 export function parentRecords(proj, bank = BANK) {
   const dir = bdir(proj, bank);

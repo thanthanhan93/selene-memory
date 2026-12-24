@@ -519,6 +519,7 @@ test('add --parent: resolves a key or full id for open and done parents; unknown
   assert.match(none.stderr, /unknown --parent none; run backlog list/);
   assert.equal(existsSync(join(bd, 'none-child.md')), false);
 
+  /** @type {Array<[string, string[]]>} */
   const missing = [
     ['missing-parent', ['--parent']],
     ['blank-parent', ['--parent', '   ']],
@@ -605,6 +606,7 @@ test('status --parent: refuses self, descendant and unknown parents with the tic
 
   const topFile = join(bd, 'top-item.md');
   const before = readFileSync(topFile, 'utf8');
+  /** @type {Array<[string[], RegExp]>} */
   const cases = [
     [['top-item'], /parent cannot be the item itself/],
     [['kid-item'], /is a descendant of top-item/],
