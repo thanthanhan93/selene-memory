@@ -1,6 +1,9 @@
 {
   "paths": {
     "memory_bank": { "default": "", "env": "MEMORY_BANK" },
+    "claude_config_dir": { "default": "", "env": "CLAUDE_CONFIG_DIR" },
+    "opencode_db": { "default": "", "env": "BANK_OPENCODE_DB" },
+    "agy_dir": { "default": "", "env": "BANK_AGY_DIR" },
     "orca_bots_dir": { "default": "", "env": "BANK_ORCA_BOTS_DIR" }
   },
   "knowledge": {
@@ -54,8 +57,13 @@
     "index_lock_stale_ms": { "default": 60000, "env": "BANK_SYNC_INDEX_LOCK_STALE_MS" }
   },
   "group_memory": {
+    "guide_max_chars": { "default": 6000, "env": "BANK_GROUP_GUIDE_MAX_CHARS" },
     "inbox_lock_wait_ms": { "default": 10000, "env": "BANK_GROUP_INBOX_LOCK_WAIT_MS" },
-    "inbox_lock_poll_ms": { "default": 20, "env": "BANK_GROUP_INBOX_LOCK_POLL_MS" }
+    "inbox_lock_poll_ms": { "default": 20, "env": "BANK_GROUP_INBOX_LOCK_POLL_MS" },
+    "first_run_window_ms": { "default": 86400000, "env": "BANK_GROUP_FIRST_RUN_WINDOW_MS" },
+    "learn_timeout_ms": { "default": 300000, "env": "BANK_GROUP_LEARN_TIMEOUT_MS" },
+    "learn_scan_model": { "default": "sonnet", "env": "BANK_GROUP_LEARN_SCAN_MODEL" },
+    "learn_sort_model": { "default": "opus", "env": "BANK_GROUP_LEARN_SORT_MODEL" }
   },
   "windows": {
     "signal_days": { "default": 30, "env": "BANK_SIGNAL_DAYS" }
