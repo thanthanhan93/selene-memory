@@ -127,6 +127,18 @@ test('setup second run changes nothing and reports no change', () => {
   assert.doesNotMatch(second.stdout, /^(created|updated|relinked|removed) /m);
 });
 
+test('setup installs a bank command that runs from the shell', () => {
+  const home = setupTmp();
+  seedPinnedPstack(home);
+  const env = claudeEnv(home);
+  const r = run(env, 'setup');
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  const h = spawnSync(join(home, '.local/bin/bank'), ['--help'], { env, encoding: 'utf8' });
+  assert.equal(h.status, 0, h.stdout + h.stderr + (h.error?.message ?? ''));
+  assert.match(h.stdout, /^usage: bank <command> \[args\]$/m);
+  assert.match(h.stdout, /^\s+setup\s+wire CLI links, hooks, plugin and pstack$/m);
+});
+
 /** @param {Array<[string, string]>} links */
 const seedLinks = links => {
   for (const [p, target] of links) {
@@ -139,6 +151,29 @@ const seedLinks = links => {
 const lostLinks = (home, links) => links.filter(([p, target]) => {
   try { return readlinkSync(p) !== target; } catch { return true; }
 }).map(([p]) => p.slice(home.length + 1));
+
+/** @param {string} home */
+const seedOldSystem = home => {
+  const oc = join(home, '.config/opencode'), own = join(home, 'my-skills/mine');
+  const claudeSkill = join(home, '.claude/skills/curate'), old = copiedFramework();
+  mkdirSync(own, { recursive: true });
+  writeFileSync(join(own, 'SKILL.md'), '# my skill\n');
+  /** @type {Array<[string, string]>} */
+  const staleLinks = [
+    [claudeSkill, join(old, 'prompts/commands/curate')],
+    [join(oc, 'commands/curate.md'), claudeSkill],
+    [join(oc, 'skills/curate'), claudeSkill],
+    [join(oc, 'commands/curate-doc.md'), join(claudeSkill, 'SKILL.md')],
+  ];
+  /** @type {Array<[string, string]>} */
+  const userLinks = [
+    [join(oc, 'skills/mine'), own],
+    [join(oc, 'commands/mine.md'), join(own, 'SKILL.md')],
+    [join(oc, 'skills/dead'), join(home, 'my-skills/gone')],
+  ];
+  seedLinks([...staleLinks, ...userLinks]);
+  return { claudeSkill, staleLinks, userLinks };
+};
 
 test('setup rerun keeps user-created symlinks into this repo and still removes stale framework links', () => {
   const home = setupTmp(), oc = join(home, '.config/opencode'), old = copiedFramework();
@@ -177,6 +212,45 @@ test('setup rerun keeps user-created symlinks into this repo and still removes s
   assert.equal(second.status, 0, second.stdout + second.stderr);
   assert.deepEqual(lostLinks(home, userLinks), []);
   for (const [p] of stale) assert.throws(() => lstatSync(p), { code: 'ENOENT' }, p);
+});
+
+test('setup removes old-system opencode links pointing at a removed Claude skill link, and keeps user links', () => {
+  const home = setupTmp();
+  seedPinnedPstack(home);
+  const { staleLinks, userLinks } = seedOldSystem(home);
+  const env = claudeEnv(home);
+  const r = run(env, 'setup');
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  for (const [p] of staleLinks) assert.throws(() => lstatSync(p), { code: 'ENOENT' }, p);
+  assert.deepEqual(lostLinks(home, userLinks), []);
+});
+
+test('setup --dry lists old-system opencode links to removed Claude skill links and writes nothing', () => {
+  const home = setupTmp();
+  seedPinnedPstack(home);
+  const { staleLinks, userLinks } = seedOldSystem(home);
+  const env = claudeEnv(home);
+  const before = snapshotTree(home);
+  const r = run(env, 'setup', '--dry');
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  for (const [p] of staleLinks) assert.ok(r.stdout.includes(`would remove ${p.replace(home, '~')}\n`), `${p}\n${r.stdout}`);
+  for (const [p] of userLinks) assert.ok(!r.stdout.includes(`would remove ${p.replace(home, '~')}\n`), `${p}\n${r.stdout}`);
+  assert.deepEqual(snapshotTree(home), before);
+});
+
+test('setup second run with old-system links present changes nothing and reports no change', () => {
+  const home = setupTmp();
+  seedPinnedPstack(home);
+  const { staleLinks } = seedOldSystem(home);
+  const env = claudeEnv(home);
+  const first = run(env, 'setup');
+  assert.equal(first.status, 0, first.stdout + first.stderr);
+  for (const [p] of staleLinks) assert.throws(() => lstatSync(p), { code: 'ENOENT' }, p);
+  const before = snapshotTree(home);
+  const second = run(env, 'setup');
+  assert.equal(second.status, 0, second.stdout + second.stderr);
+  assert.deepEqual(snapshotTree(home), before);
+  assert.doesNotMatch(second.stdout, /^(created|updated|relinked|removed) /m);
 });
 
 test('setup reports a conflict for a user symlink into this repo under a name setup provides, and keeps it', () => {
