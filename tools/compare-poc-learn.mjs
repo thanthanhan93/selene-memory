@@ -12,15 +12,26 @@ const SINCE = '2026-12-23T18:00:00.000Z';
 const OWNER_MS = '2026-12-23T19:00:00.000Z';
 const BEFORE_MS = '2026-12-23T18:59:00.000Z';
 const GROUP = 'g';
+const OWNER_WORDS = 'Always run the smoke test before opening a PR.';
+const GUIDE = '# Group g guide\n\n- Run the smoke test before opening a PR.\n';
+const HOWTO = '# Ops\n\n- Check the queue before a deploy.\n';
+const ME = '# How I work (me.md)\n\n- Keep replies short.\n';
+const GUIDE_LESSON = 'Run the smoke test first.';
+const HOWTO_LESSON = 'Do the smoke test before opening a PR.';
+const DROPPED_LESSON = 'Old dropped lesson.';
+const TAIL_CHARS = 2000;
+/** @type {Scenario[]} */
 const SCENARIOS = [
-  { name: 'apply', runs: 3 },
-  { name: 'propose', runs: 2 },
+  { name: 'apply', runs: 3, applies: true },
+  { name: 'propose', runs: 2, applies: false },
 ];
 
 /**
  * @typedef {{ base: string, home: string, bank: string, repo: string, stubs: string }} Side
  * @typedef {{ code: number | null, out: string, err: string }} RunResult
  * @typedef {{ passed: number, total: number }} Tally
+ * @typedef {{ name: string, runs: number, applies: boolean }} Scenario
+ * @typedef {{ name: string, ok: boolean, detail: string }} Check
  */
 
 /** @param {string[]} argv */
@@ -52,19 +63,19 @@ function buildSide(work, label) {
   const stubs = join(base, 'stubs');
   for (const d of [home, bank, repo, stubs]) mkdirSync(d, { recursive: true });
   put(bank, 'groups/g/group.json', JSON.stringify({ repos: [repo], bots: [] }) + '\n');
-  put(bank, 'groups/g/guide.md', '# Group g guide\n\n- Run the smoke test before opening a PR.\n');
-  put(bank, 'groups/g/howto/ops.md', '# Ops\n\n- Check the queue before a deploy.\n');
+  put(bank, 'groups/g/guide.md', GUIDE);
+  put(bank, 'groups/g/howto/ops.md', HOWTO);
   put(bank, 'groups/g/cases.jsonl', JSON.stringify({
-    at: '2026-12-20T00:00:00.000Z', text: 'Old words.', lesson: 'Old dropped lesson.', count: 1, status: 'dropped', droppedAt: '2026-12-20T00:00:00.000Z',
+    at: '2026-12-20T00:00:00.000Z', text: 'Old words.', lesson: DROPPED_LESSON, count: 1, status: 'dropped', droppedAt: '2026-12-20T00:00:00.000Z',
   }) + '\n');
   put(bank, 'groups/g/inbox.jsonl', [
     JSON.stringify({ at: '2026-12-23T19:05:00.000Z', text: 'Check the queue before a deploy.' }),
     JSON.stringify({ at: '2026-12-23T19:10:00.000Z', text: 'Keep replies short.' }),
   ].join('\n') + '\n');
-  put(bank, 'me.md', '# How I work (me.md)\n\n- Keep replies short.\n');
+  put(bank, 'me.md', ME);
   put(home, '.claude/projects/p/s.jsonl', [
     { type: 'assistant', timestamp: BEFORE_MS, cwd: repo, message: { content: 'assistant reply before the owner message' } },
-    { type: 'user', timestamp: OWNER_MS, cwd: repo, promptSource: 'typed', turnOrigin: 'human', entrypoint: 'cli', message: { content: 'Always run the smoke test before opening a PR.' } },
+    { type: 'user', timestamp: OWNER_MS, cwd: repo, promptSource: 'typed', turnOrigin: 'human', entrypoint: 'cli', message: { content: OWNER_WORDS } },
   ].map(r => JSON.stringify(r)).join('\n') + '\n');
   const claude = join(stubs, 'claude');
   writeFileSync(claude, [
@@ -130,11 +141,62 @@ function collectFiles(side) {
   };
 }
 
+/** @param {string} text @returns {Record<string, unknown>[]} */
+function parseJsonl(text) {
+  try {
+    return text.split('\n').filter(Boolean).map(line => JSON.parse(line));
+  } catch {
+    return [];
+  }
+}
+
+/** @param {string} label @param {RunResult} run @returns {string} */
+function describeRun(label, run) {
+  return `${label} exit code: ${run.code}\n--- ${label} stdout tail ---\n${run.out.slice(-TAIL_CHARS)}\n--- ${label} stderr tail ---\n${run.err.slice(-TAIL_CHARS)}`;
+}
+
+/** @param {string} out @param {Scenario} scenario @returns {Check[]} */
+function stdoutChecks(out, scenario) {
+  const expected = ['# Group g', 'Learning report g', 'Cost: $', `owner words: "${OWNER_WORDS}"`];
+  if (!scenario.applies) expected.push('(proposed, not applied)');
+  return expected.map(text => ({ name: `stdout has ${text}`, ok: out.includes(text), detail: out }));
+}
+
+/** @param {Record<string, string>} files @param {Scenario} scenario @returns {Check[]} */
+function fileChecks(files, scenario) {
+  const guide = files['guide.md'];
+  const howto = files.howto;
+  const cases = parseJsonl(files['cases.jsonl']);
+  const cursor = parseJsonl(files.cursor)[0];
+  const hasCase = (/** @type {string} */ lesson, /** @type {string} */ status) => cases.some(c => c.lesson === lesson && c.status === status);
+  const checks = [
+    { name: 'me.md unchanged', ok: files['me.md'] === ME, detail: files['me.md'] },
+    { name: 'inbox.jsonl emptied', ok: files['inbox.jsonl'] === '', detail: files['inbox.jsonl'] },
+    { name: `cursor runs ${scenario.runs + 1}`, ok: cursor?.runs === scenario.runs + 1, detail: files.cursor },
+    { name: 'cursor lastRunAt', ok: cursor?.lastRunAt === NOW, detail: files.cursor },
+  ];
+  if (!scenario.applies) {
+    return [
+      ...checks,
+      { name: 'guide.md unchanged', ok: guide === GUIDE, detail: guide },
+      { name: 'howto unchanged', ok: howto === `--- ops.md\n${HOWTO}`, detail: howto },
+    ];
+  }
+  return [
+    ...checks,
+    { name: 'guide.md has lesson', ok: guide.includes(`- ${GUIDE_LESSON}`), detail: guide },
+    { name: 'howto has lesson', ok: howto.includes(`- ${HOWTO_LESSON}`), detail: howto },
+    { name: 'guide case active', ok: hasCase(GUIDE_LESSON, 'active'), detail: files['cases.jsonl'] },
+    { name: 'howto case active', ok: hasCase(HOWTO_LESSON, 'active'), detail: files['cases.jsonl'] },
+    { name: 'dropped case kept', ok: hasCase(DROPPED_LESSON, 'dropped'), detail: files['cases.jsonl'] },
+  ];
+}
+
 /**
  * @param {string} pocRoot
  * @param {Side} newSide
  * @param {Side} pocSide
- * @param {string} scenario
+ * @param {Scenario} scenario
  * @param {Tally} tally
  * @returns {boolean}
  */
@@ -143,13 +205,13 @@ function compareScenario(pocRoot, newSide, pocSide, scenario, tally) {
   const pocRun = runLearn(pocRoot, pocSide);
   const fail = (/** @type {string} */ check, /** @type {string} */ detail) => {
     tally.total++;
-    console.log(`FAIL ${scenario} ${check}`);
+    console.log(`FAIL ${scenario.name} ${check}`);
     console.log(detail);
     console.log(`RESULT: FAIL (${tally.passed}/${tally.total})`);
     return false;
   };
-  if (newRun.code !== pocRun.code) {
-    return fail('exit code', `new: ${newRun.code}\npoc: ${pocRun.code}\n--- new stderr ---\n${newRun.err}--- poc stderr ---\n${pocRun.err}`);
+  if (newRun.code !== 0 || pocRun.code !== 0) {
+    return fail('exit code', `${describeRun('new', newRun)}\n${describeRun('poc', pocRun)}`);
   }
   tally.total++; tally.passed++;
   if (newRun.out !== pocRun.out) {
@@ -162,6 +224,10 @@ function compareScenario(pocRoot, newSide, pocSide, scenario, tally) {
     if (newFiles[key] !== pocFiles[key]) {
       return fail(key, `--- new ${key} ---\n${newFiles[key]}\n--- poc ${key} ---\n${pocFiles[key]}`);
     }
+    tally.total++; tally.passed++;
+  }
+  for (const check of [...stdoutChecks(newRun.out, scenario), ...fileChecks(newFiles, scenario)]) {
+    if (!check.ok) return fail(check.name, check.detail);
     tally.total++; tally.passed++;
   }
   return true;
@@ -191,7 +257,7 @@ function main() {
       const pocSide = buildSide(work, `${s.name}-poc`);
       seedCursor(newSide.bank, s.runs);
       seedCursor(pocSide.bank, s.runs);
-      if (!compareScenario(pocRoot, newSide, pocSide, s.name, tally)) return 1;
+      if (!compareScenario(pocRoot, newSide, pocSide, s, tally)) return 1;
     }
     console.log(`PASS ${tally.passed}/${tally.total}`);
     return 0;
