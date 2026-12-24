@@ -40,7 +40,10 @@ export function protocolProblems(root = ROOT) {
   }
   const claude = join(root, 'CLAUDE.md');
   if (existsSync(claude)) {
-    for (const m of load2(claude).matchAll(/prompts\/protocol\/([a-zA-Z0-9._-]+\.md)/g)) named.add(m[1]);
+    for (const m of load2(claude).matchAll(/prompts\/protocol\/([a-zA-Z0-9._-]+\.md)/g)) {
+      named.add(m[1]);
+      if (!existsSync(join(dir, m[1]))) bad.push(`CLAUDE.md: ref prompts/protocol/${m[1]} missing`);
+    }
   }
   let files = /** @type {string[]} */ ([]);
   try { files = readdirSync(dir).filter(f => f.endsWith('.md')).sort(); } catch {}

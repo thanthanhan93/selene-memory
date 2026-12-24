@@ -88,6 +88,7 @@ Scope: the whole bank.
 | `groups/<group>/cases.jsonl` | a non-blank line does not parse, or lacks string `text` and `lesson` | error with line number | - |
 | `prompts/group-protocol.md` | file missing, or a `${BANK_REF}/<file>.md` it names is missing | error | - |
 | `prompts/protocol/*.md` | file not named in `prompts/group-protocol.md` or `CLAUDE.md`, except `backlog.md` | error | - |
+| `CLAUDE.md` | names a missing `prompts/protocol/<file>.md` | error | - |
 | `prompts/pstack/version` | missing, empty, or not a bare semver | error | - |
 | `prompts/protocol/dispatch.md` | missing or empty; Presets table missing or empty; a Roles row names an unknown role or a missing role file; a Roles row pstack need has no Models row; a Presets cell names an unknown role or CLI | error | - |
 | `prompts/agents/*.md` | file not listed in `prompts/protocol/dispatch.md` Roles | error | - |

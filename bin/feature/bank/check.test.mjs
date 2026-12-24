@@ -276,6 +276,8 @@ test('protocolProblems: missing/empty protocol, missing ref and unnamed file err
   assert.deepEqual(protocolProblems(root), []);
   put(root, 'prompts/protocol/other.md', '# O\n');
   assert.deepEqual(protocolProblems(root), ['prompts/protocol/other.md: not named in prompts/group-protocol.md']);
+  put(root, 'CLAUDE.md', '- Read `prompts/protocol/extra.md`, `prompts/protocol/other.md` and `prompts/protocol/missing.md`.\n');
+  assert.deepEqual(protocolProblems(root), ['CLAUDE.md: ref prompts/protocol/missing.md missing']);
 });
 
 test('check: registry checks pass on the repo and report an unknown role, CLI and model cell', () => {
