@@ -515,7 +515,10 @@ function handleOrcaWorkerDone(tokens, event, { bank, cwd, env, cli }) {
     },
     { bank, cwd, env },
   );
-  if (REVIEWER_ROLES.has(/** @type {string} */ (role))) {
+  const sessionReview = rows.some(r => r.action === 'review' && r.cli === cli
+    && r.meta?.via === 'session' && String(r.session || '') === String(event.session_id || '')
+    && sameReviewReport(r.meta, report));
+  if (REVIEWER_ROLES.has(/** @type {string} */ (role)) && !sessionReview) {
     appendAction(
       {
         action: 'review',
@@ -577,6 +580,11 @@ function findUnmatchedSubagent(arr, cli, session, actor) {
   }
   return -1;
 }
+
+/** @param {Record<string, any> | undefined} meta @param {ReturnType<typeof parseReportFields>} report */
+const sameReviewReport = (meta, report) => (meta?.verdict ?? null) === report.verdict
+  && (meta?.verdict_raw ?? null) === (report.verdict === null ? report.verdict_raw : null)
+  && (meta?.range ?? null) === report.range;
 
 /** @param {Array<Record<string, any>>} rows @param {{ cli: string, actor: string, childSession: string | null, session?: string }} target */
 function matchSubagentDispatch(rows, { cli, actor, childSession, session }) {
@@ -646,8 +654,7 @@ function handleSubagentStop(event, { bank, cwd, env, cli }) {
     );
   }
   const latestReview = rows.filter(r => r.action === 'review' && r.cli === cli && r.meta?.via === 'subagent' && r.meta?.child_session === childSession).at(-1);
-  const repeatsLatestReview = latestReview !== undefined && (latestReview.meta.verdict ?? null) === report.verdict
-    && (latestReview.meta.verdict_raw ?? null) === (report.verdict === null ? report.verdict_raw : null) && (latestReview.meta.range ?? null) === report.range;
+  const repeatsLatestReview = latestReview !== undefined && sameReviewReport(latestReview.meta, report);
   if (REVIEWER_ROLES.has(/** @type {string} */ (role)) && (report.verdict || report.verdict_raw) && !repeatsLatestReview) {
     appendAction(
       {
@@ -680,7 +687,7 @@ function handleSessionStop(event, { bank, cwd, env, cli }) {
   const rawRole = event.agent_type || event.agent || event.role || '';
   let role = rawRole ? normalizeRole(rawRole) : '?';
   const actor = String(event.actor || orcaTerminalHandle(env) || '');
-  if (!rawRole) {
+  if (!roleMode(role)) {
     const entry = actor && actor !== '?' ? readRoleEntry(actor, bank) : null;
     if (entry?.role) role = entry.role;
     else {
@@ -692,10 +699,10 @@ function handleSessionStop(event, { bank, cwd, env, cli }) {
   const report = parseReportFields(event.last_assistant_message);
   if (!(report.verdict || report.verdict_raw)) return;
   const rows = proj ? readActions({ project: proj, bank }) : [];
-  const latestReview = rows.filter(r => r.action === 'review' && r.cli === cli && r.meta?.via === 'session' && String(r.session || '') === sessionId).at(-1);
-  const repeats = latestReview !== undefined && (latestReview.meta.verdict ?? null) === report.verdict
-    && (latestReview.meta.verdict_raw ?? null) === (report.verdict === null ? report.verdict_raw : null) && (latestReview.meta.range ?? null) === report.range;
-  if (repeats) return;
+  const latestReview = rows.filter(r => r.action === 'review' && r.cli === cli
+    && (r.meta?.via === 'session' || r.meta?.via === 'orca')
+    && String(r.session || '') === sessionId).at(-1);
+  if (latestReview !== undefined && sameReviewReport(latestReview.meta, report)) return;
   appendAction(
     {
       action: 'review',

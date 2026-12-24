@@ -353,6 +353,46 @@ test('orca worker-start writes dispatch and role-map; worker_done writes one uni
   assert.equal(readRoleEntry('term_rev_99', bank)?.role, 'reviewer');
 });
 
+test('orca worker_done followed by a matching session Stop records one review', () => {
+  const { root, bank, repo, wt, proj, env } = makeSandbox();
+  const specFile = join(root, 'spec.md');
+  writeFileSync(specFile, 'Read worker.md\nRead prompts/agents/reviewer.md and act as that role.\n');
+  const start = runHook('claude', {
+    hook_event_name: 'PostToolUse',
+    session_id: 'disp-sess-1',
+    cwd: repo,
+    tool_name: 'Bash',
+    tool_input: { command: `orca orchestration worker-start --agent agy --worktree path:${wt} --spec-file ${specFile} --json` },
+    tool_response: JSON.stringify({ ok: true, result: { dispatchId: 'ctx_rev_dedupe', terminal: 'term_rev_dedupe' } }),
+  }, { cwd: repo, env });
+  assert.equal(start.status, 0, start.stderr);
+
+  const message = 'VERDICT: APPROVE\nREVIEWED: 1234567..abcdef0';
+  const done = runHook('agy', {
+    hook_event_name: 'PostToolUse',
+    session_id: 'worker-agy-dedupe',
+    cwd: wt,
+    tool_name: 'Bash',
+    tool_input: { command: 'orca orchestration send --from term_rev_dedupe --type worker_done --subject "Approve" --body "VERDICT: APPROVE\\nREVIEWED: 1234567..abcdef0" --dispatch-id ctx_rev_dedupe --outcome succeeded' },
+    tool_response: '{"ok":true}',
+  }, { cwd: wt, env });
+  assert.equal(done.status, 0, done.stderr);
+
+  const stop = runHook('agy', {
+    hook_event_name: 'Stop',
+    session_id: 'worker-agy-dedupe',
+    cwd: wt,
+    agent: 'reviewer',
+    last_assistant_message: message,
+  }, { cwd: wt, env });
+  assert.equal(stop.status, 0, stop.stderr);
+
+  const rows = rowsOf(bank, proj);
+  assert.deepEqual(rows.map(r => r.action), ['dispatch', 'unit:done', 'review']);
+  assert.equal(rows[2].meta.verdict, 'APPROVE');
+  assert.equal(rows[2].meta.range, '1234567..abcdef0');
+});
+
 test('pr:open is recorded from gh pr create and dry-run writes nothing', () => {
   const { bank, wt, proj, env } = makeSandbox();
   assert.equal(runHook('claude', {
@@ -480,6 +520,36 @@ test('separate reviewer session: no VERDICT writes nothing, repeated verdict/ran
   ]);
   assert.ok(!rows.some(r => r.session === 'ses-impl'));
   assert.ok(rows.every(r => r.meta.via === 'session'));
+});
+
+test('session Stop with a non-bank agent falls back to role-map and session role', () => {
+  const { bank, wt, proj, env } = makeSandbox();
+  writeRoleEntry('term_build_rev', 'reviewer', { bank });
+  const byMap = runHook('opencode', {
+    hook_event_name: 'Stop',
+    session_id: 'ses-build-map',
+    cwd: wt,
+    agent: 'build',
+    last_assistant_message: 'VERDICT: APPROVE\nREVIEWED: 1111111..2222222',
+  }, { cwd: wt, env: { ...env, ORCA_TERMINAL_HANDLE: 'term_build_rev' } });
+  assert.equal(byMap.status, 0, byMap.stderr);
+
+  mkdirSync(join(bank, '.cache'), { recursive: true });
+  writeFileSync(join(bank, '.cache', 'role-map-worker-sessions'), 'ses-build-role\treviewer\n');
+  const bySession = runHook('opencode', {
+    hook_event_name: 'Stop',
+    session_id: 'ses-build-role',
+    cwd: wt,
+    agent: 'build',
+    last_assistant_message: 'VERDICT: CHANGES\nREVIEWED: 3333333..4444444',
+  }, { cwd: wt, env });
+  assert.equal(bySession.status, 0, bySession.stderr);
+
+  const rows = rowsOf(bank, proj).filter(r => r.action === 'review');
+  assert.deepEqual(rows.map(r => [r.session, r.role, r.meta.verdict, r.meta.range]), [
+    ['ses-build-map', 'reviewer', 'APPROVE', '1111111..2222222'],
+    ['ses-build-role', 'reviewer', 'CHANGES', '3333333..4444444'],
+  ]);
 });
 
 test('dropped kinds are never written: git commit/merge and log-close Bash events, backlog comment/todo, role-register', () => {

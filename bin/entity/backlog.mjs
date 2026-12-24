@@ -354,7 +354,9 @@ export function updateTodos(content, { done = [], add = [], replace = [] } = {})
     const text = String(entry?.text ?? '').replace(/[\r\n]+/g, ' ').trim();
     if (!text) return { ok: false, error: 'replacement todo text must be non-empty' };
     replaced.add(idx.index);
-    working[idx.index] = text;
+    const current = working[idx.index];
+    const attachedAt = current.indexOf('\n');
+    working[idx.index] = attachedAt >= 0 ? text + current.slice(attachedAt) : text;
   }
   const mark = new Set();
   for (const raw of done) {

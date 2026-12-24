@@ -308,6 +308,36 @@ test('todo: add, replace and done on open lines; bad index exits 2; tags add and
   assert.equal(run('tag', 'add', 'TP-99', 'x').status, 2);
 });
 
+test('todo: replacing a line keeps its indented attached body line, unknown frontmatter and body lines', () => {
+  const bank = mkbank();
+  const repo = mkrepo('todo-proj', 'main');
+  const bin = mkBin();
+  const run = (...args) => runB(bank, repo, bin, ['backlog', ...args]);
+  const file = join(bank, 'work/todo-proj/backlog/attached-item.md');
+  put(bank, 'work/todo-proj/backlog/attached-item.md', [
+    '---',
+    'kind: feat',
+    'status: ready',
+    'custom-key: keep me',
+    '---',
+    '# Attached item',
+    'Intent: keeps attached lines',
+    'Todo:',
+    '- [ ] first step',
+    '  attached body detail',
+    '- [ ] second step',
+    'Unknown body line',
+  ].join('\n') + '\n');
+
+  const replaced = run('todo', 'attached-item', '--replace', '1', 'first step rewritten');
+  assert.equal(replaced.status, 0, replaced.stderr);
+  const text = readFileSync(file, 'utf8');
+  assert.match(text, /^custom-key: keep me$/m);
+  assert.match(text, /^- \[ \] first step rewritten\n {2}attached body detail$/m);
+  assert.match(text, /^- \[ \] second step$/m);
+  assert.match(text, /^Unknown body line$/m);
+});
+
 test('show: key resolution and bounded output with configured limits', () => {
   const bank = mkbank();
   const repo = mkrepo('show-proj', 'main');
