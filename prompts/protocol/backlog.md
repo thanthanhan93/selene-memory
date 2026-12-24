@@ -1,6 +1,6 @@
 # Backlog item format
 
-File `work/<project>/backlog/<id>.md`; a plan with design detail beyond `Todo:` lines (or too long for `backlog show` to print whole) lives in that ticket's Notes.
+File `work/<project>/backlog/<id>.md`; the ticket's plan lives in its Notes, and a longer plan kept in the repo or at a link is named by `Plan:`.
 
 ```
 ---
