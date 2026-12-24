@@ -4,7 +4,6 @@ import { BANK } from '../infra/roots.mjs';
 import { cfg } from '../infra/config.mjs';
 import { load2 } from '../infra/fs.mjs';
 import { withLock } from '../infra/lock.mjs';
-import { redact } from '../infra/secrets.mjs';
 import { repoRoot } from '../infra/git.mjs';
 import { readJson } from '../infra/util.mjs';
 import { initCacheDir, cacheRoot } from './cache.mjs';
@@ -65,54 +64,6 @@ export function resolveGroup(cwd, bank = BANK) {
   return { kind: 'none' };
 }
 
-const SECRET_PREFIX = '(?<![\\p{L}\\p{N}_])(?:api[_-]?key|secret|password|passwd|passcode|token|mật khẩu|mat khau|mật mã|mã khoá|mã khóa)(?![\\p{L}\\p{N}_])(?:\\s+của\\s+\\p{L}+(?:\\s+\\p{L}+)?)?';
-const SECRET_VALUE_GUARD = '["\']?(?![$<{]|process\\.env)(?![^\\s"\'<>]*[()])';
-const SECRET_KV_RE = new RegExp(
-  `${SECRET_PREFIX}(?:\\s*[:=]\\s*|\\s+(?:là|is)\\s*[:=]\\s*)${SECRET_VALUE_GUARD}[^\\s"'<>]{4,}`,
-  'giu',
-);
-const SECRET_WORD_RE = new RegExp(
-  `${SECRET_PREFIX}\\s+(?:là|is)\\s+${SECRET_VALUE_GUARD}([^\\s"'<>]{4,})`,
-  'giu',
-);
-const BARE_PASS_RE = new RegExp(
-  '(?<![\\p{L}\\p{N}_])pass(?![\\p{L}\\p{N}_])(?:\\s*[:=]\\s*|\\s+(?:là|is)\\s*[:=]?\\s+|\\s+)'
-  + '["\']?(?=[^\\s"\'<>]*[0-9.])(?![$<{]|process\\.env)(?![^\\s"\'<>]*[()])[^\\s"\'<>]{4,}',
-  'giu',
-);
-const SECRET_QUOTED_RE = new RegExp(
-  `(?:${SECRET_PREFIX}|(?<![\\p{L}\\p{N}_])pass(?![\\p{L}\\p{N}_]))(?:\\s*[:=]+\\s*|\\s+(?:là|is)\\s*[:=]*\\s*)`
-  + '("(?:(?:\\\\.|[^"\\\\])*|[^"]*)"|\'(?:(?:\\\\.|[^\'\\\\])*|[^\']*)\')',
-  'gisu',
-);
-const OPEN_PEM_RE = /-----BEGIN [A-Z ]*PRIVATE KEY-----(?!.*-----END [A-Z ]*PRIVATE KEY-----)/s;
-const redactQuoted = (m, quoted) => {
-  if (!/\s/.test(quoted)) return m;
-  const pem = quoted.search(OPEN_PEM_RE);
-  // Keep an open PEM header so redact() still removes the key body after the closing quote.
-  return pem < 0 ? '[redacted]' : `[redacted]${quoted.slice(pem)}`;
-};
-const TRAILING_PUNCT_RE = /[.,;:!?…)\]}>"']+$/u;
-const SECRET_CHAR_RE = /[\d]|[^\p{L}\p{N}\s"'<>]/u;
-const LOWER_RE = /\p{Ll}/u;
-const UPPER_RE = /\p{Lu}/u;
-const looksLikeSecretValue = v => {
-  const core = String(v).replace(TRAILING_PUNCT_RE, '');
-  if (!core) return false;
-  return SECRET_CHAR_RE.test(core) || (LOWER_RE.test(core) && UPPER_RE.test(core));
-};
-
-export function redactText(t) {
-  return redact(String(t).replace(SECRET_QUOTED_RE, redactQuoted))
-    .replace(SECRET_KV_RE, '[redacted]')
-    .replace(SECRET_WORD_RE, (m, val) => (looksLikeSecretValue(val) ? '[redacted]' : m))
-    .replace(BARE_PASS_RE, '[redacted]')
-    .replace(/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g, '[redacted]')
-    .replace(/(?:\+84|0)(?:[\s.-]?\d){9}\b/g, '[redacted]')
-    .replace(/\+\d{1,3}(?:[\s.-]?\d){7,12}\b/g, '[redacted]')
-    .replace(/\b\d{12,}\b/g, '[redacted]');
-}
-
 const inboxLockDir = (name, bank) => join(cacheRoot(bank), 'group-inbox', name);
 const withInboxLock = (name, bank, fn) => {
   initCacheDir(bank);
@@ -137,7 +88,7 @@ export const withGroupWriteLock = (name, bank, fn) => {
 
 /** @param {string} name @param {string} text @param {{ bank?: string, now?: number }} [opts] */
 export function appendInbox(name, text, { bank = BANK, now = Date.now() } = {}) {
-  const entry = { at: new Date(now).toISOString(), text: redactText(text) };
+  const entry = { at: new Date(now).toISOString(), text };
   withInboxLock(name, bank, () => {
     const f = inboxPath(name, bank);
     let sep = '';
@@ -239,13 +190,22 @@ function replaceFilesTogether(writes) {
 const normText = s => String(s ?? '').trim().toLowerCase().replace(/\s+/g, ' ');
 
 function readDropTarget(path, rel) {
-  try { return readFileSync(path, 'utf8'); }
+  let bytes;
+  try { bytes = readFileSync(path); }
   catch (e) { throw new Error(`bank: group ${rel}: ${/** @type {Error} */ (e).message}`); }
+  try { return new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes); }
+  catch (e) { throw new Error(`${path}: not valid UTF-8`, { cause: e }); }
 }
 
 function regularFileExists(path) {
   const st = lstatSync(path, { throwIfNoEntry: false });
   if (st && !st.isFile()) throw new Error(`${path}: not a regular file`);
+  return st !== undefined;
+}
+
+function directoryExists(path) {
+  const st = lstatSync(path, { throwIfNoEntry: false });
+  if (st && !st.isDirectory()) throw new Error(`${path}: not a directory`);
   return st !== undefined;
 }
 
@@ -255,10 +215,11 @@ export function dropLesson(name, text, { bank = BANK, now = Date.now() } = {}) {
   if (!target) return { removed: 0, files: [] };
   return withGroupWriteLock(name, bank, () => {
     const files = [];
+    const hd = howtoDir(name, bank);
+    const hasHowto = directoryExists(hd);
     const gp = guidePath(name, bank);
     if (regularFileExists(gp)) files.push({ path: gp, rel: 'guide.md' });
-    const hd = howtoDir(name, bank);
-    if (existsSync(hd)) for (const f of readdirSync(hd).filter(n => n.endsWith('.md')).sort()) {
+    if (hasHowto) for (const f of readdirSync(hd).filter(n => n.endsWith('.md')).sort()) {
       if (regularFileExists(join(hd, f))) files.push({ path: join(hd, f), rel: `howto/${f}` });
     }
     regularFileExists(casesPath(name, bank));
@@ -284,8 +245,8 @@ export function dropLesson(name, text, { bank = BANK, now = Date.now() } = {}) {
     }
     const key = normText(target);
     if (!cases.some(c => c.status === 'dropped' && normText(c.text) === key && normText(c.lesson) === key)) {
-      const at = new Date(now).toISOString(), text = redactText(target);
-      cases.push({ at, text, lesson: text, count: 1, status: 'dropped', droppedAt: at });
+      const at = new Date(now).toISOString();
+      cases.push({ at, text: target, lesson: target, count: 1, status: 'dropped', droppedAt: at });
       mkdirSync(groupDir(name, bank), { recursive: true });
       writes.push({ path: casesPath(name, bank), content: cases.map(c => JSON.stringify(c) + '\n').join('') });
     }
