@@ -69,13 +69,10 @@ export const agyBin = () => {
 /** @param {string} home @param {Record<string, string>} [extra] @param {string} [path] */
 export const mkEnv = (home, extra = {}, path = BASE) => {
   /** @type {Record<string, string | undefined>} */
-  const env = {
-    ...process.env,
-    HOME: home,
-    PATH: path,
-    ...extra,
-  };
+  const env = { ...process.env };
   delete env.CLAUDE_CONFIG_DIR;
+  delete env.ORCA_USER_DATA_PATH;
+  Object.assign(env, { HOME: home, PATH: path }, extra);
   return /** @type {NodeJS.ProcessEnv} */ (Object.fromEntries(Object.entries(env).filter(([, v]) => v !== undefined)));
 };
 

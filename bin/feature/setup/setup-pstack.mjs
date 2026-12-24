@@ -6,6 +6,7 @@ import { isDeepStrictEqual } from 'node:util';
 import { HOME, ROOT } from '../../infra/roots.mjs';
 import { gitLongMs } from '../../infra/git.mjs';
 import { cfg } from '../../infra/config.mjs';
+import { orcaUserDataPath } from '../../entity/bot.mjs';
 import { parseModels, renderSheet, readPstackVersion, versionProblems, DISPATCH_REL, PSTACK_MODELS_REL, PSTACK_VERSION_REL, GENERATED_LINE } from '../../entity/pstack-models.mjs';
 
 /**
@@ -393,7 +394,11 @@ export const opencodeJson = () => join(opencodeDir(), 'opencode.json');
 export const PSTACK_RULES_LINK_TARGET = '../pstack-models.md';
 export const claudeRulesSheet = () => join(claudeConfigDir(), 'rules', 'pstack-models.md');
 export const ORCA_PROFILE_SHEET_TARGET = join(HOME, '.claude', 'pstack-models.md');
-export const orcaClaudeProfilesDir = () => join(HOME, 'Library', 'Application Support', 'orca', 'claude-profiles');
+export const orcaClaudeProfilesDir = () => {
+  const data = orcaUserDataPath();
+  const profiles = data ? join(data, 'claude-profiles') : '';
+  return profiles && existsSync(profiles) ? profiles : join(HOME, 'Library', 'Application Support', 'orca', 'claude-profiles');
+};
 
 /** @returns {string[]} */
 export function orcaClaudeProfileHomes() {

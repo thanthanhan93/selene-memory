@@ -3,7 +3,25 @@ import assert from 'node:assert/strict';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmp } from '../testkit.mjs';
-import { BOT_CONFIG_FILE, discoverManagedBots, readBotConfig } from './bot.mjs';
+import { HOME } from '../infra/roots.mjs';
+import { BOT_CONFIG_FILE, discoverManagedBots, orcaBotsDir, readBotConfig } from './bot.mjs';
+
+/** @param {Record<string, string | undefined>} vars @param {() => void} fn */
+function withEnv(vars, fn) {
+  /** @type {Record<string, string | undefined>} */
+  const saved = {};
+  for (const [k, v] of Object.entries(vars)) {
+    saved[k] = process.env[k];
+    if (v === undefined) delete process.env[k];
+    else process.env[k] = v;
+  }
+  try { fn(); } finally {
+    for (const [k, v] of Object.entries(saved)) {
+      if (v === undefined) delete process.env[k];
+      else process.env[k] = v;
+    }
+  }
+}
 
 /** @param {string} root @param {string} slug @param {string} [body] */
 function ensureDir(root, slug, body) {
@@ -78,4 +96,36 @@ test('discoverManagedBots: returns valid bots, marks invalid configs, and skips 
   assert.match(broken.error, /invalid bank-bot\.json/);
   assert.equal(broken.configPath, join(root, 'broken', BOT_CONFIG_FILE));
   assert.deepEqual(discoverManagedBots(join(root, 'missing')), []);
+});
+
+test('orcaBotsDir: paths.orca_bots_dir wins over ORCA_USER_DATA_PATH/bots', () => {
+  const configured = tmp('bots-configured-');
+  const data = tmp('orca-data-');
+  mkdirSync(join(data, 'bots'), { recursive: true });
+  withEnv({ BANK_ORCA_BOTS_DIR: configured, ORCA_USER_DATA_PATH: data }, () => {
+    assert.equal(orcaBotsDir(), configured);
+  });
+});
+
+test('orcaBotsDir: uses ORCA_USER_DATA_PATH/bots when the variable is set and the folder exists', () => {
+  const data = tmp('orca-data-');
+  const bots = join(data, 'bots');
+  mkdirSync(bots, { recursive: true });
+  withEnv({ BANK_ORCA_BOTS_DIR: undefined, ORCA_USER_DATA_PATH: data }, () => {
+    assert.equal(orcaBotsDir(), bots);
+  });
+});
+
+test('orcaBotsDir: uses ~/.orca/bots when ORCA_USER_DATA_PATH is unset', () => {
+  withEnv({ BANK_ORCA_BOTS_DIR: undefined, ORCA_USER_DATA_PATH: undefined }, () => {
+    assert.equal(orcaBotsDir(), join(HOME, '.orca', 'bots'));
+  });
+});
+
+test('orcaBotsDir: keeps ~/.orca/bots when ORCA_USER_DATA_PATH is set but has no bots folder', () => {
+  const data = tmp('orca-data-');
+  mkdirSync(join(HOME, '.orca', 'bots'), { recursive: true });
+  withEnv({ BANK_ORCA_BOTS_DIR: undefined, ORCA_USER_DATA_PATH: data }, () => {
+    assert.equal(orcaBotsDir(), join(HOME, '.orca', 'bots'));
+  });
 });

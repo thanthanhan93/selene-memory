@@ -11,7 +11,15 @@ export const BOTS = [
 export const BOT_TEMPLATE = 'prompts/bots/bot.md';
 export const BOT_CONFIG_FILE = 'bank-bot.json';
 
-export const orcaBotsDir = () => cfg('paths.orca_bots_dir') || join(HOME, '.orca', 'bots');
+export const orcaUserDataPath = () => process.env.ORCA_USER_DATA_PATH || '';
+
+export const orcaBotsDir = () => {
+  const configured = cfg('paths.orca_bots_dir');
+  if (configured) return configured;
+  const data = orcaUserDataPath();
+  const bots = data ? join(data, 'bots') : '';
+  return bots && existsSync(bots) ? bots : join(HOME, '.orca', 'bots');
+};
 
 /** @param {unknown} repos @returns {string[]} */
 function validateRepos(repos) {

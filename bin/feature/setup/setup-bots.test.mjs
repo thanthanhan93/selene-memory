@@ -40,8 +40,8 @@ function seedBot(home, slug, config) {
   return dir;
 }
 
-/** @param {string} home */
-const setupEnv = home => ({ HOME: home, PATH: [claudeBin(), BASE].join(':'), MEMORY_BANK: join(home, 'bank') });
+/** @param {string} home @param {Record<string, string>} [extra] */
+const setupEnv = (home, extra = {}) => ({ HOME: home, PATH: [claudeBin(), BASE].join(':'), MEMORY_BANK: join(home, 'bank'), ...extra });
 
 test('bank setup renders SOUL.md for every bot with a valid bank-bot.json, with and without preset, one and several repos', () => {
   const home = prepareHome();
@@ -174,4 +174,32 @@ test('bank setup reports a dangling bank-bot.json symlink as a conflict and leav
   assert.equal(readlinkSync(join(dir, 'bank-bot.json')), missing);
   assert.equal(existsSync(join(dir, 'SOUL.md')), false);
   assert.deepEqual(snapshotTree(dir), before);
+});
+
+test('bank setup reads bots and Claude profiles from ORCA_USER_DATA_PATH, reruns cleanly, and uninstall removes the profile link', () => {
+  const home = prepareHome();
+  const data = tmp('orca-data-');
+  const botDir = join(data, 'bots', 'remote');
+  mkdirSync(botDir, { recursive: true });
+  const config = { name: 'Remote Bot', repos: ['/repos/one'], preset: 'cheap' };
+  writeFileSync(join(botDir, 'bank-bot.json'), JSON.stringify(config));
+  const profileHome = join(data, 'claude-profiles', 'work', 'home');
+  mkdirSync(profileHome, { recursive: true });
+  const env = setupEnv(home, { ORCA_USER_DATA_PATH: data });
+
+  const first = run(env, 'setup');
+  assert.equal(first.status, 0, first.stdout + first.stderr);
+  assert.equal(readFileSync(join(botDir, 'SOUL.md'), 'utf8'), expectedSoul(config));
+  const sheetLink = join(profileHome, 'pstack-models.md');
+  assert.equal(readlinkSync(sheetLink), join(home, '.claude', 'pstack-models.md'));
+
+  const before = [snapshotTree(home), snapshotTree(data)];
+  const second = run(env, 'setup');
+  assert.equal(second.status, 0, second.stdout + second.stderr);
+  assert.doesNotMatch(second.stdout, /^(created|updated|relinked|removed) /m);
+  assert.deepEqual([snapshotTree(home), snapshotTree(data)], before);
+
+  const un = run(env, 'uninstall');
+  assert.equal(un.status, 0, un.stdout + un.stderr);
+  assert.throws(() => lstatSync(sheetLink), { code: 'ENOENT' });
 });
