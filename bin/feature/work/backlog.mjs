@@ -13,9 +13,9 @@ import { appendAction } from '../../entity/action-ledger.mjs';
 import { orcaTerminalHandle, readRoleEntry } from '../../entity/role-map.mjs';
 import { spawnBankBg } from '../../infra/bg.mjs';
 import { usageError } from '../../infra/help.mjs';
-import { assignParentColors, mutateItemRef, tagsOf, setTags, claimKey, linkText, ownerOf, bdir, itemPath, claimPath, items, doneItems, doneParents, byTaken, itemLine, isOpen, doneChecker, slug, okId, okNewId, ID_MAX, KINDS, STATUSES, DISPATCHER_LANES, deriveLane, intentOf, commentsOf, formatComment, appendComment, setIntent, setCause, setCatchable, updateTodos, formatShow, withItemLock, withKeyLock, projectKeyPrefix, nextKeyNum, resolveItemId, mutateItem, closeItem } from '../../entity/backlog.mjs';
+import { assignParentColors, mutateItemRef, tagsOf, setTags, claimKey, linkText, ownerOf, bdir, itemPath, claimPath, items, doneItems, doneParents, byTaken, itemLine, isOpen, doneChecker, slug, okId, okNewId, ID_MAX, KINDS, STATUSES, DISPATCHER_LANES, deriveLane, intentOf, commentsOf, formatComment, appendComment, setIntent, setCause, setCatchable, setParent, updateTodos, formatShow, withItemLock, withKeyLock, projectKeyPrefix, nextKeyNum, resolveItemId, resolveItemFile, parentAncestors, mutateItem, closeItem } from '../../entity/backlog.mjs';
 
-const ADD_USAGE = `usage: bank backlog add "<title> (<=5 words)" --kind <${KINDS.join('|')}> [--parent <id>] [--id <id>] [--source <s>] [--intent "<finish line>"] [--assignee <agent>] [--waits-on <item|condition>] [--cause <path:line|PR n>] [--catchable yes|no]`;
+const ADD_USAGE = `usage: bank backlog add "<title> (<=5 words)" --kind <${KINDS.join('|')}> [--parent <key|id>] [--id <id>] [--source <s>] [--intent "<finish line>"] [--assignee <agent>] [--waits-on <item|condition>] [--cause <path:line|PR n>] [--catchable yes|no]`;
 const DONE_REMINDER = 'reminder: update the session log in place; run log-close <logfile> if the user says the session is finished';
 const VERBS = ['list', 'show', 'add', 'tag', 'status', 'assign', 'comment', 'todo', 'claim', 'start', 'done', 'release', 'drop', 'sync'];
 
@@ -149,8 +149,14 @@ async function addVerb(/** @type {BacklogCtx} */ X) {
   if (slug(title).split('-').filter(Boolean).length > 5) { console.error(usageError('backlog', 'title too long: <=5 words; put the sentence in --intent')); return 2; }
   const idOverride = flag('--id');
   if (idOverride && !okNewId(idOverride)) { console.error(usageError('backlog', `bank: backlog: bad id '${idOverride}' (give --id <a-z0-9->)`)); return 2; }
-  const parent = flag('--parent');
-  if (parent && !(okId(parent) && (isOpen(proj, parent) || doneChecker(proj)(parent)))) { console.error(usageError('backlog', `bank: backlog add: unknown --parent ${parent}; run backlog list`)); return 2; }
+  let parent = '';
+  if (hasFlag('--parent')) {
+    const raw = flag('--parent');
+    if (badFlagVal(raw)) { console.error(usageError('backlog', 'bank: backlog add: --parent needs a key or id')); return 2; }
+    const resolved = resolveItemFile(proj, raw);
+    if (!resolved) { console.error(usageError('backlog', `bank: backlog add: unknown --parent ${raw}; run backlog list`)); return 2; }
+    parent = resolved.id;
+  }
   if (hasFlag('--intent') && badFlagVal(flag('--intent'))) { console.error(usageError('backlog', 'bank: backlog add: --intent needs a non-empty finish line')); return 2; }
   if (hasFlag('--assignee') && badToken(flag('--assignee'))) { console.error(usageError('backlog', 'bank: backlog add: --assignee needs a non-empty agent id')); return 2; }
   if (hasFlag('--waits-on') && (badFlagVal(flag('--waits-on')) || isListWaitsOn(flag('--waits-on')))) { console.error(usageError('backlog', 'bank: backlog add: --waits-on needs a single item id or condition')); return 2; }
@@ -209,12 +215,13 @@ async function addVerb(/** @type {BacklogCtx} */ X) {
 async function statusVerb(/** @type {BacklogCtx} */ X, /** @type {string} */ a) {
   const { proj, hasFlag, flag, positional } = X;
   const nextArg = positional[1];
-  const isEditOnly = !nextArg && (hasFlag('--intent') || hasFlag('--waits-on') || hasFlag('--cause') || hasFlag('--catchable'));
+  const isEditOnly = !nextArg && (hasFlag('--intent') || hasFlag('--parent') || hasFlag('--waits-on') || hasFlag('--cause') || hasFlag('--catchable'));
   if (!isEditOnly) {
     if (!nextArg || !STATUSES.includes(nextArg)) { console.error(usageError('backlog', `bank: backlog status: <status> must be one of ${STATUSES.join('|')}`)); return 2; }
     if (nextArg === 'done') { console.error(usageError('backlog', `bank: backlog status: use backlog done ${a} to mark an item done`)); return 2; }
   }
   if (hasFlag('--intent') && badFlagVal(flag('--intent'))) { console.error(usageError('backlog', 'bank: backlog status: --intent needs a non-empty finish line')); return 2; }
+  if (hasFlag('--parent') && badFlagVal(flag('--parent'))) { console.error(usageError('backlog', 'bank: backlog status: --parent needs a key, id or none')); return 2; }
   if (hasFlag('--waits-on') && (badFlagVal(flag('--waits-on')) || isListWaitsOn(flag('--waits-on')))) { console.error(usageError('backlog', 'bank: backlog status: --waits-on needs a single item id or condition')); return 2; }
   if (!isEditOnly && hasFlag('--waits-on') && nextArg !== 'todo') { console.error(usageError('backlog', 'bank: backlog status: --waits-on is only valid for todo')); return 2; }
   if (hasFlag('--dispatch') && badToken(flag('--dispatch'))) { console.error(usageError('backlog', 'bank: backlog status: --dispatch needs a non-empty dispatch id')); return 2; }
@@ -274,20 +281,36 @@ export function applyStatus(X, a, { isEditOnly, nextArg, author } = {}) {
       return { ok: false, code: 2, error: `bank: backlog status: ${a}: waits-on open item '${existingWait}'` };
     }
 
-    const next = isEditOnly
-      ? deriveLane(proj, { status: cur, intent, waitsOn })
-      : (DISPATCHER_LANES.has(/** @type {string} */ (nextArg)) || (!hasFlag('--intent') && !hasFlag('--waits-on') && nextArg === 'triage'))
-        ? nextArg
-        : deriveLane(proj, { status: '', intent, waitsOn });
+    const parentRaw = hasFlag('--parent') ? String(flag('--parent')).trim() : '';
+    const removeParent = hasFlag('--parent') && parentRaw === 'none';
+    let parentId = '';
+    if (hasFlag('--parent') && !removeParent) {
+      const target = resolveItemFile(proj, parentRaw);
+      if (!target) return { ok: false, code: 2, error: `bank: backlog status: ${a}: unknown --parent ${parentRaw}; run backlog list` };
+      if (target.id === a) return { ok: false, code: 2, error: `bank: backlog status: ${a}: parent cannot be the item itself` };
+      if (parentAncestors(proj, target.id).includes(a)) return { ok: false, code: 2, error: `bank: backlog status: ${a}: parent ${target.id} is a descendant of ${a}` };
+      parentId = target.id;
+    }
+
+    const keepLane = isEditOnly && hasFlag('--parent') && !hasFlag('--intent') && !hasFlag('--waits-on');
+    const next = keepLane
+      ? (cur || deriveLane(proj, { status: cur, intent, waitsOn }))
+      : isEditOnly
+        ? deriveLane(proj, { status: cur, intent, waitsOn })
+        : (DISPATCHER_LANES.has(/** @type {string} */ (nextArg)) || (!hasFlag('--intent') && !hasFlag('--waits-on') && nextArg === 'triage'))
+          ? nextArg
+          : deriveLane(proj, { status: '', intent, waitsOn });
 
     let nextContent = newIntent ? setIntent(content, newIntent) : content;
     if (hasFlag('--cause')) nextContent = setCause(nextContent, oneLine(flag('--cause')));
     if (hasFlag('--catchable')) nextContent = setCatchable(nextContent, oneLine(flag('--catchable')));
+    if (hasFlag('--parent')) nextContent = setParent(nextContent, removeParent ? null : parentId);
     /** @type {Record<string, string | null>} */
     const kv = { status: /** @type {string} */ (next), 'waits-on': next === 'todo' ? waitsOn : null };
     if (next === 'running' && dispatchId) kv.dispatch = dispatchId;
     nextContent = setFm(nextContent, kv);
     if (commentText) nextContent = appendComment(nextContent, formatComment(resolvedAuthor, commentText));
+    if (parentId) assignParentColors(proj, parentId);
     return { ok: true, content: nextContent, cur, next };
   });
 }
@@ -642,7 +665,7 @@ export async function backlogMain(/** @type {(string | null | undefined)[]} */ a
   const i = allRest.indexOf('--project'), proj = i >= 0 ? allRest.splice(i, 2)[1] : defaultProject();
   const verb = allRest[0];
   if (!verb || !VERBS.includes(verb)) {
-    console.error(usageError('backlog', `usage: bank backlog <${VERBS.join('|')}> [args]; add: bank backlog add "<title>" --kind <fix|feat|chore|decision> [--parent <id>]; sync [--bg]`));
+    console.error(usageError('backlog', `usage: bank backlog <${VERBS.join('|')}> [args]; add: bank backlog add "<title>" --kind <fix|feat|chore|decision> [--parent <key|id>]; sync [--bg]`));
     return 2;
   }
   if (verb === 'sync') return await syncVerb(proj, allRest.includes('--bg'));

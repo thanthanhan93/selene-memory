@@ -31,7 +31,7 @@ export const COMMANDS = [
       { usage: 'show <id>', description: 'show one item with intent, todos, notes and comments' },
       { usage: 'add "<title>" --kind <fix|feat|chore|decision>', description: 'create an item and print its id' },
       { usage: 'tag add|rm <id> <slug>', description: 'add or remove a tag on an item' },
-      { usage: 'status <id> <lane>', description: 'set the lane, or edit intent, waits-on, cause and catchable' },
+      { usage: 'status <id> <lane>', description: 'set the lane, or edit intent, parent, waits-on, cause and catchable' },
       { usage: 'assign <id> <agent>', description: 'assign an item to an agent' },
       { usage: 'comment <id> "<text>"', description: 'append a comment to an item' },
       { usage: 'todo <id> (--add "<text>" | --done <n> | --replace <n> "<text>")', description: 'edit the open todo list' },
@@ -45,7 +45,7 @@ export const COMMANDS = [
     flags: [
       { flag: '--project <name>', description: 'work on this project instead of the current repo' },
       { flag: '--kind <kind>', description: 'item kind for add: fix, feat, chore or decision' },
-      { flag: '--parent <id>', description: 'parent item for add' },
+      { flag: '--parent <key|id|none>', description: 'parent item for add or status; none clears it' },
       { flag: '--id <id>', description: 'explicit id for add' },
       { flag: '--source <text>', description: 'source reference for add' },
       { flag: '--intent "<line>"', description: 'set the finish line for add or status' },

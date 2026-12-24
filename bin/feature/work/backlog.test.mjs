@@ -480,3 +480,181 @@ test('error exit codes: bad input, missing intent, blocked without comment, done
   assert.equal(nobank.status, 2);
   assert.match(nobank.stderr, /^bank: no bank at /);
 });
+
+test('add --parent: resolves a key or full id for open and done parents; unknown and missing values exit 2', () => {
+  const bank = mkbank();
+  const repo = mkrepo('add-parent-proj', 'main');
+  const bin = mkBin();
+  const run = (...args) => runB(bank, repo, bin, ['backlog', ...args]);
+  const bd = join(bank, 'work/add-parent-proj/backlog');
+
+  assert.equal(run('add', 'Open parent', '--kind', 'feat', '--id', 'open-parent', '--intent', 'parent goal').status, 0);
+  const openParentKey = run('show', 'open-parent').stdout.match(/^key: (\S+)$/m)?.[1] || '';
+  assert.ok(openParentKey, 'open parent has a key');
+
+  const byOpenKey = run('add', 'Key child', '--kind', 'feat', '--id', 'key-child', '--parent', openParentKey.toLowerCase(), '--intent', 'child goal');
+  assert.equal(byOpenKey.status, 0, byOpenKey.stderr);
+  assert.match(readFileSync(join(bd, 'key-child.md'), 'utf8'), /^Parent: open-parent$/m);
+
+  assert.equal(run('add', 'Done parent', '--kind', 'feat', '--id', 'done-parent', '--intent', 'done goal').status, 0);
+  const doneParentKey = run('show', 'done-parent').stdout.match(/^key: (\S+)$/m)?.[1] || '';
+  assert.ok(doneParentKey, 'done parent has a key');
+  assert.equal(run('done', 'done-parent', '--evidence', 'closed').status, 0);
+
+  const byDoneKey = run('add', 'Key done child', '--kind', 'feat', '--id', 'key-done-child', '--parent', doneParentKey, '--intent', 'child goal');
+  assert.equal(byDoneKey.status, 0, byDoneKey.stderr);
+  assert.match(readFileSync(join(bd, 'key-done-child.md'), 'utf8'), /^Parent: done-parent$/m);
+
+  const byDoneId = run('add', 'Id done child', '--kind', 'feat', '--id', 'id-done-child', '--parent', 'done-parent', '--intent', 'child goal');
+  assert.equal(byDoneId.status, 0, byDoneId.stderr);
+  assert.match(readFileSync(join(bd, 'id-done-child.md'), 'utf8'), /^Parent: done-parent$/m);
+
+  const unknown = run('add', 'Unknown child', '--kind', 'feat', '--id', 'unknown-child', '--parent', 'nope-item', '--intent', 'child goal');
+  assert.equal(unknown.status, 2);
+  assert.match(unknown.stderr, /unknown --parent nope-item; run backlog list/);
+  assert.equal(existsSync(join(bd, 'unknown-child.md')), false);
+
+  const none = run('add', 'None child', '--kind', 'feat', '--id', 'none-child', '--parent', 'none', '--intent', 'child goal');
+  assert.equal(none.status, 2);
+  assert.match(none.stderr, /unknown --parent none; run backlog list/);
+  assert.equal(existsSync(join(bd, 'none-child.md')), false);
+
+  /** @type {Array<[string, string[]]>} */
+  const missing = [
+    ['missing-parent', ['--parent']],
+    ['blank-parent', ['--parent', '   ']],
+    ['flag-parent', ['--parent', '--intent', 'child goal']],
+  ];
+  for (const [id, extra] of missing) {
+    const r = run('add', 'Missing parent', '--kind', 'feat', '--id', id, ...extra);
+    assert.equal(r.status, 2, id);
+    assert.match(r.stderr, /--parent/, id);
+    assert.equal(existsSync(join(bd, `${id}.md`)), false, id);
+  }
+});
+
+test('status --parent: sets, replaces and removes the parent without changing lane or other lines', () => {
+  const bank = mkbank();
+  const repo = mkrepo('status-parent-proj', 'main');
+  const bin = mkBin();
+  const run = (...args) => runB(bank, repo, bin, ['backlog', ...args]);
+  const bd = join(bank, 'work/status-parent-proj/backlog');
+  const stripTouched = (/** @type {string} */ text) => text.split('\n').filter(l => !l.startsWith('touched:')).join('\n');
+
+  assert.equal(run('add', 'Parent a', '--kind', 'feat', '--id', 'parent-a', '--intent', 'a goal').status, 0);
+  assert.equal(run('add', 'Parent b', '--kind', 'feat', '--id', 'parent-b', '--intent', 'b goal').status, 0);
+  const keyA = run('show', 'parent-a').stdout.match(/^key: (\S+)$/m)?.[1] || '';
+  const keyB = run('show', 'parent-b').stdout.match(/^key: (\S+)$/m)?.[1] || '';
+  assert.ok(keyA && keyB);
+
+  assert.equal(run('add', 'Triage child', '--kind', 'feat', '--id', 'triage-child').status, 0);
+  assert.equal(run('comment', 'triage-child', 'note one', '--by', 'lead').status, 0);
+  assert.equal(run('todo', 'triage-child', '--add', 'step one').status, 0);
+  const triageFile = join(bd, 'triage-child.md');
+  const triageBefore = readFileSync(triageFile, 'utf8');
+
+  const set = run('status', 'triage-child', '--parent', keyA);
+  assert.equal(set.status, 0, set.stderr);
+  let text = readFileSync(triageFile, 'utf8');
+  assert.match(text, /^Parent: parent-a$/m);
+  assert.match(text, /^status: triage$/m);
+  assert.doesNotMatch(text, /^Intent:/m);
+  assert.equal(stripTouched(text).replace(/^Parent: parent-a\n/m, ''), stripTouched(triageBefore));
+  assert.match(readFileSync(join(bd, 'parent-a.md'), 'utf8'), /^color: \w+$/m);
+
+  const replace = run('status', 'triage-child', '--parent', keyB.toLowerCase());
+  assert.equal(replace.status, 0, replace.stderr);
+  text = readFileSync(triageFile, 'utf8');
+  assert.match(text, /^Parent: parent-b$/m);
+  assert.doesNotMatch(text, /^Parent: parent-a$/m);
+  assert.match(text, /^status: triage$/m);
+  assert.equal(stripTouched(text).replace(/^Parent: parent-b\n/m, ''), stripTouched(triageBefore));
+  assert.match(readFileSync(join(bd, 'parent-b.md'), 'utf8'), /^color: \w+$/m);
+
+  const remove = run('status', 'triage-child', '--parent', 'none');
+  assert.equal(remove.status, 0, remove.stderr);
+  text = readFileSync(triageFile, 'utf8');
+  assert.doesNotMatch(text, /^Parent:/m);
+  assert.match(text, /^status: triage$/m);
+  assert.equal(stripTouched(text), stripTouched(triageBefore));
+
+  assert.equal(run('add', 'Ready child', '--kind', 'feat', '--id', 'ready-child', '--intent', 'ready goal').status, 0);
+  assert.equal(run('comment', 'ready-child', 'note two', '--by', 'lead').status, 0);
+  const readyFile = join(bd, 'ready-child.md');
+  const readyBefore = readFileSync(readyFile, 'utf8');
+  const readySet = run('status', 'ready-child', '--parent', keyA);
+  assert.equal(readySet.status, 0, readySet.stderr);
+  const readyText = readFileSync(readyFile, 'utf8');
+  assert.match(readyText, /^Parent: parent-a$/m);
+  assert.match(readyText, /^status: ready$/m);
+  assert.match(readyText, /^Intent: ready goal$/m);
+  assert.equal(stripTouched(readyText).replace(/^Parent: parent-a\n/m, ''), stripTouched(readyBefore));
+});
+
+test('status --parent: refuses self, descendant and unknown parents with the ticket unchanged', () => {
+  const bank = mkbank();
+  const repo = mkrepo('cycle-parent-proj', 'main');
+  const bin = mkBin();
+  const run = (...args) => runB(bank, repo, bin, ['backlog', ...args]);
+  const bd = join(bank, 'work/cycle-parent-proj/backlog');
+
+  assert.equal(run('add', 'Top item', '--kind', 'feat', '--id', 'top-item', '--intent', 'top goal').status, 0);
+  assert.equal(run('add', 'Kid item', '--kind', 'feat', '--id', 'kid-item', '--parent', 'top-item', '--intent', 'kid goal').status, 0);
+  assert.equal(run('add', 'Grandkid item', '--kind', 'feat', '--id', 'grandkid-item', '--parent', 'kid-item', '--intent', 'grandkid goal').status, 0);
+  assert.equal(run('add', 'Done kid', '--kind', 'feat', '--id', 'done-kid', '--parent', 'top-item', '--intent', 'done kid goal').status, 0);
+  assert.equal(run('done', 'done-kid', '--evidence', 'closed').status, 0);
+
+  const topFile = join(bd, 'top-item.md');
+  const before = readFileSync(topFile, 'utf8');
+  /** @type {Array<[string[], RegExp]>} */
+  const cases = [
+    [['top-item'], /parent cannot be the item itself/],
+    [['kid-item'], /is a descendant of top-item/],
+    [['grandkid-item'], /is a descendant of top-item/],
+    [['done-kid'], /is a descendant of top-item/],
+    [['ZZ-99'], /unknown --parent ZZ-99; run backlog list/],
+    [['   '], /--parent/],
+  ];
+  for (const [args, re] of cases) {
+    const r = run('status', 'top-item', '--parent', ...args);
+    assert.equal(r.status, 2, args.join(' '));
+    assert.match(r.stderr, re, args.join(' '));
+    assert.equal(readFileSync(topFile, 'utf8'), before, args.join(' '));
+  }
+  const missing = run('status', 'top-item', '--parent');
+  assert.equal(missing.status, 2);
+  assert.match(missing.stderr, /--parent/);
+  assert.equal(readFileSync(topFile, 'utf8'), before);
+});
+
+test('status --parent: children rules hold after a later parent change, and a color conflict exits 2', () => {
+  const bank = mkbank();
+  const repo = mkrepo('children-parent-proj', 'main');
+  const bin = mkBin();
+  const run = (...args) => runB(bank, repo, bin, ['backlog', ...args]);
+  const bd = join(bank, 'work/children-parent-proj/backlog');
+
+  assert.equal(run('add', 'Group parent', '--kind', 'feat', '--id', 'group-parent', '--intent', 'group goal').status, 0);
+  assert.equal(run('add', 'Group child', '--kind', 'feat', '--id', 'group-child', '--intent', 'child goal').status, 0);
+  const parentKey = run('show', 'group-parent').stdout.match(/^key: (\S+)$/m)?.[1] || '';
+  assert.ok(parentKey);
+
+  const set = run('status', 'group-child', '--parent', parentKey);
+  assert.equal(set.status, 0, set.stderr);
+  assert.match(readFileSync(join(bd, 'group-parent.md'), 'utf8'), /^color: teal$/m);
+  assert.match(readFileSync(join(bd, 'group-child.md'), 'utf8'), /^Parent: group-parent$/m);
+
+  const listed = run('list');
+  assert.equal(listed.status, 0, listed.stderr);
+  assert.match(listed.stdout, /^ {4}parent: group-parent \(open\)$/m);
+
+  const refusedDone = run('done', 'group-parent', '--evidence', 'ok');
+  assert.equal(refusedDone.status, 1);
+  assert.match(refusedDone.stdout, /group-parent has open children: group-child; close them first or --force/);
+
+  put(bank, 'work/children-parent-proj/backlog/other-parent.md', '---\ncolor: teal\nkind: feat\nstatus: ready\n---\n# Other parent\nIntent: other\n');
+  const conflict = run('status', 'group-child', '--parent', 'other-parent');
+  assert.equal(conflict.status, 2);
+  assert.match(conflict.stderr, /parent color conflict/);
+  assert.match(readFileSync(join(bd, 'group-child.md'), 'utf8'), /^Parent: group-parent$/m);
+});
