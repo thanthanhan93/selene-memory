@@ -712,7 +712,7 @@ function groupNames(bank) {
 }
 
 /** @param {string[]} [args] @param {{ bank?: string, ask?: any, out?: (s: string) => void }} [opts] */
-export async function runLearn(args = [], { bank = BANK, ask, out = s => process.stdout.write(s) } = {}) {
+export async function runLearn(args = [], { bank = BANK, ask, out = s => writeFileSync(1, s) } = {}) {
   const opts = parseLearnArgs(args);
   if (opts.error) { console.error(`${opts.error}\n${LEARN_USAGE}`); return 2; }
   const nowMs = opts.nowMs ?? Date.now();
@@ -734,9 +734,13 @@ export async function runLearn(args = [], { bank = BANK, ask, out = s => process
     names.length = 0;
     names.push(opts.group);
   }
+  const tryOut = s => {
+    try { out(s); return true; }
+    catch (e) { console.error(`bank: group learn: output failed: ${/** @type {Error} */ (e).message}`); return false; }
+  };
   let code = 0;
   for (const name of names) {
-    out(`# Group ${name}\n`);
+    if (!tryOut(`# Group ${name}\n`)) return 1;
     const writeReport = opts.dry ? undefined : res => {
       out(res.report.endsWith('\n') ? res.report : `${res.report}\n`);
       out(`Cost: $${res.cost.toFixed(4)}\n`);
@@ -746,19 +750,19 @@ export async function runLearn(args = [], { bank = BANK, ask, out = s => process
       res = await learnGroup({ name, bank, dry: opts.dry, nowMs, sinceMs, ask, writeReport });
     } catch (e) {
       console.error(`bank: group learn: ${name}: ${/** @type {Error} */ (e).message}`);
-      out(`${name}: error: ${/** @type {Error} */ (e).message}\n`);
+      tryOut(`${name}: error: ${/** @type {Error} */ (e).message}\n`);
       code = 1;
       continue;
     }
     if (res.error) {
-      out(`${name}: error: ${res.error}\n`);
+      tryOut(`${name}: error: ${res.error}\n`);
       code = 1;
       continue;
     }
     if (opts.dry) {
-      if (res.diff) out(res.diff.endsWith('\n') ? res.diff : `${res.diff}\n`);
-      out(res.report.endsWith('\n') ? res.report : `${res.report}\n`);
-      out(`Cost: $${res.cost.toFixed(4)}\n`);
+      const diff = !res.diff || res.diff.endsWith('\n') ? res.diff : `${res.diff}\n`;
+      const report = res.report.endsWith('\n') ? res.report : `${res.report}\n`;
+      if (!tryOut(`${diff}${report}Cost: $${res.cost.toFixed(4)}\n`)) return 1;
     }
   }
   return code;

@@ -233,6 +233,34 @@ test('report write failure leaves inbox, guide, howto, cases and cursor bytes un
   assert.deepEqual(watched.map(f => readFileSync(f, 'utf8')), before);
 });
 
+test('runLearn returns 1 when its output fails at the header, the error line or the dry report', async () => {
+  const cases = [
+    { failAt: /^# Group/, args: [], asked: false },
+    { failAt: /Learning report|error:/, args: [], asked: true },
+    { failAt: /Learning report/, args: ['--dry'], asked: true },
+  ];
+  for (const { failAt, args, asked } of cases) {
+    const { bank, dir } = setup();
+    writeFileSync(join(dir, 'inbox.jsonl'), twoLineInbox());
+    seedCursor(bank, 'cds', { runs: 3 });
+    const watched = [
+      join(dir, 'inbox.jsonl'),
+      join(dir, 'guide.md'),
+      join(dir, 'howto', 'ops.md'),
+      join(dir, 'cases.jsonl'),
+      join(bank, '.cache', 'group-learn', 'cds.json'),
+    ];
+    const before = watched.map(f => readFileSync(f, 'utf8'));
+    let calls = 0;
+    const ask = async req => { calls++; return askAll(req); };
+    const out = s => { if (failAt.test(s)) throw new Error('stdout closed'); };
+    const code = await runLearn(['--group', 'cds', '--now', new Date(NOW).toISOString(), '--since', '2026-12-20T00:00:00.000Z', ...args], { bank, ask, out });
+    assert.equal(code, 1, String(failAt));
+    assert.equal(calls > 0, asked, String(failAt));
+    assert.deepEqual(watched.map(f => readFileSync(f, 'utf8')), before, String(failAt));
+  }
+});
+
 test('first run with no cursor and failing ask leaves no cursor file', async () => {
   const { bank, repo, dir } = setup();
   const inboxRaw = JSON.stringify({ at: '2026-12-23T19:00:00.000Z', text: 'check the smoke test first' }) + '\n';
@@ -319,4 +347,45 @@ test('CLI --dry writes nothing', async t => {
   assert.match(res.out, /owner words: "check the smoke test first"/);
   assert.deepEqual(snapshotTree(bank), before);
   assert.equal(existsSync(join(bank, '.cache')), false);
+});
+
+test('CLI whose stdout pipe closes during the model call exits non-zero and changes no bank file', async t => {
+  const { base, home, bank, repo, stubs } = cliSetup('group-learn-cli-epipe-', ['cds']);
+  const dir = join(bank, 'groups', 'cds');
+  mkdirSync(join(dir, 'howto'), { recursive: true });
+  writeFileSync(join(dir, 'howto', 'ops.md'), '# Ops\n\n- Check the queue before a deploy.\n');
+  writeFileSync(join(bank, 'me.md'), '# How I work (me.md)\n\n- Keep replies short.\n');
+  seedCursor(bank, 'cds', { runs: 3 });
+  const go = join(base, 'go');
+  const asked = join(base, 'asked');
+  writeFileSync(join(stubs, 'claude'), [
+    `#!${process.execPath}`,
+    "const { existsSync, readFileSync, writeFileSync } = require('node:fs');",
+    "readFileSync(0);",
+    `writeFileSync(${JSON.stringify(asked)}, '');`,
+    'const tick = new Int32Array(new SharedArrayBuffer(4));',
+    `while (!existsSync(${JSON.stringify(go)})) Atomics.wait(tick, 0, 0, 10);`,
+    "process.stdout.write(JSON.stringify({ result: 'i1 | ADD | guide | Do the smoke test first.', total_cost_usd: 0.1 }));",
+  ].join('\n'));
+  const watched = [
+    join(dir, 'guide.md'),
+    join(dir, 'howto', 'ops.md'),
+    join(dir, 'inbox.jsonl'),
+    join(dir, 'cases.jsonl'),
+    join(bank, 'me.md'),
+    join(bank, '.cache', 'group-learn', 'cds.json'),
+  ];
+  const before = watched.map(f => readFileSync(f, 'utf8'));
+  const child = spawnProc(process.execPath, [SCRIPT, 'group', 'learn', '--group', 'cds', '--now', new Date(NOW).toISOString()], { env: cliEnv(home, bank, stubs), cwd: repo, t });
+  const header = new Promise(res => child.stdout.on('data', () => { if (child.out().includes('# Group cds\n')) res(true); }));
+  assert.equal(await Promise.race([header, child.done.then(() => false)]), true, child.err());
+  const closed = new Promise(res => child.stdout.once('close', res));
+  child.stdout.destroy();
+  await closed;
+  writeFileSync(go, '');
+  const res = await child.done;
+  assert.ok(existsSync(asked), res.err);
+  assert.deepEqual(watched.map(f => readFileSync(f, 'utf8')), before);
+  assert.equal(res.code, 1, res.err);
+  assert.match(res.err, /EPIPE/);
 });
