@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { join } from 'node:path';
-import { mkdirSync } from 'node:fs';
+import { chmodSync, mkdirSync } from 'node:fs';
 import { tmp, put, g, mkbank, mkrepo, spawnBank, note } from '../../testkit.mjs';
 import { formatCheck, protocolProblems } from './check.mjs';
 
@@ -60,6 +60,48 @@ test('check: note without frontmatter or with a missing required field errors; c
   put(bank, 'knowledge/p/bad.md', noteText({ source: '', body: '- fact (source: src/a.ts)\n' }));
   r = checkRun(bank);
   assert.equal(r.status, 0, r.stdout);
+});
+
+test('check: nested knowledge notes get the same note checks; a valid nested note passes', () => {
+  const bank = tmp('chk-nested-');
+  put(bank, 'knowledge/p/sub/bad.md', 'no frontmatter here\n');
+  let r = checkRun(bank);
+  assert.equal(r.status, 1, r.stdout);
+  assert.match(r.stdout, /^knowledge\/p\/sub\/bad\.md: missing frontmatter$/m);
+  put(bank, 'knowledge/p/sub/bad.md', noteText({ created: '' }));
+  r = checkRun(bank);
+  assert.equal(r.status, 1, r.stdout);
+  assert.match(r.stdout, /^knowledge\/p\/sub\/bad\.md: missing frontmatter field 'created'$/m);
+  put(bank, 'knowledge/p/sub/bad.md', noteText({ summary: 'x'.repeat(81), body: `- see src/a.ts:42 ${'x'.repeat(120)}\n` }));
+  r = checkRun(bank, { env: { BANK_NOTE_WARN_CHARS: '100' } });
+  assert.equal(r.status, 0, r.stdout);
+  assert.match(r.stdout, /warn: knowledge\/p\/sub\/bad\.md: summary 81 chars/);
+  assert.match(r.stdout, /warn: knowledge\/p\/sub\/bad\.md: \d+ chars, warn at 100/);
+  assert.match(r.stdout, /warn: knowledge\/p\/sub\/bad\.md:6: src\/a\.ts:42 \(line ref/);
+  put(bank, 'knowledge/p/sub/bad.md', noteText());
+  put(bank, 'knowledge/p/sub/overview.md', noteText({ source: '', body: 'x'.repeat(120) + '\n' }));
+  r = checkRun(bank, { env: { BANK_NOTE_WARN_CHARS: '100' } });
+  assert.equal(r.status, 0, r.stdout);
+  assert.match(r.stdout, /^bank check: ok$/m);
+});
+
+test('check: unreadable markdown errors once with its path; the same file readable passes', () => {
+  const bank = tmp('chk-unreadable-');
+  put(bank, 'me.md', 'plain text\n');
+  put(bank, 'knowledge/p/x.md', noteText());
+  const files = ['me.md', 'knowledge/p/x.md'].map(rel => join(bank, rel));
+  let r;
+  try {
+    for (const f of files) chmodSync(f, 0o000);
+    r = checkRun(bank);
+  } finally {
+    for (const f of files) chmodSync(f, 0o644);
+  }
+  assert.equal(r.status, 1, r.stdout);
+  assert.deepEqual(r.stdout.split('\n').filter(l => l.endsWith(': unreadable')).sort(), ['knowledge/p/x.md: unreadable', 'me.md: unreadable']);
+  r = checkRun(bank);
+  assert.equal(r.status, 0, r.stdout);
+  assert.match(r.stdout, /^bank check: ok$/m);
 });
 
 test('check: secret in me.md, group guide and howto errors without printing the value; clean variants pass', () => {
@@ -123,7 +165,10 @@ test('check: overview and invalidation-only notes pass without source; live fact
   put(bank, 'knowledge/p/dead.md', noteText({ source: '', body: '- Old fact (source: src/a.ts; invalid_at: 2026-11-22)\n' }));
   r = checkRun(bank);
   assert.equal(r.status, 0, r.stdout);
-  put(bank, 'knowledge/p/live.md', noteText({ source: '', body: '- Live fact\n' }));
+  put(bank, 'knowledge/p/dead.md', noteText({ source: '', body: '# Old\n\n- Old fact (invalid_at: 2026-11-22)\n' }));
+  r = checkRun(bank);
+  assert.equal(r.status, 0, r.stdout);
+  put(bank, 'knowledge/p/live.md', noteText({ source: '', body: '# Now\n\n- Live fact\n- Old fact (invalid_at: 2026-11-22)\n' }));
   r = checkRun(bank);
   assert.equal(r.status, 1, r.stdout);
   assert.match(r.stdout, /knowledge\/p\/live\.md: missing frontmatter field 'source'/);
@@ -138,7 +183,7 @@ test('check: group.json missing or invalid errors; valid passes', () => {
   let r = checkRun(bank);
   assert.equal(r.status, 1);
   assert.match(r.stdout, /groups\/g\/group\.json: missing/);
-  for (const bad of ['not json', '{"repos":"x","bots":[]}', '{"repos":[1],"bots":[]}', '[]']) {
+  for (const bad of ['not json', '{"repos":"x","bots":[]}', '{"repos":[1],"bots":[]}', '{"repos":[],"bots":["/b",null]}', '[]']) {
     put(bank, 'groups/g/group.json', bad);
     r = checkRun(bank);
     assert.equal(r.status, 1, bad);

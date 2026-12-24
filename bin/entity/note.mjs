@@ -77,10 +77,12 @@ export const summaryWarns = (rel, fm) => typeof fm?.summary === 'string' && fm.s
 
 /** @param {string} rel */
 const isOverviewRel = rel => rel === 'overview.md' || rel.endsWith('/overview.md');
+/** @param {string} line */
+const isHeading = line => /^ {0,3}#{1,6}(\s|$)/.test(line);
 /** @param {string | undefined} body */
 function isInvalidationOnly(body) {
   if (body === undefined) return false;
-  return body.split('\n').some(isInvalidFactLine) && stripInvalidFacts(body).split('\n').every(l => !l.trim());
+  return body.split('\n').some(isInvalidFactLine) && stripInvalidFacts(body).split('\n').every(l => !l.trim() || isHeading(l));
 }
 
 /** @param {string} rel @param {Record<string, any> | null | undefined} fm @param {string} [body] */

@@ -25,13 +25,22 @@ const canon = p => {
 };
 const under = (p, dir) => p === dir || p.startsWith(dir + sep);
 
+/** @param {unknown} v @returns {v is string} */
+const isString = v => typeof v === 'string';
+
 /** @param {unknown} value @returns {{ repos: string[], bots: string[] } | null} */
 export function groupShape(value) {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
   const g = /** @type {Record<string, unknown>} */ (value);
   if (!Array.isArray(g.repos) || !Array.isArray(g.bots)) return null;
-  if (!g.repos.every(r => typeof r === 'string') || !g.bots.every(b => typeof b === 'string')) return null;
-  return { repos: g.repos, bots: g.bots };
+  return { repos: g.repos.filter(isString), bots: g.bots.filter(isString) };
+}
+
+/** @param {unknown} value @returns {boolean} */
+export function isStrictGroupJson(value) {
+  if (!groupShape(value)) return false;
+  const g = /** @type {{ repos: unknown[], bots: unknown[] }} */ (value);
+  return g.repos.every(isString) && g.bots.every(isString);
 }
 
 export function readGroups(bank = BANK) {

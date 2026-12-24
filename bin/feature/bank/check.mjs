@@ -1,15 +1,15 @@
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
-import { join } from 'node:path';
+import { basename, join } from 'node:path';
 import { homedir } from 'node:os';
 import { spawnSync } from 'node:child_process';
 import { BANK, NO_BANK, ROOT } from '../../infra/roots.mjs';
 import { cfg } from '../../infra/config.mjs';
 import { git, gitMs, project } from '../../infra/git.mjs';
-import { mds, mdsDeep, load2 } from '../../infra/fs.mjs';
+import { mdsDeep, load2 } from '../../infra/fs.mjs';
 import { parse } from '../../infra/frontmatter.mjs';
 import { secretHits, scanExempt } from '../../infra/secrets.mjs';
-import { noteProblems, summaryWarns, isInvalid, isInvalidFactLine, extractFactSource, isOverview, noteRel } from '../../entity/note.mjs';
-import { groupShape, groupsRoot, groupDir, guidePath, inboxPath, casesPath, howtoDir, mePath, groupNotebook } from '../../entity/group-memory.mjs';
+import { noteProblems, summaryWarns, isInvalid, isInvalidFactLine, extractFactSource, isOverview, notesRoot, noteRel } from '../../entity/note.mjs';
+import { isStrictGroupJson, groupsRoot, groupDir, guidePath, inboxPath, casesPath, howtoDir, mePath, groupNotebook } from '../../entity/group-memory.mjs';
 import { groupProtocol } from '../session/context.mjs';
 
 /** @typedef {{ group: string, session: number }} GroupSize */
@@ -17,16 +17,9 @@ import { groupProtocol } from '../session/context.mjs';
 
 /** @returns {Array<{ scope: string, file: string, rel: string }>} */
 function knowledgeNoteFiles() {
-  const root = join(BANK, 'knowledge');
-  if (!existsSync(root)) return [];
-  let entries;
-  try { entries = readdirSync(root, { withFileTypes: true }); } catch { return []; }
-  const out = [];
-  for (const e of entries) {
-    if (!e.isDirectory()) continue;
-    for (const file of mds(join(root, e.name))) out.push({ scope: e.name, file, rel: noteRel(e.name, file) });
-  }
-  return out.sort((a, b) => a.rel.localeCompare(b.rel));
+  return mdsDeep(notesRoot(), { soft: true })
+    .map(f => ({ scope: f.split('/')[0], file: basename(f), rel: noteRel('', f) }))
+    .sort((a, b) => a.rel.localeCompare(b.rel));
 }
 
 /** @param {string} root @returns {string[]} */
@@ -114,7 +107,10 @@ function secretProblems() {
   for (const rel of mdsDeep(BANK, { soft: true })) {
     if (rel === '.git' || rel.startsWith('.git/')) continue;
     if (scanExempt(rel)) continue;
-    for (const { line, name } of secretHits(load2(join(BANK, rel)))) {
+    let text;
+    try { text = readFileSync(join(BANK, rel), 'utf8'); }
+    catch { bad.push(`${rel}: unreadable`); continue; }
+    for (const { line, name } of secretHits(text)) {
       bad.push(`${rel}:${line}: possible secret (${name}); remove or rotate`);
     }
   }
@@ -193,7 +189,7 @@ function groupProblems() {
     if (!existsSync(gj)) bad.push(`groups/${g}/group.json: missing`);
     else {
       let ok = false;
-      try { ok = groupShape(JSON.parse(readFileSync(gj, 'utf8'))) !== null; } catch { ok = false; }
+      try { ok = isStrictGroupJson(JSON.parse(readFileSync(gj, 'utf8'))); } catch { ok = false; }
       if (!ok) bad.push(`groups/${g}/group.json: invalid group.json`);
     }
     const gp = guidePath(g);
@@ -238,7 +234,7 @@ export function checkData({ root = ROOT } = {}) {
   bad.push(...groupProblems());
   const session = sessionSizes();
   warn.push(...session.warn);
-  return { bad, warn, sizes: session.sizes, limit: session.limit };
+  return { bad: [...new Set(bad)], warn, sizes: session.sizes, limit: session.limit };
 }
 
 /** @type {Array<[string, RegExp]>} */

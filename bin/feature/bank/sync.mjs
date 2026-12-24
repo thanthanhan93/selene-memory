@@ -63,6 +63,18 @@ const runGit = async (args, timeout = gitLongMs()) => {
   } catch (e) { const err = /** @type {NodeJS.ErrnoException & { stdout?: string, stderr?: string }} */ (e); return { status: typeof err.code === 'number' ? err.code : 1, stdout: err.stdout || '', stderr: err.stderr || err.message }; }
 };
 
+/** @param {string} rel */
+const stagedSecretOf = async rel => scanExempt(rel) ? undefined : secretIn((await runGit(['show', `:0:${rel}`])).stdout);
+
+/** @returns {Promise<{ path: string, staged: boolean }[]>} */
+async function changedPaths() {
+  const entries = (await runGit(['status', '--porcelain', '--no-renames', '-uall', '-z'])).stdout.split('\0').filter(Boolean);
+  /** @type {Map<string, boolean>} */
+  const staged = new Map();
+  for (const e of entries) staged.set(e.slice(3), staged.get(e.slice(3)) || !/[ ?]/.test(e[0]));
+  return [...staged].map(([path, isStaged]) => ({ path, staged: isStaged }));
+}
+
 const gitNetworkMs = () => cfg('timeouts.git_network_ms');
 const NET_BUF_CAP = 1 << 20;
 /**
@@ -129,17 +141,19 @@ export async function snapshotBank(msgFile = '') {
     }
   }
 
-  const ents = (await runGit(['status', '--porcelain', '-uall', '-z'])).stdout.split('\0').filter(Boolean), paths = [];
-  for (let i = 0; i < ents.length; i++) {
-    paths.push(ents[i].slice(3));
-    if (/[RC]/.test(ents[i].slice(0, 2))) paths.push(ents[++i]);
+  const held = [], keepLocal = [], unstage = [];
+  for (const { path, staged } of await changedPaths()) {
+    const localName = secretOf(path);
+    const stagedName = staged ? await stagedSecretOf(path) : undefined;
+    const name = localName ?? stagedName;
+    if (!name) continue;
+    messages.push({ level: 'warn', text: `bank sync: held back ${path} (possible secret ${name})` });
+    held.push(path);
+    if (localName) keepLocal.push(path);
+    if (localName && stagedName) unstage.push(path);
   }
-  const held = paths.filter(f => {
-    const name = secretOf(f);
-    if (name) messages.push({ level: 'warn', text: `bank sync: held back ${f} (possible secret ${name})` });
-    return !!name;
-  });
-  let snap = await runGit(['add', '-A', '--', '.', ...held.map(f => `:(exclude,literal)${f}`)]);
+  let snap = unstage.length ? await runGit(['reset', '-q', '--', ...unstage.map(f => `:(literal)${f}`)]) : { status: 0, stdout: '', stderr: '' };
+  if (snap.status === 0) snap = await runGit(['add', '-A', '--', '.', ...keepLocal.map(f => `:(exclude,literal)${f}`)]);
   let committed = false;
   if (snap.status === 0 && (await runGit(['diff', '--cached', '--quiet'])).status !== 0) {
     const day = today();

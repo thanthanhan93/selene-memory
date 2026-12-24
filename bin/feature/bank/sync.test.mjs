@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { basename, join } from 'node:path';
-import { chmodSync, existsSync, mkdirSync, readFileSync, utimesSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmp, mkput, g, run, mkrepo, spawnBank, SCRIPT } from '../../testkit.mjs';
 import { spawnProc } from '../../testkit/proc.mjs';
 import { takeLock, lockToken, releaseLock } from '../../infra/lock.mjs';
@@ -127,6 +127,76 @@ test('bank sync: held-back secret keeps a staged clean version committed while t
   assert.equal(readFileSync(join(env.bank, 'a.md'), 'utf8'), `token ${token}\n`);
   assert.ok(!g(env.bank, 'log', '-p', '--all', '--format=%s').includes(token));
   assert.match(g(env.bank, 'status', '--porcelain', '-uall'), /^ M a\.md\n$/);
+});
+
+test('bank sync: a secret in both the staged and the worktree content is not committed and stays local', () => {
+  const env = mkSyncRepos();
+  const token = 'ghp_' + 'a'.repeat(36);
+  const secret = `token ${token}\n`;
+  for (const rel of ['new[1].md', 'rules/global/init.md']) {
+    put(env.bank, rel, secret);
+    g(env.bank, 'add', '--', `:(literal)${rel}`);
+  }
+  put(env.bank, 'clean.md', '# Clean\n');
+  const r = run(env.bank, env.bank, 'sync');
+  assert.equal(r.status, 0, r.stderr);
+  assert.deepEqual(r.stderr.trim().split('\n').sort(), [
+    'bank sync: held back new[1].md (possible secret github token)',
+    'bank sync: held back rules/global/init.md (possible secret github token)',
+  ]);
+  const snaps = snapshots(env.bank);
+  assert.equal(snaps.length, 1);
+  assert.deepEqual(filesOf(env.bank, snaps[0]), ['clean.md']);
+  assert.equal(g(env.remote, 'rev-parse', 'main').trim(), snaps[0]);
+  assert.equal(g(env.remote, 'show', 'main:rules/global/init.md'), '# Init\n');
+  assert.ok(!g(env.remote, 'log', '-p', '--all', '--format=%s').includes(token));
+  for (const rel of ['new[1].md', 'rules/global/init.md']) assert.equal(readFileSync(join(env.bank, rel), 'utf8'), secret);
+});
+
+test('bank sync: a staged secret replaced by clean worktree content commits and pushes only the clean content', () => {
+  const env = mkSyncRepos();
+  const token = 'ghp_' + 'a'.repeat(36);
+  put(env.bank, 'a.md', `token ${token}\n`);
+  put(env.bank, 'gone.md', `token ${token}\n`);
+  g(env.bank, 'add', 'a.md', 'gone.md');
+  put(env.bank, 'a.md', '# Clean\n');
+  rmSync(join(env.bank, 'gone.md'));
+  const r = run(env.bank, env.bank, 'sync');
+  assert.equal(r.status, 0, r.stderr);
+  assert.match(r.stderr, /bank sync: held back a\.md \(possible secret github token\)/);
+  const snaps = snapshots(env.bank);
+  assert.equal(snaps.length, 1);
+  assert.deepEqual(filesOf(env.remote, snaps[0]), ['a.md']);
+  assert.equal(g(env.remote, 'show', 'main:a.md'), '# Clean\n');
+  assert.ok(!g(env.remote, 'log', '-p', '--all', '--format=%s').includes(token));
+  assert.equal(g(env.bank, 'status', '--porcelain').trim(), '');
+});
+
+test('bank sync: a staged secret stays out of the first commit of a repository', () => {
+  const bank = tmp();
+  g(bank, 'init', '-q', '-b', 'main');
+  g(bank, 'config', 'user.name', 'bank');
+  g(bank, 'config', 'user.email', 'bank@example.com');
+  put(bank, 'secret.md', `token ghp_${'a'.repeat(36)}\n`);
+  put(bank, 'clean.md', '# Clean\n');
+  g(bank, 'add', '.');
+  const r = run(bank, bank, 'sync');
+  assert.equal(r.status, 0, r.stderr);
+  assert.match(r.stderr, /bank sync: held back secret\.md \(possible secret github token\)/);
+  assert.equal(g(bank, 'ls-tree', '-r', '--name-only', 'HEAD').trim(), 'clean.md');
+  assert.ok(existsSync(join(bank, 'secret.md')));
+});
+
+test('bank sync: removing an already committed secret is committed without a held-back warning', () => {
+  const env = mkSyncRepos();
+  put(env.bank, 'a.md', `token ghp_${'a'.repeat(36)}\n`);
+  g(env.bank, 'add', 'a.md');
+  g(env.bank, 'commit', '-q', '-m', 'old secret');
+  put(env.bank, 'a.md', '# Clean\n');
+  const r = run(env.bank, env.bank, 'sync');
+  assert.equal(r.status, 0, r.stderr);
+  assert.equal(r.stderr, '');
+  assert.equal(g(env.remote, 'show', 'main:a.md'), '# Clean\n');
 });
 
 test('bank sync: .gitignore keeps group inbox and cases out of the commit while guide is committed', () => {
