@@ -16,7 +16,7 @@
 | Input | Condition | Observable result | On failure |
 |---|---|---|---|
 | `--days N` | normal | per project, current first, one line per log, newest open time first: open time, close state (`closed`, `curated, no close time`, or `open <age>`), slug; read-only | - |
-| args | other forms, `--days` below 1 | `usage: bank recent [--days N]`, exit 2 | none |
+| args | other forms, `--days` below 1 | `usage: bank recent [--days N]; run "bank recent --help"`, exit 2 | none |
 | result | empty | `no sessions logged`, exit 0 | none |
 | bank | missing | missing-bank message, exit 2 | none |
 

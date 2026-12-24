@@ -378,12 +378,23 @@ test('indexAll: BANK_EMBED_INDEX_TIMEOUT_MS is the embed timeout', async () => {
 
 test('cli: no usable terms (empty, punctuation, operators only) prints usage on stderr and exits 2', () => {
   const b = mk();
-  for (const args of [[], ['---'], ['AND', 'OR', 'NOT']]) {
+  for (const args of [[], ['...'], ['AND', 'OR', 'NOT']]) {
     const r = cli(b, args);
     assert.equal(r.status, 2, JSON.stringify(args));
     assert.equal(r.stdout, '', JSON.stringify(args));
     assert.match(r.stderr, /^usage: bank search /, JSON.stringify(args));
     assert.match(r.stderr, /bank search --help/, JSON.stringify(args));
+  }
+  rmSync(b, { recursive: true });
+});
+
+test('cli: unknown -- flags exit 2 with an error naming the command help', () => {
+  const b = mk();
+  for (const args of [['topic', '--bogus'], ['--bogus'], ['topic', '--k', '3', '--bogus']]) {
+    const r = cli(b, args);
+    assert.equal(r.status, 2, JSON.stringify(args));
+    assert.equal(r.stdout, '', JSON.stringify(args));
+    assert.match(r.stderr, /^bank: search: unknown flag --bogus; run "bank search --help"\n$/, JSON.stringify(args));
   }
   rmSync(b, { recursive: true });
 });

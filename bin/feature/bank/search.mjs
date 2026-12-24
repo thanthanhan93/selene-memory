@@ -297,9 +297,13 @@ export const formatPlain = ({ status, hits }) => [
   ...(hits.length ? hits.flatMap(h => [`${h.path}\t${h.via}\t${strength(h)}\t${h.summary}`, `  > ${h.snippet}`]) : ['# no matches']),
 ].join('\n');
 
+const FLAGS = new Set(['--k', '--fts-only', '--sem-only', '--json', '--index']);
+
 /** @param {string[]} args */
 export async function searchMain([sub, ...rest]) {
   const a = [sub, ...rest].filter(x => x !== undefined), ki = a.indexOf('--k');
+  const unknown = a.find(x => x.startsWith('--') && !FLAGS.has(x));
+  if (unknown) { console.error(usageError('search', `bank: search: unknown flag ${unknown}`)); return 2; }
   const defaultK = cfg('search.default_k_count');
   let k = defaultK;
   if (ki >= 0) { const v = a[ki + 1]; if (/^\d+$/.test(v ?? '') && +v >= 1) k = +v; else console.error(`bank: search: --k needs an integer >= 1 (got ${v ?? 'nothing'}); using ${defaultK}`); }

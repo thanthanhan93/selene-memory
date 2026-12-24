@@ -229,12 +229,15 @@ test('wrong arguments print a short error naming the command help and exit non-z
     { args: ['ledger', 'add', '--item', 'x'], code: 2 },
     { args: ['guard', 'list', '--bogus'], code: 2 },
     { args: ['guard', 'show'], code: 2 },
+    { args: ['guard', 'show', 'nope'], code: 2 },
     { args: ['guard', 'bogus'], code: 2 },
     { args: ['recent', '--days', '0'], code: 2 },
     { args: ['role-register'], code: 2 },
     { args: ['search'], code: 2 },
+    { args: ['search', 'topic', '--bogus'], code: 2 },
     { args: ['log-close'], code: 2 },
     { args: ['log-close', join(tmp(), 'missing-log.md')], code: 2 },
+    { args: ['log-close', join(tmp(), 'a.md'), join(tmp(), 'b.md')], code: 2 },
     { args: ['check', '--extra'], code: 2 },
     { args: ['sync', '--bogus'], code: 2 },
     { args: ['sync', '--msg'], code: 1 },
@@ -252,6 +255,30 @@ test('wrong arguments print a short error naming the command help and exit non-z
     assert.equal(r.stdout, '', c.args.join(' '));
     assert.ok(r.stderr.includes(`bank ${name} --help`), `${c.args.join(' ')}: ${r.stderr}`);
   }
+});
+
+test('state and duplicate errors from backlog name the command help and exit 2', () => {
+  const bank = mkbank();
+  const repo = mkrepo('help-state-proj', 'main');
+  const env = envFor(tmp('help-home-'), bank);
+  const run = (...args) => spawnBank(['backlog', ...args], { cwd: repo, env });
+  assert.equal(run('add', 'State item', '--kind', 'feat', '--id', 'state-item', '--intent', 'state checks pass').status, 0);
+  assert.equal(run('todo', 'state-item', '--add', 'one step').status, 0);
+  const cases = [
+    ['status', 'state-item', 'blocked'],
+    ['todo', 'state-item', '--done', '5'],
+    ['add', 'State item', '--kind', 'feat', '--id', 'state-item', '--intent', 'duplicate id'],
+  ];
+  for (const args of cases) {
+    const r = run(...args);
+    assert.equal(r.status, 2, args.join(' '));
+    assert.equal(r.stdout, '', args.join(' '));
+    assert.ok(r.stderr.includes('bank backlog --help'), `${args.join(' ')}: ${r.stderr}`);
+  }
+  const noProject = spawnBank(['backlog', 'list'], { cwd: tmp(), env });
+  assert.equal(noProject.status, 2);
+  assert.equal(noProject.stdout, '');
+  assert.ok(noProject.stderr.includes('bank backlog --help'), noProject.stderr);
 });
 
 test('setup, uninstall and sync reject bad args without touching HOME or bank', () => {

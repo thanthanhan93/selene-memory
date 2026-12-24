@@ -6,7 +6,7 @@ export default {
   stdin: false,
   run(/** @type {string[]} */ args) {
     const [file] = args;
-    if (!file) {
+    if (args.length !== 1 || !file) {
       console.error(usageError('log-close', 'usage: bank log-close <file>'));
       return 2;
     }

@@ -180,7 +180,7 @@ async function addVerb(/** @type {BacklogCtx} */ X) {
     const key = `${kp.prefix}-${nextKeyNum(proj)}`;
     id = idOverride || slug(`${key}-${title}`, ID_MAX);
     if (!okNewId(id)) { console.error(usageError('backlog', `bank: backlog: bad id '${id}' (give --id <a-z0-9->)`)); return 2; }
-    if (existsSync(p(id))) { console.error(`${id} exists; pick another --id`); return 2; }
+    if (existsSync(p(id))) { console.error(usageError('backlog', `${id} exists; pick another --id`)); return 2; }
     const fmLines = [
       `key: ${key}`,
       `created: ${today()}`,
@@ -196,7 +196,7 @@ async function addVerb(/** @type {BacklogCtx} */ X) {
       writeFileSync(p(id), `---\n${fmLines.join('\n')}\n---\n${body}`, { flag: 'wx' });
     } catch (e) {
       const err = /** @type {NodeJS.ErrnoException} */ (e);
-      if (err.code === 'EEXIST') { console.error(`${id} exists; pick another --id`); return 2; }
+      if (err.code === 'EEXIST') { console.error(usageError('backlog', `${id} exists; pick another --id`)); return 2; }
       throw e;
     }
     return 0;
@@ -226,7 +226,7 @@ async function statusVerb(/** @type {BacklogCtx} */ X, /** @type {string} */ a) 
 
   const author = resolveAuthor(X);
   const res = applyStatus(X, a, { isEditOnly, nextArg, author });
-  if (!res.ok) { console.error(res.error); return res.code || 2; }
+  if (!res.ok) { console.error(usageError('backlog', res.error)); return res.code || 2; }
   appendAction({ project: proj, item: a, action: 'backlog:status', detail: `${res.cur || 'unset'} -> ${res.next}` });
   console.log(`${a}: ${res.cur || 'unset'} -> ${res.next}`);
   return 0;
@@ -373,7 +373,7 @@ function todoVerb(/** @type {BacklogCtx} */ X, /** @type {string} */ a) {
   const parsedReplace = parseTodoReplace(replaceRaw);
   if (!parsedReplace.ok) { console.error(usageError('backlog', parsedReplace.error)); return 2; }
   const res = mutateItem(proj, a, content => updateTodos(content, { done: parsedDone.done, add, replace: parsedReplace.replace }));
-  if (!res.ok) { console.error(`bank: backlog todo: ${a}: ${res.error}`); return res.code || 2; }
+  if (!res.ok) { console.error(usageError('backlog', `bank: backlog todo: ${a}: ${res.error}`)); return res.code || 2; }
   console.log(`updated todo: ${a}`);
   return 0;
 }
@@ -600,7 +600,7 @@ const TAKEN_VERBS = { release: releaseVerb, drop: dropVerb, done: doneVerb };
 
 /** @param {string} proj @param {string[]} argv */
 async function backlogCmd(proj, [verb, ...args]) {
-  if (!proj || !isProjectName(proj)) { console.error('bank: backlog needs a project (git repo or --project <name>)'); return 2; }
+  if (!proj || !isProjectName(proj)) { console.error(usageError('backlog', 'bank: backlog needs a project (git repo or --project <name>)')); return 2; }
   /** @type {BacklogCtx} */
   const X = { proj, d: bdir(proj), p: (/** @type {string} */ id) => itemPath(proj, id), c: (/** @type {string} */ id) => claimPath(proj, id), args, ...parseVerbArgs(args) };
   const a = X.positional[0];

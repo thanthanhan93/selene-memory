@@ -60,8 +60,8 @@ export async function main(args, ctx = {}) {
   const root = ctx.root ?? ROOT;
   if (!existsSync(bank)) { console.error(NO_BANK); return 2; }
   const found = findGuard(readGuards(root), id, scope);
-  if (found.error === 'unknown') { console.error(`bank: guard show: unknown guard ${id}`); return 2; }
-  if (found.error === 'ambiguous') { console.error(`bank: guard show: ${id} is declared in scopes ${found.scopes.join(', ')}; pass --scope <scope>`); return 2; }
+  if (found.error === 'unknown') { console.error(usageError('guard', `bank: guard show: unknown guard ${id}`)); return 2; }
+  if (found.error === 'ambiguous') { console.error(usageError('guard', `bank: guard show: ${id} is declared in scopes ${found.scopes.join(', ')}; pass --scope <scope>`)); return 2; }
   let recs = /** @type {ReturnType<typeof readSignals>} */ ([]);
   try { recs = readSignals(bank); } catch (e) { const err = /** @type {NodeJS.ErrnoException} */ (e); console.error(`bank: guard show: signals unreadable (${err.code ?? err.message})`); }
   for (const l of await showLines(found.guard, recs)) console.log(l);
