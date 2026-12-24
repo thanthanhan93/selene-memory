@@ -12,6 +12,7 @@ import { defaultProject } from '../../entity/session-projects.mjs';
 import { appendAction } from '../../entity/action-ledger.mjs';
 import { orcaTerminalHandle, readRoleEntry } from '../../entity/role-map.mjs';
 import { spawnBankBg } from '../../infra/bg.mjs';
+import { usageError } from '../../infra/help.mjs';
 import { assignParentColors, mutateItemRef, tagsOf, setTags, claimKey, linkText, ownerOf, bdir, itemPath, claimPath, items, doneItems, doneParents, byTaken, itemLine, isOpen, doneChecker, slug, okId, okNewId, ID_MAX, KINDS, STATUSES, DISPATCHER_LANES, deriveLane, intentOf, commentsOf, formatComment, appendComment, setIntent, setCause, setCatchable, updateTodos, formatShow, withItemLock, withKeyLock, projectKeyPrefix, nextKeyNum, resolveItemId, mutateItem, closeItem } from '../../entity/backlog.mjs';
 
 const ADD_USAGE = `usage: bank backlog add "<title> (<=5 words)" --kind <${KINDS.join('|')}> [--parent <id>] [--id <id>] [--source <s>] [--intent "<finish line>"] [--assignee <agent>] [--waits-on <item|condition>] [--cause <path:line|PR n>] [--catchable yes|no]`;
@@ -142,26 +143,26 @@ function validateMetaFlags(/** @type {string} */ verb, /** @type {{ hasFlag: (k:
 async function addVerb(/** @type {BacklogCtx} */ X) {
   const { proj, d, p, c, hasFlag, flag, positional } = X;
   const kind = flag('--kind');
-  if (!KINDS.includes(kind)) { console.error(`${ADD_USAGE}`); return 2; }
+  if (!KINDS.includes(kind)) { console.error(usageError('backlog', ADD_USAGE)); return 2; }
   const title = positional.join(' ').replace(/\s+/g, ' ').trim();
-  if (!title) { console.error('bank: backlog add: missing <title> (an argument starting with -- is read as a flag)'); return 2; }
-  if (slug(title).split('-').filter(Boolean).length > 5) { console.error('title too long: <=5 words; put the sentence in --intent'); return 2; }
+  if (!title) { console.error(usageError('backlog', 'bank: backlog add: missing <title> (an argument starting with -- is read as a flag)')); return 2; }
+  if (slug(title).split('-').filter(Boolean).length > 5) { console.error(usageError('backlog', 'title too long: <=5 words; put the sentence in --intent')); return 2; }
   const idOverride = flag('--id');
-  if (idOverride && !okNewId(idOverride)) { console.error(`bank: backlog: bad id '${idOverride}' (give --id <a-z0-9->)`); return 2; }
+  if (idOverride && !okNewId(idOverride)) { console.error(usageError('backlog', `bank: backlog: bad id '${idOverride}' (give --id <a-z0-9->)`)); return 2; }
   const parent = flag('--parent');
-  if (parent && !(okId(parent) && (isOpen(proj, parent) || doneChecker(proj)(parent)))) { console.error(`bank: backlog add: unknown --parent ${parent}; run backlog list`); return 2; }
-  if (hasFlag('--intent') && badFlagVal(flag('--intent'))) { console.error('bank: backlog add: --intent needs a non-empty finish line'); return 2; }
-  if (hasFlag('--assignee') && badToken(flag('--assignee'))) { console.error('bank: backlog add: --assignee needs a non-empty agent id'); return 2; }
-  if (hasFlag('--waits-on') && (badFlagVal(flag('--waits-on')) || isListWaitsOn(flag('--waits-on')))) { console.error('bank: backlog add: --waits-on needs a single item id or condition'); return 2; }
+  if (parent && !(okId(parent) && (isOpen(proj, parent) || doneChecker(proj)(parent)))) { console.error(usageError('backlog', `bank: backlog add: unknown --parent ${parent}; run backlog list`)); return 2; }
+  if (hasFlag('--intent') && badFlagVal(flag('--intent'))) { console.error(usageError('backlog', 'bank: backlog add: --intent needs a non-empty finish line')); return 2; }
+  if (hasFlag('--assignee') && badToken(flag('--assignee'))) { console.error(usageError('backlog', 'bank: backlog add: --assignee needs a non-empty agent id')); return 2; }
+  if (hasFlag('--waits-on') && (badFlagVal(flag('--waits-on')) || isListWaitsOn(flag('--waits-on')))) { console.error(usageError('backlog', 'bank: backlog add: --waits-on needs a single item id or condition')); return 2; }
   const meta = validateMetaFlags('add', X);
-  if (!meta.ok) { console.error(meta.error); return 2; }
+  if (!meta.ok) { console.error(usageError('backlog', meta.error)); return 2; }
   const source = oneLine(flag('--source'));
   const intent = oneLine(flag('--intent'));
   const assignee = hasFlag('--assignee') ? flag('--assignee').trim() : '';
   const waitsOn = hasFlag('--waits-on') ? oneLine(flag('--waits-on')) : '';
-  if (waitsOn && !intent) { console.error('bank: backlog add: --waits-on requires --intent'); return 2; }
+  if (waitsOn && !intent) { console.error(usageError('backlog', 'bank: backlog add: --waits-on requires --intent')); return 2; }
   if (waitsOn && okId(waitsOn) && (waitsOn === (idOverride || '') || (!isOpen(proj, waitsOn) && doneChecker(proj)(waitsOn)))) {
-    console.error(`bank: backlog add: waits-on '${waitsOn}' is invalid or already done`); return 2;
+    console.error(usageError('backlog', `bank: backlog add: waits-on '${waitsOn}' is invalid or already done`)); return 2;
   }
   const kp = projectKeyPrefix(proj);
   if (!kp.ok) { console.error(kp.error); return 2; }
@@ -178,7 +179,7 @@ async function addVerb(/** @type {BacklogCtx} */ X) {
   const rc = withKeyLock(proj, () => {
     const key = `${kp.prefix}-${nextKeyNum(proj)}`;
     id = idOverride || slug(`${key}-${title}`, ID_MAX);
-    if (!okNewId(id)) { console.error(`bank: backlog: bad id '${id}' (give --id <a-z0-9->)`); return 2; }
+    if (!okNewId(id)) { console.error(usageError('backlog', `bank: backlog: bad id '${id}' (give --id <a-z0-9->)`)); return 2; }
     if (existsSync(p(id))) { console.error(`${id} exists; pick another --id`); return 2; }
     const fmLines = [
       `key: ${key}`,
@@ -210,18 +211,18 @@ async function statusVerb(/** @type {BacklogCtx} */ X, /** @type {string} */ a) 
   const nextArg = positional[1];
   const isEditOnly = !nextArg && (hasFlag('--intent') || hasFlag('--waits-on') || hasFlag('--cause') || hasFlag('--catchable'));
   if (!isEditOnly) {
-    if (!nextArg || !STATUSES.includes(nextArg)) { console.error(`bank: backlog status: <status> must be one of ${STATUSES.join('|')}`); return 2; }
-    if (nextArg === 'done') { console.error(`bank: backlog status: use backlog done ${a} to mark an item done`); return 2; }
+    if (!nextArg || !STATUSES.includes(nextArg)) { console.error(usageError('backlog', `bank: backlog status: <status> must be one of ${STATUSES.join('|')}`)); return 2; }
+    if (nextArg === 'done') { console.error(usageError('backlog', `bank: backlog status: use backlog done ${a} to mark an item done`)); return 2; }
   }
-  if (hasFlag('--intent') && badFlagVal(flag('--intent'))) { console.error('bank: backlog status: --intent needs a non-empty finish line'); return 2; }
-  if (hasFlag('--waits-on') && (badFlagVal(flag('--waits-on')) || isListWaitsOn(flag('--waits-on')))) { console.error('bank: backlog status: --waits-on needs a single item id or condition'); return 2; }
-  if (!isEditOnly && hasFlag('--waits-on') && nextArg !== 'todo') { console.error('bank: backlog status: --waits-on is only valid for todo'); return 2; }
-  if (hasFlag('--dispatch') && badToken(flag('--dispatch'))) { console.error('bank: backlog status: --dispatch needs a non-empty dispatch id'); return 2; }
-  if (hasFlag('--dispatch') && (isEditOnly || nextArg !== 'running')) { console.error('bank: backlog status: --dispatch is only valid for running'); return 2; }
-  if (hasFlag('--comment') && badFlagVal(flag('--comment'))) { console.error('bank: backlog status: --comment needs non-empty text'); return 2; }
-  if (hasFlag('--by') && badToken(flag('--by'))) { console.error('bank: backlog status: --by needs a non-empty author'); return 2; }
+  if (hasFlag('--intent') && badFlagVal(flag('--intent'))) { console.error(usageError('backlog', 'bank: backlog status: --intent needs a non-empty finish line')); return 2; }
+  if (hasFlag('--waits-on') && (badFlagVal(flag('--waits-on')) || isListWaitsOn(flag('--waits-on')))) { console.error(usageError('backlog', 'bank: backlog status: --waits-on needs a single item id or condition')); return 2; }
+  if (!isEditOnly && hasFlag('--waits-on') && nextArg !== 'todo') { console.error(usageError('backlog', 'bank: backlog status: --waits-on is only valid for todo')); return 2; }
+  if (hasFlag('--dispatch') && badToken(flag('--dispatch'))) { console.error(usageError('backlog', 'bank: backlog status: --dispatch needs a non-empty dispatch id')); return 2; }
+  if (hasFlag('--dispatch') && (isEditOnly || nextArg !== 'running')) { console.error(usageError('backlog', 'bank: backlog status: --dispatch is only valid for running')); return 2; }
+  if (hasFlag('--comment') && badFlagVal(flag('--comment'))) { console.error(usageError('backlog', 'bank: backlog status: --comment needs non-empty text')); return 2; }
+  if (hasFlag('--by') && badToken(flag('--by'))) { console.error(usageError('backlog', 'bank: backlog status: --by needs a non-empty author')); return 2; }
   const meta = validateMetaFlags('status', X);
-  if (!meta.ok) { console.error(meta.error); return 2; }
+  if (!meta.ok) { console.error(usageError('backlog', meta.error)); return 2; }
 
   const author = resolveAuthor(X);
   const res = applyStatus(X, a, { isEditOnly, nextArg, author });
@@ -294,10 +295,10 @@ export function applyStatus(X, a, { isEditOnly, nextArg, author } = {}) {
 function assignVerb(/** @type {BacklogCtx} */ X, /** @type {string} */ a) {
   const { proj, hasFlag, flag, positional } = X;
   const agent = positional[1];
-  if (badToken(agent)) { console.error('bank: backlog assign: missing or invalid <agent>'); return 2; }
-  if (hasFlag('--reason') && badFlagVal(flag('--reason'))) { console.error('bank: backlog assign: --reason needs non-empty text'); return 2; }
-  if (hasFlag('--comment') && badFlagVal(flag('--comment'))) { console.error('bank: backlog assign: --comment needs non-empty text'); return 2; }
-  if (hasFlag('--by') && badToken(flag('--by'))) { console.error('bank: backlog assign: --by needs a non-empty author'); return 2; }
+  if (badToken(agent)) { console.error(usageError('backlog', 'bank: backlog assign: missing or invalid <agent>')); return 2; }
+  if (hasFlag('--reason') && badFlagVal(flag('--reason'))) { console.error(usageError('backlog', 'bank: backlog assign: --reason needs non-empty text')); return 2; }
+  if (hasFlag('--comment') && badFlagVal(flag('--comment'))) { console.error(usageError('backlog', 'bank: backlog assign: --comment needs non-empty text')); return 2; }
+  if (hasFlag('--by') && badToken(flag('--by'))) { console.error(usageError('backlog', 'bank: backlog assign: --by needs a non-empty author')); return 2; }
   const reason = (hasFlag('--reason') ? flag('--reason') : hasFlag('--comment') ? flag('--comment') : '').replace(/[\r\n]+/g, ' ').trim();
   const author = resolveAuthor(X);
   const res = mutateItem(proj, a, content => {
@@ -319,8 +320,8 @@ function assignVerb(/** @type {BacklogCtx} */ X, /** @type {string} */ a) {
 function commentVerb(/** @type {BacklogCtx} */ X, /** @type {string} */ a) {
   const { proj, hasFlag, flag, positional } = X;
   const text = positional.slice(1).join(' ').replace(/[\r\n]+/g, ' ').trim();
-  if (!text) { console.error('bank: backlog comment: missing "<text>"'); return 2; }
-  if (hasFlag('--by') && badToken(flag('--by'))) { console.error('bank: backlog comment: --by needs a non-empty author'); return 2; }
+  if (!text) { console.error(usageError('backlog', 'bank: backlog comment: missing "<text>"')); return 2; }
+  if (hasFlag('--by') && badToken(flag('--by'))) { console.error(usageError('backlog', 'bank: backlog comment: --by needs a non-empty author')); return 2; }
   const author = resolveAuthor(X);
   const res = mutateItem(proj, a, content => {
     const entry = formatComment(author, text);
@@ -361,16 +362,16 @@ function parseTodoReplace(/** @type {Array<[string | undefined, string | undefin
 
 function todoVerb(/** @type {BacklogCtx} */ X, /** @type {string} */ a) {
   const { proj, flags, pairFlags, seen, positional } = X;
-  for (const f of seen) if (!TODO_FLAGS.has(f)) { console.error(`bank: backlog todo: unknown flag ${f}`); return 2; }
-  if (positional.length > 1) { console.error(TODO_USAGE); return 2; }
+  for (const f of seen) if (!TODO_FLAGS.has(f)) { console.error(usageError('backlog', `bank: backlog todo: unknown flag ${f}`)); return 2; }
+  if (positional.length > 1) { console.error(usageError('backlog', TODO_USAGE)); return 2; }
   const doneRaw = flags('--done'), addRaw = flags('--add'), replaceRaw = pairFlags('--replace');
-  if (!doneRaw.length && !addRaw.length && !replaceRaw.length) { console.error(TODO_USAGE); return 2; }
+  if (!doneRaw.length && !addRaw.length && !replaceRaw.length) { console.error(usageError('backlog', TODO_USAGE)); return 2; }
   const parsedDone = parseTodoDone(doneRaw);
-  if (!parsedDone.ok) { console.error(parsedDone.error); return 2; }
-  for (const v of addRaw) if (badFlagVal(v)) { console.error('bank: backlog todo: --add needs non-empty text'); return 2; }
+  if (!parsedDone.ok) { console.error(usageError('backlog', parsedDone.error)); return 2; }
+  for (const v of addRaw) if (badFlagVal(v)) { console.error(usageError('backlog', 'bank: backlog todo: --add needs non-empty text')); return 2; }
   const add = addRaw.map(v => /** @type {string} */ (v).replace(/[\r\n]+/g, ' ').trim());
   const parsedReplace = parseTodoReplace(replaceRaw);
-  if (!parsedReplace.ok) { console.error(parsedReplace.error); return 2; }
+  if (!parsedReplace.ok) { console.error(usageError('backlog', parsedReplace.error)); return 2; }
   const res = mutateItem(proj, a, content => updateTodos(content, { done: parsedDone.done, add, replace: parsedReplace.replace }));
   if (!res.ok) { console.error(`bank: backlog todo: ${a}: ${res.error}`); return res.code || 2; }
   console.log(`updated todo: ${a}`);
@@ -380,18 +381,18 @@ function todoVerb(/** @type {BacklogCtx} */ X, /** @type {string} */ a) {
 function explicitClaimTarget(/** @type {BacklogCtx} */ X, /** @type {string} */ a) {
   const { hasFlag, flag } = X;
   if (!hasFlag('--branch') || !hasFlag('--checkout')) {
-    console.error('bank: backlog claim: --branch and --checkout must be used together');
+    console.error(usageError('backlog', 'bank: backlog claim: --branch and --checkout must be used together'));
     return { code: 2 };
   }
   const me = flag('--branch'), dir = flag('--checkout');
   if (badToken(me) || me === '?' || me === 'HEAD' || me.split('/').includes('..')) {
-    console.error(`bank: backlog claim: ${a}: invalid --branch '${me || ''}'`); return { code: 2 };
+    console.error(usageError('backlog', `bank: backlog claim: ${a}: invalid --branch '${me || ''}'`)); return { code: 2 };
   }
   if (badFlagVal(dir) || !existsSync(dir)) {
-    console.error(`bank: backlog claim: ${a}: --checkout directory does not exist`); return { code: 2 };
+    console.error(usageError('backlog', `bank: backlog claim: ${a}: --checkout directory does not exist`)); return { code: 2 };
   }
   const cd = git('rev-parse', '--path-format=absolute', '--git-common-dir', { cwd: dir });
-  if (!cd) { console.error(`bank: backlog claim: ${a}: --checkout '${dir}' is not a git checkout`); return { code: 2 }; }
+  if (!cd) { console.error(usageError('backlog', `bank: backlog claim: ${a}: --checkout '${dir}' is not a git checkout`)); return { code: 2 }; }
   return { me, cd };
 }
 
@@ -489,8 +490,8 @@ function startPrecheck(/** @type {BacklogCtx} */ X, /** @type {string} */ id) {
 /** One command for a bot or coordinator starting a ticket: fetch, worktree, claim, assign, running; prints the absolute worktree path. */
 async function startVerb(/** @type {BacklogCtx} */ X, /** @type {string} */ a) {
   const { hasFlag, flag } = X;
-  if (badToken(flag('--assignee'))) { console.error(START_USAGE); return 2; }
-  if (hasFlag('--by') && badToken(flag('--by'))) { console.error('bank: backlog start: --by needs a non-empty author'); return 2; }
+  if (badToken(flag('--assignee'))) { console.error(usageError('backlog', START_USAGE)); return 2; }
+  if (hasFlag('--by') && badToken(flag('--by'))) { console.error(usageError('backlog', 'bank: backlog start: --by needs a non-empty author')); return 2; }
   const pre = startPrecheck(X, a);
   if (!pre.ok) { console.error(`bank: backlog start: ${pre.error}`); return 2; }
   const root = repoRoot();
@@ -560,7 +561,7 @@ function dropVerb(/** @type {BacklogCtx} */ X, /** @type {string} */ a) {
 function doneVerb(/** @type {BacklogCtx} */ X, /** @type {string} */ a) {
   const { proj, d, args, flag } = X;
   const ev = flag('--evidence');
-  if (args.includes('--evidence') && (!ev || ev.startsWith('--'))) { console.error('bank: backlog done: --evidence needs a path'); return 2; }
+  if (args.includes('--evidence') && (!ev || ev.startsWith('--'))) { console.error(usageError('backlog', 'bank: backlog done: --evidence needs a path')); return 2; }
   const res = closeItem(proj, a, /** @type {Parameters<typeof closeItem>[2]} */ (/** @type {unknown} */ ({
     date: today(),
     evidence: ev || 'closed by hand',
@@ -607,13 +608,13 @@ async function backlogCmd(proj, [verb, ...args]) {
   if (verb === 'tag') {
     const [action, ref, tag] = X.positional;
     if (X.seen.size || X.positional.length !== 3 || !['add', 'rm'].includes(action) || !isTagSlug(tag)) {
-      console.error('usage: bank backlog tag add|rm <id> <lowercase-slug>'); return 2;
+      console.error(usageError('backlog', 'usage: bank backlog tag add|rm <id> <lowercase-slug>')); return 2;
     }
     const result = applyTag(proj, ref, /** @type {'add' | 'rm'} */ (action), tag);
-    if (!result.ok) { console.error(result.error); return 2; }
+    if (!result.ok) { console.error(usageError('backlog', result.error)); return 2; }
     console.log(result.message); return 0;
   }
-  if (!a) { console.error(`bank: backlog ${verb}: missing <id|title> (an argument starting with -- is read as a flag)`); return 2; }
+  if (!a) { console.error(usageError('backlog', `bank: backlog ${verb}: missing <id|title> (an argument starting with -- is read as a flag)`)); return 2; }
   if (verb === 'add') return await addVerb(X);
   const id = resolveItemId(proj, a);
   if (!id) { console.error(`unknown item ${a}; run backlog list`); return 2; }
@@ -630,7 +631,7 @@ async function backlogCmd(proj, [verb, ...args]) {
 export async function backlogMain(/** @type {(string | null | undefined)[]} */ args = []) {
   const allRest = /** @type {string[]} */ (args.filter(x => x !== undefined && x !== null));
   if (allRest.some(a => a === '--measure' || a.startsWith('--measure='))) {
-    console.error('bank: backlog: --measure is not supported');
+    console.error(usageError('backlog', 'bank: backlog: --measure is not supported'));
     return 2;
   }
   if (!existsSync(BANK)) {
@@ -641,7 +642,7 @@ export async function backlogMain(/** @type {(string | null | undefined)[]} */ a
   const i = allRest.indexOf('--project'), proj = i >= 0 ? allRest.splice(i, 2)[1] : defaultProject();
   const verb = allRest[0];
   if (!verb || !VERBS.includes(verb)) {
-    console.error(`usage: bank backlog <${VERBS.join('|')}> [args]; add: bank backlog add "<title>" --kind <fix|feat|chore|decision> [--parent <id>]; sync [--bg]`);
+    console.error(usageError('backlog', `usage: bank backlog <${VERBS.join('|')}> [args]; add: bank backlog add "<title>" --kind <fix|feat|chore|decision> [--parent <id>]; sync [--bg]`));
     return 2;
   }
   if (verb === 'sync') return await syncVerb(proj, allRest.includes('--bg'));

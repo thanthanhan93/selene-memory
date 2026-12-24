@@ -88,7 +88,7 @@ test('cli: dead ollama -> exit 0, stderr warning, results on stdout; --json; --k
   assert.equal(r.status, 0); assert.match(r.stderr, /keyword only/); assert.match(r.stdout, /^# mode: fts-only \(embeddings unavailable: /); assert.match(r.stdout, /\nknowledge\/p\/retry\.md\tfts\t/);
   assert.equal(JSON.parse(cli(b, ['pool', '--json', '--k', '1'], env).stdout).results.length, 1);
   assert.equal(cli(b, ['pool', '--fts-only']).stderr, '');
-  assert.equal(cli(b, ['"', '(']).status, 0);
+  assert.equal(cli(b, ['"', '(']).status, 2);
   rmSync(b, { recursive: true });
 });
 
@@ -246,12 +246,12 @@ test('plain columns: fts, sem, fts+sem strength shape; cos for fts hits when vec
   rmSync(b, { recursive: true });
 });
 
-test('cli: no matches prints "# no matches"; operator-only query prints usage on stderr, exit 0', () => {
+test('cli: no matches prints "# no matches"; operator-only query prints usage on stderr, exit 2', () => {
   const b = mk();
   const r = cli(b, ['zzzznomatch', '--fts-only']);
   assert.equal(r.status, 0); assert.equal(r.stdout.trim(), '# no matches');
   const u = cli(b, ['AND', 'OR', 'NOT']);
-  assert.equal(u.status, 0); assert.match(u.stderr, /usage/); assert.equal(u.stdout, '');
+  assert.equal(u.status, 2); assert.match(u.stderr, /usage/); assert.equal(u.stdout, '');
   assert.ok(!hasTerms('AND OR NOT')); assert.ok(hasTerms('AND git'));
   rmSync(b, { recursive: true });
 });
@@ -376,13 +376,14 @@ test('indexAll: BANK_EMBED_INDEX_TIMEOUT_MS is the embed timeout', async () => {
   } finally { rmSync(b, { recursive: true }); }
 });
 
-test('cli: no usable terms (empty, punctuation, operators only) prints usage on stderr and exits 0', () => {
+test('cli: no usable terms (empty, punctuation, operators only) prints usage on stderr and exits 2', () => {
   const b = mk();
   for (const args of [[], ['---'], ['AND', 'OR', 'NOT']]) {
     const r = cli(b, args);
-    assert.equal(r.status, 0, JSON.stringify(args));
+    assert.equal(r.status, 2, JSON.stringify(args));
     assert.equal(r.stdout, '', JSON.stringify(args));
-    assert.match(r.stderr, /^usage: bank\.mjs search /, JSON.stringify(args));
+    assert.match(r.stderr, /^usage: bank search /, JSON.stringify(args));
+    assert.match(r.stderr, /bank search --help/, JSON.stringify(args));
   }
   rmSync(b, { recursive: true });
 });

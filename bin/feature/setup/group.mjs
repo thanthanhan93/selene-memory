@@ -1,6 +1,7 @@
 import { BANK } from '../../infra/roots.mjs';
 import { readGroups, resolveGroup, appendInbox, dropLesson } from '../../entity/group-memory.mjs';
 import { runLearn } from './group-learn.mjs';
+import { usageError } from '../../infra/help.mjs';
 
 const USAGE = 'usage: bank group <inbox <text...>|drop <text...>|learn [--group <name>] [--dry] [--since <iso|Nd|Nh>] [--now <iso>]>';
 
@@ -28,13 +29,13 @@ export async function groupMain(args = []) {
   const [sub, ...rest] = args;
   if (sub === 'inbox' || sub === 'drop') {
     const parsed = parseGroupFlag(rest);
-    if (parsed.error) { console.error(parsed.error); return 2; }
-    if (!parsed.text) { console.error(USAGE); return 2; }
+    if (parsed.error) { console.error(usageError('group', parsed.error)); return 2; }
+    if (!parsed.text) { console.error(usageError('group', USAGE)); return 2; }
     const picked = pickGroup(parsed.group);
-    if (picked.error) { console.error(picked.error); return 2; }
+    if (picked.error) { console.error(usageError('group', picked.error)); return 2; }
     try {
       if (!readGroups(BANK).some(g => g.name === picked.name)) {
-        console.error(`bank: group ${sub}: unknown group ${picked.name}`);
+        console.error(usageError('group', `bank: group ${sub}: unknown group ${picked.name}`));
         return 2;
       }
       if (sub === 'inbox') {
@@ -51,6 +52,6 @@ export async function groupMain(args = []) {
     return 0;
   }
   if (sub === 'learn') return await runLearn(rest);
-  console.error(USAGE);
+  console.error(usageError('group', USAGE));
   return 2;
 }

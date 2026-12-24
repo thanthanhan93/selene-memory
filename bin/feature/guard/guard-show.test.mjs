@@ -138,7 +138,7 @@ test('show: no id -> usage, exit 2', async () => {
   const b = mkbank();
   const r = await capture(() => main([], { bank: b, root: b }));
   assert.equal(r.code, 2);
-  assert.equal(r.err, 'usage: bank guard show <id> [--scope <scope>]');
+  assert.equal(r.err, 'usage: bank guard show <id> [--scope <scope>]; run "bank guard --help"');
   assert.equal((await capture(() => main(['--scope', 'x'], { bank: b, root: b }))).code, 2);
 });
 

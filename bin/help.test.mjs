@@ -1,0 +1,304 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { COMMANDS } from './registry.mjs';
+import { spawnBank, tmp, mkbank, mkrepo, snapshotTree } from './testkit.mjs';
+
+const ROOT = fileURLToPath(new URL('..', import.meta.url));
+const AGENT_HOOK_COMMANDS = ['context', 'group', 'guard', 'ledger', 'role-register', 'log-close', 'ledger-hook', 'context-check', 'git-guard', 'agent-isolation'];
+const DEFAULT_COMMANDS = ['search', 'backlog', 'recent', 'check', 'sync', 'setup', 'uninstall'];
+
+/** @param {string} home @param {string} bank @param {Record<string, string>} [extra] */
+const envFor = (home, bank, extra = {}) => ({ ...process.env, HOME: home, MEMORY_BANK: bank, ...extra });
+const missingBankEnv = () => envFor(tmp('help-home-'), join(tmp('help-nobank-'), 'bank'));
+const flagName = /** @param {string} form */ form => form.split(/\s|=/)[0];
+
+const ACCEPTED_FLAGS = {
+  search: ['--k', '--fts-only', '--sem-only', '--json', '--index'],
+  backlog: ['--project', '--kind', '--parent', '--id', '--source', '--intent', '--assignee', '--waits-on', '--cause', '--catchable', '--evidence', '--dispatch', '--comment', '--reason', '--by', '--add', '--done', '--replace', '--branch', '--checkout', '--force', '--bg'],
+  recent: ['--days'],
+  check: [],
+  sync: ['--msg', '--bg'],
+  setup: ['--dry'],
+  uninstall: ['--dry'],
+  context: ['--global', '--inbox', '--group', '--part', '--session', '--cli', '--worker'],
+  group: ['--group', '--dry', '--since', '--now'],
+  guard: ['--cli', '--scope', '--json'],
+  ledger: ['--action', '--item', '--detail', '--branch', '--cli', '--session', '--project', '--actor', '--role', '--since'],
+  'role-register': ['--terminal', '--role', '--item'],
+  'log-close': [],
+  'ledger-hook': ['--cli'],
+  'context-check': [],
+  'git-guard': [],
+  'agent-isolation': [],
+};
+
+test('every command answers --help and -h with help on stdout, exit 0, without a bank', () => {
+  for (const cmd of COMMANDS) {
+    for (const flag of ['--help', '-h']) {
+      const home = tmp('help-home-');
+      const bank = join(tmp('help-nobank-'), 'bank');
+      const r = spawnBank([cmd.name, flag], { cwd: ROOT, env: envFor(home, bank) });
+      assert.equal(r.status, 0, `${cmd.name} ${flag}: ${r.stderr}`);
+      assert.equal(r.stderr, '', `${cmd.name} ${flag}`);
+      assert.match(r.stdout, new RegExp(`^bank ${cmd.name} - `), `${cmd.name} ${flag}`);
+      assert.ok(r.stdout.includes(cmd.description), `${cmd.name} description`);
+      assert.ok(r.stdout.includes('Examples:'), `${cmd.name} examples heading`);
+      for (const ex of cmd.examples) assert.ok(r.stdout.includes(ex), `${cmd.name}: ${ex}`);
+      if (cmd.subcommands?.length) {
+        assert.ok(r.stdout.includes('Subcommands:'), `${cmd.name} subcommands heading`);
+        for (const s of cmd.subcommands) assert.ok(r.stdout.includes(s.usage), `${cmd.name}: ${s.usage}`);
+      }
+      if (cmd.flags?.length) {
+        assert.ok(r.stdout.includes('Flags:'), `${cmd.name} flags heading`);
+        for (const f of cmd.flags) assert.ok(r.stdout.includes(f.flag), `${cmd.name}: ${f.flag}`);
+      }
+      assert.equal(existsSync(bank), false, `${cmd.name} created a bank`);
+      assert.deepEqual(snapshotTree(home), {}, `${cmd.name} wrote to HOME`);
+    }
+  }
+});
+
+test('--help for setup, sync and uninstall leaves temp HOME and bank unchanged', () => {
+  for (const cmd of ['setup', 'sync', 'uninstall']) {
+    for (const flag of ['--help', '-h']) {
+      const home = tmp('help-home-');
+      const bank = mkbank();
+      mkdirSync(join(home, '.local/bin'), { recursive: true });
+      writeFileSync(join(home, '.local/bin/bank'), 'keep');
+      writeFileSync(join(bank, 'sentinel.txt'), 'keep');
+      const beforeHome = snapshotTree(home), beforeBank = snapshotTree(bank);
+      const r = spawnBank([cmd, flag], { cwd: ROOT, env: envFor(home, bank) });
+      assert.equal(r.status, 0, `${cmd} ${flag}: ${r.stderr}`);
+      assert.deepEqual(snapshotTree(home), beforeHome, `${cmd} ${flag} changed HOME`);
+      assert.deepEqual(snapshotTree(bank), beforeBank, `${cmd} ${flag} changed bank`);
+    }
+  }
+});
+
+test('hook help never reads or processes stdin', () => {
+  const home = tmp('help-home-');
+  const bank = mkbank();
+  const repo = mkrepo('help-hook-proj', 'main');
+  const env = envFor(home, bank);
+  const before = snapshotTree(bank);
+  const ledgerEvent = {
+    hook_event_name: 'PreToolUse',
+    session_id: 'help-sess',
+    cwd: repo,
+    tool_name: 'Bash',
+    tool_input: { command: `orca orchestration worker-start --agent claude --worktree path:${repo} --spec "x" --json` },
+  };
+  const ledger = spawnBank(['ledger-hook', '--cli', 'claude', '--help'], { cwd: repo, env, input: JSON.stringify(ledgerEvent) });
+  assert.equal(ledger.status, 0, ledger.stderr);
+  assert.match(ledger.stdout, /^bank ledger-hook - /);
+  assert.equal(ledger.stderr, '');
+  const agentEvent = { hook_event_name: 'PreToolUse', tool_name: 'Agent', tool_input: { subagent_type: 'explore', isolation: 'worktree', prompt: 'x' } };
+  const isolation = spawnBank(['agent-isolation', '--help'], { cwd: repo, env, input: JSON.stringify(agentEvent) });
+  assert.equal(isolation.status, 0, isolation.stderr);
+  assert.match(isolation.stdout, /^bank agent-isolation - /);
+  assert.equal(isolation.stderr, '');
+  const context = spawnBank(['context-check', '--help'], { cwd: repo, env, input: JSON.stringify({ tokens: 999999 }) });
+  assert.equal(context.status, 0, context.stderr);
+  assert.match(context.stdout, /^bank context-check - /);
+  assert.equal(context.stderr, '');
+  const git = spawnBank(['git-guard', '--help'], { cwd: repo, env, input: JSON.stringify({ hook_event_name: 'PreToolUse', tool_name: 'Bash', tool_input: { command: 'git checkout -b x' } }) });
+  assert.equal(git.status, 0, git.stderr);
+  assert.match(git.stdout, /^bank git-guard - /);
+  assert.equal(git.stderr, '');
+  assert.deepEqual(snapshotTree(bank), before);
+});
+
+test('help after a subcommand prints the command help', () => {
+  for (const args of [['backlog', 'show', '--help'], ['backlog', 'add', '-h'], ['guard', 'run', '--help'], ['guard', 'show', '-h'], ['group', 'learn', '--help'], ['ledger', 'add', '--help'], ['context', 'subagent', '--help']]) {
+    const r = spawnBank(args, { cwd: ROOT, env: missingBankEnv() });
+    assert.equal(r.status, 0, `${args.join(' ')}: ${r.stderr}`);
+    assert.match(r.stdout, new RegExp(`^bank ${args[0]} - `), args.join(' '));
+    assert.equal(r.stderr, '', args.join(' '));
+  }
+});
+
+test('quoted text containing --help reaches the command', () => {
+  const bank = mkbank();
+  const repo = mkrepo('help-text-proj', 'main');
+  const env = envFor(tmp('help-home-'), bank);
+  const add = spawnBank(['backlog', 'add', 'Text item', '--kind', 'feat', '--id', 'text-item', '--intent', 'track text'], { cwd: repo, env });
+  assert.equal(add.status, 0, add.stderr);
+  const comment = spawnBank(['backlog', 'comment', 'text-item', 'fix --help'], { cwd: repo, env });
+  assert.equal(comment.status, 0, comment.stderr);
+  const show = spawnBank(['backlog', 'show', 'text-item'], { cwd: repo, env });
+  assert.equal(show.status, 0, show.stderr);
+  assert.match(show.stdout, /fix --help/);
+});
+
+test('main help shows everyday commands first with the approved layout', () => {
+  const r = spawnBank(['--help'], { cwd: ROOT, env: missingBankEnv() });
+  assert.equal(r.status, 0, r.stderr);
+  assert.equal(r.stderr, '');
+  const approved = [
+    'bank - memory and kanban for agents',
+    '',
+    'Everyday',
+    '  search      find notes',
+    '  backlog     view and update tickets',
+    '  recent      recent sessions',
+    '',
+    'Maintenance',
+    '  check       check the bank',
+    '  sync        commit and push the bank',
+    '  setup       install into Claude, opencode and agy',
+    '  uninstall   remove the install',
+    '',
+    'Examples',
+    '  bank search "opencode quota"',
+    '  bank backlog list',
+    '',
+    'Details: bank <command> --help',
+    'Agent and hook commands: bank --help --all',
+  ];
+  assert.equal(r.stdout, `${approved.join('\n')}\n`);
+  const rows = r.stdout.split('\n').filter(l => l.startsWith('  ') && !l.trim().startsWith('bank '));
+  for (const row of rows) assert.equal(row.indexOf(row.trim().split(/ {2,}/)[1]), 14, row);
+  for (const name of DEFAULT_COMMANDS) assert.ok(r.stdout.split('\n').some(l => l.startsWith(`  ${name} `)), name);
+  for (const name of AGENT_HOOK_COMMANDS) assert.ok(!r.stdout.split('\n').some(l => l.startsWith(`  ${name} `)), name);
+  assert.ok(!r.stdout.includes('Agent\n'));
+  assert.ok(!r.stdout.includes('Hooks\n'));
+});
+
+test('main help --all includes every command with aligned columns', () => {
+  const r = spawnBank(['--help', '--all'], { cwd: ROOT, env: missingBankEnv() });
+  assert.equal(r.status, 0, r.stderr);
+  assert.equal(r.stderr, '');
+  assert.equal(r.stdout.split('\n')[0], 'bank - memory and kanban for agents');
+  const lines = r.stdout.split('\n');
+  assert.ok(lines.includes('Agent'));
+  assert.ok(lines.includes('Hooks'));
+  assert.ok(!r.stdout.includes('Agent and hook commands:'));
+  const width = Math.max(...COMMANDS.map(c => c.name.length)) + 3;
+  assert.equal(width, 'agent-isolation'.length + 3);
+  for (const cmd of COMMANDS) {
+    const row = lines.find(l => l.startsWith(`  ${cmd.name} `));
+    assert.ok(row, cmd.name);
+    assert.ok(row.endsWith(cmd.summary), cmd.name);
+    assert.equal(row.indexOf(cmd.summary), 2 + width, cmd.name);
+  }
+});
+
+test('every command has a description, 1-2 examples and only accepted flags', () => {
+  assert.deepEqual(new Set(COMMANDS.map(c => c.name)), new Set(Object.keys(ACCEPTED_FLAGS)));
+  for (const cmd of COMMANDS) {
+    assert.ok(cmd.summary.trim().length > 0, cmd.name);
+    assert.ok(cmd.description.trim().length > 0, cmd.name);
+    assert.ok(Array.isArray(cmd.examples) && cmd.examples.length >= 1 && cmd.examples.length <= 2, cmd.name);
+    for (const f of cmd.flags ?? []) {
+      assert.ok(ACCEPTED_FLAGS[cmd.name].includes(flagName(f.flag)), `${cmd.name} documents ${f.flag}`);
+      assert.ok(f.description.trim().length > 0, `${cmd.name} ${f.flag}`);
+    }
+    for (const s of cmd.subcommands ?? []) assert.ok(s.description.trim().length > 0, `${cmd.name} ${s.usage}`);
+  }
+  const backlog = COMMANDS.find(c => c.name === 'backlog');
+  assert.ok(backlog.subcommands?.length);
+  for (const verb of ['list', 'show', 'add', 'tag', 'status', 'assign', 'comment', 'todo', 'claim', 'start', 'done', 'release', 'drop', 'sync']) {
+    assert.ok(backlog.subcommands.some(s => s.usage === verb || s.usage.startsWith(`${verb} `)), verb);
+  }
+});
+
+test('unknown and missing commands print a short error naming bank --help and exit 2', () => {
+  for (const args of [['bogus'], []]) {
+    const r = spawnBank(args, { cwd: ROOT, env: missingBankEnv() });
+    assert.equal(r.status, 2, args.join(' '));
+    assert.equal(r.stdout, '');
+    assert.match(r.stderr, /bank --help/);
+    assert.equal(r.stderr.trim().split('\n').length, 1, r.stderr);
+  }
+});
+
+test('wrong arguments print a short error naming the command help and exit non-zero', () => {
+  const repo = mkrepo('help-err-proj', 'main');
+  const cases = [
+    { args: ['backlog', 'bogus'], code: 2 },
+    { args: ['backlog', 'show'], code: 2 },
+    { args: ['backlog', 'add', 'No kind'], code: 2 },
+    { args: ['group', 'bogus'], code: 2 },
+    { args: ['group', 'inbox'], code: 2 },
+    { args: ['group', 'learn', '--bogus'], code: 2 },
+    { args: ['ledger', '--bogus', 'x'], code: 2 },
+    { args: ['ledger', 'add', '--bogus', 'x'], code: 2 },
+    { args: ['ledger', 'add', '--item', 'x'], code: 2 },
+    { args: ['guard', 'list', '--bogus'], code: 2 },
+    { args: ['guard', 'show'], code: 2 },
+    { args: ['guard', 'bogus'], code: 2 },
+    { args: ['recent', '--days', '0'], code: 2 },
+    { args: ['role-register'], code: 2 },
+    { args: ['search'], code: 2 },
+    { args: ['log-close'], code: 2 },
+    { args: ['log-close', join(tmp(), 'missing-log.md')], code: 2 },
+    { args: ['check', '--extra'], code: 2 },
+    { args: ['sync', '--bogus'], code: 2 },
+    { args: ['sync', '--msg'], code: 1 },
+    { args: ['sync', '--msg', join(tmp(), 'missing-msg.txt')], code: 1 },
+    { args: ['git-guard', '--bogus'], code: 2 },
+    { args: ['agent-isolation', '--bogus'], code: 2 },
+    { args: ['context-check', '--bogus'], code: 2 },
+    { args: ['ledger-hook', '--bogus'], code: 2 },
+  ];
+  for (const c of cases) {
+    const bank = tmp('help-err-bank-');
+    const r = spawnBank(c.args, { cwd: repo, env: envFor(tmp('help-home-'), bank), input: '' });
+    const name = c.args[0];
+    assert.equal(r.status, c.code, `${c.args.join(' ')}: ${r.stderr}`);
+    assert.equal(r.stdout, '', c.args.join(' '));
+    assert.ok(r.stderr.includes(`bank ${name} --help`), `${c.args.join(' ')}: ${r.stderr}`);
+  }
+});
+
+test('setup, uninstall and sync reject bad args without touching HOME or bank', () => {
+  for (const cmd of ['setup', 'uninstall', 'sync']) {
+    const home = tmp('help-home-');
+    const bank = mkbank();
+    mkdirSync(join(home, '.local/bin'), { recursive: true });
+    writeFileSync(join(home, '.local/bin/bank'), 'keep');
+    writeFileSync(join(bank, 'sentinel.txt'), 'keep');
+    const beforeHome = snapshotTree(home), beforeBank = snapshotTree(bank);
+    const r = spawnBank([cmd, '--bogus'], { cwd: ROOT, env: envFor(home, bank) });
+    assert.equal(r.status, 2, `${cmd}: ${r.stderr}`);
+    assert.ok(r.stderr.includes(`bank ${cmd} --help`), `${cmd}: ${r.stderr}`);
+    assert.deepEqual(snapshotTree(home), beforeHome, `${cmd} changed HOME`);
+    assert.deepEqual(snapshotTree(bank), beforeBank, `${cmd} changed bank`);
+  }
+});
+
+test('hook exit codes stay 0 and context usage errors stay exit 0', () => {
+  const home = tmp('help-home-');
+  const bank = mkbank();
+  const repo = mkrepo('help-hook-exit-proj', 'main');
+  const env = envFor(home, bank);
+  const silentZero = (args, input) => {
+    const r = spawnBank(args, { cwd: repo, env, input });
+    assert.equal(r.status, 0, `${args.join(' ')}: ${r.stderr}`);
+    assert.equal(r.stdout, '', args.join(' '));
+    assert.equal(r.stderr, '', args.join(' '));
+  };
+  silentZero(['guard', 'run', 'before-tool', '--cli', 'claude'], 'not json');
+  silentZero(['guard', 'run', 'before-tool', '--cli', 'claude'], '[]');
+  silentZero(['guard', 'run', 'before-tool'], '');
+  silentZero(['guard', 'run', 'bogus', '--cli', 'claude'], JSON.stringify({ hook_event_name: 'PreToolUse', session_id: 's', cwd: repo, tool_name: 'Bash', tool_input: { command: 'echo ok' } }));
+  for (const args of [['ledger-hook', '--cli', 'claude'], ['git-guard'], ['agent-isolation'], ['context-check']]) {
+    silentZero(args, '');
+    silentZero(args, 'not json');
+    silentZero(args, '[]');
+  }
+  const usage = spawnBank(['context', 'bogus'], { cwd: repo, env });
+  assert.equal(usage.status, 0);
+  assert.match(usage.stderr, /^usage: bank context </);
+  assert.ok(usage.stderr.includes('bank context --help'));
+  const noBank = spawnBank(['context', 'rules'], { cwd: repo, env: envFor(home, join(tmp(), 'no-bank')) });
+  assert.equal(noBank.status, 0);
+  assert.match(noBank.stderr, /^bank: no bank at /);
+  const bgBacklog = spawnBank(['backlog', 'sync', '--bg'], { cwd: repo, env: envFor(home, join(tmp(), 'no-bank')) });
+  assert.equal(bgBacklog.status, 0);
+  const bgSync = spawnBank(['sync', '--bg'], { cwd: repo, env: envFor(home, join(tmp(), 'no-bank')) });
+  assert.equal(bgSync.status, 0);
+});

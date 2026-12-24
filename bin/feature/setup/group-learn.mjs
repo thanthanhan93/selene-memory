@@ -9,6 +9,7 @@ import { today } from '../../infra/time.mjs';
 import { cacheRoot, initCacheDir } from '../../entity/cache.mjs';
 import { readGroups, readCases, casesPath, recordCase, isDroppedLine, mePath, guidePath, howtoDir, snapshotInboxRaw, clearProcessedInbox, withGroupWriteLock, groupsRoot, groupDir } from '../../entity/group-memory.mjs';
 import { readOwnerMessages } from '../../source/owner-messages.mjs';
+import { usageError } from '../../infra/help.mjs';
 
 const LEARN_USAGE = 'usage: bank group learn [--group <name>] [--dry] [--since <iso|Nd|Nh>] [--now <iso>]';
 const HOWTO_RE = /^[a-z0-9]+(-[a-z0-9]+)*\.md$/;
@@ -714,12 +715,12 @@ function groupNames(bank) {
 /** @param {string[]} [args] @param {{ bank?: string, ask?: any, out?: (s: string) => void }} [opts] */
 export async function runLearn(args = [], { bank = BANK, ask, out = s => writeFileSync(1, s) } = {}) {
   const opts = parseLearnArgs(args);
-  if (opts.error) { console.error(`${opts.error}\n${LEARN_USAGE}`); return 2; }
+  if (opts.error) { console.error(usageError('group', `${opts.error}\n${LEARN_USAGE}`)); return 2; }
   const nowMs = opts.nowMs ?? Date.now();
   let sinceMs;
   if (opts.since !== undefined) {
     const parsed = parseSince(opts.since, nowMs);
-    if (parsed === null) { console.error(`bank: group learn: invalid --since ${opts.since}\n${LEARN_USAGE}`); return 2; }
+    if (parsed === null) { console.error(usageError('group', `bank: group learn: invalid --since ${opts.since}\n${LEARN_USAGE}`)); return 2; }
     sinceMs = parsed;
   }
   const listed = groupNames(bank);
@@ -730,7 +731,7 @@ export async function runLearn(args = [], { bank = BANK, ask, out = s => writeFi
   const listedNames = listed.names;
   const names = [...listedNames];
   if (opts.group) {
-    if (!listedNames.includes(opts.group)) { console.error(`bank: group learn: unknown group ${opts.group}`); return 2; }
+    if (!listedNames.includes(opts.group)) { console.error(usageError('group', `bank: group learn: unknown group ${opts.group}`)); return 2; }
     names.length = 0;
     names.push(opts.group);
   }

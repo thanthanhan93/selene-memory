@@ -12,6 +12,7 @@ import { check } from '../bank/check.mjs';
 import { pstackPinStep, pstackStep, pstackSheetsStep } from './setup-pstack.mjs';
 import { botsStep } from './setup-bots.mjs';
 import { pluginStep } from './setup-plugin.mjs';
+import { usageError } from '../../infra/help.mjs';
 
 const FRAMEWORK_SKILLS_DIR = join(ROOT, 'prompts', 'skills');
 const FRAMEWORK_COMMANDS_DIR = join(ROOT, 'prompts', 'commands');
@@ -540,6 +541,8 @@ async function runSetup() {
 
 /** @param {string[]} [args] */
 export async function setup(args = []) {
+  const extra = args.filter(a => a !== '--dry');
+  if (extra.length) { console.error(usageError('setup', `bank: setup: unknown argument ${extra[0]}`)); return 2; }
   dryMode = args.includes('--dry');
   conflicts = 0;
   firstSection = true;

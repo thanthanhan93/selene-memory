@@ -7,6 +7,7 @@ import { findGuard, tally, byVersion, eventsOf } from '../../entity/guard-view.m
 import { BANK, NO_BANK, ROOT } from '../../infra/roots.mjs';
 import { load2 } from '../../infra/fs.mjs';
 import { one } from '../../infra/util.mjs';
+import { usageError } from '../../infra/help.mjs';
 
 const USAGE = 'usage: bank guard show <id> [--scope <scope>]';
 /** @typedef {ReturnType<typeof readGuards>[number]} Guard */
@@ -52,9 +53,9 @@ export async function main(args, ctx = {}) {
   for (let i = 0; i < args.length; i++) {
     if (args[i] === '--scope' && i + 1 < args.length && !args[i + 1].startsWith('--')) scope = args[++i];
     else if (!args[i].startsWith('--') && !id) id = args[i];
-    else { console.error(USAGE); return 2; }
+    else { console.error(usageError('guard', USAGE)); return 2; }
   }
-  if (!id) { console.error(USAGE); return 2; }
+  if (!id) { console.error(usageError('guard', USAGE)); return 2; }
   const bank = ctx.bank ?? BANK;
   const root = ctx.root ?? ROOT;
   if (!existsSync(bank)) { console.error(NO_BANK); return 2; }

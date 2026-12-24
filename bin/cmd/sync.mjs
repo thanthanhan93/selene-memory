@@ -1,13 +1,31 @@
+import { usageError } from '../infra/help.mjs';
+
 export default {
   needsBank: false,
   stdin: false,
   async run(/** @type {string[]} */ args) {
-    const [sub, ...rest] = args, a = [sub, ...rest], mi = a.indexOf('--msg');
-    if (mi >= 0 && !a[mi + 1]) { console.error('bank sync: cannot read --msg file: missing path'); return 1; }
+    let msgFile = '', bg = false;
+    for (let i = 0; i < args.length; i++) {
+      const a = args[i];
+      if (a === '--bg') bg = true;
+      else if (a === '--msg') {
+        const v = args[i + 1];
+        if (v === undefined || v.startsWith('--')) {
+          console.error(usageError('sync', 'bank sync: cannot read --msg file: missing path'));
+          return 1;
+        }
+        msgFile = v;
+        i++;
+      } else {
+        console.error(usageError('sync', `bank sync: unknown argument ${a}`));
+        return 2;
+      }
+    }
     const { syncBank, syncInBackground } = await import('../feature/bank/sync.mjs');
-    if (a.includes('--bg')) {
-      await syncInBackground(mi >= 0 ? a[mi + 1] : '');
+    if (bg) {
+      await syncInBackground(msgFile);
       return 0;
-    } else return (await syncBank(mi >= 0 ? a[mi + 1] : '')).code;
+    }
+    return (await syncBank(msgFile)).code;
   },
 };

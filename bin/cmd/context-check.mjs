@@ -1,9 +1,11 @@
 import { contextCheck } from '../feature/session/context-check.mjs';
+import { usageError } from '../infra/help.mjs';
 
 export default {
   needsBank: false,
   stdin: true,
-  run(_args, { rawStdin }) {
+  run(args, { rawStdin }) {
+    if (args.length) { console.error(usageError('context-check', 'bank: context-check takes no arguments')); return 2; }
     try {
       contextCheck(rawStdin ?? '');
     } catch (e) {

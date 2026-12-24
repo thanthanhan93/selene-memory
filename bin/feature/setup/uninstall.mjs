@@ -7,6 +7,7 @@ import { AGY_HOOK_KEY, agyHooksFile } from '../../entity/agy-hooks.mjs';
 import { pluginSourceDir } from './setup-plugin.mjs';
 import { claudeRulesSheet, opencodeJson, opencodeSheet, pstackSheets, orcaClaudeProfileHomes, ORCA_PROFILE_SHEET_TARGET, PSTACK_RULES_LINK_TARGET } from './setup-pstack.mjs';
 import { commandLinkName, frameworkSkills, opencodeAgentLinks, opencodeCommandLinks, setupLockDir, skillsHome } from './setup.mjs';
+import { usageError } from '../../infra/help.mjs';
 
 const OPENCODE_SESSION_HANDLE_PLUGIN = './bank-session-handle';
 let dryMode = false;
@@ -192,6 +193,8 @@ function removePlugin() {
 
 /** @param {string[]} [args] */
 export function uninstall(args = []) {
+  const extra = args.filter(a => a !== '--dry');
+  if (extra.length) { console.error(usageError('uninstall', `bank: uninstall: unknown argument ${extra[0]}`)); return 2; }
   dryMode = args.includes('--dry');
   removeLink(join(HOME, '.local', 'bin', 'bank'), join(ROOT, 'bin', 'bank.mjs'));
   removeLink(join(CFG, 'framework'), ROOT);

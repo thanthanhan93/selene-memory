@@ -7,6 +7,7 @@ import { appendAction, FINDING_KINDS, GENERIC_ROLE, readActions, withLedgerLock 
 import { bdir, claimedBy } from '../../entity/backlog.mjs';
 import { botRoleFromCwd, isValidHandle, orcaTerminalHandle, readLaunchEntry, readRoleEntry, readSessionHandle, readSessionRoles, roleMode, writeLaunchEntry, writeRoleEntry, writeSpawningMarker } from '../../entity/role-map.mjs';
 import { hasFlag, readFlag, resolveToken, splitCommandSegments } from '../../infra/shell-parse.mjs';
+import { usageError } from '../../infra/help.mjs';
 
 const REVIEWER_ROLES = new Set(['reviewer']);
 const GENERIC_WORKER_TYPES = new Set(['poteto-agent']);
@@ -877,18 +878,36 @@ export function processLedgerHook(event, { cli: cliArg, bank = BANK, env = proce
   }
 }
 
+/** @param {string[]} args @returns {{ ok: true, cli: string } | { ok: false, error: string }} */
+function parseHookArgs(args) {
+  let cli = '';
+  for (let i = 0; i < args.length; i++) {
+    const a = args[i];
+    if (a === '--cli') {
+      const v = args[i + 1];
+      if (v === undefined || !v || v.startsWith('--')) return { ok: false, error: '--cli needs a value' };
+      cli = v;
+      i++;
+    } else if (a.startsWith('--cli=')) {
+      const v = a.slice(6);
+      if (!v) return { ok: false, error: '--cli needs a value' };
+      cli = v;
+    } else {
+      return { ok: false, error: `unknown argument ${a}` };
+    }
+  }
+  return { ok: true, cli };
+}
+
 /** @param {string[]} [args] @param {{ bank?: string, env?: NodeJS.ProcessEnv, readInput?: () => string }} [opts] */
 export function ledgerHookMain(args = [], { bank = BANK, env = process.env, readInput = readStdin } = {}) {
+  const parsed = parseHookArgs(args);
+  if (!parsed.ok) { console.error(usageError('ledger-hook', `bank: ledger-hook: ${/** @type {{ ok: false, error: string }} */ (parsed).error}`)); return 2; }
   try {
-    let cli = '';
-    for (let i = 0; i < args.length; i++) {
-      if (args[i] === '--cli' && args[i + 1] && !args[i + 1].startsWith('--')) { cli = args[i + 1]; break; }
-      if (args[i].startsWith('--cli=')) { cli = args[i].slice(6); break; }
-    }
     const raw = readInput();
     if (!raw || !raw.trim()) return 0;
     const event = JSON.parse(raw);
-    processLedgerHook(event, { cli, bank, env });
+    processLedgerHook(event, { cli: parsed.cli, bank, env });
   } catch {}
   return 0;
 }

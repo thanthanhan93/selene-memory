@@ -6,6 +6,7 @@ import { tally } from '../../entity/guard-view.mjs';
 import { BANK, NO_BANK, ROOT } from '../../infra/roots.mjs';
 import { clip } from '../../infra/fs.mjs';
 import { one } from '../../infra/util.mjs';
+import { usageError } from '../../infra/help.mjs';
 
 const HEADER = ['id', 'scope', 'effect', 'runs', 'fires', 'errors', 'last', 'behaviour'];
 const USAGE = 'usage: bank guard list [--scope <scope>] [--json]';
@@ -55,7 +56,7 @@ export async function main(args, ctx = {}) {
   for (let i = 0; i < args.length; i++) {
     if (args[i] === '--json') json = true;
     else if (args[i] === '--scope' && i + 1 < args.length && !args[i + 1].startsWith('--')) scope = args[++i];
-    else { console.error(USAGE); return 2; }
+    else { console.error(usageError('guard', USAGE)); return 2; }
   }
   const bank = ctx.bank ?? BANK;
   const root = ctx.root ?? ROOT;

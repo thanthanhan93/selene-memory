@@ -1,6 +1,7 @@
 // Router for `bank guard`: `run` is the hook hot path (silent, exit 0), the other subs load their feature lazily. Used by: bin/bank.mjs via bin/registry.mjs.
 import { readFileSync } from 'node:fs';
 import { BANK, ROOT } from '../infra/roots.mjs';
+import { usageError } from '../infra/help.mjs';
 
 const SUBS = {
   list: () => import('../feature/guard/guard-list.mjs'),
@@ -43,7 +44,7 @@ export default {
     const [sub, ...rest] = args;
     if (sub === 'run') return guardRun(rest);
     if (!Object.hasOwn(SUBS, sub ?? '')) {
-      console.error(USAGE);
+      console.error(usageError('guard', USAGE));
       return 2;
     }
     try {

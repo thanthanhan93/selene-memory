@@ -70,7 +70,7 @@ test('recent: empty bank prints no sessions logged, exit 0', () => {
 
 test('recent: bad args and --file print usage, exit 2', () => {
   const bank = mkbank(), repo = mkrepo('rec-usage');
-  const USAGE = 'usage: bank recent [--days N]\n';
+  const USAGE = 'usage: bank recent [--days N]; run "bank recent --help"\n';
   for (const a of [['--days', '0'], ['--days', '-1'], ['--days', 'x'], ['--days', '1.5'], ['--days'], ['--file', 'a.md'], ['--days', '2', '--file', 'a.md'], ['extra']]) {
     const r = run(bank, repo, 'recent', ...a);
     assert.equal(r.status, 2, a.join(' '));

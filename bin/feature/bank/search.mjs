@@ -10,6 +10,7 @@ export { knowledgeFiles };
 import { cacheRoot, dbPath, initCacheDir } from '../../entity/cache.mjs';
 import { BANK, NO_BANK } from '../../infra/roots.mjs';
 import { cfg } from '../../infra/config.mjs';
+import { usageError } from '../../infra/help.mjs';
 
 const embedModel = () => cfg('external.embed_model');
 
@@ -307,7 +308,7 @@ export async function searchMain([sub, ...rest]) {
   if (!existsSync(BANK)) { console.error(NO_BANK); return 2; }
   try {
     if (a.includes('--index')) { const r = await indexAll(BANK); console.log(`indexed ${r.notes} notes, ${r.chunks} chunks embedded`); return 0; }
-    if (!hasTerms(q)) { console.error('usage: bank.mjs search <terms...> [--k N] [--fts-only|--sem-only] [--json] | search --index (exit 0 on usage error, 2 on unexpected error)'); return 0; }
+    if (!hasTerms(q)) { console.error(usageError('search', 'usage: bank search <terms...> [--k N] [--fts-only|--sem-only] [--json] | bank search --index')); return 2; }
     const r = await searchFull(BANK, q, { k, mode });
     if (a.includes('--json')) console.log(JSON.stringify({ mode: r.mode, status: r.status, results: r.hits }));
     else console.log(formatPlain(r));

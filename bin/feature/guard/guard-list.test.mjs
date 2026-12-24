@@ -110,7 +110,7 @@ test('list: --scope filters, --json prints one JSON line, unknown flag exits 2 w
   const bad = await capture(() => main(['--nope'], { bank: b, root: b }));
   assert.equal(bad.code, 2);
   assert.equal(bad.out, '');
-  assert.equal(bad.err, 'usage: bank guard list [--scope <scope>] [--json]');
+  assert.equal(bad.err, 'usage: bank guard list [--scope <scope>] [--json]; run "bank guard --help"');
   assert.equal((await capture(() => main(['stray'], { bank: b, root: b }))).code, 2);
 });
 
