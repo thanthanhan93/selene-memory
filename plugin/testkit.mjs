@@ -1,0 +1,46 @@
+import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { tmp } from '../bin/testkit.mjs';
+
+export const bank = tmp('plugin-bank-');
+process.env.MEMORY_BANK = bank;
+process.env.BANK_PLUGIN_POLL_MS = '20';
+
+export function put(rel, text) {
+  const file = join(bank, rel);
+  mkdirSync(dirname(file), { recursive: true });
+  writeFileSync(file, text);
+}
+
+export function resetBank() {
+  for (const d of ['work', 'groups', '.cache']) rmSync(join(bank, d), { recursive: true, force: true });
+}
+
+/** @param {{ key: string, title?: string, status?: string, kind?: string, waitsOn?: string, parent?: string, intent?: string, body?: string }} t */
+export const ticketText = ({ key, title = `Title of ${key}`, status = 'ready', kind = 'feat', waitsOn = '', parent = '', intent = 'Do the thing', body = '' }) => [
+  '---', `key: ${key}`, 'created: 2026-01-02', `kind: ${kind}`, `status: ${status}`, ...(waitsOn ? [`waits-on: ${waitsOn}`] : []), '---',
+  `# ${title}`, `Intent: ${intent}`, ...(parent ? [`Parent: ${parent}`] : []),
+  'Todo:', '- [ ] first step', '- [x] second step', '## Notes', body, '## Comments', '',
+].join('\n');
+
+export const putTicket = (project, id, t) => put(`work/${project}/backlog/${id}.md`, ticketText({ key: id.toUpperCase(), ...t }));
+
+export const putDone = (project, id, date, pr) => put(`work/${project}/backlog/done/${id}-${date}.md`,
+  `---\nkey: ${id.toUpperCase()}\nkind: fix\nstatus: done\n---\n# Finished ${id}\nIntent: x\n\nDone: PR ${pr} merged ${date}, branch ${id}\n`);
+
+export const putGroup = (name, repos) => put(`groups/${name}/group.json`, JSON.stringify({ repos, bots: [] }));
+
+/** @param {{ workspaces?: object[], context?: object | null }} [opts] */
+export function fakeOrca({ workspaces = [], context = null } = {}) {
+  const handlers = {}, commands = {}, calls = [], waiters = [], logs = [];
+  const settle = () => { for (const w of [...waiters]) if (calls.filter(c => c.method === w.method).length >= w.count) { waiters.splice(waiters.indexOf(w), 1); w.resolve(); } };
+  const answers = { 'workspace.readContext': () => context, 'workspace.list': () => ({ workspaces }), 'editor.open': () => ({ opened: true }), 'statusBar.update': () => ({ ok: true }) };
+  const orca = {
+    panels: { handle: (name, fn) => { handlers[name] = fn; } },
+    commands: { register: (id, fn) => { commands[id] = fn; } },
+    host: { call: async (method, params) => { calls.push({ method, params }); settle(); return answers[method]?.(params); } },
+    log: m => logs.push(m),
+  };
+  const waitFor = (method, count = 1) => new Promise(resolve => { waiters.push({ method, count, resolve }); settle(); });
+  return { orca, handlers, commands, calls, logs, waitFor, callsOf: method => calls.filter(c => c.method === method) };
+}

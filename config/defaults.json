@@ -93,6 +93,10 @@
     "learn_scan_model": { "default": "sonnet", "env": "BANK_GROUP_LEARN_SCAN_MODEL" },
     "learn_sort_model": { "default": "opus", "env": "BANK_GROUP_LEARN_SORT_MODEL" }
   },
+  "plugin": {
+    "poll_ms": { "default": 3000, "env": "BANK_PLUGIN_POLL_MS" },
+    "done_slice_count": { "default": 5, "env": "BANK_PLUGIN_DONE_SLICE_COUNT" }
+  },
   "serve": {
     "signal_settle_ms": { "default": 2000, "env": "BANK_SERVE_SIGNAL_SETTLE_MS" }
   }
