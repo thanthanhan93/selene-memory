@@ -1,4 +1,4 @@
-import { appendFileSync, existsSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { appendFileSync, existsSync, readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { BANK } from '../infra/roots.mjs';
@@ -52,17 +52,6 @@ export const roleEntryPath = (handle, bank = BANK) => (isValidHandle(handle) ? j
 export const roleMissLogPath = (bank = BANK) => join(cacheRoot(bank), 'role-map-misses.jsonl');
 export const spawningMarkerPath = (bank = BANK) => join(cacheRoot(bank), 'role-map-spawning');
 export const workerSessionsPath = (bank = BANK) => join(cacheRoot(bank), 'role-map-worker-sessions');
-
-/** @param {{ bank?: string, now?: number }} [opts] */
-export function writeSpawningMarker({ bank = BANK, now = Date.now() } = {}) {
-  initCacheDir(bank);
-  const target = spawningMarkerPath(bank);
-  const tmp = `${target}.${process.pid}.tmp`;
-  try {
-    writeFileSync(tmp, `${new Date(now).toISOString()}\n`);
-    renameSync(tmp, target);
-  } catch (e) { rmSync(tmp, { force: true }); throw e; }
-}
 
 /** @param {{ bank?: string, now?: number, windowMs?: number }} [opts] */
 export function spawningMarkerFresh({ bank = BANK, now = Date.now(), windowMs = cfg('timeouts.role_map_spawning_ms') } = {}) {
@@ -192,16 +181,6 @@ export const sessionHandleDir = (bank = BANK) => join(cacheRoot(bank), 'opencode
 /** @param {string} sid @param {string} [bank] */
 export const sessionHandlePath = (sid, bank = BANK) => (typeof sid === 'string' && SID_RE.test(sid) ? join(sessionHandleDir(bank), `${sid}.json`) : '');
 
-/** @param {string} sid @param {string} handle @param {{ bank?: string, now?: number }} [opts] */
-export function writeSessionHandle(sid, handle, { bank = BANK, now = Date.now() } = {}) {
-  if (typeof sid !== 'string' || !SID_RE.test(sid)) throw new Error(`invalid session id: ${String(sid || '')}`);
-  if (!isValidHandle(handle)) throw new Error(`invalid terminal handle: ${String(handle || '')}`);
-  initCacheDir(bank);
-  const entry = { sessionId: sid, handle, writtenAt: new Date(now).toISOString() };
-  writeJson(sessionHandlePath(sid, bank), entry);
-  return entry;
-}
-
 /** @param {string} sid @param {string} [bank] */
 export function readSessionHandle(sid, bank = BANK) {
   const file = sessionHandlePath(sid, bank);
@@ -242,10 +221,4 @@ export function markWorkerSession(sid, bank = BANK, role = '') {
     if (prev && (!validRole || prev === validRole || (isSessionWorkerRole(prev) && !isWorkerRole(validRole)))) return;
     appendFileSync(workerSessionsPath(bank), `${validRole ? `${sid}\t${validRole}` : sid}\n`);
   } catch (e) { const err = /** @type {Error} */ (e); console.error(`bank: role-map: markWorkerSession: ${err.message}`); }
-}
-
-/** @param {any} sid @param {string} [bank] */
-export function isWorkerSession(sid, bank = BANK) {
-  if (typeof sid !== 'string' || !SID_RE.test(sid)) return false;
-  return isSessionWorkerRole(readSessionRoles(bank).get(sid));
 }

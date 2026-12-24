@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { chmodSync, mkdirSync, readFileSync, writeFileSync, existsSync } from 'node:fs';
+import { accessSync, chmodSync, constants, mkdirSync, readFileSync, writeFileSync, existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { SCRIPT, mkrepo, put, snapshotTree, spawnBank, tmp } from '../../testkit.mjs';
 import { spawnProc } from '../../testkit/proc.mjs';
@@ -282,4 +282,57 @@ test('group drop rejects unreadable howto or guide before any write and leaves g
       chmodSync(target, 0o644);
     }
   }
+});
+
+test('group drop changes nothing when the group dir or howto dir refuses writes', (t) => {
+  for (const [prefix, lockedRel, guideLine] of [
+    ['grp-drop-dir-ro-', '.', 'target lesson'],
+    ['grp-drop-dir-ro-howto-only-', '.', 'other lesson'],
+    ['grp-drop-howtodir-ro-', 'howto', 'target lesson'],
+  ]) {
+    const { home, bank, repo } = fixture(prefix);
+    const dir = join(bank, 'groups/cds');
+    mkdirSync(join(dir, 'howto'), { recursive: true });
+    writeFileSync(join(dir, 'guide.md'), `# Guide\n\n- ${guideLine}\n- keep guide\n`);
+    writeFileSync(join(dir, 'howto/x.md'), '# X\n\n- target lesson\n- keep howto\n');
+    writeFileSync(join(dir, 'cases.jsonl'), JSON.stringify({ at: '2026-12-20T00:00:00.000Z', text: 'old', lesson: 'old', count: 1, status: 'active' }) + '\n');
+    const before = snapshotTree(dir);
+    const locked = join(dir, lockedRel);
+    chmodSync(locked, 0o500);
+    try {
+      let writable = true;
+      try { accessSync(locked, constants.W_OK); } catch { writable = false; }
+      if (writable) {
+        t.skip('dir mode does not deny write');
+        return;
+      }
+      const r = spawnBank(['group', 'drop', 'target lesson'], { env: envOf(home, bank), cwd: repo });
+      assert.equal(r.status, 1, `${prefix}: ${r.stderr}`);
+      assert.match(r.stderr, /^bank: group drop: /);
+      assert.deepEqual(snapshotTree(dir), before, prefix);
+    } finally {
+      chmodSync(locked, 0o755);
+    }
+  }
+});
+
+test('group drop rejects a cases.jsonl row that is not a case and leaves guide, howto and cases unchanged', () => {
+  const { home, bank, repo } = fixture('grp-drop-shape-');
+  const dir = join(bank, 'groups/cds');
+  mkdirSync(join(dir, 'howto'), { recursive: true });
+  writeFileSync(join(dir, 'guide.md'), '# Guide\n\n- target lesson\n');
+  writeFileSync(join(dir, 'howto/ops.md'), '# Ops\n\n- target lesson\n');
+  const valid = JSON.stringify({ at: '2026-12-20T00:00:00.000Z', text: 'old', lesson: 'old', count: 1, status: 'active' });
+  for (const row of ['{}', '{"text":1,"lesson":"old"}', '{"text":"old","lesson":["old"]}', 'null', '[]', '"old"']) {
+    writeFileSync(join(dir, 'cases.jsonl'), `${valid}\n${row}\n`);
+    const before = snapshotTree(dir);
+    const r = spawnBank(['group', 'drop', 'target lesson'], { env: envOf(home, bank), cwd: repo });
+    assert.equal(r.status, 1, `${row}: ${r.stdout}${r.stderr}`);
+    assert.match(r.stderr, /bank: group cases .*cases\.jsonl: malformed/, row);
+    assert.deepEqual(snapshotTree(dir), before, row);
+  }
+  writeFileSync(join(dir, 'cases.jsonl'), `${valid}\n`);
+  const ok = spawnBank(['group', 'drop', 'target lesson'], { env: envOf(home, bank), cwd: repo });
+  assert.equal(ok.status, 0, ok.stderr);
+  assert.equal(ok.stdout.trim(), 'dropped: removed 2 line(s) from cds');
 });

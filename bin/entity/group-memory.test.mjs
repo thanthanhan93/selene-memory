@@ -1,10 +1,11 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import fs, { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { syncBuiltinESMExports } from 'node:module';
 import { join } from 'node:path';
-import { g, mkrepo, put, tmp } from '../testkit.mjs';
+import { g, mkrepo, put, snapshotTree, tmp } from '../testkit.mjs';
 import {
-  resolveGroup, redactText, readCases, addDroppedCase, readInbox, dropLesson, meDroppedSectionsText,
+  resolveGroup, redactText, readCases, readInbox, dropLesson, meDroppedSectionsText,
 } from './group-memory.mjs';
 
 test('resolveGroup: repo, git worktree, multi-group, none, bot dir, and repo outside every group', () => {
@@ -114,9 +115,36 @@ test('dropLesson removes guide and howto lines and records the dropped case', ()
   assert.ok(dropped);
   assert.equal(dropped.text, 'old lesson');
   assert.equal(dropped.lesson, 'old lesson');
-  const again = addDroppedCase('cds', { text: 'old lesson', lesson: 'old lesson', at: '2026-12-24T00:00:00.000Z' }, bank);
-  assert.equal(again.text, 'old lesson');
-  assert.equal(readCases('cds', bank).filter(c => c.status === 'dropped').length, 1);
+  const after = snapshotTree(dir);
+  assert.deepEqual(dropLesson('cds', 'Old  Lesson', { bank, now: 1700000001000 }), { removed: 0, files: [] });
+  assert.deepEqual(snapshotTree(dir), after);
+});
+
+test('dropLesson restores already replaced files when a later rename fails', t => {
+  const bank = tmp('grp-drop-rollback-');
+  const dir = join(bank, 'groups', 'cds');
+  mkdirSync(join(dir, 'howto'), { recursive: true });
+  writeFileSync(join(dir, 'guide.md'), Buffer.from('# Guide \xff\n\n- old lesson\n', 'latin1'));
+  writeFileSync(join(dir, 'howto', 'ops.md'), '# Ops\n\n- old lesson\n');
+  writeFileSync(join(dir, 'cases.jsonl'), JSON.stringify({ text: 'a', lesson: 'a', status: 'active' }) + '\n');
+  const before = snapshotTree(dir);
+  const guideBytes = readFileSync(join(dir, 'guide.md'));
+  const realRename = fs.renameSync;
+  const replaced = [];
+  t.after(() => { fs.renameSync = realRename; syncBuiltinESMExports(); });
+  for (const failing of ['howto/ops.md', 'cases.jsonl']) {
+    replaced.length = 0;
+    fs.renameSync = (from, to) => {
+      if (to === join(dir, failing)) throw new Error(`synthetic rename failure ${failing}`);
+      realRename(from, to);
+      replaced.push(to);
+    };
+    syncBuiltinESMExports();
+    assert.throws(() => dropLesson('cds', 'old lesson', { bank }), new RegExp(`synthetic rename failure ${failing}`));
+    assert.ok(replaced.includes(join(dir, 'guide.md')), `${failing}: guide was not replaced before the failure`);
+    assert.deepEqual(snapshotTree(dir), before, failing);
+    assert.deepEqual(readFileSync(join(dir, 'guide.md')), guideBytes, failing);
+  }
 });
 
 test('meDroppedSectionsText keeps only Replies and Decisions sections', () => {

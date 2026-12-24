@@ -4,9 +4,10 @@ import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'n
 import { join } from 'node:path';
 import { SCRIPT, mkrepo, put, spawnBank, tmp } from '../../testkit.mjs';
 import { spawnProc } from '../../testkit/proc.mjs';
-import { writeRoleEntry, writeSessionHandle, writeSpawningMarker } from '../../entity/role-map.mjs';
+import { writeRoleEntry } from '../../entity/role-map.mjs';
 
 const envOf = (home, bank, extra = {}) => ({ ...process.env, HOME: home, MEMORY_BANK: bank, ...extra });
+const markSpawning = bank => put(bank, '.cache/role-map-spawning', `${new Date().toISOString()}\n`);
 const section = (heading, marker, n, width) => `${heading}\n` + Array.from({ length: n }, (_, i) => `- ${marker} line ${i} ${'x'.repeat(width)}`).join('\n') + '\n';
 
 function fixture(prefix) {
@@ -348,7 +349,7 @@ test('role resolution: lead and worker handles, fail-open miss logging, session-
   assert.equal(interactive.stderr, '');
   assert.equal(existsSync(join(bank, '.cache/role-map-misses.jsonl')), false);
 
-  writeSpawningMarker({ bank });
+  markSpawning(bank);
   const miss = spawnBank(['context', 'glossary'], {
     env: runWith({ ORCA_TERMINAL_HANDLE: 'term_unregistered', ORCA_AGENT_LAUNCH: 'launch-1', BANK_ROLE_MAP_WAIT_MS: '60', BANK_ROLE_MAP_POLL_MS: '15' }),
     cwd: repo,
@@ -360,7 +361,7 @@ test('role resolution: lead and worker handles, fail-open miss logging, session-
 
   writeRoleEntry('term_env_lead', 'lead', { bank });
   writeRoleEntry('term_map_rev', 'reviewer', { bank });
-  writeSessionHandle('ses_map_wins', 'term_map_rev', { bank });
+  put(bank, '.cache/opencode-session-handles/ses_map_wins.json', JSON.stringify({ sessionId: 'ses_map_wins', handle: 'term_map_rev', writtenAt: new Date().toISOString() }));
   const mapped = spawnBank(['context', 'role', '--session', 'ses_map_wins'], { env: runWith({ ORCA_TERMINAL_HANDLE: 'term_env_lead' }), cwd: repo });
   assert.equal(mapped.status, 0, mapped.stderr);
   assert.deepEqual(json(mapped), { hit: true, role: 'reviewer', mode: 'worker' });
@@ -368,7 +369,7 @@ test('role resolution: lead and worker handles, fail-open miss logging, session-
   assert.equal(unmapped.status, 0, unmapped.stderr);
   assert.deepEqual(json(unmapped), { hit: true, role: 'lead', mode: 'main' });
 
-  writeSpawningMarker({ bank });
+  markSpawning(bank);
   const delayed = spawnProc(process.execPath, [SCRIPT, 'context', 'role', '--session', 'ses_late1'], {
     env: runWith({ ORCA_TERMINAL_HANDLE: 'term_late', ORCA_AGENT_LAUNCH: 'launch-1', BANK_ROLE_MAP_WAIT_MS: '15000', BANK_ROLE_MAP_POLL_MS: '15' }),
     cwd: repo, t,
@@ -552,4 +553,13 @@ test('context lead loads dropped me sections and inbox only for a promoted worke
   assert.match(spawnBank(['context', 'protocol', '--part', '1'], { env: promoted, cwd: repo }).stdout, /# Group memory protocol/);
   assert.match(spawnBank(['context', 'glossary', '--inbox', '--group'], { env: promoted, cwd: repo }).stdout, /INBOX_LEAD/);
   assert.equal(spawnBank(['context', 'lead'], { env: promoted, cwd: repo }).stdout, '');
+});
+
+test('context rules with no bank explains the fix on stderr only and exits 0', () => {
+  const base = tmp('ctx-no-bank-');
+  const bank = join(base, 'absent');
+  const r = spawnBank(['context', 'rules'], { env: envOf(base, bank), cwd: base });
+  assert.equal(r.status, 0);
+  assert.equal(r.stdout, '');
+  assert.equal(r.stderr, `bank: no bank at ${bank}; clone luna-knowledge-bank there or set MEMORY_BANK\n`);
 });

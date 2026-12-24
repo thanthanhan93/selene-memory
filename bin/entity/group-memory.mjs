@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync, appendFileSync, renameSync, realpathSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync, appendFileSync, renameSync, realpathSync, rmSync } from 'node:fs';
 import { basename, dirname, join, resolve, sep } from 'node:path';
 import { BANK } from '../infra/roots.mjs';
 import { cfg } from '../infra/config.mjs';
@@ -175,33 +175,46 @@ export function readCases(name, bank = BANK) {
   for (const line of readTextStrict(f, 'group cases').split('\n')) {
     const s = line.trim();
     if (!s) continue;
-    try { out.push(JSON.parse(s)); }
+    let o;
+    try { o = JSON.parse(s); }
     catch (e) { throw new Error(`bank: group cases ${f}: ${/** @type {Error} */ (e).message}`); }
+    if (!o || typeof o !== 'object' || Array.isArray(o) || typeof o.text !== 'string' || typeof o.lesson !== 'string') {
+      throw new Error(`bank: group cases ${f}: malformed line, needs string text and lesson`);
+    }
+    out.push(o);
   }
   return out;
 }
 
-function writeCases(name, cases, bank) {
-  const f = casesPath(name, bank);
-  mkdirSync(dirname(f), { recursive: true });
-  const tmp = `${f}.tmp-${process.pid}`;
-  writeFileSync(tmp, cases.map(c => JSON.stringify(c)).join('\n') + (cases.length ? '\n' : ''));
-  renameSync(tmp, f);
+/** @param {{ path: string, content: string }[]} writes */
+function replaceFilesTogether(writes) {
+  const files = writes.map(w => ({
+    ...w,
+    tmp: `${w.path}.tmp-${process.pid}`,
+    original: existsSync(w.path) ? readFileSync(w.path) : null,
+  }));
+  const replaced = [];
+  try {
+    for (const f of files) writeFileSync(f.tmp, f.content);
+    for (const f of files) {
+      renameSync(f.tmp, f.path);
+      replaced.push(f);
+    }
+  } catch (e) {
+    const unrestored = [];
+    for (const f of replaced) {
+      try {
+        if (f.original === null) rmSync(f.path);
+        else writeFileSync(f.path, f.original);
+      } catch { unrestored.push(f.path); }
+    }
+    for (const f of files) try { rmSync(f.tmp, { force: true }); } catch {}
+    if (unrestored.length) throw new Error(`${/** @type {Error} */ (e).message}; could not restore ${unrestored.join(', ')}`, { cause: e });
+    throw e;
+  }
 }
 
 const normText = s => String(s ?? '').trim().toLowerCase().replace(/\s+/g, ' ');
-
-/** @param {string} name @param {{ text?: string, lesson?: string, at?: string }} [opts] @param {string} [bank] */
-export function addDroppedCase(name, { text, lesson, at } = {}, bank = BANK) {
-  const cases = readCases(name, bank);
-  const nt = normText(text), nl = normText(lesson);
-  const existing = cases.find(c => c && c.status === 'dropped' && normText(c.text) === nt && normText(c.lesson) === nl);
-  if (existing) return existing;
-  const entry = { at, text: redactText(text), lesson: redactText(lesson), count: 1, status: 'dropped', droppedAt: at };
-  cases.push(entry);
-  writeCases(name, cases, bank);
-  return entry;
-}
 
 function readDropTarget(path, rel) {
   try { return readFileSync(path, 'utf8'); }
@@ -213,7 +226,7 @@ export function dropLesson(name, text, { bank = BANK, now = Date.now() } = {}) {
   const target = String(text).trim();
   if (!target) return { removed: 0, files: [] };
   return withGroupWriteLock(name, bank, () => {
-    readCases(name, bank);
+    const cases = readCases(name, bank);
     const files = [];
     const gp = guidePath(name, bank);
     if (existsSync(gp)) files.push({ path: gp, rel: 'guide.md' });
@@ -238,12 +251,14 @@ export function dropLesson(name, text, { bank = BANK, now = Date.now() } = {}) {
         changed.push(rel);
       }
     }
-    for (const { path, content } of writes) {
-      const tmp = `${path}.tmp-${process.pid}`;
-      writeFileSync(tmp, content);
-      renameSync(tmp, path);
+    const key = normText(target);
+    if (!cases.some(c => c.status === 'dropped' && normText(c.text) === key && normText(c.lesson) === key)) {
+      const at = new Date(now).toISOString(), text = redactText(target);
+      cases.push({ at, text, lesson: text, count: 1, status: 'dropped', droppedAt: at });
+      mkdirSync(groupDir(name, bank), { recursive: true });
+      writes.push({ path: casesPath(name, bank), content: cases.map(c => JSON.stringify(c) + '\n').join('') });
     }
-    addDroppedCase(name, { text: target, lesson: target, at: new Date(now).toISOString() }, bank);
+    replaceFilesTogether(writes);
     return { removed, files: changed };
   });
 }
