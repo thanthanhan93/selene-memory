@@ -64,14 +64,21 @@ const runGit = async (args, timeout = gitLongMs()) => {
 };
 
 /** @param {string} rel */
-const stagedSecretOf = async rel => scanExempt(rel) ? undefined : secretIn((await runGit(['show', `:0:${rel}`])).stdout);
+const stagedSecretOf = async rel => {
+  if (scanExempt(rel)) return undefined;
+  const res = await runGit(['show', `:0:${rel}`]);
+  if (res.status !== 0) throw new Error(`cannot read staged ${rel}: ${firstLine(res)}`);
+  return secretIn(res.stdout);
+};
 
 /** @returns {Promise<{ path: string, staged: boolean }[]>} */
 async function changedPaths() {
-  const entries = (await runGit(['status', '--porcelain', '--no-renames', '-uall', '-z'])).stdout.split('\0').filter(Boolean);
+  const res = await runGit(['status', '--porcelain', '--no-renames', '-uall', '-z']);
+  if (res.status !== 0) throw new Error(`cannot read git status: ${firstLine(res)}`);
+  const entries = res.stdout.split('\0').filter(Boolean);
   /** @type {Map<string, boolean>} */
   const staged = new Map();
-  for (const e of entries) staged.set(e.slice(3), staged.get(e.slice(3)) || !/[ ?]/.test(e[0]));
+  for (const e of entries) staged.set(e.slice(3), staged.get(e.slice(3)) || (!/[ ?]/.test(e[0]) && e[0] !== 'D'));
   return [...staged].map(([path, isStaged]) => ({ path, staged: isStaged }));
 }
 
@@ -141,17 +148,24 @@ export async function snapshotBank(msgFile = '') {
     }
   }
 
-  const held = [], keepLocal = [], unstage = [];
-  for (const { path, staged } of await changedPaths()) {
-    const localName = secretOf(path);
-    const stagedName = staged ? await stagedSecretOf(path) : undefined;
-    const name = localName ?? stagedName;
-    if (!name) continue;
-    messages.push({ level: 'warn', text: `bank sync: held back ${path} (possible secret ${name})` });
-    held.push(path);
-    if (localName) keepLocal.push(path);
-    if (localName && stagedName) unstage.push(path);
+  const held = [], keepLocal = [], unstage = [], scanMessages = [];
+  try {
+    for (const { path, staged } of await changedPaths()) {
+      const localName = secretOf(path);
+      const stagedName = staged ? await stagedSecretOf(path) : undefined;
+      const name = localName ?? stagedName;
+      if (!name) continue;
+      scanMessages.push({ level: 'warn', text: `bank sync: held back ${path} (possible secret ${name})` });
+      held.push(path);
+      if (localName) keepLocal.push(path);
+      if (localName && stagedName) unstage.push(path);
+    }
+  } catch (e) {
+    const err = /** @type {Error} */ (e);
+    messages.push({ level: 'error', text: `bank sync: ${firstLine({ stdout: '', stderr: err.message || '' })}` });
+    return { code: 1, stop: true, committed: false, held: [], messages };
   }
+  messages.push(...scanMessages);
   let snap = unstage.length ? await runGit(['reset', '-q', '--', ...unstage.map(f => `:(literal)${f}`)]) : { status: 0, stdout: '', stderr: '' };
   if (snap.status === 0) snap = await runGit(['add', '-A', '--', '.', ...keepLocal.map(f => `:(exclude,literal)${f}`)]);
   let committed = false;

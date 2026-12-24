@@ -31,6 +31,7 @@ Index cache: SQLite at `<bank>/.cache/bank.db`, tables `notes(path, hash, summar
 |---|---|---|---|
 | bank | normal | stages every changed file, commits with the `--msg` text or `bank: <project> <date>`, fetch, rebase with autostash when behind, push; prints `bank sync: pulled <n>, pushed <m>` or up to date | - |
 | a changed file | worktree or staged content matches a secret-detection pattern; assignment values that are calls or member chains do not match, and `.html` under `work/<p>/docs/` or `docs/` is not scanned | stderr `held back <file> (possible secret <name>)`; content with the secret is not committed, and a staged secret is unstaged; a clean staged version, or a clean worktree version (or deletion) over a staged secret, is committed; others committed | the worktree file stays as it is |
+| changed-path scan | `git status` or `git show :0:<path>` fails, times out, or output is cut by the buffer limit | one stderr line `bank sync: <reason>`, exit 1 | nothing staged, committed, or pushed |
 | `--msg` | no path or unreadable | stderr, exit 1 | nothing committed |
 | bank | not a repo, or detached HEAD | stderr, exit 1 | none |
 | bank | merge in progress or unmerged paths | stderr, exit 0, nothing staged | resolved by hand |
@@ -54,7 +55,7 @@ Scope: the whole bank.
 | bank | normal | `bank check: ok` or `bank check: <n> error, <m> warn`; error findings under `ERROR`, warn findings grouped under `[Summaries]`, `[Notes]`, `[Refs]`, `[Groups]`, `[Session size]`; then a `SIZE (chars)` table with one row per group showing what a main session of that group loads (the resolved `prompts/group-protocol.md`, bank `me.md`, and the group notebook: `guide.md` plus inbox entries, as `bank context` shows) and the `context.total_warn_chars` limit; plain text; exit 1 on any error, else 0 | user fixes the file |
 | bank | missing | missing-bank message on stderr, exit 1 | none |
 | knowledge note | missing frontmatter | error | - |
-| knowledge note | missing `created` or `summary`, or missing `source` (`source` may be per-fact as `(source: ...)`; not required for an overview or a note whose fact lines are all invalidated, headings ignored) | error | - |
+| knowledge note | missing `created` or `summary`, or missing `source` (`source` may be per-fact as `(source: ...)` in the body; an overview always requires frontmatter `source`) | error | - |
 | any `.md` file under the bank | matches a secret-detection pattern | error with path:line and pattern name, never the value | - |
 | any `.md` file under the bank | cannot be read | error `<path>: unreadable` | - |
 | `groups/<group>/group.json` | missing or invalid: not a JSON object with string arrays `repos` and `bots` | error | - |

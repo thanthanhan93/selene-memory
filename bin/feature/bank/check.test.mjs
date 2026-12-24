@@ -79,7 +79,7 @@ test('check: nested knowledge notes get the same note checks; a valid nested not
   assert.match(r.stdout, /warn: knowledge\/p\/sub\/bad\.md: \d+ chars, warn at 100/);
   assert.match(r.stdout, /warn: knowledge\/p\/sub\/bad\.md:6: src\/a\.ts:42 \(line ref/);
   put(bank, 'knowledge/p/sub/bad.md', noteText());
-  put(bank, 'knowledge/p/sub/overview.md', noteText({ source: '', body: 'x'.repeat(120) + '\n' }));
+  put(bank, 'knowledge/p/sub/overview.md', noteText({ body: 'x'.repeat(120) + '\n' }));
   r = checkRun(bank, { env: { BANK_NOTE_WARN_CHARS: '100' } });
   assert.equal(r.status, 0, r.stdout);
   assert.match(r.stdout, /^bank check: ok$/m);
@@ -157,15 +157,13 @@ test('check: secret in hidden markdown paths errors with location and no value; 
   assert.doesNotMatch(r.stdout + r.stderr, /possible secret/);
 });
 
-test('check: overview and invalidation-only notes pass without source; live fact note without source fails', () => {
+test('check: per-fact source passes; overview and unsourced notes fail', () => {
   const bank = tmp('chk-source-');
-  put(bank, 'knowledge/p/overview.md', noteText({ source: '', body: '- Overview line\n' }));
+  put(bank, 'knowledge/p/overview.md', noteText({ source: '', body: '- Overview line (source: src/a.ts)\n' }));
   let r = checkRun(bank);
-  assert.equal(r.status, 0, r.stdout);
-  put(bank, 'knowledge/p/dead.md', noteText({ source: '', body: '- Old fact (source: src/a.ts; invalid_at: 2026-11-22)\n' }));
-  r = checkRun(bank);
-  assert.equal(r.status, 0, r.stdout);
-  put(bank, 'knowledge/p/dead.md', noteText({ source: '', body: '# Old\n\n- Old fact (invalid_at: 2026-11-22)\n' }));
+  assert.equal(r.status, 1, r.stdout);
+  assert.match(r.stdout, /knowledge\/p\/overview\.md: missing frontmatter field 'source'/);
+  put(bank, 'knowledge/p/overview.md', noteText({ source: 'src/a.ts', body: '- Overview line\n' }));
   r = checkRun(bank);
   assert.equal(r.status, 0, r.stdout);
   put(bank, 'knowledge/p/live.md', noteText({ source: '', body: '# Now\n\n- Live fact\n- Old fact (invalid_at: 2026-11-22)\n' }));
@@ -173,6 +171,9 @@ test('check: overview and invalidation-only notes pass without source; live fact
   assert.equal(r.status, 1, r.stdout);
   assert.match(r.stdout, /knowledge\/p\/live\.md: missing frontmatter field 'source'/);
   put(bank, 'knowledge/p/live.md', noteText({ source: '', body: '- Live fact (source: src/a.ts)\n' }));
+  r = checkRun(bank);
+  assert.equal(r.status, 0, r.stdout);
+  put(bank, 'knowledge/p/dead.md', noteText({ source: '', body: '- Old fact (source: src/a.ts; invalid_at: 2026-11-22)\n' }));
   r = checkRun(bank);
   assert.equal(r.status, 0, r.stdout);
 });

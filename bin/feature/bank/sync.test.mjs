@@ -56,6 +56,10 @@ function mkSyncRepos() {
 const snapshots = (cwd, ref = 'HEAD') => g(cwd, 'log', ref, '--format=%H', '--grep=^bank: ').split(/\r?\n/).filter(Boolean);
 /** @param {string} cwd @param {string} sha */
 const filesOf = (cwd, sha) => g(cwd, 'show', '--name-only', '--format=', sha).split(/\r?\n/).filter(Boolean).sort();
+/** @param {string} bank @param {number} n */
+function putBulkFiles(bank, n) {
+  for (let i = 0; i < n; i++) put(bank, `work/bulk/note-${String(i).padStart(2, '0')}-${'x'.repeat(24)}.md`, `# Note ${i}\n`);
+}
 
 test('bank sync: commits and pushes a dirty bank, then reports up to date', () => {
   const env = mkSyncRepos();
@@ -385,6 +389,60 @@ test('bank sync: push failure keeps the local commit and exits 0 naming the reas
   assert.equal(g(env.remote, 'rev-parse', 'main').trim(), remoteBefore);
   assert.equal(g(env.bank, 'log', '-1', '--format=%s').trim(), `bank: ${basename(env.bank)} ${localDate()}`);
   assert.equal(g(env.bank, 'ls-tree', '-r', '--name-only', 'HEAD', '--', 'knowledge/').trim(), 'knowledge/k.md');
+});
+
+test('bank sync: git status cut by the buffer limit fails closed with one stderr line', () => {
+  const env = mkSyncRepos();
+  const token = 'ghp_' + 'a'.repeat(36);
+  putBulkFiles(env.bank, 59);
+  put(env.bank, 'work/bulk/secret.md', `token ${token}\n`);
+  const localBefore = g(env.bank, 'rev-parse', 'HEAD').trim();
+  const remoteBefore = g(env.remote, 'rev-parse', 'main').trim();
+  const r = spawnBank(['sync'], { env: envOf(env.bank, { BANK_SYNC_GIT_MAX_BUFFER_BYTES: '1000' }), cwd: env.bank });
+  assert.equal(r.status, 1, r.stderr);
+  assert.equal(r.stderr.trimEnd().split('\n').length, 1, r.stderr);
+  assert.match(r.stderr, /^bank sync: cannot read git status: /);
+  assert.doesNotMatch(r.stderr, /held back|\n\s+at /);
+  assert.equal(g(env.bank, 'rev-parse', 'HEAD').trim(), localBefore);
+  assert.equal(g(env.remote, 'rev-parse', 'main').trim(), remoteBefore);
+  assert.ok(!g(env.remote, 'log', '-p', '--all', '--format=%s').includes(token));
+});
+
+test('bank sync: staged git show cut by the buffer limit fails closed with one stderr line', () => {
+  const env = mkSyncRepos();
+  const token = 'ghp_' + 'a'.repeat(36);
+  put(env.bank, 'work/big.md', `${'x'.repeat(1500)}\ntoken ${token}\n`);
+  g(env.bank, 'add', 'work/big.md');
+  const localBefore = g(env.bank, 'rev-parse', 'HEAD').trim();
+  const remoteBefore = g(env.remote, 'rev-parse', 'main').trim();
+  const r = spawnBank(['sync'], { env: envOf(env.bank, { BANK_SYNC_GIT_MAX_BUFFER_BYTES: '1000' }), cwd: env.bank });
+  assert.equal(r.status, 1, r.stderr);
+  assert.equal(r.stderr.trimEnd().split('\n').length, 1, r.stderr);
+  assert.match(r.stderr, /^bank sync: cannot read staged work\/big\.md: /);
+  assert.doesNotMatch(r.stderr, /held back|\n\s+at /);
+  assert.equal(g(env.bank, 'rev-parse', 'HEAD').trim(), localBefore);
+  assert.equal(g(env.remote, 'rev-parse', 'main').trim(), remoteBefore);
+  assert.ok(!g(env.remote, 'log', '-p', '--all', '--format=%s').includes(token));
+});
+
+test('bank sync: a large buffer holds back the secret and pushes the other many files', () => {
+  const env = mkSyncRepos();
+  const token = 'ghp_' + 'a'.repeat(36);
+  putBulkFiles(env.bank, 59);
+  put(env.bank, 'work/bulk/secret.md', `token ${token}\n`);
+  const remoteBefore = g(env.remote, 'rev-parse', 'main').trim();
+  const r = spawnBank(['sync'], { env: envOf(env.bank, { BANK_SYNC_GIT_MAX_BUFFER_BYTES: '100000' }), cwd: env.bank });
+  assert.equal(r.status, 0, r.stderr);
+  assert.match(r.stderr, /bank sync: held back work\/bulk\/secret\.md \(possible secret github token\)/);
+  const snaps = snapshots(env.bank);
+  assert.equal(snaps.length, 1);
+  assert.notEqual(g(env.remote, 'rev-parse', 'main').trim(), remoteBefore);
+  assert.equal(g(env.remote, 'rev-parse', 'main').trim(), snaps[0]);
+  const names = g(env.remote, 'ls-tree', '-r', '--name-only', 'main').split(/\r?\n/).filter(Boolean);
+  assert.equal(names.filter(n => n.startsWith('work/bulk/')).length, 59);
+  assert.equal(names.includes('work/bulk/secret.md'), false);
+  assert.ok(!g(env.remote, 'log', '-p', '--all', '--format=%s').includes(token));
+  assert.ok(existsSync(join(env.bank, 'work/bulk/secret.md')));
 });
 
 test('bank sync: stale .git/index.lock is removed and the file committed', () => {

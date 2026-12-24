@@ -1,13 +1,10 @@
 import { readFileSync, readdirSync, existsSync, statSync } from 'node:fs';
 import { join } from 'node:path';
-import { parse } from './frontmatter.mjs';
 import { inRoot } from './roots.mjs';
 import { cfg } from './config.mjs';
 
 const INDEX_W = 80;
 
-/** @param {string} d */
-export const mds = d => existsSync(d) ? readdirSync(d).filter(f => f.endsWith('.md')).sort() : [];
 /** @returns {string[]} @param {string} d @param {{ soft?: boolean, keep?: (rel: string) => boolean, rel?: string, root?: string }} [opts] */
 export const filesDeep = (d, { soft = false, keep = () => true, rel = '', root = d } = {}) => {
   if (!existsSync(d)) return [];
@@ -20,10 +17,6 @@ export const mdsDeep = (d, { soft = false } = {}) => filesDeep(d, { soft, keep: 
 export const isDir = p => { try { return statSync(p).isDirectory(); } catch { return false; } };
 /** @param {string | URL} f */
 export const load2 = f => { try { return readFileSync(f, 'utf8'); } catch { return ''; } };
-/** @param {string} file */
-export const load = file => { try { return parse(readFileSync(file, 'utf8')); } catch (e) { const err = /** @type {NodeJS.ErrnoException} */ (e); console.error(`bank: skipped ${file}: ${err.code || err.message}`); return null; } };
-/** @param {string} t @param {RegExp} [skip] */
-export const lines = (t, skip) => t.replace(/\n$/, '').split('\n').filter(l => !skip?.test(l)).length;
 /** @param {string} s @param {number} [n] */
 export const clip = (s, n = INDEX_W) => { s = s.replace(/\s+/g, ' ').trim(); return s.length > n ? s.slice(0, n - 1) + '…' : s; };
 /** @param {string} s @param {number} [max] */

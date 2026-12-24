@@ -4,8 +4,6 @@ import { BANK } from '../infra/roots.mjs';
 import { mdsDeep } from '../infra/fs.mjs';
 
 export const notesRoot = (bank = BANK) => join(bank, 'knowledge');
-/** @param {string} scope */
-export const noteDir = scope => join(notesRoot(), scope);
 /** @param {string} scope @param {string} f */
 export const noteRel = (scope, f) => join('knowledge', scope, f);
 /** @param {string} f */
@@ -75,20 +73,10 @@ export const SUMMARY_MAX = 80;
 /** @param {string} rel @param {Record<string, any> | null | undefined} fm */
 export const summaryWarns = (rel, fm) => typeof fm?.summary === 'string' && fm.summary.length > SUMMARY_MAX ? [`warn: ${rel}: summary ${fm.summary.length} chars, over ${SUMMARY_MAX} (one line)`] : [];
 
-/** @param {string} rel */
-const isOverviewRel = rel => rel === 'overview.md' || rel.endsWith('/overview.md');
-/** @param {string} line */
-const isHeading = line => /^ {0,3}#{1,6}(\s|$)/.test(line);
-/** @param {string | undefined} body */
-function isInvalidationOnly(body) {
-  if (body === undefined) return false;
-  return body.split('\n').some(isInvalidFactLine) && stripInvalidFacts(body).split('\n').every(l => !l.trim() || isHeading(l));
-}
-
 /** @param {string} rel @param {Record<string, any> | null | undefined} fm @param {string} [body] */
 export function noteProblems(rel, fm, body) {
   if (!fm) return [`${rel}: missing frontmatter`];
-  const needSource = !isOverviewRel(rel) && !isInvalidationOnly(body) && factSources(body).length === 0;
+  const needSource = !!fm.source || body === undefined || rel.endsWith('/overview.md') || factSources(body).length === 0;
   return fieldProblems(rel, fm, needSource ? ['source', 'created', 'summary'] : ['created', 'summary']);
 }
 
