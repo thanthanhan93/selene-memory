@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -263,8 +263,89 @@ const CHECKS = {
   },
 };
 
+/**
+ * @typedef {{ exact: string, trimmed: string }} ProtocolTexts
+ * @typedef {{ root: string, raw?: string }} RootEntry
+ */
+
+/**
+ * @param {string} raw
+ * @param {{ bank: string, bankBin: string, bankRef: string }} vars
+ */
+export function resolveProtocolText(raw, { bank, bankBin, bankRef }) {
+  return raw
+    .replaceAll('${MEMORY_BANK:-$HOME/bank}', bank)
+    .replaceAll('${BANK_BIN}', bankBin)
+    .replaceAll('${BANK_REF}', bankRef);
+}
+
+/**
+ * @param {string} root
+ * @param {string} bank
+ * @returns {ProtocolTexts}
+ */
+export function loadProtocol(root, bank) {
+  const raw = readFileSync(join(root, 'prompts', 'group-protocol.md'), 'utf8');
+  const exact = resolveProtocolText(raw, {
+    bank,
+    bankBin: join(root, 'bin', 'bank.mjs'),
+    bankRef: join(root, 'prompts', 'protocol'),
+  });
+  return { exact, trimmed: exact.trim() };
+}
+
+/**
+ * @param {string} text
+ * @param {string} needle
+ */
+export function countOccurrences(text, needle) {
+  if (!needle) return 0;
+  let count = 0, at = 0;
+  for (;;) {
+    const i = text.indexOf(needle, at);
+    if (i < 0) return count;
+    count++;
+    at = i + needle.length;
+  }
+}
+
+/**
+ * @param {string} text
+ * @param {ProtocolTexts} protocol
+ */
+export function stripProtocol(text, protocol) {
+  let s = text;
+  for (const needle of [protocol.exact, protocol.trimmed]) {
+    if (needle) s = s.replaceAll(needle, '');
+  }
+  return s;
+}
+
+/**
+ * @param {{ status: number | null, stdout: string, stderr: string }} pocRun
+ * @param {{ status: number | null, stdout: string, stderr: string }} newRun
+ * @param {{ kind: { name: string }, cmdKey: string }} meta
+ * @param {{ roots: RootEntry[], pocProtocol: ProtocolTexts, newProtocol: ProtocolTexts }} ctx
+ */
+export function compareRun(pocRun, newRun, meta, ctx) {
+  const protocol = [];
+  for (const stream of /** @type {const} */ (['stdout', 'stderr'])) {
+    const pc = countOccurrences(pocRun[stream], ctx.pocProtocol.trimmed);
+    const nc = countOccurrences(newRun[stream], ctx.newProtocol.trimmed);
+    if (pc !== nc) protocol.push(`protocol occurrences in ${stream}: poc=${pc} new=${nc}`);
+  }
+  const expectProblems = problemsFor(meta.kind, meta.cmdKey, normalize(pocRun.stdout, ctx.roots));
+  const pStdout = normalize(stripProtocol(pocRun.stdout, ctx.pocProtocol), ctx.roots);
+  const nStdout = normalize(stripProtocol(newRun.stdout, ctx.newProtocol), ctx.roots);
+  const pStderr = normalize(stripProtocol(pocRun.stderr, ctx.pocProtocol), ctx.roots);
+  const nStderr = normalize(stripProtocol(newRun.stderr, ctx.newProtocol), ctx.roots);
+  const statusDiff = pocRun.status !== newRun.status;
+  const same = protocol.length === 0 && expectProblems.length === 0 && !statusDiff && pStdout === nStdout && pStderr === nStderr;
+  return { same, protocol, expectProblems, statusDiff, pStdout, nStdout, pStderr, nStderr };
+}
+
 /** @param {{ name: string } | string} kind @param {string} label */
-function problemsFor(kind, label, stdout) {
+export function problemsFor(kind, label, stdout) {
   const name = typeof kind === 'string' ? kind : kind.name;
   const spec = CHECKS[name]?.[label];
   if (!spec) return [`no expected-content check defined for ${name} / ${label}`];
@@ -384,9 +465,15 @@ function main() {
       { root: pocRoot, raw: poc },
       { root: NEW_ROOT, raw: NEW_ROOT },
     ];
+    const ctx = {
+      roots,
+      pocProtocol: loadProtocol(pocRoot, fx.bank),
+      newProtocol: loadProtocol(NEW_ROOT, fx.bank),
+    };
     const report = [];
     report.push(`PoC: ${pocRoot}`);
     report.push(`New: ${NEW_ROOT}`);
+    report.push('Protocol: each side\'s own resolved protocol text is stripped from stdout/stderr before diffing; protocol occurrence counts are compared first');
     report.push(`Kinds: ${list.length}`);
     let compared = 0, mismatches = 0;
     for (const kind of list) {
@@ -402,20 +489,18 @@ function main() {
         if (p.stdout.trim() !== '') pocNonEmpty = true;
         const label = `bank ${kind.commands[i].join(' ')}`;
         const cmdKey = kind.commands[i].slice(1).join(' ');
-        const pStdout = normalize(p.stdout, roots), nStdout = normalize(n.stdout, roots);
-        const pStderr = normalize(p.stderr, roots), nStderr = normalize(n.stderr, roots);
-        const expectProblems = problemsFor(kind, cmdKey, pStdout);
-        const same = p.status === n.status && pStdout === nStdout && pStderr === nStderr && expectProblems.length === 0;
-        if (same) {
+        const r = compareRun(p, n, { kind, cmdKey }, ctx);
+        if (r.same) {
           report.push(`PASS ${label}`);
           continue;
         }
         mismatches++;
         report.push(`FAIL ${label}`);
-        for (const msg of expectProblems) report.push(`expect: ${msg}`);
-        if (p.status !== n.status) report.push(`exit: poc=${p.status} new=${n.status}`);
-        if (pStdout !== nStdout) report.push(unifiedDiff(pStdout, nStdout, `poc ${label} stdout`, `new ${label} stdout`).trimEnd());
-        if (pStderr !== nStderr) report.push(unifiedDiff(pStderr, nStderr, `poc ${label} stderr`, `new ${label} stderr`).trimEnd());
+        for (const msg of r.protocol) report.push(`protocol: ${msg}`);
+        for (const msg of r.expectProblems) report.push(`expect: ${msg}`);
+        if (r.statusDiff) report.push(`exit: poc=${p.status} new=${n.status}`);
+        if (r.pStdout !== r.nStdout) report.push(unifiedDiff(r.pStdout, r.nStdout, `poc ${label} stdout`, `new ${label} stdout`).trimEnd());
+        if (r.pStderr !== r.nStderr) report.push(unifiedDiff(r.pStderr, r.nStderr, `poc ${label} stderr`, `new ${label} stderr`).trimEnd());
       }
       if (!pocNonEmpty) {
         mismatches++;

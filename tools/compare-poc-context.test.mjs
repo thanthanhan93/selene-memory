@@ -1,0 +1,124 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { compareRun, loadProtocol, problemsFor, resolveProtocolText } from './compare-poc-context.mjs';
+
+const PROTO_OLD = '# Group memory protocol\n\nOld protocol line.\n';
+const PROTO_NEW = '# Group memory protocol\n\nNew protocol line with more detail.\n';
+const GUIDE = '# Group cds guide\n\n- Use small commits.\n';
+const INBOX = '## Said today\n- Owner wants short replies first.\n';
+const PROTOCOL_TEXT = { exact: PROTO_OLD, trimmed: PROTO_OLD.trim() };
+const NEW_PROTOCOL_TEXT = { exact: PROTO_NEW, trimmed: PROTO_NEW.trim() };
+const META = { kind: { name: 'one-group bot' }, cmdKey: 'protocol' };
+const CTX = { roots: [], pocProtocol: PROTOCOL_TEXT, newProtocol: NEW_PROTOCOL_TEXT };
+
+test('resolveProtocolText replaces the three placeholders like context.mjs', () => {
+  const out = resolveProtocolText('${MEMORY_BANK:-$HOME/bank}|${BANK_BIN}|${BANK_REF}', {
+    bank: '/b',
+    bankBin: '/r/bin/bank.mjs',
+    bankRef: '/r/prompts/protocol',
+  });
+  assert.equal(out, '/b|/r/bin/bank.mjs|/r/prompts/protocol');
+});
+
+test('loadProtocol keeps the trailing newline in exact and trims it in trimmed', () => {
+  const root = mkdtempSync(join(tmpdir(), 'compare-proto-'));
+  try {
+    mkdirSync(join(root, 'prompts'), { recursive: true });
+    writeFileSync(join(root, 'prompts', 'group-protocol.md'), 'Bank at ${MEMORY_BANK:-$HOME/bank}\n');
+    const p = loadProtocol(root, '/tmp/b');
+    assert.equal(p.exact, 'Bank at /tmp/b\n');
+    assert.equal(p.trimmed, 'Bank at /tmp/b');
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('different protocol texts with the same guide, me and inbox pass after each side is stripped', () => {
+  const surrounding = `${GUIDE}\n${INBOX}`;
+  const pocOut = `${PROTO_OLD.trim()}\n\n${surrounding}`;
+  const newOut = `${PROTO_NEW.trim()}\n\n${surrounding}`;
+  const meta = { kind: { name: 'one-group bot' }, cmdKey: 'group cds' };
+  const r = compareRun(
+    { status: 0, stdout: pocOut, stderr: '' },
+    { status: 0, stdout: newOut, stderr: '' },
+    meta,
+    CTX,
+  );
+  assert.deepEqual(r.protocol, []);
+  assert.deepEqual(r.expectProblems, []);
+  assert.equal(r.same, true);
+  assert.equal(r.pStdout, r.nStdout);
+});
+
+test('protocol on one side and missing on the other fails even when the rest is identical', () => {
+  const pocOut = `${GUIDE}${PROTO_OLD}`;
+  const newOut = GUIDE;
+  const r = compareRun(
+    { status: 0, stdout: pocOut, stderr: '' },
+    { status: 0, stdout: newOut, stderr: '' },
+    META,
+    CTX,
+  );
+  assert.equal(r.same, false);
+  assert.deepEqual(r.protocol, ['protocol occurrences in stdout: poc=1 new=0']);
+  assert.equal(r.pStdout, r.nStdout);
+});
+
+test('protocol twice on one side and once on the other fails even when the rest is identical', () => {
+  const pocOut = `${GUIDE}${PROTO_OLD}${PROTO_OLD}`;
+  const newOut = `${GUIDE}${PROTO_NEW}`;
+  const r = compareRun(
+    { status: 0, stdout: pocOut, stderr: '' },
+    { status: 0, stdout: newOut, stderr: '' },
+    META,
+    CTX,
+  );
+  assert.equal(r.same, false);
+  assert.deepEqual(r.protocol, ['protocol occurrences in stdout: poc=2 new=1']);
+  assert.equal(r.pStdout, r.nStdout);
+});
+
+test('a change in surrounding guide, me or inbox text or order still fails', () => {
+  const meta = { kind: { name: 'one-group bot' }, cmdKey: 'group cds' };
+  const surrounding = `${GUIDE}\n${INBOX}`;
+  const textChanged = surrounding.replace('Use small commits.', 'Use tiny commits.');
+  const textRun = compareRun(
+    { status: 0, stdout: `${PROTO_OLD.trim()}\n\n${surrounding}`, stderr: '' },
+    { status: 0, stdout: `${PROTO_NEW.trim()}\n\n${textChanged}`, stderr: '' },
+    meta,
+    CTX,
+  );
+  assert.equal(textRun.same, false);
+  assert.deepEqual(textRun.protocol, []);
+  assert.deepEqual(textRun.expectProblems, []);
+  assert.notEqual(textRun.pStdout, textRun.nStdout);
+
+  const reordered = `${INBOX}\n${GUIDE}`;
+  const orderRun = compareRun(
+    { status: 0, stdout: `${PROTO_OLD.trim()}\n\n${surrounding}`, stderr: '' },
+    { status: 0, stdout: `${PROTO_NEW.trim()}\n\n${reordered}`, stderr: '' },
+    meta,
+    CTX,
+  );
+  assert.equal(orderRun.same, false);
+  assert.deepEqual(orderRun.protocol, []);
+  assert.deepEqual(orderRun.expectProblems, []);
+  assert.notEqual(orderRun.pStdout, orderRun.nStdout);
+});
+
+test('expected-content checks still see the protocol heading before stripping', () => {
+  assert.deepEqual(problemsFor('one-group bot', 'protocol', `${PROTO_OLD.trim()}\n\n${GUIDE}`), []);
+  const missing = problemsFor('one-group bot', 'protocol', GUIDE);
+  assert.ok(missing.some(m => m.includes('Group memory protocol')), missing.join('\n'));
+  const r = compareRun(
+    { status: 0, stdout: GUIDE, stderr: '' },
+    { status: 0, stdout: GUIDE, stderr: '' },
+    META,
+    CTX,
+  );
+  assert.equal(r.same, false);
+  assert.ok(r.expectProblems.some(m => m.includes('Group memory protocol')));
+});
