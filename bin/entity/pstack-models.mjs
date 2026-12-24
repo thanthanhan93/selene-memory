@@ -298,7 +298,7 @@ function opencodeCellProblems(role, cell, levels) {
         bad.push(`prompts/pstack/models.md: Models row "${role}" opencode cell "${cell}" carries unknown effort level "${m[2]}" (opencode levels: ${levels.join(', ')})`);
       }
     } else if (/[@#]/.test(entry)) {
-      bad.push(`prompts/pstack/models.md: Models row "${role}" opencode cell "${cell}" carries an effort suffix (effort is chosen per unit; see the default effort row)`);
+      bad.push(`prompts/pstack/models.md: Models row "${role}" opencode cell "${cell}" carries an effort suffix (use #<level> from the Effort levels row)`);
     }
   }
   return bad;

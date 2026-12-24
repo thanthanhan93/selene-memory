@@ -337,7 +337,8 @@ test('registryProblems: accepts opencode #level entries, reports unknown level, 
   const probs = registryProblems(models('| feature | sonnet @high | m @xhigh | vendor/agy-x-medium |'), d);
   assert.equal(probs.length, 3, probs.join('\n'));
   assert.ok(probs.some(p => p.includes('Models row "feature" claude cell "sonnet @high"')), probs.join('\n'));
-  assert.ok(probs.some(p => p.includes('Models row "feature" opencode cell "m @xhigh"')), probs.join('\n'));
+  assert.ok(probs.includes('prompts/pstack/models.md: Models row "feature" opencode cell "m @xhigh" carries an effort suffix (use #<level> from the Effort levels row)'), probs.join('\n'));
+  assert.ok(!probs.some(p => p.includes('opencode cell') && /chosen per unit/.test(p)), probs.join('\n'));
   assert.ok(probs.some(p => p.includes('Models row "feature" agy cell "vendor/agy-x-medium"')), probs.join('\n'));
 });
 
