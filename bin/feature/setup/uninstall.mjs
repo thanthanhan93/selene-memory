@@ -1,12 +1,12 @@
 import { existsSync, lstatSync, readdirSync, readFileSync, readlinkSync, realpathSync, unlinkSync, rmdirSync, writeFileSync } from 'node:fs';
-import { join, dirname, resolve } from 'node:path';
+import { basename, dirname, join, resolve, sep } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { BANK, HOME, CFG, ROOT } from '../../infra/roots.mjs';
 import { tryJson } from '../../infra/util.mjs';
 import { AGY_HOOK_KEY, agyHooksFile } from '../../entity/agy-hooks.mjs';
 import { pluginSourceDir, removePluginSource as removeOwnedPluginSource } from './setup-plugin.mjs';
 import { claudeRulesSheet, opencodeJson, opencodeSheet, pstackSheets, orcaClaudeProfileHomes, ORCA_PROFILE_SHEET_TARGET, PSTACK_RULES_LINK_TARGET } from './setup-pstack.mjs';
-import { setupLockDir, skillsHome } from './setup.mjs';
+import { frameworkSkills, opencodeAgentLinks, opencodeCommandLinks, setupLockDir, skillsHome } from './setup.mjs';
 
 const OPENCODE_SESSION_HANDLE_PLUGIN = './bank-session-handle';
 let dryMode = false;
@@ -14,28 +14,17 @@ let dryMode = false;
 /** @param {string} st @param {string} p */
 const say = (st, p) => console.log(`${st} ${p}`);
 
-/** @param {string} path @param {string} expectedRoot */
-function pointsTo(path, expectedRoot) {
-  try {
-    const raw = readlinkSync(path);
-    const resolved = resolve(dirname(path), raw);
-    if (resolved === expectedRoot || resolved.startsWith(expectedRoot + '/')) return true;
-  } catch {}
-  try {
-    const real = realpathSync(path);
-    if (real === expectedRoot || real.startsWith(expectedRoot + '/')) return true;
-  } catch {}
-  return false;
+/** @param {string} path */
+function linkText(path) {
+  try { return readlinkSync(path); } catch { return ''; }
 }
 
-/** @param {string} path @param {string} expectedRoot */
-function removeLink(path, expectedRoot) {
+/** @param {string} path @param {string | undefined} target */
+function removeLink(path, target) {
   let st = null;
   try { st = lstatSync(path); } catch {}
   if (!st) return;
-  if (!st.isSymbolicLink()) return say('skip', path);
-  if (!pointsTo(path, expectedRoot)) return say('skip', path);
-
+  if (!st.isSymbolicLink() || linkText(path) !== target) return say('skip', path);
   if (dryMode) return say('would remove', path);
   try {
     unlinkSync(path);
@@ -45,15 +34,21 @@ function removeLink(path, expectedRoot) {
   }
 }
 
+/** @param {string} dir @param {Map<string, string>} links @param {(target: string) => string} nameOf */
+function removeLinksIn(dir, links, nameOf) {
+  if (!existsSync(dir)) return;
+  for (const name of readdirSync(dir)) {
+    const path = join(dir, name), text = linkText(path);
+    const retired = text.startsWith(join(ROOT, 'prompts') + sep) && !existsSync(text) && nameOf(text) === name;
+    removeLink(path, retired ? text : links.get(name));
+  }
+}
+
+/** @param {string} dir */
+const removeSkillLinks = dir => removeLinksIn(dir, new Map(frameworkSkills()), basename);
+
 function removeClaudeLinks() {
-  for (const skillsDir of new Set([skillsHome(), join(HOME, '.claude', 'skills')])) {
-    if (!existsSync(skillsDir)) continue;
-    for (const f of readdirSync(skillsDir)) removeLink(join(skillsDir, f), ROOT);
-  }
-  const agentsDir = join(HOME, '.claude', 'agents');
-  if (existsSync(agentsDir)) {
-    for (const f of readdirSync(agentsDir)) removeLink(join(agentsDir, f), ROOT);
-  }
+  for (const dir of new Set([skillsHome(), join(HOME, '.claude', 'skills')])) removeSkillLinks(dir);
 }
 
 /** @param {string} oc */
@@ -75,17 +70,11 @@ function removeOpencodeCliPlugin(oc) {
 function removeOpencodeLinks() {
   const oc = join(HOME, '.config', 'opencode');
   if (!existsSync(oc)) return;
-  removeLink(join(oc, 'plugins', 'memory-bank.js'), ROOT);
-  removeLink(join(oc, 'bank-session-handle'), ROOT);
+  removeLink(join(oc, 'plugins', 'memory-bank.js'), join(ROOT, 'adapters', 'opencode', 'bank.js'));
+  removeLink(join(oc, 'bank-session-handle'), join(ROOT, 'adapters', 'opencode', 'session-handle'));
   removeOpencodeCliPlugin(oc);
-  const ocAgents = join(oc, 'agents');
-  if (existsSync(ocAgents)) {
-    for (const f of readdirSync(ocAgents)) removeLink(join(ocAgents, f), ROOT);
-  }
-  const ocCmds = join(oc, 'commands');
-  if (existsSync(ocCmds)) {
-    for (const f of readdirSync(ocCmds)) removeLink(join(ocCmds, f), ROOT);
-  }
+  removeLinksIn(join(oc, 'agents'), opencodeAgentLinks(), basename);
+  removeLinksIn(join(oc, 'commands'), opencodeCommandLinks(), target => `${basename(dirname(target))}.md`);
 }
 
 function removeAgyHooks() {
@@ -102,14 +91,8 @@ function removeAgyHooks() {
   }
 }
 
-function removeAgyLinks() {
-  const dir = join(HOME, '.gemini', 'config', 'skills');
-  if (!existsSync(dir)) return;
-  for (const name of readdirSync(dir)) removeLink(join(dir, name), ROOT);
-}
-
 function removeGlobalInstructionLinks() {
-  const target = join(ROOT, 'prompts', 'global');
+  const target = join(ROOT, 'prompts', 'global', 'CLAUDE.md');
   removeLink(join(HOME, '.claude', 'CLAUDE.md'), target);
   removeLink(join(HOME, '.gemini', 'GEMINI.md'), target);
 }
@@ -148,30 +131,13 @@ function removeOpencodeSheetInstruction() {
   }
 }
 
-/** @param {string} path @param {string} target */
-function removeExactLink(path, target) {
-  let st = null;
-  try { st = lstatSync(path); } catch {}
-  if (!st) return;
-  let raw = '';
-  if (st.isSymbolicLink()) try { raw = readlinkSync(path); } catch {}
-  if (raw !== target) return say('skip', path);
-  if (dryMode) return say('would remove', path);
-  try {
-    unlinkSync(path);
-    say('removed', path);
-  } catch (e) {
-    console.error(`bank uninstall: failed to remove ${path}: ${/** @type {Error} */ (e).message}`);
-  }
-}
-
 function removePstackSheets() {
   for (const { path, content } of pstackSheets()) {
     const gone = removeSheet(path, content);
     if (gone && path === opencodeSheet()) removeOpencodeSheetInstruction();
   }
-  removeExactLink(claudeRulesSheet(), PSTACK_RULES_LINK_TARGET);
-  for (const home of orcaClaudeProfileHomes()) removeExactLink(join(home, 'pstack-models.md'), ORCA_PROFILE_SHEET_TARGET);
+  removeLink(claudeRulesSheet(), PSTACK_RULES_LINK_TARGET);
+  for (const home of orcaClaudeProfileHomes()) removeLink(join(home, 'pstack-models.md'), ORCA_PROFILE_SHEET_TARGET);
 }
 
 function removePluginSource() {
@@ -223,18 +189,18 @@ function removePlugin() {
 /** @param {string[]} [args] */
 export function uninstall(args = []) {
   dryMode = args.includes('--dry');
-  removeLink(join(HOME, '.local', 'bin', 'bank'), ROOT);
+  removeLink(join(HOME, '.local', 'bin', 'bank'), join(ROOT, 'bin', 'bank.mjs'));
   removeLink(join(CFG, 'framework'), ROOT);
   const bankTarget = existsSync(BANK) ? realpathSync(BANK) : resolve(BANK);
   removeLink(join(CFG, 'bank'), bankTarget);
   removeGlobalInstructionLinks();
   removeClaudeLinks();
   removePstackSheets();
-  removeLink(join(HOME, '.agents', 'playbooks', 'bank.md'), ROOT);
-  removeLink(join(HOME, '.agents', 'playbooks', 'orca.md'), ROOT);
+  removeLink(join(HOME, '.agents', 'playbooks', 'bank.md'), join(ROOT, 'prompts', 'pstack', 'bank.md'));
+  removeLink(join(HOME, '.agents', 'playbooks', 'orca.md'), join(ROOT, 'prompts', 'pstack', 'orca.md'));
   removeOpencodeLinks();
   removeAgyHooks();
-  removeAgyLinks();
+  removeSkillLinks(join(HOME, '.gemini', 'config', 'skills'));
   const { failed, confirmed } = removePlugin();
   if (confirmed) removePluginSource();
   removeEmptyConfigDir();

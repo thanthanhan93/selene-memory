@@ -297,9 +297,18 @@ function skillDirs(dir) {
 }
 
 /** @param {string | string[]} [dirs] */
-function frameworkSkills(dirs = [FRAMEWORK_SKILLS_DIR, FRAMEWORK_COMMANDS_DIR]) {
+export function frameworkSkills(dirs = [FRAMEWORK_SKILLS_DIR, FRAMEWORK_COMMANDS_DIR]) {
   return (Array.isArray(dirs) ? dirs : [dirs]).flatMap(skillDirs);
 }
+
+/** @returns {Map<string, string>} */
+export const opencodeAgentLinks = () => {
+  const dir = join(ROOT, 'prompts', 'agents');
+  return new Map(readdirSync(dir).filter(f => f.endsWith('.md')).map(f => [f, join(dir, f)]));
+};
+
+/** @returns {Map<string, string>} */
+export const opencodeCommandLinks = () => new Map(frameworkSkills(FRAMEWORK_COMMANDS_DIR).map(([name, dir]) => [`${name}.md`, join(dir, 'SKILL.md')]));
 
 /** @param {NodeJS.ProcessEnv} [env] @param {string} [home] */
 export const skillsHome = (env = process.env, home = HOME) => {
@@ -400,12 +409,10 @@ function opencodeStep() {
   link(join(oc, 'plugins', 'memory-bank.js'), join(ROOT, 'adapters', 'opencode', 'bank.js'));
   link(join(oc, 'bank-session-handle'), join(ROOT, 'adapters', 'opencode', 'session-handle'), true);
   syncOpencodeCliJson(join(oc, 'cli.json'));
-  const repoAgents = readdirSync(join(ROOT, 'prompts', 'agents')).filter(f => f.endsWith('.md'));
-  for (const f of repoAgents) link(join(oc, 'agents', f), join(ROOT, 'prompts', 'agents', f));
-  removeStaleFrameworkLinks(join(oc, 'agents'), new Set(repoAgents));
-  const commands = frameworkSkills(FRAMEWORK_COMMANDS_DIR);
-  for (const [name, dir] of commands) link(join(oc, 'commands', `${name}.md`), join(dir, 'SKILL.md'));
-  removeStaleFrameworkLinks(join(oc, 'commands'), new Set(commands.map(([name]) => `${name}.md`)));
+  for (const [dir, links] of /** @type {[string, Map<string, string>][]} */ ([['agents', opencodeAgentLinks()], ['commands', opencodeCommandLinks()]])) {
+    for (const [name, target] of links) link(join(oc, dir, name), target);
+    removeStaleFrameworkLinks(join(oc, dir), new Set(links.keys()));
+  }
 }
 
 function agyHooksStep() {

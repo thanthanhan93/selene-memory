@@ -154,6 +154,54 @@ test('setup rerun preserves a user file in plugin-source and removes stale repo-
   assert.ok(existsSync(join(stage, 'prompts/commands/handoff/SKILL.md')));
 });
 
+test('setup rerun refuses to stage over a user file in plugin-source, reports the conflict, and recovers once it is gone', () => {
+  const fw = copiedFramework();
+  const home = setupTmp();
+  seedPinnedPstack(home);
+  const env = claudeEnv(home);
+  const rel = 'prompts/commands/extra/SKILL.md';
+  const stage = join(home, '.config/luna-bank/plugin-source');
+  const first = runFrom(fw, env, 'setup');
+  assert.equal(first.status, 0, first.stdout + first.stderr);
+
+  mkdirSync(join(stage, 'prompts/commands/extra'), { recursive: true });
+  writeFileSync(join(stage, rel), '# user text\n');
+  mkdirSync(join(fw, 'prompts/commands/extra'), { recursive: true });
+  writeFileSync(join(fw, rel), '# repo text\n');
+
+  const conflict = /^conflict ~\/\.config\/luna-bank\/plugin-source\/prompts\/commands\/extra\/SKILL\.md$/m;
+  for (const args of [['setup'], ['setup'], ['setup', '--dry']]) {
+    const r = runFrom(fw, env, ...args);
+    assert.equal(readFileSync(join(stage, rel), 'utf8'), '# user text\n');
+    assert.equal(r.status, 1, r.stdout + r.stderr);
+    assert.match(r.stdout, conflict);
+  }
+
+  rmSync(join(stage, rel));
+  const resolved = runFrom(fw, env, 'setup');
+  assert.equal(resolved.status, 0, resolved.stdout + resolved.stderr);
+  assert.equal(readFileSync(join(stage, rel), 'utf8'), '# repo text\n');
+});
+
+test('setup rerun reports a user file that sits where the repo now stages a directory', () => {
+  const fw = copiedFramework();
+  const home = setupTmp();
+  seedPinnedPstack(home);
+  const env = claudeEnv(home);
+  const first = runFrom(fw, env, 'setup');
+  assert.equal(first.status, 0, first.stdout + first.stderr);
+
+  const userFile = join(home, '.config/luna-bank/plugin-source/prompts/commands/extra');
+  writeFileSync(userFile, 'user text\n');
+  mkdirSync(join(fw, 'prompts/commands/extra'), { recursive: true });
+  writeFileSync(join(fw, 'prompts/commands/extra/SKILL.md'), '# repo text\n');
+
+  const r = runFrom(fw, env, 'setup');
+  assert.equal(r.status, 1, r.stdout + r.stderr);
+  assert.match(r.stdout, /^conflict ~\/\.config\/luna-bank\/plugin-source\/prompts\/commands\/extra$/m);
+  assert.equal(readFileSync(userFile, 'utf8'), 'user text\n');
+});
+
 test('setup writes only below the temp HOME and MEMORY_BANK, and a conflict is reported and not overwritten', () => {
   const base = tmp('setup-scope-'), home = join(base, 'home'), bank = join(base, 'bank');
   mkdirSync(home, { recursive: true });

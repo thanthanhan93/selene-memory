@@ -199,6 +199,54 @@ test('uninstall removes only what this repo owns, reverts config, and preserves 
   assert.equal(readlinkSync(oldLink), join(old, 'bin/bank.mjs'));
 });
 
+test('uninstall keeps user-created symlinks into this repo and removes the links setup wrote', () => {
+  const home = tmp('setup-user-links-'), bank = join(home, 'bank');
+  seedPinnedPstack(home);
+  seedAgyPstack(home);
+  const oc = join(home, '.config/opencode');
+  mkdirSync(oc, { recursive: true });
+  const env = claudeEnv(home, { bank });
+  const setup = run(env, 'setup');
+  assert.equal(setup.status, 0, setup.stdout + setup.stderr);
+
+  /** @type {Array<[string, string]>} */
+  const userLinks = [
+    [join(home, '.claude/skills/my-handoff-copy'), join(ROOT_DIR, 'prompts/commands/handoff')],
+    [join(home, '.claude/skills/utility'), join(ROOT_DIR, 'prompts/skills/utility')],
+    [join(home, '.claude/agents/reviewer.md'), join(ROOT_DIR, 'prompts/agents/reviewer.md')],
+    [join(home, '.gemini/config/skills/my-handoff-copy'), join(ROOT_DIR, 'prompts/commands/handoff')],
+    [join(oc, 'agents/my-reviewer.md'), join(ROOT_DIR, 'prompts/agents/reviewer.md')],
+    [join(oc, 'commands/my-handoff.md'), join(ROOT_DIR, 'prompts/commands/handoff/SKILL.md')],
+    [join(home, '.agents/playbooks/orca.md'), join(ROOT_DIR, 'prompts/pstack/bank.md')],
+  ];
+  for (const [p, target] of userLinks) {
+    mkdirSync(dirname(p), { recursive: true });
+    symlinkSync(target, p);
+  }
+  const retired = [
+    [join(home, '.claude/skills/retired'), join(ROOT_DIR, 'prompts/commands/retired')],
+    [join(oc, 'commands/retired.md'), join(ROOT_DIR, 'prompts/commands/retired/SKILL.md')],
+    [join(oc, 'agents/retired.md'), join(ROOT_DIR, 'prompts/agents/retired.md')],
+  ];
+  for (const [p, target] of retired) symlinkSync(target, p);
+
+  const r = run(env, 'uninstall');
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  const lost = userLinks.filter(([p, target]) => {
+    try { return readlinkSync(p) !== target; } catch { return true; }
+  }).map(([p]) => p.slice(home.length + 1));
+  assert.deepEqual(lost, []);
+  for (const p of [
+    join(home, '.claude/skills/handoff'),
+    join(home, '.claude/skills/gemini-research'),
+    join(home, '.gemini/config/skills/handoff'),
+    join(oc, 'agents/reviewer.md'),
+    join(oc, 'commands/handoff.md'),
+    join(home, '.agents/playbooks/bank.md'),
+    ...retired.map(([p]) => p),
+  ]) assert.throws(() => lstatSync(p), { code: 'ENOENT' }, p);
+});
+
 test('uninstall removes repo-owned plugin source files and keeps a user file inside plugin-source', () => {
   const home = tmp('setup-plugin-user-'), bank = join(home, 'bank');
   seedPinnedPstack(home);

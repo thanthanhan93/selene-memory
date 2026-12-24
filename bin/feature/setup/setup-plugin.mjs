@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { cpSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, readlinkSync, realpathSync, renameSync, rmSync, rmdirSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
-import { basename, dirname, join, relative, resolve } from 'node:path';
+import { basename, dirname, join, relative, resolve, sep } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { CFG, HOME, ROOT } from '../../infra/roots.mjs';
 import { cfg } from '../../infra/config.mjs';
@@ -64,6 +64,15 @@ function repoPluginFiles(repoRoot) {
     if (existsSync(src)) for (const sub of listEntriesSorted(src)) out.push(join(rel, sub));
   }
   return out;
+}
+
+/** @param {string} repoRoot @param {string} stageDir */
+function stageConflicts(repoRoot, stageDir) {
+  const owned = readStagedManifest(stageDir);
+  if (!owned) return [];
+  const staged = repoPluginFiles(repoRoot);
+  return listEntriesSorted(stageDir).filter(rel => !owned.includes(rel) &&
+    staged.some(s => s === rel || s.startsWith(rel + sep) || rel.startsWith(s + sep)));
 }
 
 /** @param {string} dir @param {Set<string>} owned @param {Set<string>} staged @param {string} target */
@@ -181,11 +190,6 @@ function stagePluginSourceUnlocked(repoRoot, stageDir) {
   }
 }
 
-/** @param {string} repoRoot @param {string} stageDir */
-export function stagePluginSource(repoRoot, stageDir) {
-  return withPluginLock(dirname(stageDir), () => stagePluginSourceUnlocked(repoRoot, stageDir));
-}
-
 /** @param {string} dir @param {{ dry: boolean, say: (st: string, p: string) => void }} ctx */
 export function removePluginSource(dir, ctx) {
   if (!existsSync(dir)) return;
@@ -268,6 +272,12 @@ export function prunePluginCache(claudeDir, ctx) {
  * @param {string} claudeDir
  */
 function runPluginStep(ctx, stageDir, claudeDir) {
+  const conflicts = stageConflicts(ROOT, stageDir);
+  if (conflicts.length) {
+    for (const rel of conflicts) { ctx.addConflict(); ctx.say('conflict', join(stageDir, rel)); }
+    console.log('bank setup: plugin luna-bank not updated; move the files above out of plugin-source, then rerun bank setup');
+    return;
+  }
   if (!ctx.dry) stagePluginSourceUnlocked(ROOT, stageDir);
   const addCmds = [['plugin', 'marketplace', 'add', stageDir], ['plugin', 'install', PLUGIN_KEY]];
   const updateCmds = [['plugin', 'marketplace', 'update', MARKETPLACE_NAME], ['plugin', 'update', PLUGIN_KEY]];
