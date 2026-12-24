@@ -1,16 +1,61 @@
-import { dirname } from 'node:path';
-import { execFileSync } from 'node:child_process';
+import { basename, dirname, resolve, sep } from 'node:path';
+import { execFileSync, spawnSync } from 'node:child_process';
+import { existsSync, readdirSync, readFileSync, readlinkSync, realpathSync } from 'node:fs';
 import { cfg } from './config.mjs';
 
 export const gitMs = () => cfg('timeouts.git_ms');
+export const gitLongMs = () => cfg('timeouts.git_long_ms');
 
+/** @param {string} dir @returns {string} */
+function realDir(dir) {
+  try { return realpathSync(dir); } catch { return resolve(dir); }
+}
+/** @param {string} root @param {string} cwd @returns {boolean} */
+function insideDir(root, cwd) {
+  return cwd === root || cwd.startsWith(root.endsWith(sep) ? root : root + sep);
+}
+/** @param {string} dir @returns {boolean | null} */
+function procGitIn(dir) {
+  const root = realDir(dir);
+  let pids;
+  try { pids = readdirSync('/proc'); } catch { return null; }
+  for (const pid of pids) {
+    if (!/^\d+$/.test(pid)) continue;
+    let comm = '';
+    try { comm = readFileSync(`/proc/${pid}/comm`, 'utf8').trim(); } catch (e) { if (/** @type {NodeJS.ErrnoException} */ (e)?.code === 'ENOENT') continue; return null; }
+    if (!comm.startsWith('git')) continue;
+    let cwd = '';
+    try { cwd = readlinkSync(`/proc/${pid}/cwd`); } catch (e) { if (/** @type {NodeJS.ErrnoException} */ (e)?.code === 'ENOENT') continue; return null; }
+    if (insideDir(root, cwd)) return true;
+  }
+  return false;
+}
+/** lsof ORs its selections unless `-a` is given, and exits 1 both for "no match" (silent) and for a failure (message on stderr). @param {string} dir @returns {boolean | null} */
+function lsofGitIn(dir) {
+  const root = realDir(dir);
+  const lsof = existsSync('/usr/sbin/lsof') ? '/usr/sbin/lsof' : 'lsof';
+  const r = spawnSync(lsof, ['-w', '-a', '-c', 'git', '-d', 'cwd', '-Fpn'], { encoding: 'utf8', timeout: gitLongMs(), stdio: ['ignore', 'pipe', 'pipe'] });
+  if (r.error || r.status === null || (r.status !== 0 && r.stderr.trim())) return null;
+  for (const line of (r.stdout || '').split('\n')) if (line.startsWith('n') && insideDir(root, line.slice(1))) return true;
+  return false;
+}
+/** Reports whether a git process works in `dir`: true, false, or null when the probe failed or timed out. @param {string} dir @returns {boolean | null} */
+export const gitProcessIn = dir => process.platform === 'linux' ? procGitIn(dir) : lsofGitIn(dir);
+
+/** Runs git and reports failure instead of swallowing it; same arguments and options as git(). */
 /** @param {...unknown} a */
 export const gitChecked = (...a) => {
-  const o = typeof a.at(-1) === 'object' && a.at(-1) !== null && !Array.isArray(a.at(-1)) ? /** @type {{ cwd?: string }} */ (a.pop()) : {};
-  try { return { ok: true, out: execFileSync('git', /** @type {string[]} */ (a), { cwd: o.cwd || process.cwd(), encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], timeout: gitMs(), maxBuffer: 1 << 26 }).trim() }; } catch { return { ok: false, out: '' }; }
+  const o = typeof a.at(-1) === 'object' && a.at(-1) !== null && !Array.isArray(a.at(-1)) ? /** @type {{ cwd?: string, long?: boolean }} */ (a.pop()) : {};
+  try { return { ok: true, out: execFileSync('git', /** @type {string[]} */ (a), { cwd: o.cwd || process.cwd(), encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], timeout: o.long ? gitLongMs() : gitMs(), maxBuffer: 1 << 26 }).trim() }; } catch { return { ok: false, out: '' }; }
 };
 /** @param {...unknown} a */
 export const git = (...a) => gitChecked(...a).out;
+/** @param {string} [cwd] */
+export const project = cwd => {
+  const g = git('rev-parse', '--path-format=absolute', '--git-common-dir', { cwd }); if (!g) return '';
+  if (g.includes('/.git/modules/')) return basename(g);
+  return basename(g) === '.git' ? basename(dirname(g)) : basename(g).replace(/\.git$/, '');
+};
 /** @param {string} [cwd] */
 export const repoRoot = cwd => {
   const g = git('rev-parse', '--path-format=absolute', '--git-common-dir', { cwd }); if (!g) return '';

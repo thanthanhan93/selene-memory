@@ -3,16 +3,47 @@
     "memory_bank": { "default": "", "env": "MEMORY_BANK" },
     "orca_bots_dir": { "default": "", "env": "BANK_ORCA_BOTS_DIR" }
   },
+  "knowledge": {
+    "note_warn_chars": { "default": 10000, "env": "BANK_NOTE_WARN_CHARS" }
+  },
   "context": {
-    "slice_max_chars": { "default": 20000, "env": "BANK_CTX_SLICE_MAX_CHARS" }
+    "slice_max_chars": { "default": 20000, "env": "BANK_CTX_SLICE_MAX_CHARS" },
+    "total_warn_chars": { "default": 60000, "env": "BANK_CTX_TOTAL_WARN_CHARS" }
+  },
+  "external": {
+    "ollama_host": { "default": "http://127.0.0.1:11434", "env": "OLLAMA_HOST" },
+    "embed_model": { "default": "bge-m3", "env": "BANK_EMBED_MODEL" }
   },
   "timeouts": {
     "git_ms": { "default": 2000, "env": "BANK_GIT_TIMEOUT_MS" },
+    "git_long_ms": { "default": 60000, "env": "BANK_GIT_LONG_TIMEOUT_MS" },
+    "git_network_ms": { "default": 600000, "env": "BANK_GIT_NETWORK_TIMEOUT_MS" },
+    "embed_budget_ms": { "default": 5000, "env": "BANK_EMBED_BUDGET_MS" },
+    "embed_index_ms": { "default": 120000, "env": "BANK_EMBED_INDEX_TIMEOUT_MS" },
+    "lock_wait_ms": { "default": 10000, "env": "BANK_LOCK_WAIT_MS" },
     "lock_stale_ms": { "default": 60000, "env": "BANK_LOCK_STALE_MS" },
+    "lock_poll_ms": { "default": 20, "env": "BANK_LOCK_POLL_MS" },
+    "sqlite_busy_ms": { "default": 5000, "env": "BANK_SQLITE_BUSY_MS" },
+    "search_busy_retry_ms": { "default": 100, "env": "BANK_SEARCH_BUSY_RETRY_MS" },
+    "bg_settle_ms": { "default": 50, "env": "BANK_BG_SETTLE_MS" },
     "orca_ms": { "default": 2000, "env": "BANK_ORCA_TIMEOUT_MS" },
     "role_map_wait_ms": { "default": 5000, "env": "BANK_ROLE_MAP_WAIT_MS" },
     "role_map_spawning_ms": { "default": 15000, "env": "BANK_ROLE_MAP_SPAWNING_MS" },
     "role_map_poll_ms": { "default": 50, "env": "BANK_ROLE_MAP_POLL_MS" }
+  },
+  "search": {
+    "candidate_pool_count": { "default": 20, "env": "BANK_SEARCH_CANDIDATE_POOL_COUNT" },
+    "rrf_k_count": { "default": 60, "env": "BANK_SEARCH_RRF_K_COUNT" },
+    "embed_batch_count": { "default": 32, "env": "BANK_SEARCH_EMBED_BATCH_COUNT" },
+    "chunk_window_chars": { "default": 2000, "env": "BANK_SEARCH_CHUNK_WINDOW_CHARS" },
+    "chunk_min_chars": { "default": 200, "env": "BANK_SEARCH_CHUNK_MIN_CHARS" },
+    "min_cosine_similarity": { "default": 0.43, "env": "BANK_SEARCH_MIN_COSINE_SIMILARITY" },
+    "busy_retry_count": { "default": 50, "env": "BANK_SEARCH_BUSY_RETRY_COUNT" },
+    "default_k_count": { "default": 5, "env": "BANK_SEARCH_DEFAULT_K_COUNT" }
+  },
+  "sync": {
+    "git_max_buffer_bytes": { "default": 67108864, "env": "BANK_SYNC_GIT_MAX_BUFFER_BYTES" },
+    "index_lock_stale_ms": { "default": 60000, "env": "BANK_SYNC_INDEX_LOCK_STALE_MS" }
   },
   "group_memory": {
     "inbox_lock_wait_ms": { "default": 10000, "env": "BANK_GROUP_INBOX_LOCK_WAIT_MS" },
