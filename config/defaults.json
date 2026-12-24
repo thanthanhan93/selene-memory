@@ -49,7 +49,8 @@
     "gemini_stable_polls_count": { "default": 2, "env": "BANK_GEMINI_STABLE_POLLS_COUNT" }
   },
   "windows": {
-    "backlog_done_days": { "default": 2, "env": "BANK_BACKLOG_DONE_DAYS" }
+    "backlog_done_days": { "default": 2, "env": "BANK_BACKLOG_DONE_DAYS" },
+    "signal_days": { "default": 30, "env": "BANK_SIGNAL_DAYS" }
   },
   "idle": {
     "amber_days": { "default": 7, "env": "BANK_IDLE_AMBER_DAYS" },
@@ -89,9 +90,6 @@
     "learn_timeout_ms": { "default": 300000, "env": "BANK_GROUP_LEARN_TIMEOUT_MS" },
     "learn_scan_model": { "default": "sonnet", "env": "BANK_GROUP_LEARN_SCAN_MODEL" },
     "learn_sort_model": { "default": "opus", "env": "BANK_GROUP_LEARN_SORT_MODEL" }
-  },
-  "windows": {
-    "signal_days": { "default": 30, "env": "BANK_SIGNAL_DAYS" }
   },
   "serve": {
     "signal_settle_ms": { "default": 2000, "env": "BANK_SERVE_SIGNAL_SETTLE_MS" }
