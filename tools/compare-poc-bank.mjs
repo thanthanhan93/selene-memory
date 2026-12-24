@@ -1,4 +1,4 @@
-// Tool: check that the PoC bank search, check and sync still work on a temp bank after the new commands ran. Run: node tools/compare-poc-bank.mjs [--poc <dir>]. Used by: owner.
+// Tool: check that the PoC bank search, check and sync still work on a temp bank after the new commands ran. Run: node tools/compare-poc-bank.mjs --poc <dir>. Used by: owner.
 import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
@@ -6,7 +6,6 @@ import { fileURLToPath } from 'node:url';
 import { spawnSync } from 'node:child_process';
 
 const NEW_ROOT = realpathSync(resolve(dirname(fileURLToPath(import.meta.url)), '..'));
-const DEFAULT_POC = '/Users/than.an/workspace/luna-bank-framework/.worktrees/lbf-363-group-memory-poc';
 const QUERY = 'pool';
 const EXPECTED_NOTE = 'knowledge/global/pool.md';
 const NEW_RETRY_LINE = 'backoff grows with attempts';
@@ -19,13 +18,22 @@ const GIT_OPTS = ['-c', 'user.name=compare', '-c', 'user.email=compare@test', '-
 
 /** @param {string[]} argv */
 function parseArgs(argv) {
-  let poc = DEFAULT_POC;
+  let poc = '';
   for (let i = 0; i < argv.length; i++) {
-    if (argv[i] === '--poc' && argv[i + 1]) poc = argv[++i];
-    else {
+    if (argv[i] === '--poc') {
+      if (!argv[i + 1]) {
+        console.error('compare-poc-bank: --poc needs a directory');
+        process.exit(2);
+      }
+      poc = argv[++i];
+    } else {
       console.error(`compare-poc-bank: unknown arg: ${argv[i]}`);
       process.exit(2);
     }
+  }
+  if (!poc) {
+    console.error('compare-poc-bank: missing --poc <dir>');
+    process.exit(2);
   }
   return { poc };
 }

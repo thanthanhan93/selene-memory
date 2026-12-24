@@ -1,0 +1,273 @@
+{
+  "hooks": {
+    "SessionStart": [
+      {
+        "matcher": "startup|clear|compact",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node \"${BANK_FRAMEWORK:-$HOME/.config/luna-bank/framework}/bin/bank.mjs\" context glossary",
+            "timeout": 10
+          },
+          {
+            "type": "command",
+            "command": "node \"${BANK_FRAMEWORK:-$HOME/.config/luna-bank/framework}/bin/bank.mjs\" context glossary --inbox --group",
+            "timeout": 10
+          },
+          {
+            "type": "command",
+            "command": "node \"${BANK_FRAMEWORK:-$HOME/.config/luna-bank/framework}/bin/bank.mjs\" context protocol --part 1",
+            "timeout": 10
+          },
+          {
+            "type": "command",
+            "command": "node \"${BANK_FRAMEWORK:-$HOME/.config/luna-bank/framework}/bin/bank.mjs\" context protocol --part 2",
+            "timeout": 10
+          },
+          {
+            "type": "command",
+            "command": "node \"${BANK_FRAMEWORK:-$HOME/.config/luna-bank/framework}/bin/bank.mjs\" guard run subagent-start --cli claude",
+            "timeout": 10
+          }
+        ]
+      },
+      {
+        "matcher": "startup|resume|clear|compact|fork",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node \"${BANK_FRAMEWORK:-$HOME/.config/luna-bank/framework}/bin/bank.mjs\" context rules",
+            "timeout": 10
+          },
+          {
+            "type": "command",
+            "command": "node \"${BANK_FRAMEWORK:-$HOME/.config/luna-bank/framework}/bin/bank.mjs\" context skills",
+            "timeout": 10
+          }
+        ]
+      },
+      {
+        "matcher": "resume|fork",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node \"${BANK_FRAMEWORK:-$HOME/.config/luna-bank/framework}/bin/bank.mjs\" context glossary --group",
+            "timeout": 10
+          },
+          {
+            "type": "command",
+            "command": "node \"${BANK_FRAMEWORK:-$HOME/.config/luna-bank/framework}/bin/bank.mjs\" context glossary --inbox --group",
+            "timeout": 10
+          },
+          {
+            "type": "command",
+            "command": "node \"${BANK_FRAMEWORK:-$HOME/.config/luna-bank/framework}/bin/bank.mjs\" context protocol --part 1 --group",
+            "timeout": 10
+          },
+          {
+            "type": "command",
+            "command": "node \"${BANK_FRAMEWORK:-$HOME/.config/luna-bank/framework}/bin/bank.mjs\" context protocol --part 2 --group",
+            "timeout": 10
+          }
+        ]
+      },
+      {
+        "matcher": "startup|resume|clear|compact|fork",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node \"${BANK_FRAMEWORK:-$HOME/.config/luna-bank/framework}/bin/bank.mjs\" backlog sync --bg",
+            "timeout": 10
+          }
+        ]
+      }
+    ],
+    "SessionEnd": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node \"${BANK_FRAMEWORK:-$HOME/.config/luna-bank/framework}/bin/bank.mjs\" sync --bg",
+            "timeout": 10
+          }
+        ]
+      }
+    ],
+    "PreCompact": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node \"${BANK_FRAMEWORK:-$HOME/.config/luna-bank/framework}/bin/bank.mjs\" context-check",
+            "timeout": 10
+          }
+        ]
+      },
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node \"${BANK_FRAMEWORK:-$HOME/.config/luna-bank/framework}/bin/bank.mjs\" guard run pre-compact --cli claude",
+            "timeout": 10
+          }
+        ]
+      }
+    ],
+    "SubagentStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node \"${BANK_FRAMEWORK:-$HOME/.config/luna-bank/framework}/bin/bank.mjs\" context subagent --cli claude",
+            "timeout": 10
+          }
+        ]
+      },
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node \"${BANK_FRAMEWORK:-$HOME/.config/luna-bank/framework}/bin/bank.mjs\" ledger-hook --cli=claude",
+            "timeout": 10
+          }
+        ]
+      },
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node \"${BANK_FRAMEWORK:-$HOME/.config/luna-bank/framework}/bin/bank.mjs\" guard run subagent-start --cli claude",
+            "timeout": 10
+          }
+        ]
+      }
+    ],
+    "UserPromptSubmit": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node \"${BANK_FRAMEWORK:-$HOME/.config/luna-bank/framework}/bin/bank.mjs\" context-check",
+            "timeout": 10
+          }
+        ]
+      },
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node \"${BANK_FRAMEWORK:-$HOME/.config/luna-bank/framework}/bin/bank.mjs\" guard run prompt-submit --cli claude",
+            "timeout": 10
+          }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node \"${BANK_FRAMEWORK:-$HOME/.config/luna-bank/framework}/bin/bank.mjs\" context-check",
+            "timeout": 10
+          }
+        ]
+      },
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node \"${BANK_FRAMEWORK:-$HOME/.config/luna-bank/framework}/bin/bank.mjs\" ledger-hook --cli=claude",
+            "timeout": 10
+          }
+        ]
+      }
+    ],
+    "PostToolUse": [
+      {
+        "matcher": "Agent|Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node \"${BANK_FRAMEWORK:-$HOME/.config/luna-bank/framework}/bin/bank.mjs\" ledger-hook --cli=claude",
+            "timeout": 10
+          }
+        ]
+      },
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node \"${BANK_FRAMEWORK:-$HOME/.config/luna-bank/framework}/bin/bank.mjs\" context-check",
+            "timeout": 10
+          }
+        ]
+      },
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node \"${BANK_FRAMEWORK:-$HOME/.config/luna-bank/framework}/bin/bank.mjs\" guard run after-tool --cli claude",
+            "timeout": 10
+          }
+        ]
+      }
+    ],
+    "PostToolUseFailure": [
+      {
+        "matcher": "Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node \"${BANK_FRAMEWORK:-$HOME/.config/luna-bank/framework}/bin/bank.mjs\" ledger-hook --cli=claude",
+            "timeout": 10
+          }
+        ]
+      }
+    ],
+    "SubagentStop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node \"${BANK_FRAMEWORK:-$HOME/.config/luna-bank/framework}/bin/bank.mjs\" ledger-hook --cli=claude",
+            "timeout": 10
+          }
+        ]
+      }
+    ],
+    "PreToolUse": [
+      {
+        "matcher": "Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node \"${BANK_FRAMEWORK:-$HOME/.config/luna-bank/framework}/bin/bank.mjs\" git-guard"
+          },
+          {
+            "type": "command",
+            "command": "node \"${BANK_FRAMEWORK:-$HOME/.config/luna-bank/framework}/bin/bank.mjs\" ledger-hook --cli=claude",
+            "timeout": 10
+          }
+        ]
+      },
+      {
+        "matcher": "Agent",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node \"${BANK_FRAMEWORK:-$HOME/.config/luna-bank/framework}/bin/bank.mjs\" agent-isolation"
+          }
+        ]
+      },
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node \"${BANK_FRAMEWORK:-$HOME/.config/luna-bank/framework}/bin/bank.mjs\" guard run before-tool --cli claude",
+            "timeout": 10
+          }
+        ]
+      }
+    ]
+  }
+}

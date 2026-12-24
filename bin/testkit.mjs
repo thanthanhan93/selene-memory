@@ -12,8 +12,7 @@ process.env.GIT_AUTHOR_NAME ??= 't';
 process.env.GIT_AUTHOR_EMAIL ??= 't@t';
 process.env.GIT_COMMITTER_NAME ??= 't';
 process.env.GIT_COMMITTER_EMAIL ??= 't@t';
-for (const k of Object.keys(process.env)) if (k.startsWith('BANK_') || k.startsWith('ORCA_')) delete process.env[k];
-delete process.env.CLAUDE_CONFIG_DIR;
+for (const k of Object.keys(process.env)) if (/^(BANK_|ORCA_|XDG_|CLAUDE_CONFIG_DIR$)/.test(k)) delete process.env[k];
 
 const made = [];
 export const tmp = (prefix = 'bank-t-') => { const d = realpathSync(mkdtempSync(join(tmpdir(), prefix))); made.push(d); return d; };

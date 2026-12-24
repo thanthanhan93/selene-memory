@@ -1,0 +1,34 @@
+{
+  "kind": "event.session.step.ended",
+  "data": {
+    "id": "evt_19424515c001FThHBT1Lz24QGB",
+    "created": 1793486770524,
+    "type": "session.step.ended",
+    "durable": {
+      "aggregateID": "ses_e6bdbc1e3ffefINxWPXHz3drxS",
+      "seq": 11,
+      "version": 1
+    },
+    "location": {
+      "directory": "/home/user/workspace/demo-app/.worktrees/oc-rerecord-1031"
+    },
+    "data": {
+      "sessionID": "ses_e6bdbc1e3ffefINxWPXHz3drxS",
+      "assistantMessageID": "msg_194243f53001CFyuQKnp6DwGMq",
+      "finish": "stop",
+      "rawFinish": "stop",
+      "cost": 0,
+      "tokens": {
+        "input": 43195,
+        "output": 225,
+        "reasoning": 0,
+        "cache": {
+          "read": 0,
+          "write": 0
+        }
+      },
+      "snapshot": "cc97bddc5158848b72059574d204ab5a2b0f94b8",
+      "files": []
+    }
+  }
+}

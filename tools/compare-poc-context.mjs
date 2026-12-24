@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+// Tool: compare new bank context output with the PoC on one shared temp bank. Run: node tools/compare-poc-context.mjs --poc <dir>. Used by: owner.
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
@@ -6,7 +7,6 @@ import { fileURLToPath } from 'node:url';
 import { execFileSync, spawnSync } from 'node:child_process';
 
 const NEW_ROOT = realpathSync(resolve(dirname(fileURLToPath(import.meta.url)), '..'));
-const DEFAULT_POC = '/Users/than.an/workspace/luna-bank-framework/.worktrees/lbf-363-group-memory-poc';
 
 const FIX = {
   meReply: 'Reply line one for the owner.',
@@ -29,14 +29,28 @@ const GUIDE_CDS = '# Group cds guide';
 const GUIDE_OPS = '# Group ops guide';
 
 function parseArgs(argv) {
-  let poc = DEFAULT_POC, out = '';
+  let poc = '', out = '';
   for (let i = 0; i < argv.length; i++) {
-    if (argv[i] === '--poc' && argv[i + 1]) poc = argv[++i];
-    else if (argv[i] === '--out' && argv[i + 1]) out = argv[++i];
-    else {
+    if (argv[i] === '--poc') {
+      if (!argv[i + 1]) {
+        console.error('compare-poc-context: --poc needs a directory');
+        process.exit(2);
+      }
+      poc = argv[++i];
+    } else if (argv[i] === '--out') {
+      if (!argv[i + 1]) {
+        console.error('compare-poc-context: --out needs a file');
+        process.exit(2);
+      }
+      out = argv[++i];
+    } else {
       console.error(`compare-poc-context: unknown arg: ${argv[i]}`);
       process.exit(2);
     }
+  }
+  if (!poc) {
+    console.error('compare-poc-context: missing --poc <dir>');
+    process.exit(2);
   }
   return { poc, out };
 }

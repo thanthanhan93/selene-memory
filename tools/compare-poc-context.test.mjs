@@ -3,6 +3,8 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { spawnSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
 import { compareRun, loadProtocol, problemsFor, resolveProtocolText } from './compare-poc-context.mjs';
 
 const PROTO_OLD = '# Group memory protocol\n\nOld protocol line.\n';
@@ -13,6 +15,13 @@ const PROTOCOL_TEXT = { exact: PROTO_OLD, trimmed: PROTO_OLD.trim() };
 const NEW_PROTOCOL_TEXT = { exact: PROTO_NEW, trimmed: PROTO_NEW.trim() };
 const META = { kind: { name: 'one-group bot' }, cmdKey: 'protocol' };
 const CTX = { roots: [], pocProtocol: PROTOCOL_TEXT, newProtocol: NEW_PROTOCOL_TEXT };
+
+test('running without --poc exits 2 and names the missing option', () => {
+  const script = fileURLToPath(new URL('./compare-poc-context.mjs', import.meta.url));
+  const r = spawnSync(process.execPath, [script], { encoding: 'utf8' });
+  assert.equal(r.status, 2);
+  assert.match(r.stderr, /missing --poc <dir>/);
+});
 
 test('resolveProtocolText replaces the three placeholders like context.mjs', () => {
   const out = resolveProtocolText('${MEMORY_BANK:-$HOME/bank}|${BANK_BIN}|${BANK_REF}', {

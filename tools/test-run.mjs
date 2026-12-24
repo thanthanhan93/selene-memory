@@ -12,7 +12,7 @@ export function buildTestEnv({ baseEnv = process.env, home, bank } = {}) {
   /** @type {Record<string, string>} */
   const env = {};
   for (const [k, v] of Object.entries(baseEnv)) {
-    if (k.startsWith('BANK_') || k.startsWith('ORCA_') || k === 'NODE_TEST_CONTEXT') continue;
+    if (/^(BANK_|ORCA_|XDG_|CLAUDE_CONFIG_DIR$|NODE_TEST_CONTEXT$)/.test(k)) continue;
     if (typeof v === 'string') env[k] = v;
   }
   env.HOME = home;
@@ -35,7 +35,7 @@ function collectTests(dir, rel, out) {
 function main() {
   /** @type {string[]} */
   const tests = [];
-  for (const top of ['bin', 'tools', 'guards']) collectTests(join(ROOT, top), top, tests);
+  for (const top of ['bin', 'tools', 'guards', 'adapters']) collectTests(join(ROOT, top), top, tests);
   const home = mkdtempSync(join(tmpdir(), 'selene-test-home-'));
   const bank = mkdtempSync(join(tmpdir(), 'selene-test-bank-'));
   const env = buildTestEnv({ baseEnv: process.env, home, bank });
@@ -45,7 +45,7 @@ function main() {
       return 0;
     }
     if (!tests.length) {
-      console.error('test-run: no *.test.mjs files under bin/ or tools/');
+      console.error('test-run: no *.test.mjs files under bin/, tools/, guards/ or adapters/');
       return 1;
     }
     const r = spawnSync(process.execPath, ['--test', ...tests], { cwd: ROOT, env, stdio: 'inherit' });

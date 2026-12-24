@@ -1,9 +1,10 @@
 // prompt-refs contract: every repo or framework-install path (file or directory, with or without extension) in CLAUDE.md, docs/policies and prompts exists at the repo root, and no scanned file names a retired command or an unknown bank subcommand. Used by: node --test bin/
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
+import { existsSync, readFileSync, readdirSync, realpathSync, statSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { ROOT_DIR, claudeEnv, run, seedPinnedPstack, tmp as setupTmp } from './feature/setup/setup-helpers.mjs';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const SCAN_TARGETS = ['CLAUDE.md', 'docs/policies', 'prompts'];
@@ -32,15 +33,14 @@ const RETIRED_COMMANDS = [
   /\bbank project\b(?!\s+name\b)/,
   /\bbank tool-event\b/,
   /\bbank skills-sync\b/,
-  /\bbank uninstall\b/,
   /\bmigrate-colors\b/,
 ];
 const BANK_SUBCOMMANDS = new Set([
   'context', 'group', 'check', 'search', 'sync', 'backlog', 'ledger', 'role-register', 'git-guard',
-  'agent-isolation', 'log-close', 'recent', 'context-check', 'guard', 'setup',
+  'agent-isolation', 'log-close', 'recent', 'context-check', 'guard', 'setup', 'uninstall',
 ]);
 
-export const extractPromptPaths = (file, text) => {
+const extractHits = (file, text) => {
   const lines = text.split('\n');
   const out = [];
   for (let i = 0; i < lines.length; i += 1) {
@@ -57,16 +57,22 @@ export const extractPromptPaths = (file, text) => {
     }
     if (line.includes(EXAMPLE_MARKER)) continue;
     const hits = [];
-    for (const m of line.matchAll(FRAMEWORK_RE)) hits.push({ idx: m.index, ref: m[1] });
+    for (const m of line.matchAll(FRAMEWORK_RE)) hits.push({ idx: m.index, ref: m[1], framework: true });
     for (const m of line.matchAll(PATH_RE)) {
       if (MAP_PATH_RE.test(m[1])) continue;
-      hits.push({ idx: m.index, ref: m[1] });
+      hits.push({ idx: m.index, ref: m[1], framework: false });
     }
     hits.sort((a, b) => a.idx - b.idx);
-    for (const h of hits) out.push({ file, line: i + 1, ref: h.ref });
+    for (const h of hits) out.push({ file, line: i + 1, ref: h.ref, framework: h.framework });
   }
   return out;
 };
+
+export const extractPromptPaths = (file, text) =>
+  extractHits(file, text).map(({ file: f, line, ref }) => ({ file: f, line, ref }));
+
+export const extractFrameworkPaths = (file, text) =>
+  extractHits(file, text).filter(h => h.framework).map(({ file: f, line, ref }) => ({ file: f, line, ref }));
 
 export const resolvePromptPath = (ref, repoRoot = root) =>
   existsSync(resolve(repoRoot, ref)) ? null : `file missing: ${ref}`;
@@ -115,6 +121,9 @@ export const scanFiles = (targets = SCAN_TARGETS) => targets.flatMap(walk);
 
 export const collectPromptPaths = (targets = SCAN_TARGETS) =>
   scanFiles(targets).flatMap(f => extractPromptPaths(f, readFileSync(resolve(root, f), 'utf8')));
+
+export const collectFrameworkPaths = (targets = SCAN_TARGETS) =>
+  scanFiles(targets).flatMap(f => extractFrameworkPaths(f, readFileSync(resolve(root, f), 'utf8')));
 
 test('prompt-refs: extracts repo paths and framework-install paths, skips foreign prefixes, placeholders, generic map paths, and example markers', () => {
   const sample = [
@@ -178,6 +187,14 @@ test('prompt-refs: standalone example-path marker skips next line or fenced bloc
   ]);
 });
 
+test('prompt-refs: extracts only framework-install paths when asked', () => {
+  const sample = 'Repo `bin/bank.mjs`; install `~/.config/luna-bank/framework/prompts/pstack/models.md` and `${BANK_FRAMEWORK:-$HOME/.config/luna-bank/framework}/bin/entity/pstack-models.mjs`.';
+  assert.deepEqual(extractFrameworkPaths('docs/policies/x.md', sample), [
+    { file: 'docs/policies/x.md', line: 1, ref: 'prompts/pstack/models.md' },
+    { file: 'docs/policies/x.md', line: 1, ref: 'bin/entity/pstack-models.mjs' },
+  ]);
+});
+
 test('prompt-refs: missing static path fails resolution', () => {
   assert.equal(resolvePromptPath('bin/bank.mjs', root), null);
   assert.equal(resolvePromptPath('prompts/protocol/protocol.md', root), 'file missing: prompts/protocol/protocol.md');
@@ -193,6 +210,27 @@ test('prompt-refs: every repo file path in CLAUDE.md, docs/policies and prompts 
   const bad = refs.flatMap(({ file, line, ref }) => {
     const err = resolvePromptPath(ref, root);
     return err ? [`${file}:${line}: ${err}`] : [];
+  });
+  assert.deepEqual(bad, []);
+});
+
+test('prompt-refs: after bank setup every framework path resolves through the temp HOME to this repo', t => {
+  const home = setupTmp();
+  seedPinnedPstack(home);
+  const r = run(claudeEnv(home), 'setup');
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  const framework = join(home, '.config/luna-bank/framework');
+  const repoReal = realpathSync(ROOT_DIR);
+  assert.equal(realpathSync(framework), repoReal);
+  const refs = collectFrameworkPaths();
+  assert.ok(refs.length >= 10, `expected >=10 framework refs, got ${refs.length}`);
+  t.diagnostic(`prompt-refs framework paths checked: ${refs.length}`);
+  const bad = refs.flatMap(({ file, line, ref }) => {
+    const target = join(framework, ref);
+    if (!existsSync(target)) return [`${file}:${line}: framework path missing: ${ref}`];
+    const real = realpathSync(target);
+    const expected = realpathSync(resolve(ROOT_DIR, ref));
+    return real === expected && real.startsWith(`${repoReal}/`) ? [] : [`${file}:${line}: framework path resolves elsewhere: ${ref} -> ${real}`];
   });
   assert.deepEqual(bad, []);
 });

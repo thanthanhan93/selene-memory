@@ -1,0 +1,20 @@
+{
+  "kind": "event.session.execution.failed",
+  "data": {
+    "id": "evt_194144b2c001qVyqJtZdVCPcCI",
+    "created": 1793485720364,
+    "type": "session.execution.failed",
+    "durable": {
+      "aggregateID": "ses_e6bebb6d3ffeu61K1R3EbwvfBS",
+      "seq": 5,
+      "version": 1
+    },
+    "data": {
+      "sessionID": "ses_e6bebb6d3ffeu61K1R3EbwvfBS",
+      "error": {
+        "type": "unknown",
+        "message": "Demo work context is required before using this model.\nOpen the command palette and select \"Set Work Context\", or use the \"/demo-set-context\" command.\nSuggested Jira work context based on current Git branch: FIXTURES-1031"
+      }
+    }
+  }
+}

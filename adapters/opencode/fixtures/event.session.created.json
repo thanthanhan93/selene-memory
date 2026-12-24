@@ -1,0 +1,30 @@
+{
+  "kind": "event.session.created",
+  "data": {
+    "id": "evt_1941449e3001SeCht10ILQUaq5",
+    "created": 1793485720035,
+    "type": "session.created",
+    "durable": {
+      "aggregateID": "ses_e6bebb6d3ffeu61K1R3EbwvfBS",
+      "seq": 0,
+      "version": 1
+    },
+    "location": {
+      "directory": "/home/user/workspace/demo-app/.worktrees/arch-s7-fixtures-1031"
+    },
+    "data": {
+      "sessionID": "ses_e6bebb6d3ffeu61K1R3EbwvfBS",
+      "projectID": "8fc12f28b7d2d0ed1e7eca3d4e1eb18fc3a1094a",
+      "location": {
+        "directory": "/home/user/workspace/demo-app/.worktrees/arch-s7-fixtures-1031"
+      },
+      "subpath": "",
+      "slug": "quick-sailor",
+      "model": {
+        "id": "demo-model-small",
+        "providerID": "demo-provider"
+      },
+      "version": "2.1.0"
+    }
+  }
+}

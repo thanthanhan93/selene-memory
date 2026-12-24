@@ -1,5 +1,5 @@
-PoC: /Users/than.an/workspace/luna-bank-framework/.worktrees/lbf-363-group-memory-poc
-New: /Users/than.an/workspace/selene-memory/.worktrees/sm-1-selene-memory-core-and-context
+PoC: <poc>
+New: <new>
 Protocol: each side's own resolved protocol text is stripped from stdout/stderr before diffing; protocol occurrence counts are compared first
 Kinds: 7
 

@@ -1,0 +1,20 @@
+{
+  "kind": "event.session.inbox.delivered",
+  "data": {
+    "id": "evt_194144a39001E0v9jjoiYfgVFo",
+    "created": 1793485720121,
+    "type": "session.inbox.delivered",
+    "durable": {
+      "aggregateID": "ses_e6bebb6d3ffeu61K1R3EbwvfBS",
+      "seq": 4,
+      "version": 1
+    },
+    "location": {
+      "directory": "/home/user/workspace/demo-app/.worktrees/arch-s7-fixtures-1031"
+    },
+    "data": {
+      "sessionID": "ses_e6bebb6d3ffeu61K1R3EbwvfBS",
+      "inboxID": "msg_1941449e8001UPhnVV1XfcXWT6"
+    }
+  }
+}
