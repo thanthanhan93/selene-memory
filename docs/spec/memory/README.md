@@ -113,8 +113,8 @@ Every Markdown page under `groups/<group>/howto/` must be named, and every named
 | Input | Condition | Observable result | On failure |
 |---|---|---|---|
 | `add` | normal | item written by exclusive create under the project key lock with `key: <PREFIX>-<n>` (initials or overview `## Aliases` `Key prefix:`, 1 + max across open and `done/`), `created:`, `kind:`, derived `status:`; prints the id | - |
-| `add` | parent lacks color | assigns an unused palette color under the project lock, including groups with open children of done parents | palette exhausted: exit 2, no child |
-| `add` | no `--kind`, empty or over-5-word title, bad id or over 60 chars, `--parent` not an item, `--waits-on` invalid or without `--intent` | stderr, exit 2 | no file |
+| `add`, `status --parent` | parent lacks color | assigns an unused palette color under the project lock, including groups with open children of done parents | palette exhausted: exit 2, no new child or child unchanged |
+| `add` | no `--kind`, empty or over-5-word title, bad id or over 60 chars, `--parent` not a key or id of an open or done item (or missing value), `--waits-on` invalid or without `--intent` | stderr, exit 2 | no file |
 | `add` | id exists, also by a race | `<id> exists; pick another --id`, exit 2 | no file |
 | `add` | derived or overview `Key prefix:` outside 2–6 uppercase letters | stderr naming `Key prefix:` in overview, exit 2 | no file |
 | `tag add\|rm` | valid lowercase slug | adds or removes one tag; duplicate add and absent removal leave the item unchanged | invalid input: exit 2 |
@@ -122,8 +122,9 @@ Every Markdown page under `groups/<group>/howto/` must be named, and every named
 | `list` | normal | one line per open item (`- <key> <title>` when keyed, `- <id>` when unkeyed) with kind, status, waits-on, drift, flags (`gh as of <age>`, plus Orca worker flags `[lead stopped]`, `[N worker dead]`, `[no live worker]` on `running` items), assignee, owner, PR; `[idle <n>d]` suffix when the idle age reaches `idle.amber_days` (7); `parent:` and `blocked:` sub-lines; uncapped `Cleanup` block (idle links, parents whose children are all done, open Todo lines of items done in the configured recent-done window) | - |
 | `list` | done dir unreadable | cleanup block dropped | items still listed |
 | `show` | normal | bounded view: frontmatter, `# <key> <title>` (or `# <title>` without key), Intent, Parent, Plan, numbered open Todo, Notes, latest comments with an older-count line | - |
-| any id verb (`show`, `status`, `assign`, `comment`, `todo`, `claim`, `release`, `drop`, `done`) | item key given (case-insensitive) | resolves key to slug before running; unknown key fails `unknown item <key>; run backlog list`, exit 2; `--parent` and `--waits-on` stay slug-only | - |
+| any id verb (`show`, `status`, `assign`, `comment`, `todo`, `claim`, `release`, `drop`, `done`) | item key given (case-insensitive) | resolves key to slug before running; unknown key fails `unknown item <key>; run backlog list`, exit 2; `--waits-on` stays slug-only, `--parent` accepts a key or full id as in `add` | - |
 | `status` | normal | lane set per item fields; optional comment appended | - |
+| `status` | `--parent <key\|id\|none>` | sets, replaces or removes (`none`) `Parent:` without changing the lane (triage included); parent assigned an unused palette color when it lacks one | self, descendant (open or done) or unknown parent: stderr, exit 2; item unchanged |
 | `status` | `done`, invalid lane, missing Intent, assignee, waits-on or comment | stderr, exit 2 | item unchanged |
 | `assign`, `comment` | normal / bad input | append-only comment, Notes kept / stderr, exit 2 | item unchanged |
 | `todo` | normal | `--add`, `--done`, `--replace` on 1-based open lines; Notes and Comments kept | - |
