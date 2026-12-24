@@ -42,6 +42,40 @@ test('Claude transcript returns owner words and pasted text, strips Orca notes, 
   assert.equal(msgs[2].before, 'assistant says before');
 });
 
+test('Orca Claude profiles are read from ORCA_USER_DATA_PATH and from the Mac layout fallback', () => {
+  const base = tmp('owner-msg-orca-');
+  const profile = name => join(name, 'home', 'projects', 'p');
+  const seed = dir => {
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, 's.jsonl'), JSON.stringify({
+      type: 'user', timestamp: new Date(T0 - 1000).toISOString(), cwd: repo, message: { content: 'owner orca words' },
+    }) + '\n');
+  };
+  const data = join(base, 'orca-data');
+  const dataProjects = profile(join(data, 'claude-profiles', 'work'));
+  seed(dataProjects);
+  const macHome = join(base, 'mac-home');
+  const macProjects = profile(join(macHome, 'Library', 'Application Support', 'orca', 'claude-profiles', 'work'));
+  seed(macProjects);
+  const saved = process.env.ORCA_USER_DATA_PATH;
+  try {
+    process.env.ORCA_USER_DATA_PATH = data;
+    const opts = {
+      inGroup: cwd => cwd === repo,
+      sinceMs: 0,
+      untilMs,
+      opencodeDb: join(base, 'none.db'),
+      agyDirPath: join(base, 'none-agy'),
+    };
+    assert.deepEqual(readOwnerMessages({ ...opts, home: join(base, 'unused-home') }).map(m => m.msg), ['owner orca words']);
+    process.env.ORCA_USER_DATA_PATH = join(base, 'no-profiles');
+    assert.deepEqual(readOwnerMessages({ ...opts, home: macHome }).map(m => m.msg), ['owner orca words']);
+  } finally {
+    if (saved === undefined) delete process.env.ORCA_USER_DATA_PATH;
+    else process.env.ORCA_USER_DATA_PATH = saved;
+  }
+});
+
 test('opencode database returns owner words and pasted text, drops tool output, agent mail and worker_done', () => {
   const base = tmp('owner-msg-opencode-');
   const dbPath = join(base, 'opencode.db');

@@ -6,7 +6,7 @@ import { cfg } from '../infra/config.mjs';
 import { orcaJson } from '../infra/orca.mjs';
 import { tryJson, writeJson } from '../infra/util.mjs';
 import { cacheRoot, initCacheDir } from './cache.mjs';
-import { BOTS, BOT_CONFIG_FILE } from './bot.mjs';
+import { BOTS, BOT_CONFIG_FILE, orcaBotsDir } from './bot.mjs';
 
 export const ROLE_MODES = /** @type {Record<string, 'main' | 'worker'>} */ ({
   lead: 'main',
@@ -191,7 +191,7 @@ const BOT_NAMES = new Set(BOTS.map(b => b.name));
 /** @param {string} cwd @param {string} [home] */
 export function botRoleFromCwd(cwd, home = homedir()) {
   if (!cwd || typeof cwd !== 'string' || !home || typeof home !== 'string') return null;
-  const botsRoot = resolve(home, '.orca', 'bots');
+  const botsRoot = resolve(orcaBotsDir(home));
   const rel = relative(botsRoot, resolve(cwd));
   if (!rel || rel.startsWith('..') || isAbsolute(rel)) return null;
   const dirName = rel.split(sep)[0];

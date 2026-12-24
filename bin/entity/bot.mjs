@@ -13,12 +13,20 @@ export const BOT_CONFIG_FILE = 'bank-bot.json';
 
 export const orcaUserDataPath = () => process.env.ORCA_USER_DATA_PATH || '';
 
-export const orcaBotsDir = () => {
+/** @param {string} [home] */
+export const orcaBotsDir = (home = HOME) => {
   const configured = cfg('paths.orca_bots_dir');
   if (configured) return configured;
   const data = orcaUserDataPath();
   const bots = data ? join(data, 'bots') : '';
-  return bots && existsSync(bots) ? bots : join(HOME, '.orca', 'bots');
+  return bots && existsSync(bots) ? bots : join(home, '.orca', 'bots');
+};
+
+/** @param {string} [home] */
+export const orcaClaudeProfilesDir = (home = HOME) => {
+  const data = orcaUserDataPath();
+  const profiles = data ? join(data, 'claude-profiles') : '';
+  return profiles && existsSync(profiles) ? profiles : join(home, 'Library', 'Application Support', 'orca', 'claude-profiles');
 };
 
 /** @param {unknown} repos @returns {string[]} */

@@ -3,6 +3,7 @@ import { join } from 'node:path';
 import { HOME } from '../infra/roots.mjs';
 import { cfg } from '../infra/config.mjs';
 import { opencodeDbPath } from '../infra/opencode-db.mjs';
+import { orcaClaudeProfilesDir } from '../entity/bot.mjs';
 
 const claudeProjectsDir = () => join(cfg('paths.claude_config_dir') || join(HOME, '.claude'), 'projects');
 const agyDir = () => cfg('paths.agy_dir') || join(HOME, '.gemini', 'antigravity-cli');
@@ -119,7 +120,7 @@ function readJsonl(file, onLineIssue = () => {}) {
 }
 
 function orcaProjectsDirs(home) {
-  const base = join(home, 'Library', 'Application Support', 'orca', 'claude-profiles');
+  const base = orcaClaudeProfilesDir(home);
   let names;
   try { names = readdirSync(base); }
   catch (e) {
