@@ -1,4 +1,4 @@
-// Tool: compare bank group learn report and file changes between this repo and the PoC on temp banks. Run: node tools/compare-poc-learn.mjs [--poc <dir>]. Used by: owner.
+// Tool: compare bank group learn report and file changes between this repo and the PoC on temp banks. Run: node tools/compare-poc-learn.mjs --poc <dir>. Used by: owner.
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
@@ -6,7 +6,6 @@ import { fileURLToPath } from 'node:url';
 import { spawnSync } from 'node:child_process';
 
 const NEW_ROOT = realpathSync(resolve(dirname(fileURLToPath(import.meta.url)), '..'));
-const DEFAULT_POC = '/Users/than.an/workspace/luna-bank-framework/.worktrees/lbf-363-group-memory-poc';
 const NOW = '2026-12-23T20:00:00.000Z';
 const SINCE = '2026-12-23T18:00:00.000Z';
 const OWNER_MS = '2026-12-23T19:00:00.000Z';
@@ -36,13 +35,22 @@ const SCENARIOS = [
 
 /** @param {string[]} argv */
 function parseArgs(argv) {
-  let poc = DEFAULT_POC;
+  let poc = '';
   for (let i = 0; i < argv.length; i++) {
-    if (argv[i] === '--poc' && argv[i + 1]) poc = argv[++i];
-    else {
+    if (argv[i] === '--poc') {
+      if (!argv[i + 1]) {
+        console.error('compare-poc-learn: --poc needs a directory');
+        process.exit(2);
+      }
+      poc = argv[++i];
+    } else {
       console.error(`compare-poc-learn: unknown arg: ${argv[i]}`);
       process.exit(2);
     }
+  }
+  if (!poc) {
+    console.error('compare-poc-learn: missing --poc <dir>');
+    process.exit(2);
   }
   return { poc };
 }
