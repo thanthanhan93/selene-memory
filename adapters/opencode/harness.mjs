@@ -100,8 +100,9 @@ export function makeCtx({ directory, get, context, subs = [] } = {}) {
 }
 
 export async function loadPlugin(opts = {}) {
-  const { default: plugin } = await import('./bank.js');
-  const h = makeCtx(opts);
+  const { url = './bank.js', ...ctxOpts } = opts;
+  const { default: plugin } = await import(url);
+  const h = makeCtx(ctxOpts);
   const dispose = await plugin.setup(h.ctx);
   return { ...h, dispose };
 }

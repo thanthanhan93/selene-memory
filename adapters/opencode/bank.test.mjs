@@ -1,9 +1,11 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { chmodSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, realpathSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { mkrepo, put, tmp } from '../../bin/testkit.mjs';
 import { writeRoleEntry } from '../../bin/entity/role-map.mjs';
+import { BASE, ROOT_DIR, claudeBin, run, seedPinnedPstack } from '../../bin/feature/setup/setup-helpers.mjs';
 import { fx, ev, withEnv, pollUntil, loadPlugin, contextText } from './harness.mjs';
 import { ledgerSandbox, readLedger } from '../test-helpers.mjs';
 
@@ -101,17 +103,29 @@ test('role: a structured worker session gets the compact set, an owner session g
   });
 });
 
-test('opencode start: a session opened right after plugin setup gets its context', async () => {
+test('opencode start: setup installs the plugin and a session opened through that link gets its full context', async () => {
   const repo = mkrepo('oc-start');
   const bank = groupBank(repo, 'oc-start-');
-  const bin = fakeBin();
-  const env = { ...process.env, HOME: join(tmp('oc-start-home-'), 'home'), MEMORY_BANK: bank, PATH: `${bin}:${process.env.PATH}`, ORCA_TERMINAL_HANDLE: '', ORCA_AGENT_LAUNCH: '', ORCA_AGENT_SESSION_ID: '', ORCA_STRUCTURED_SESSION: '', BANK_DISPATCH: '' };
+  const home = join(tmp('oc-start-home-'), 'home');
+  mkdirSync(join(home, '.config', 'opencode'), { recursive: true });
+  seedPinnedPstack(home);
+  const env = { PATH: `${claudeBin()}:${BASE}`, HOME: home, MEMORY_BANK: bank };
+  const r = run(env, 'setup');
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  const link = join(home, '.config', 'opencode', 'plugins', 'memory-bank.js');
+  assert.equal(realpathSync(link), realpathSync(join(ROOT_DIR, 'adapters', 'opencode', 'bank.js')));
   await withEnv(env, async () => {
-    const p = await loadPlugin({ directory: repo });
+    const p = await loadPlugin({ directory: repo, url: pathToFileURL(link).href });
     const out = await contextText(p, 'ses_demo_opened_right_after_setup');
     assert.match(out, /# How I work \(me\.md\)/);
+    assert.match(out, /BEFORE_ACTING_WORD/);
     assert.match(out, /REPLIES_WORD/);
+    assert.match(out, /DECISIONS_WORD/);
     assert.match(out, /# Group memory protocol/);
+    assert.match(out, /# Group cds guide/);
+    assert.match(out, /GUIDE_WORD/);
+    assert.match(out, /Said today/);
+    assert.match(out, /INBOX_WORD/);
     await p.dispose();
   });
 });
