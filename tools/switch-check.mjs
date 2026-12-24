@@ -51,6 +51,8 @@ function seedHome(home, ver) {
   const userNote = join(home, '.config/opencode/commands/user-note.md');
   mkdirSync(dirname(userNote), { recursive: true });
   writeFileSync(userNote, 'user note\n');
+  const botDir = mkdirDir(home, '.orca/bots/demo-bot');
+  writeFileSync(join(botDir, 'bank-bot.json'), JSON.stringify({ name: 'Demo Bot', repos: ['/repos/demo'], preset: 'cheap' }) + '\n');
 }
 
 /** @param {string} home @param {string} bank */
