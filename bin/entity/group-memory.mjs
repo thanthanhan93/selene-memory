@@ -25,6 +25,15 @@ const canon = p => {
 };
 const under = (p, dir) => p === dir || p.startsWith(dir + sep);
 
+/** @param {unknown} value @returns {{ repos: string[], bots: string[] } | null} */
+export function groupShape(value) {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
+  const g = /** @type {Record<string, unknown>} */ (value);
+  if (!Array.isArray(g.repos) || !Array.isArray(g.bots)) return null;
+  if (!g.repos.every(r => typeof r === 'string') || !g.bots.every(b => typeof b === 'string')) return null;
+  return { repos: g.repos, bots: g.bots };
+}
+
 export function readGroups(bank = BANK) {
   const root = groupsRoot(bank);
   if (!existsSync(root)) return [];
@@ -37,11 +46,12 @@ export function readGroups(bank = BANK) {
     let g;
     try { g = readJson(f); }
     catch (err) { console.error(`bank: group memory: ${f}: ${/** @type {Error} */ (err).message}`); continue; }
-    if (!g || typeof g !== 'object' || !Array.isArray(g.repos) || !Array.isArray(g.bots)) {
+    const shape = groupShape(g);
+    if (!shape) {
       console.error(`bank: group memory: ${f}: invalid group.json`);
       continue;
     }
-    out.push({ name: e.name, repos: g.repos.filter(r => typeof r === 'string'), bots: g.bots.filter(b => typeof b === 'string') });
+    out.push({ name: e.name, repos: shape.repos, bots: shape.bots });
   }
   return out;
 }

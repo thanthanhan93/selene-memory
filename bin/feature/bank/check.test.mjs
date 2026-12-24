@@ -1,0 +1,332 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { join } from 'node:path';
+import { mkdirSync } from 'node:fs';
+import { tmp, put, g, mkbank, mkrepo, spawnBank, note } from '../../testkit.mjs';
+import { formatCheck, protocolProblems } from './check.mjs';
+
+const envOf = (home, bank, extra = {}) => ({ ...process.env, HOME: home, MEMORY_BANK: bank, ...extra });
+const checkRun = (bank, { cwd = process.cwd(), home = process.env.HOME, env = {} } = {}) => spawnBank(['check'], { env: envOf(home, bank, env), cwd });
+
+/** @param {{ source?: string, created?: string, summary?: string, extra?: string, body?: string }} [o] */
+function noteText({ source = 'src/a.ts', created = '2026-01-01', summary = 'ok', extra = '', body = 'body\n' } = {}) {
+  const lines = ['---'];
+  if (source) lines.push(`source: ${source}`);
+  if (created) lines.push(`created: ${created}`);
+  if (summary) lines.push(`summary: ${summary}`);
+  if (extra) lines.push(extra);
+  lines.push('---', body.replace(/\n$/, ''));
+  return lines.join('\n') + '\n';
+}
+
+test('check: clean bank prints ok and SIZE table, exit 0', () => {
+  const bank = tmp('chk-clean-');
+  put(bank, 'knowledge/p/x.md', note('ok'));
+  const r = checkRun(bank);
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  assert.equal(r.stderr, '');
+  assert.match(r.stdout, /^bank check: ok\n/);
+  assert.match(r.stdout, /SIZE \(chars\)\n {2}group {2}session \/ limit\n$/);
+});
+
+test('check: missing bank prints NO_BANK and exits 1', () => {
+  const bank = join(tmp('chk-nobank-'), 'missing-bank');
+  const r = checkRun(bank);
+  assert.equal(r.status, 1);
+  assert.equal(r.stdout, '');
+  assert.match(r.stderr, /bank: no bank at .*missing-bank/);
+});
+
+test('check: note without frontmatter or with a missing required field errors; complete note passes', () => {
+  const bank = tmp('chk-notes-');
+  put(bank, 'knowledge/p/bad.md', 'no frontmatter here\n');
+  let r = checkRun(bank);
+  assert.equal(r.status, 1);
+  assert.match(r.stdout, /knowledge\/p\/bad\.md: missing frontmatter/);
+  put(bank, 'knowledge/p/bad.md', note('ok'));
+  r = checkRun(bank);
+  assert.equal(r.status, 0, r.stdout);
+  const cases = /** @type {Array<[string, ReturnType<typeof noteText>, string]>} */ ([
+    ['source', noteText({ source: '', body: '- fact with no source\n' }), "missing frontmatter field 'source'"],
+    ['created', noteText({ created: '' }), "missing frontmatter field 'created'"],
+    ['summary', noteText({ summary: '' }), "missing frontmatter field 'summary'"],
+  ]);
+  for (const [name, text, msg] of cases) {
+    put(bank, 'knowledge/p/bad.md', text);
+    r = checkRun(bank);
+    assert.equal(r.status, 1, name);
+    assert.ok(r.stdout.includes(`knowledge/p/bad.md: ${msg}`), `${name}: ${r.stdout}`);
+  }
+  put(bank, 'knowledge/p/bad.md', noteText({ source: '', body: '- fact (source: src/a.ts)\n' }));
+  r = checkRun(bank);
+  assert.equal(r.status, 0, r.stdout);
+});
+
+test('check: secret in me.md, group guide and howto errors without printing the value; clean variants pass', () => {
+  const secret = 'AKIA' + 'ABCDEFGHIJKLMNOP';
+  /** @type {Array<[string, (b: string) => void, string]>} */
+  const cases = [
+    ['me', b => { put(b, 'me.md', `token ${secret}\n`); }, 'me.md:1'],
+    ['guide', b => {
+      put(b, 'groups/g/group.json', '{"repos":[],"bots":[]}');
+      put(b, 'groups/g/guide.md', `Notes ${secret}\n`);
+    }, 'groups/g/guide.md:1'],
+    ['howto', b => {
+      put(b, 'groups/g/group.json', '{"repos":[],"bots":[]}');
+      put(b, 'groups/g/guide.md', 'Read `howto/ops.md`\n');
+      put(b, 'groups/g/howto/ops.md', `token ${secret}\n`);
+    }, 'groups/g/howto/ops.md:1'],
+  ];
+  for (const [name, setup, loc] of cases) {
+    const bank = tmp(`chk-secret-${name}-`);
+    setup(bank);
+    const r = checkRun(bank);
+    assert.equal(r.status, 1, name);
+    assert.ok(r.stdout.includes(`${loc}: possible secret (aws key); remove or rotate`), `${name}: ${r.stdout}`);
+    assert.ok(!r.stdout.includes(secret), name);
+    assert.ok(!r.stderr.includes(secret), name);
+  }
+  const bank = tmp('chk-secret-ok-');
+  put(bank, 'me.md', 'plain text\n');
+  put(bank, 'groups/g/group.json', '{"repos":[],"bots":[]}');
+  put(bank, 'groups/g/guide.md', 'Read `howto/ops.md`\n');
+  put(bank, 'groups/g/howto/ops.md', 'plain text\n');
+  const r = checkRun(bank);
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  assert.doesNotMatch(r.stdout + r.stderr, /possible secret/);
+});
+
+test('check: group.json missing or invalid errors; valid passes', () => {
+  const bank = tmp('chk-group-');
+  put(bank, 'groups/g/guide.md', '# Guide\n');
+  let r = checkRun(bank);
+  assert.equal(r.status, 1);
+  assert.match(r.stdout, /groups\/g\/group\.json: missing/);
+  for (const bad of ['not json', '{"repos":"x","bots":[]}', '{"repos":[1],"bots":[]}', '[]']) {
+    put(bank, 'groups/g/group.json', bad);
+    r = checkRun(bank);
+    assert.equal(r.status, 1, bad);
+    assert.match(r.stdout, /groups\/g\/group\.json: invalid group\.json/, bad);
+  }
+  put(bank, 'groups/g/group.json', '{"repos":[],"bots":[]}');
+  r = checkRun(bank);
+  assert.equal(r.status, 0, r.stdout);
+});
+
+test('check: group guide.md missing errors; present passes', () => {
+  const bank = tmp('chk-guide-');
+  put(bank, 'groups/g/group.json', '{"repos":[],"bots":[]}');
+  let r = checkRun(bank);
+  assert.equal(r.status, 1);
+  assert.match(r.stdout, /groups\/g\/guide\.md: missing/);
+  put(bank, 'groups/g/guide.md', '# Guide\n');
+  r = checkRun(bank);
+  assert.equal(r.status, 0, r.stdout);
+});
+
+test('check: guide naming a missing howto page errors; creating it passes; non-howto md names are ignored', () => {
+  const bank = tmp('chk-howto-missing-');
+  put(bank, 'groups/g/group.json', '{"repos":[],"bots":[]}');
+  put(bank, 'groups/g/guide.md', '# Guide\nRead `CLAUDE.md` first.\nSee `dbt/AGENTS.md` and `plan.md`.\n');
+  let r = checkRun(bank);
+  assert.equal(r.status, 0, r.stdout);
+  put(bank, 'groups/g/guide.md', '# Guide\nRead `runbook.md` first.\n');
+  r = checkRun(bank);
+  assert.equal(r.status, 1);
+  assert.match(r.stdout, /groups\/g\/guide\.md: names missing howto page runbook\.md/);
+  put(bank, 'groups/g/howto/runbook.md', '# Runbook\n');
+  r = checkRun(bank);
+  assert.equal(r.status, 0, r.stdout);
+  put(bank, 'groups/g/guide.md', '# Guide\nSee `howto/missing.md`.\n');
+  r = checkRun(bank);
+  assert.equal(r.status, 1);
+  assert.match(r.stdout, /groups\/g\/guide\.md: names missing howto page missing\.md/);
+});
+
+test('check: howto page not named in guide errors; naming it passes', () => {
+  const bank = tmp('chk-howto-unnamed-');
+  put(bank, 'groups/g/group.json', '{"repos":[],"bots":[]}');
+  put(bank, 'groups/g/guide.md', '# Guide\n');
+  put(bank, 'groups/g/howto/ops.md', '# Ops\n');
+  let r = checkRun(bank);
+  assert.equal(r.status, 1);
+  assert.match(r.stdout, /groups\/g\/howto\/ops\.md: not named in groups\/g\/guide\.md/);
+  put(bank, 'groups/g/guide.md', '# Guide\nUse `ops.md` when on call.\n');
+  r = checkRun(bank);
+  assert.equal(r.status, 0, r.stdout);
+});
+
+test('check: malformed inbox.jsonl and cases.jsonl lines error; valid files pass', () => {
+  const bank = tmp('chk-jsonl-');
+  put(bank, 'groups/g/group.json', '{"repos":[],"bots":[]}');
+  put(bank, 'groups/g/guide.md', '# Guide\n');
+  put(bank, 'groups/g/inbox.jsonl', '{"text":"ok"}\nnot json\n{"at":"x"}\n\n');
+  let r = checkRun(bank);
+  assert.equal(r.status, 1);
+  assert.match(r.stdout, /groups\/g\/inbox\.jsonl:2: malformed line \(invalid JSON\)/);
+  assert.match(r.stdout, /groups\/g\/inbox\.jsonl:3: malformed line \(needs string text\)/);
+  put(bank, 'groups/g/inbox.jsonl', '{"text":"ok"}\n');
+  r = checkRun(bank);
+  assert.equal(r.status, 0, r.stdout);
+  put(bank, 'groups/g/cases.jsonl', '{"text":"a"}\nnot json\n');
+  r = checkRun(bank);
+  assert.equal(r.status, 1);
+  assert.match(r.stdout, /groups\/g\/cases\.jsonl:1: malformed line \(needs string text and lesson\)/);
+  assert.match(r.stdout, /groups\/g\/cases\.jsonl:2: malformed line \(invalid JSON\)/);
+  put(bank, 'groups/g/cases.jsonl', '{"text":"a","lesson":"b"}\n');
+  r = checkRun(bank);
+  assert.equal(r.status, 0, r.stdout);
+});
+
+test('protocolProblems: missing/empty protocol, missing ref and unnamed file error; complete protocol passes', () => {
+  const root = tmp('chk-proto-');
+  assert.deepEqual(protocolProblems(root), ['prompts/group-protocol.md: missing or empty']);
+  put(root, 'prompts/group-protocol.md', '   \n');
+  assert.deepEqual(protocolProblems(root), ['prompts/group-protocol.md: missing or empty']);
+  put(root, 'prompts/group-protocol.md', 'Read ${BANK_REF}/knowledge.md\n');
+  assert.deepEqual(protocolProblems(root), ['prompts/group-protocol.md: ref ${BANK_REF}/knowledge.md missing']);
+  put(root, 'prompts/protocol/knowledge.md', '# K\n');
+  assert.deepEqual(protocolProblems(root), []);
+  put(root, 'prompts/protocol/extra.md', '# E\n');
+  assert.deepEqual(protocolProblems(root), ['prompts/protocol/extra.md: not named in prompts/group-protocol.md']);
+});
+
+test('formatCheck groups warnings under headers and puts unmatched under Other; no groups keeps header only', () => {
+  const out = formatCheck({
+    bad: ['b1'],
+    warn: [
+      'warn: knowledge/p/x.md: summary 81 chars, over 80 (one line)',
+      'warn: knowledge/p/x.md: 120 chars, warn at 100 (split into sub-subjects if multi-topic)',
+      'warn: knowledge/p/x.md:6: src/a.ts:42 (line ref; ref the file only)',
+      'warn: groups/cds: session load 999 chars, warn at 200',
+      'warn: something else',
+    ],
+    sizes: [{ group: 'cds', session: 999 }],
+    limit: 200,
+  });
+  assert.match(out, /^bank check: 1 error, 5 warn\n/);
+  assert.match(out, /\nERROR\nb1\n/);
+  assert.deepEqual(
+    [...out.matchAll(/^\[(\w[\w ]*)\] (\d+)$/gm)].map(m => [m[1], m[2]]),
+    [['Summaries', '1'], ['Notes', '1'], ['Refs', '1'], ['Session size', '1'], ['Other', '1']],
+  );
+  assert.match(out, /\nSIZE \(chars\)\n {2}group {2}session \/ limit\n {2}cds {4}999 \/ 200$/);
+  const empty = formatCheck({ bad: [], warn: [], sizes: [], limit: 60000 });
+  assert.equal(empty, 'bank check: ok\n\nSIZE (chars)\n  group  session / limit');
+});
+
+test('check: summary over 80 chars warns; 80 chars passes', () => {
+  const bank = tmp('chk-summary-');
+  put(bank, 'knowledge/p/x.md', note('x'.repeat(81)));
+  let r = checkRun(bank);
+  assert.equal(r.status, 0, r.stdout);
+  assert.match(r.stdout, /^bank check: 0 error, 1 warn/m);
+  assert.match(r.stdout, /\[Summaries\] 1/);
+  assert.match(r.stdout, /warn: knowledge\/p\/x\.md: summary 81 chars, over 80 \(one line\)/);
+  put(bank, 'knowledge/p/x.md', note('x'.repeat(80)));
+  r = checkRun(bank);
+  assert.equal(r.status, 0, r.stdout);
+  assert.match(r.stdout, /bank check: ok/);
+});
+
+test('check: note over note_warn_chars warns; short note and overview pass', () => {
+  const bank = tmp('chk-longnote-');
+  const env = { BANK_NOTE_WARN_CHARS: '100' };
+  const long = noteText({ body: 'x'.repeat(120) + '\n' });
+  put(bank, 'knowledge/p/long.md', long);
+  let r = checkRun(bank, { env });
+  assert.equal(r.status, 0, r.stdout);
+  assert.match(r.stdout, /\[Notes\] 1/);
+  assert.ok(r.stdout.includes(`warn: knowledge/p/long.md: ${long.length} chars, warn at 100 (split into sub-subjects if multi-topic)`), r.stdout);
+  put(bank, 'knowledge/p/long.md', noteText());
+  put(bank, 'knowledge/p/overview.md', noteText({ summary: 'overview ok', body: 'x'.repeat(120) + '\n' }));
+  r = checkRun(bank, { env });
+  assert.equal(r.status, 0, r.stdout);
+  assert.match(r.stdout, /bank check: ok/);
+});
+
+test('check: stale line ref warns; file-only ref passes', () => {
+  const bank = tmp('chk-lineref-');
+  put(bank, 'knowledge/p/x.md', noteText({ body: '- see src/a.ts:42 for the rule\n' }));
+  let r = checkRun(bank);
+  assert.equal(r.status, 0, r.stdout);
+  assert.match(r.stdout, /\[Refs\] 1/);
+  assert.match(r.stdout, /warn: knowledge\/p\/x\.md:6: src\/a\.ts:42 \(line ref; ref the file only\)/);
+  put(bank, 'knowledge/p/x.md', noteText({ body: '- see src/a.ts for the rule\n' }));
+  r = checkRun(bank);
+  assert.equal(r.status, 0, r.stdout);
+  assert.equal(r.stdout.includes('warn:'), false);
+});
+
+test('check: missing ~/ source path warns; existing path passes', () => {
+  const base = tmp('chk-homepath-');
+  const home = join(base, 'home');
+  mkdirSync(home, { recursive: true });
+  const bank = join(base, 'bank');
+  put(bank, 'knowledge/p/x.md', noteText({ source: '~/missing-ref.md' }));
+  let r = checkRun(bank, { home });
+  assert.equal(r.status, 0, r.stdout);
+  assert.match(r.stdout, /\[Refs\] 1/);
+  assert.match(r.stdout, /warn: knowledge\/p\/x\.md:2: ~\/missing-ref\.md \(missing path\)/);
+  put(home, 'exists-ref.md', 'x\n');
+  put(bank, 'knowledge/p/x.md', noteText({ source: '~/exists-ref.md' }));
+  r = checkRun(bank, { home });
+  assert.equal(r.status, 0, r.stdout);
+  assert.equal(r.stdout.includes('warn:'), false);
+});
+
+test('check: relative source path warns only in a matching project scope with a git root; existing file passes', () => {
+  const bank = tmp('chk-relpath-');
+  const repo = mkrepo('relproj');
+  put(bank, 'knowledge/relproj/x.md', noteText({ source: 'src/missing.ts' }));
+  let r = checkRun(bank, { cwd: tmp('chk-nogit-') });
+  assert.equal(r.status, 0, r.stdout);
+  assert.equal(r.stdout.includes('warn:'), false);
+  r = checkRun(bank, { cwd: repo });
+  assert.equal(r.status, 0, r.stdout);
+  assert.match(r.stdout, /warn: knowledge\/relproj\/x\.md:2: src\/missing\.ts \(missing path\)/);
+  put(repo, 'src/missing.ts', 'x\n');
+  r = checkRun(bank, { cwd: repo });
+  assert.equal(r.status, 0, r.stdout);
+  assert.equal(r.stdout.includes('warn:'), false);
+});
+
+test('check: unknown commit ref warns; known commit and fenced code pass', () => {
+  const bank = mkbank();
+  const sha = g(bank, 'rev-parse', 'HEAD').trim();
+  const unknown = 'cafebabecafebabecafebabecafebabecafebabe';
+  put(bank, 'knowledge/p/x.md', noteText({ body: `- see commit ${unknown}\n` }));
+  let r = checkRun(bank);
+  assert.equal(r.status, 0, r.stdout);
+  assert.match(r.stdout, /\[Refs\] 1/);
+  assert.match(r.stdout, new RegExp(`warn: knowledge/p/x\\.md:6: ${unknown} \\(unknown commit\\)`));
+  put(bank, 'knowledge/p/x.md', noteText({ body: `- see commit ${sha}\n` }));
+  r = checkRun(bank);
+  assert.equal(r.status, 0, r.stdout);
+  assert.equal(r.stdout.includes('warn:'), false);
+  put(bank, 'knowledge/p/x.md', noteText({ body: '```\n- see commit ' + unknown + '\n```\n' }));
+  r = checkRun(bank);
+  assert.equal(r.status, 0, r.stdout);
+  assert.equal(r.stdout.includes('warn:'), false);
+});
+
+test('check: session load over total_warn_chars warns; short guide under the limit passes', () => {
+  const failing = tmp('chk-size-over-');
+  put(failing, 'groups/g/group.json', '{"repos":[],"bots":[]}');
+  const guide = '# Guide\n' + Array.from({ length: 30 }, (_, i) => `- lesson line ${i} ${'x'.repeat(20)}`).join('\n') + '\n';
+  put(failing, 'groups/g/guide.md', guide);
+  let r = checkRun(failing, { env: { BANK_CTX_TOTAL_WARN_CHARS: '200' } });
+  assert.equal(r.status, 0, r.stdout);
+  assert.match(r.stdout, /\[Session size\] 1/);
+  const m = r.stdout.match(/warn: groups\/g: session load (\d+) chars, warn at 200/);
+  assert.ok(m, r.stdout);
+  assert.ok(Number(m[1]) > 200);
+  assert.match(r.stdout, new RegExp(`  g\\s+${m[1]} / 200`));
+  const passing = tmp('chk-size-ok-');
+  put(passing, 'groups/g/group.json', '{"repos":[],"bots":[]}');
+  put(passing, 'groups/g/guide.md', '# Guide\n');
+  r = checkRun(passing);
+  assert.equal(r.status, 0, r.stdout);
+  assert.doesNotMatch(r.stdout, /session load/);
+  assert.match(r.stdout, / {2}g\s+\d+ \/ 60000/);
+});
