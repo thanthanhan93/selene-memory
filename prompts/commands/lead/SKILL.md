@@ -32,10 +32,11 @@ Orca's "no subagents" note is overridden: hiring in-session subagents is this ta
 3. **Check and review.**
    - Implementer done: run applicable tests and CI gates on that head, then read the full diff yourself.
    - The ticket or the playbook requires an independent reviewer: hire one `reviewer` with resolved SHAs `<base-sha>..<head-sha>` (never refs), once.
-   - Findings: have `implementer` fix once (commit on top, never amend), rerun the tests, and list each finding still open in the PR.
+   - Findings: have `implementer` fix once (commit on top, never amend), then rerun the tests.
 
 4. **Open the PR.**
    - Before PR: `git fetch`, merge `origin/<default-branch>` (never rebase), run full suite on final head.
+   - Reviewer findings still open: list them in the PR body.
    - PR: open ready (`~/.config/luna-bank/framework/prompts/pstack/bank.md`); own until merge-ready (CI green, no conflict, no open thread).
 
 5. **Close and report.**

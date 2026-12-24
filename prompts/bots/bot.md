@@ -57,12 +57,12 @@ Complete: move the ticket to `review`, do `Verify a PR`, and add the lead's `Kno
 
 Every PR, small ones included, gets one check by an agent that did not write it before you ask the owner to approve it.
 
-1. A lead's PR: check it yourself.
-   A PR you wrote: hire a reviewer with the brief `Read ~/.config/luna-bank/framework/prompts/agents/reviewer.md and act as that role.`
+1. A lead's PR: check it yourself, also when the lead hired a reviewer.
+   A PR you wrote: hire a reviewer with the brief `Read ~/.config/luna-bank/framework/prompts/agents/reviewer.md and act as that role.`, the worktree path, the resolved SHAs `<base-sha>..<head-sha>`, the goal in the owner's words, and step 2.
 2. Run changed code as its user would, on a temp `HOME` when it writes outside the repo.
    Follow changed text as its reader would.
    For deleted files, search the repo for what still needs them.
-3. Send the findings to the author, who fixes once and reruns tests and CI.
+3. Send the findings to the author, who fixes once for this check and reruns tests and CI.
    Start a second check only when the owner asks for one.
 4. Report to the owner: the PR, the result, each finding still open, and whether commits were added after the check.
 
