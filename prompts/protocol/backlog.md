@@ -1,6 +1,6 @@
 # Backlog item format
 
-File `work/<project>/backlog/<id>.md`; a plan with design detail beyond `Todo:` lines (or too long for `backlog show` to print whole) goes to a work doc named by `Plan:`.
+File `work/<project>/backlog/<id>.md`; a plan with design detail beyond `Todo:` lines (or too long for `backlog show` to print whole) lives in that ticket's Notes.
 
 ```
 ---
@@ -22,7 +22,7 @@ catchable: yes|no               # kind fix: whether the process should have caug
 Todo:
 - [ ] next action               # open lines first; numbered 1..N in show
 - [x] finished line             # kept
-Plan: <path>                    # optional
+Plan: <repo path or link>       # optional
 ## Notes                        # optional; item context (see Notes and Comments)
 ## Comments                     # append-only; written by backlog comment/assign/status
 - YYYY-MM-DD HH:MM <author>: <text>
@@ -35,10 +35,10 @@ Plan: <path>                    # optional
 - Cause: a `kind: fix` item carries `Cause:` and `catchable:` before it closes (written by `backlog add` / `status` with `--cause` and `--catchable`); `backlog done` and `backlog sync` warn when either is missing.
 - Done: `backlog sync` moves an item whose link has landed to `done/` (refusing while it has open `- [ ]` Todo lines or open children) and promotes `todo` items to `ready` once their `waits-on:` item is done; `backlog done <id> --evidence <path>` closes any kind by hand (decision without PR, merge outside GitHub, parent after its last child, stacked PR), sets `status: done` and writes `Done:`; a close of an item that open items name in `Parent:` refuses and lists them, and only `--force` overrides. Statuses: glossary `Item status`.
 - Todo: lines are steps done on the branch before merge, each naming its checkable result (`Tests: allowlist forms pass, narration fails`); never write merge or `backlog done` steps (if an open line carries one after its branch step finishes, drop that tail with `--replace` before ticking); a step that must run after merge becomes its own item before the PR opens.
-- Parent: when one goal splits into several items, each landing its own PR, each child carries `Parent: <full item id>` and its own `Plan:`; the parent's Intent is that goal, true only once every child is done, and the parent closes as in Done after its last child. Set, replace or remove it later with `backlog status <id> --parent <key|id|none>` without changing the lane (triage included); `none` removes `Parent:`; a parent that is the item itself, one of its descendants (open or done), or unknown is refused.
+- Parent: when one goal splits into several items, each landing its own PR, each child carries `Parent: <full item id>` and its own plan in its Notes; the parent's Intent is that goal, true only once every child is done, and the parent closes as in Done after its last child. Set, replace or remove it later with `backlog status <id> --parent <key|id|none>` without changing the lane (triage included); `none` removes `Parent:`; a parent that is the item itself, one of its descendants (open or done), or unknown is refused.
   - When B only runs after A and each has its own finish line: `--waits-on`, no parent.
   - When items only share a topic: Todo lines in one item, or separate items with no parent.
-- Plan: names the plan's bank path, relative to `$MEMORY_BANK`; written after saving a plan and read when running the item.
+- Plan: names a file in the repo or a link; read when running the item.
 - Notes and Comments: `## Notes` holds item context updated during work, so a lead who never saw the defining session can act on it; `## Comments` is append-only results and phase history.
   - Notes carry, when the defining session produced them:
     - Evidence: what was checked, with source (`path:line`, command run).
@@ -46,7 +46,7 @@ Plan: <path>                    # optional
     - Rejected: each dropped option, with its reason.
     - Scope: what the item covers and what it leaves out.
     - Unconfirmed: each `inferred` claim the lead verifies before acting on it.
-    - Pointers: work doc, gotchas.
+    - Pointers: file or link, gotchas.
 - Commands (which edits go through them: protocol `Backlog item` Change):
   - `show <id>`: bounded read view; displays `<key> <title>` (title alone when unkeyed).
   - `tag add|rm <id|key> <tag>`: add or remove a lowercase slug on request; a key names its exact open or done item, a done id its latest file; repeated add and absent removal leave the item unchanged.
