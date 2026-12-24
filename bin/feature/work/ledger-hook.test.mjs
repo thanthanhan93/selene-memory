@@ -244,17 +244,56 @@ test('legacy matchSubagentDispatch fallback matches a null child_session dispatc
   ]);
 });
 
-test('reviewer subagent without a dispatch row writes nothing; orphan review does not appear', () => {
+test('reviewer subagent without a dispatch row records each distinct review once and no unit:done', () => {
   const { bank, wt, proj, env } = makeSandbox();
-  assert.equal(runHook('claude', {
+  const stop = (/** @type {string} */ message) => runHook('claude', {
     hook_event_name: 'SubagentStop',
     session_id: 'parent-orphan',
     cwd: wt,
     agent_id: 'child-orphan',
     agent_type: 'reviewer',
-    last_assistant_message: 'VERDICT: APPROVE\nREVIEWED: 1111111..2222222',
-  }, { cwd: wt, env }).status, 0);
+    last_assistant_message: message,
+  }, { cwd: wt, env });
+  assert.equal(stop('still reading').status, 0);
   assert.deepEqual(rowsOf(bank, proj), []);
+  assert.equal(stop('VERDICT: CHANGES\nREVIEWED: 1111111..2222222').status, 0);
+  assert.equal(stop('VERDICT: CHANGES\nREVIEWED: 1111111..2222222').status, 0);
+  assert.equal(stop('VERDICT: APPROVE\nREVIEWED: 1111111..2222222').status, 0);
+  assert.equal(stop('VERDICT: blocked on access').status, 0);
+
+  assert.deepEqual(rowsOf(bank, proj).map(r => [r.action, r.role, r.item, r.meta.child_session, r.meta.verdict, r.meta.verdict_raw ?? null]), [
+    ['review', 'reviewer', 'feat-ledger', 'child-orphan', 'CHANGES', null],
+    ['review', 'reviewer', 'feat-ledger', 'child-orphan', 'APPROVE', null],
+    ['review', 'reviewer', 'feat-ledger', 'child-orphan', null, 'blocked on access'],
+  ]);
+});
+
+test('reviewer subagent with a dispatch row: a second, different verdict after unit:done is recorded, a repeat is not', () => {
+  const { bank, wt, proj, env } = makeSandbox();
+  assert.equal(runHook('claude', {
+    hook_event_name: 'PostToolUse',
+    session_id: 'parent-rounds',
+    cwd: wt,
+    tool_name: 'Agent',
+    tool_input: { subagent_type: 'reviewer', prompt: 'review' },
+    tool_response: { agentId: 'child-rounds' },
+  }, { cwd: wt, env }).status, 0);
+  for (const verdict of ['CHANGES', 'APPROVE', 'APPROVE']) {
+    assert.equal(runHook('claude', {
+      hook_event_name: 'SubagentStop',
+      session_id: 'parent-rounds',
+      cwd: wt,
+      agent_id: 'child-rounds',
+      agent_type: 'reviewer',
+      last_assistant_message: `VERDICT: ${verdict}\nREVIEWED: 1111111..2222222`,
+    }, { cwd: wt, env }).status, 0);
+  }
+  assert.deepEqual(rowsOf(bank, proj).map(r => [r.action, r.meta.verdict ?? null]), [
+    ['dispatch', null],
+    ['unit:done', null],
+    ['review', 'CHANGES'],
+    ['review', 'APPROVE'],
+  ]);
 });
 
 test('opencode and agy subagent reviewer dispatches record reviewer role, unit:done and review', () => {
@@ -304,7 +343,7 @@ test('opencode and agy subagent reviewer dispatches record reviewer role, unit:d
   ]);
 });
 
-test('orca worker-start writes dispatch and role-map; worker_done writes one unit:done and review only for a matching dispatch', () => {
+test('orca worker-start writes dispatch and role-map; worker_done writes one unit:done only for a matching dispatch, and one review per distinct report', () => {
   const { root, bank, repo, wt, proj, env } = makeSandbox();
   const specFile = join(root, 'spec.md');
   writeFileSync(specFile, 'Read worker.md\nRead prompts/agents/reviewer.md and act as that role.\n');
@@ -360,7 +399,12 @@ test('orca worker-start writes dispatch and role-map; worker_done writes one uni
   assert.equal(noDispatchId.status, 0);
 
   const rows = rowsOf(bank, proj);
-  assert.deepEqual(rows.map(r => r.action), ['dispatch', 'unit:done', 'review']);
+  assert.deepEqual(rows.map(r => [r.action, r.meta.dispatch_id]), [
+    ['dispatch', 'ctx_abc123'],
+    ['unit:done', 'ctx_abc123'],
+    ['review', 'ctx_abc123'],
+    ['review', 'ctx_missing'],
+  ]);
   assert.equal(rows[0].cli, 'agy');
   assert.equal(rows[0].actor, 'term_rev_99');
   assert.equal(rows[0].role, 'reviewer');
@@ -371,6 +415,66 @@ test('orca worker-start writes dispatch and role-map; worker_done writes one uni
   assert.equal(rows[2].meta.verdict, 'APPROVE');
   assert.equal(rows[2].meta.range, '1234567..abcdef0');
   assert.equal(readRoleEntry('term_rev_99', bank)?.role, 'reviewer');
+});
+
+/** @param {string} body @param {{ dispatchId: string, session?: string, from?: string }} opts */
+const workerDone = (body, { dispatchId, session = 'worker-ses', from = '' }) => ({
+  hook_event_name: 'PostToolUse',
+  session_id: session,
+  tool_name: 'Bash',
+  tool_input: { command: `orca orchestration send${from ? ` --from ${from}` : ''} --type worker_done --subject done --body "${body}" --dispatch-id ${dispatchId}` },
+  tool_response: '',
+});
+
+test('orca reviewer worker_done without a dispatch row records each distinct review once and no unit:done', () => {
+  const { bank, wt, proj, env } = makeSandbox();
+  writeRoleEntry('term_rev_orphan', 'reviewer', { bank });
+  writeRoleEntry('term_impl_orphan', 'implementer', { bank });
+  const done = (/** @type {string} */ body, from = 'term_rev_orphan') => {
+    const r = runHook('agy', { ...workerDone(body, { dispatchId: 'ctx_0a1', from }), cwd: wt }, { cwd: wt, env });
+    assert.equal(r.status, 0, r.stderr);
+  };
+  done('no verdict yet');
+  done('VERDICT: APPROVE', 'term_impl_orphan');
+  assert.deepEqual(rowsOf(bank, proj), []);
+  done('VERDICT: CHANGES\\nREVIEWED: 1111111..2222222');
+  done('VERDICT: CHANGES\\nREVIEWED: 1111111..2222222');
+  done('VERDICT: APPROVE\\nREVIEWED: 1111111..2222222');
+
+  assert.deepEqual(rowsOf(bank, proj).map(r => [r.action, r.role, r.item, r.meta.dispatch_id, r.meta.verdict]), [
+    ['review', 'reviewer', 'feat-ledger', 'ctx_0a1', 'CHANGES'],
+    ['review', 'reviewer', 'feat-ledger', 'ctx_0a1', 'APPROVE'],
+  ]);
+});
+
+test('orca worker_done without a dispatch row or role-map entry takes the reviewer role from the orca task spec', () => {
+  const { root, bank, wt, proj, env } = makeSandbox();
+  writeFileSync(join(root, 'bin', 'orca'), `#!/bin/sh\necho '${JSON.stringify({ result: { spec: 'Read prompts/agents/reviewer.md and act as that role.' } })}'\n`, { mode: 0o755 });
+  const r = runHook('agy', { ...workerDone('VERDICT: APPROVE', { dispatchId: 'ctx_0a2' }), cwd: wt }, { cwd: wt, env });
+  assert.equal(r.status, 0, r.stderr);
+  assert.deepEqual(rowsOf(bank, proj).map(row => [row.action, row.role, row.meta.verdict]), [['review', 'reviewer', 'APPROVE']]);
+});
+
+test('orca reviewer worker_done with a dispatch row: no verdict writes only unit:done, each later distinct verdict is recorded, a repeat from another session is not', () => {
+  const { bank, repo, wt, proj, env } = makeSandbox();
+  assert.equal(runHook('claude', {
+    hook_event_name: 'PostToolUse',
+    session_id: 'lead-rounds',
+    cwd: repo,
+    tool_name: 'Bash',
+    tool_input: { command: `orca orchestration worker-start --agent agy --worktree path:${wt} --spec "Read prompts/agents/reviewer.md" --json` },
+    tool_response: { stdout: JSON.stringify({ result: { dispatchId: 'ctx_0a3', terminal: 'term_rounds' } }) },
+  }, { cwd: repo, env }).status, 0);
+  for (const [body, session] of [['no verdict', 'worker-r1'], ['VERDICT: CHANGES', 'worker-r1'], ['VERDICT: APPROVE', 'worker-r1'], ['VERDICT: APPROVE', 'worker-r2']]) {
+    const r = runHook('agy', { ...workerDone(body, { dispatchId: 'ctx_0a3', session, from: 'term_rounds' }), cwd: wt }, { cwd: wt, env });
+    assert.equal(r.status, 0, r.stderr);
+  }
+  assert.deepEqual(rowsOf(bank, proj).map(r => [r.action, r.meta.verdict ?? null]), [
+    ['dispatch', null],
+    ['unit:done', null],
+    ['review', 'CHANGES'],
+    ['review', 'APPROVE'],
+  ]);
 });
 
 test('orca worker_done followed by a matching session Stop records one review', () => {

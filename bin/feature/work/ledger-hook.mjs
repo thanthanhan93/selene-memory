@@ -485,22 +485,21 @@ function handleOrcaWorkerDone(tokens, event, { bank, cwd, env, cli }) {
   if (!dispatchId) return;
   const proj = project(cwd);
   const rows = proj ? readActions({ project: proj, bank }) : [];
-  /** @type {Record<string, any> | null} */
-  let dispatchRow = null;
-  for (let i = rows.length - 1; i >= 0; i--) {
-    if (rows[i].action === 'dispatch' && rows[i].meta?.dispatch_id === dispatchId) { dispatchRow = rows[i]; break; }
-  }
-  if (!dispatchRow) return;
   /** @param {Array<Record<string, any>>} ledger */
-  const isDone = ledger => ledger.some(r => r.action === 'unit:done' && r.meta?.dispatch_id === dispatchId);
-  if (isDone(rows)) return;
+  const findDispatch = ledger => ledger.filter(r => r.action === 'dispatch' && r.meta?.dispatch_id === dispatchId).at(-1);
+  /** @param {Array<Record<string, any>>} ledger */
+  const needsUnitDone = ledger => findDispatch(ledger) !== undefined
+    && !ledger.some(r => r.action === 'unit:done' && r.meta?.dispatch_id === dispatchId);
+  const report = parseReportFields(`${subject}\n${body}`);
+  if (!hasVerdict(report) && !needsUnitDone(rows)) return;
+  const dispatchRow = findDispatch(rows);
   const handle = from || orcaTerminalHandle(env);
   const roleEntry = handle ? readRoleEntry(handle, bank) : null;
   let role = roleEntry?.role || undefined;
   const br = branch(cwd) || '';
   let item = claimedItem(proj, br, bank) || roleEntry?.item || '';
-  if (!role && dispatchRow.role && dispatchRow.role !== '?') role = dispatchRow.role;
-  if (!item && dispatchRow.item) item = dispatchRow.item;
+  if (!role && dispatchRow?.role && dispatchRow.role !== '?') role = dispatchRow.role;
+  if (!item && dispatchRow?.item) item = dispatchRow.item;
   if ((!role || !item) && dispatchId) {
     const looked = lookupOrcaWorker(dispatchId, env, { needSpec: true });
     if (looked.spec) {
@@ -512,30 +511,32 @@ function handleOrcaWorkerDone(tokens, event, { bank, cwd, env, cli }) {
     }
   }
   if (!item) item = terminalItem(handle, String(event.session_id || ''), bank);
-  const report = parseReportFields(`${subject}\n${body}`);
   const detail = `dispatch=${dispatchId || '-'} role=${role || '?'} status=${outcome}${report.commit ? ` commit=${report.commit}` : ''}`;
   withLedgerLock(proj, () => {
     const current = readActions({ project: proj, bank });
-    if (isDone(current)) return;
-    appendAction(
-      {
-        action: 'unit:done',
-        project: proj,
-        branch: br || '?',
-        cli,
-        session: event.session_id || '',
-        ...(from ? { actor: from } : {}),
-        ...(role ? { role } : {}),
-        item,
-        detail,
-        meta: { via: 'orca', child_session: event.session_id || null, dispatch_id: dispatchId, task_id: taskId, status: outcome, commit: report.commit, tests: report.tests },
-      },
-      { bank, cwd, env },
-    );
+    if (needsUnitDone(current)) {
+      appendAction(
+        {
+          action: 'unit:done',
+          project: proj,
+          branch: br || '?',
+          cli,
+          session: event.session_id || '',
+          ...(from ? { actor: from } : {}),
+          ...(role ? { role } : {}),
+          item,
+          detail,
+          meta: { via: 'orca', child_session: event.session_id || null, dispatch_id: dispatchId, task_id: taskId, status: outcome, commit: report.commit, tests: report.tests },
+        },
+        { bank, cwd, env },
+      );
+    }
     const sessionReview = current.some(r => r.action === 'review' && r.cli === cli
       && r.meta?.via === 'session' && String(r.session || '') === String(event.session_id || '')
       && sameReviewReport(r.meta, report));
-    if (REVIEWER_ROLES.has(/** @type {string} */ (role)) && !sessionReview) {
+    const latestReview = current.filter(r => r.action === 'review' && r.meta?.dispatch_id === dispatchId).at(-1);
+    const repeatsLatestReview = latestReview !== undefined && sameReviewReport(latestReview.meta, report);
+    if (isReview(role, report) && !sessionReview && !repeatsLatestReview) {
       appendAction(
         {
           action: 'review',
@@ -606,6 +607,12 @@ const sameReviewReport = (meta, report) => (meta?.verdict ?? null) === report.ve
   && (meta?.verdict_raw ?? null) === (report.verdict === null ? report.verdict_raw : null)
   && (meta?.range ?? null) === report.range;
 
+/** @param {ReturnType<typeof parseReportFields>} report */
+const hasVerdict = report => Boolean(report.verdict || report.verdict_raw);
+
+/** @param {unknown} role @param {ReturnType<typeof parseReportFields>} report */
+const isReview = (role, report) => REVIEWER_ROLES.has(/** @type {string} */ (role)) && hasVerdict(report);
+
 /** @param {Array<Record<string, any>>} rows @param {{ cli: string, actor: string, childSession: string | null, session?: string }} target */
 function matchSubagentDispatch(rows, { cli, actor, childSession, session }) {
   if (childSession) {
@@ -657,11 +664,10 @@ function handleSubagentStop(event, { bank, cwd, env, cli }) {
       ? rows.find(r => r.action === 'unit:done' && r.cli === cli && r.meta?.via === 'subagent' && r.meta?.child_session === childSession)
       : undefined;
     const matched = !first ? matchSubagentDispatch(rows, { cli, actor, childSession, session }) : null;
-    if (!first && !matched) return;
     let role = first ? first.role : normalizeRole(event.agent_type);
     if (matched?.role && matched.role !== '?' && isRefinableRole(role)) role = matched.role;
     const item = (first ? first.item : claimed || matched?.item) || fallbackItem;
-    if (!first) {
+    if (matched) {
       appendAction(
         {
           action: 'unit:done',
@@ -679,7 +685,7 @@ function handleSubagentStop(event, { bank, cwd, env, cli }) {
     }
     const latestReview = rows.filter(r => r.action === 'review' && r.cli === cli && r.meta?.via === 'subagent' && r.meta?.child_session === childSession).at(-1);
     const repeatsLatestReview = latestReview !== undefined && sameReviewReport(latestReview.meta, report);
-    if (REVIEWER_ROLES.has(/** @type {string} */ (role)) && (report.verdict || report.verdict_raw) && !repeatsLatestReview) {
+    if (isReview(role, report) && !repeatsLatestReview) {
       appendAction(
         {
           action: 'review',
