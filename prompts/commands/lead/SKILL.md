@@ -1,6 +1,6 @@
 ---
 name: lead
-description: Runs one backlog item to a merge-ready PR (never merges) via subagents, checks, independent review, Todo, and log. Use for /lead <item-id> [preset].
+description: Runs one backlog item to a merge-ready PR (never merges) via subagents, checks, Todo, and log. Use for /lead <item-id> [preset].
 argument-hint: "<item-id> [preset]"
 disable-model-invocation: true
 ---
@@ -30,20 +30,20 @@ Orca's "no subagents" note is overridden: hiring in-session subagents is this ta
    - Decision in the ticket's `Settled` whose wording later work must keep: have the implementer write it to its repo `docs/` owner in this PR.
 
 3. **Check and review.**
-   - Implementer done: run applicable tests and CI gates on that head before review.
-   - Review: hire independent `reviewer` with resolved SHAs `<base-sha>..<head-sha>` (never refs).
+   - Implementer done: run applicable tests and CI gates on that head.
+   - When the `poteto-mode` playbook asks for a review: hire independent `reviewer` with resolved SHAs `<base-sha>..<head-sha>` (never refs).
    - `CHANGES`/`REJECT`: hire `implementer` to fix (commit on top, never amend).
-   - Two failed rounds: re-run `implementer` with `escalation` (`~/.config/luna-bank/framework/prompts/pstack/models.md`); if blocking finding survives, stop and report blocked with finding + evidence.
+   - Two failed rounds: stop and report blocked with the finding, its evidence and the assumption the fixes share.
 
 4. **Open the PR.**
-   - Before PR: `git fetch`, merge `origin/<default-branch>` (never rebase), run full suite on final head, get independent `reviewer` `APPROVE` on exact final head.
+   - Before PR: `git fetch`, merge `origin/<default-branch>` (never rebase), run full suite on final head.
    - PR: open ready (`~/.config/luna-bank/framework/prompts/pstack/bank.md`); own until merge-ready (CI green, no conflict, no open thread).
 
 5. **Close and report.**
    - Start this step only when step 4 holds in full on the final head, CI green included.
    - Read `~/.config/luna-bank/framework/prompts/protocol/kanban.md` (`Todo`, `Review`), run `bank backlog show <id>`, tick finished Todos (`bank backlog todo <id> --done ...`).
    - Read `~/.config/luna-bank/framework/prompts/protocol/log.md`; write log before reporting.
-   - Coordinator-spawned: send `worker_done` once with PR URL, final head SHA, reviewer verdict on that head, log path, exact checks + results, what was not checked, and one `Knowledge:` line naming each note added, corrected or invalidated with its source (`Knowledge: none` when no note changed).
+   - Coordinator-spawned: send `worker_done` once with PR URL, final head SHA, reviewer verdict on that head (or that the playbook asked for none), log path, exact checks + results, what was not checked, and one `Knowledge:` line naming each note added, corrected or invalidated with its source (`Knowledge: none` when no note changed).
    - Owner-invoked: report same summary; stay open.
 
 ## Always
@@ -67,7 +67,6 @@ Coordinator-spawned: `orca orchestration ask` and wait. Owner-invoked: ask owner
 - Reversible owner choice: pick default, `bank backlog comment <id> "DEFAULT: <choice> - owner to confirm"`, continue.
 - Non-reversible choice or unreachable finish line: ask and wait.
 - `agy` quota/account-changed error: report and wait; never switch the shared `agy` account.
-- Blocked after escalation: report finding and evidence.
 - Stress/load-heavy run: add `stress-test` tag if missing (`bank backlog tag add`, `~/.config/luna-bank/framework/prompts/protocol/backlog.md` `Commands`), ask load window, finish before close, report end immediately.
 
 ### Handoff at context limit
