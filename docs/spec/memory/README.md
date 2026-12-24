@@ -110,8 +110,8 @@ Every Markdown page under `groups/<group>/howto/` must be named, and every named
 | lead | role entry, session role or kickoff prompt (`/lead ...` or `Read .../prompts/commands/lead/SKILL.md ...`) | handoff message at or over `context.lead_handoff_tokens` (default 220000): `Context <N>k tokens, past the lead limit. HANDOFF REQUIRED. ...`; the kickoff prompt marks the session lead and writes a role entry for a valid handle | - |
 | worker role | worker role entry or worker bot directory | skipped, no output | - |
 | turn nudge | every `context.turn_nudge_turns` (default 10) `UserPromptSubmit`/`opencode` turns with no log under the project's `log/` newer than session start | nudge to write the bank log | - |
-| `Stop` / `PostToolUse` | over the session's threshold | warns (or `Stop` blocks for a lead) once per session; non-lead `Stop` requires `stop_hook_active`; lead `PostToolUse` skips `agent_id` subagent calls | repeats are silent until `PreCompact` |
-| `PreCompact` | normal | prints the plain-text summary instruction on stdout and resets the session's Stop/PostToolUse markers and transcript cutoff | - |
+| `Stop` / `PostToolUse` / `opencode` | over the session's threshold | warns (or `Stop` blocks for a lead; `opencode` still counts the turn) once per session; non-lead `Stop` requires `stop_hook_active`; lead `PostToolUse` skips `agent_id` subagent calls | repeats are silent until `PreCompact` |
+| `PreCompact` | normal | prints the plain-text summary instruction on stdout and resets the session's Stop/PostToolUse/opencode warning markers and transcript cutoff | - |
 | transcript | Claude assistant `message.usage` or `compact_boundary` `postTokens`; agy `PLANNER_RESPONSE` `input_tokens` + `cache_read_tokens`; records older than the last `PreCompact` (`timestamp`/`created_at`) ignored | warning size read from the record | - |
 | stdin / transcript | invalid JSON or non-object input, missing or unreadable transcript | prints nothing, exit 0 | - |
 

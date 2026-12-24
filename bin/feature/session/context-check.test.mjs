@@ -208,6 +208,63 @@ test('context-check: the turn nudge counts opencode calls, the bank decides the 
   } finally { rmSync(tfNoTok, { force: true }); }
 });
 
+test('context-check: opencode warns once per session until PreCompact, below warn_tokens stays silent', () => {
+  const sid = `oconce${process.pid}`, stamp = join(tmpdir(), `bank-ctx-compact-${sid}`);
+  rmSync(markerOf(sid), { force: true });
+  /** @param {Record<string, unknown>} h */
+  const cg = h => spawnBank(['context-check'], { input: JSON.stringify({ hook_event_name: 'opencode', session_id: sid, ...h }) });
+  try {
+    assert.equal(cg({ tokens: 199000 }).stdout, '', 'below warn_tokens stays silent');
+    const first = cg({ tokens: 205000 });
+    assert.equal(first.status, 0);
+    assert.match(JSON.parse(first.stdout).hookSpecificOutput.additionalContext, /^context-check: Context 205k tokens\. Write bank log/);
+    assert.equal(cg({ tokens: 205000 }).stdout, '', 'second consecutive opencode call is silent');
+    const pc = spawnBank(['context-check'], { input: JSON.stringify({ hook_event_name: 'PreCompact', session_id: sid }) });
+    assert.equal(pc.status, 0);
+    assert.match(JSON.parse(cg({ tokens: 206000 }).stdout).hookSpecificOutput.additionalContext, /context-check: Context 206k tokens/);
+  } finally {
+    cleanup(sid);
+    rmSync(stamp, { force: true });
+  }
+});
+
+test('context-check: lead opencode handoff warns once per session until PreCompact', () => {
+  const bank = tmp(), handle = `term_oc_lead_${process.pid}`, sid = `oclead${process.pid}`, stamp = join(tmpdir(), `bank-ctx-compact-${sid}`);
+  writeRoleEntry(handle, 'lead', { bank });
+  rmSync(markerOf(sid), { force: true });
+  /** @param {Record<string, unknown>} h */
+  const cg = h => spawnBank(['context-check'], { input: JSON.stringify({ hook_event_name: 'opencode', session_id: sid, ...h }), env: { ...process.env, MEMORY_BANK: bank, ORCA_TERMINAL_HANDLE: handle } });
+  try {
+    assert.equal(cg({ tokens: 219000 }).stdout, '', 'below lead_handoff_tokens stays silent');
+    const first = cg({ tokens: 225000 });
+    assert.equal(first.status, 0);
+    assert.match(JSON.parse(first.stdout).hookSpecificOutput.additionalContext, /^context-check: Context 225k tokens, past the lead limit\. HANDOFF REQUIRED/);
+    assert.equal(cg({ tokens: 225000 }).stdout, '', 'second consecutive opencode call is silent');
+    spawnBank(['context-check'], { input: JSON.stringify({ hook_event_name: 'PreCompact', session_id: sid }), env: { ...process.env, MEMORY_BANK: bank } });
+    assert.match(JSON.parse(cg({ tokens: 226000 }).stdout).hookSpecificOutput.additionalContext, /Context 226k tokens, past the lead limit/);
+  } finally {
+    cleanup(sid);
+    rmSync(stamp, { force: true });
+  }
+});
+
+test('context-check: opencode call at a nudge turn after a warning prints the turn nudge without the size warning', () => {
+  const bank = tmp(), repo = mkrepo('oc-nudge'), sid = `ocnudge${process.pid}`;
+  rmSync(markerOf(sid), { force: true });
+  /** @param {Record<string, unknown>} h */
+  const cg = h => spawnBank(['context-check'], { input: JSON.stringify({ hook_event_name: 'opencode', session_id: sid, cwd: repo, ...h }), env: { ...process.env, MEMORY_BANK: bank, BANK_TURN_NUDGE_TURNS: '2' } });
+  try {
+    assert.match(JSON.parse(cg({ tokens: 205000 }).stdout).hookSpecificOutput.additionalContext, /Context 205k tokens/);
+    const second = cg({ tokens: 205000 });
+    assert.equal(second.status, 0);
+    const ctx = JSON.parse(second.stdout).hookSpecificOutput.additionalContext;
+    assert.match(ctx, /2 user turns this session, no bank log written yet/);
+    assert.doesNotMatch(ctx, /Context \d+k tokens/, 'no repeated context warning');
+  } finally {
+    cleanup(sid);
+  }
+});
+
 test('context-check: unreadable transcript produces no warning and exits 0; later readable transcript warns', () => {
   const dirAsFile = tmp(), good = join(tmp(), 'good.jsonl'), sid = `unread${process.pid}`;
   writeFileSync(good, JSON.stringify({ type: 'assistant', message: { usage: { input_tokens: 10, cache_read_input_tokens: 204990, cache_creation_input_tokens: 0 } } }) + '\n');

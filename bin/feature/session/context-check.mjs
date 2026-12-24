@@ -39,7 +39,7 @@ function contextCheck(input) {
 /** @param {Record<string, unknown> & { transcript_path: string }} h @param {string[]} out */
 function collect(h, out) {
   const san = String(h.session_id || '').replace(/\W/g, '');
-  const stop = h.hook_event_name === 'Stop', post = h.hook_event_name === 'PostToolUse', mark = join(tmpdir(), `bank-ctx-guard-${san}`);
+  const stop = h.hook_event_name === 'Stop', post = h.hook_event_name === 'PostToolUse', open = h.hook_event_name === 'opencode', mark = join(tmpdir(), `bank-ctx-guard-${san}`);
   const stamp = join(tmpdir(), `bank-ctx-compact-${san}`);
   // PreCompact stdout (exit 0) is the summary instruction (Claude Code hooks doc, "PreCompact output"): the warning below sizes the pre-compact context, stale after it.
   if (h.hook_event_name === 'PreCompact') { if (h.session_id) { rmSync(mark, { force: true }); writeFileSync(stamp, String(Date.now())); } process.stdout.write(COMPACT_NOTE); return; }
@@ -62,7 +62,8 @@ function collect(h, out) {
   /** @param {number} t */
   const warn = t => {
     if (t < cfg(lead ? 'context.lead_handoff_tokens' : 'context.warn_tokens')) return;
-    if (stop || post) writeFileSync(mark, '');
+    if (open && existsSync(mark)) return;
+    if (stop || post || open) writeFileSync(mark, '');
     const k = Math.round(t / 1000);
     const msg = (h.hook_event_name === 'opencode' ? 'context-check: ' : '') + (lead ? leadMessage(k) : `Context ${k}k tokens. Write bank log, then ask user to run /handoff and /compact.`);
     if (lead && stop) stopBlock(msg); else out.push(msg);
