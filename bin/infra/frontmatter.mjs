@@ -24,3 +24,23 @@ export function parse(t) {
   }
   return { fm, body: t.slice(m[0].length), raw: t };
 }
+
+/** @param {string} content @param {Record<string, any>} kv */
+export function setFm(content, kv) {
+  const m = content.match(FM_RE);
+  const lines = m ? m[1].split(/\r?\n/) : [];
+  for (const [k, v] of Object.entries(kv)) {
+    const idx = lines.findIndex(l => l.startsWith(`${k}:`));
+    if (idx >= 0) {
+      let end = idx + 1;
+      if (/^[\w-]+:\s*$/.test(lines[idx])) while (end < lines.length && /^\s*-\s+/.test(lines[end])) end++;
+      if (v === null) lines.splice(idx, end - idx);
+      else lines.splice(idx, end - idx, `${k}: ${v}`);
+    } else if (v !== null) {
+      lines.push(`${k}: ${v}`);
+    }
+  }
+  const body = m ? content.slice(m[0].length) : content;
+  const fmText = lines.filter((l, i) => l !== '' || i < lines.length - 1).join('\n').trimEnd();
+  return fmText ? `---\n${fmText}\n---\n${body}` : body;
+}

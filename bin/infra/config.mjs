@@ -1,5 +1,7 @@
 import { readFileSync } from 'node:fs';
 
+export const DAY_MS = 864e5;
+
 /** @type {Record<string, any>} */
 let FILE;
 

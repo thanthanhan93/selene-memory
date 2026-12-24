@@ -1,5 +1,27 @@
 # Memory: bank search, sync and check
 
+### 5. Session log and close
+
+**Trigger/Input**: `/log final` runs `bank log-close <file>`; a session log file `work/<p>/log/<yyyy-mm-dd>-<hhmm>-<slug>.md`.
+
+| Input | Condition | Observable result | On failure |
+|---|---|---|---|
+| `log-close <file>` | normal | `closed: <now>` stamped once | - |
+| `log-close` | no file arg, or file missing | stderr usage (`usage: bank log-close <file>`) or `file not found`, exit 0 | not closed |
+
+### 7. Recent
+
+**Trigger/Input**: `bank recent [--days N]`.
+
+| Input | Condition | Observable result | On failure |
+|---|---|---|---|
+| `--days N` | normal | per project, current first, one line per log, newest open time first: open time, close state (`closed`, `curated, no close time`, or `open <age>`), slug; read-only | - |
+| args | other forms, `--days` below 1 | `usage: bank recent [--days N]`, exit 2 | none |
+| result | empty | `no sessions logged`, exit 0 | none |
+| bank | missing | missing-bank message, exit 2 | none |
+
+Stubs do not exist in this bank and the optional backlog `intent:` sub-line is not shown.
+
 ### 8. Search
 
 **Trigger/Input**: `bank search <terms...> [--k N] [--fts-only|--sem-only] [--json]`, `bank search --index`; knowledge notes and Markdown under bank `docs/`; ollama at `external.ollama_host` with `external.embed_model`.
@@ -73,3 +95,18 @@ Scope: the whole bank.
 
 A `guide.md` names a howto page when it contains `howto/<name>.md`, or a backticked `<name>.md` on a `read ... first` pointer line, or a backticked filename that matches an existing page under `howto/`.
 Every Markdown page under `groups/<group>/howto/` must be named, and every named page must exist.
+
+### 11. Context check
+
+**Trigger/Input**: `bank context-check` reads hook JSON on stdin; `hook_event_name` `UserPromptSubmit`, `Stop`, `PostToolUse`, `PreCompact`, `opencode`; or a payload with numeric `tokens`.
+
+| Input | Condition | Observable result | On failure |
+|---|---|---|---|
+| non-lead main session | context tokens at or over `context.warn_tokens` (default 200000) | warning `Context <N>k tokens. Write bank log, then ask user to run /handoff and /compact.`; `opencode` output is prefixed `context-check: ` | - |
+| lead | role entry, session role or kickoff prompt (`/lead ...` or `Read .../prompts/commands/lead/SKILL.md ...`) | handoff message at or over `context.lead_handoff_tokens` (default 220000): `Context <N>k tokens, past the lead limit. HANDOFF REQUIRED. ...`; the kickoff prompt marks the session lead and writes a role entry for a valid handle | - |
+| worker role | worker role entry or worker bot directory | skipped, no output | - |
+| turn nudge | every `context.turn_nudge_turns` (default 10) `UserPromptSubmit`/`opencode` turns with no log under the project's `log/` newer than session start | nudge to write the bank log | - |
+| `Stop` / `PostToolUse` | over the session's threshold | warns (or `Stop` blocks for a lead) once per session; non-lead `Stop` requires `stop_hook_active`; lead `PostToolUse` skips `agent_id` subagent calls | repeats are silent until `PreCompact` |
+| `PreCompact` | normal | prints the plain-text summary instruction on stdout and resets the session's Stop/PostToolUse markers and transcript cutoff | - |
+| transcript | Claude assistant `message.usage` or `compact_boundary` `postTokens`; agy `PLANNER_RESPONSE` `input_tokens` + `cache_read_tokens`; records older than the last `PreCompact` (`timestamp`/`created_at`) ignored | warning size read from the record | - |
+| stdin / transcript | invalid JSON or non-object input, missing or unreadable transcript | prints nothing, exit 0 | - |

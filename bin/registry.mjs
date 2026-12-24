@@ -1,4 +1,6 @@
-export const ALIASES = {};
+export const ALIASES = {
+  'context-guard': 'context-check',
+};
 
 export const COMMANDS = [
   { name: 'context', summary: 'session context blocks', load: () => import('./cmd/context.mjs') },
@@ -6,4 +8,7 @@ export const COMMANDS = [
   { name: 'check', summary: 'validate bank structure, notes, and guards', load: () => import('./cmd/check.mjs') },
   { name: 'search', summary: 'search knowledge notes and bank docs', load: () => import('./cmd/search.mjs') },
   { name: 'sync', summary: 'commit and push bank changes', load: () => import('./cmd/sync.mjs') },
+  { name: 'log-close', summary: 'stamp a session log closed', load: () => import('./cmd/log-close.mjs') },
+  { name: 'recent', summary: 'session timeline across projects', load: () => import('./cmd/recent.mjs') },
+  { name: 'context-check', summary: 'warn when session context passes its limit', load: () => import('./cmd/context-check.mjs') },
 ];

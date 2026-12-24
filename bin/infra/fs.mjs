@@ -12,9 +12,13 @@ export const filesDeep = (d, { soft = false, keep = () => true, rel = '', root =
   return ents.flatMap(e => e.isDirectory() ? filesDeep(join(d, e.name), { soft, keep, rel: `${rel}${e.name}/`, root }) : keep(rel + e.name) && inRoot(root, join(d, e.name)) ? [rel + e.name] : []).sort();
 };
 /** @param {string} d */
+export const mds = d => existsSync(d) ? readdirSync(d).filter(f => f.endsWith('.md')).sort() : [];
+/** @param {string} d */
 export const mdsDeep = (d, { soft = false } = {}) => filesDeep(d, { soft, keep: f => f.endsWith('.md') });
 /** @param {string} p */
 export const isDir = p => { try { return statSync(p).isDirectory(); } catch { return false; } };
+/** @param {string} d */
+export const dirs = d => existsSync(d) ? readdirSync(d).filter(f => isDir(join(d, f))) : [];
 /** @param {string | URL} f */
 export const load2 = f => { try { return readFileSync(f, 'utf8'); } catch { return ''; } };
 /** @param {string} s @param {number} [n] */
