@@ -70,6 +70,32 @@ test('opencode wiring: plugin, session handle, agents, commands, cli and opencod
   assert.match(readFileSync(join(oc, 'pstack-models.md'), 'utf8'), /^# pstack model configuration$/m);
 });
 
+test('opencode setup writes a model sheet whose role lines carry effort levels, and a second run changes nothing', () => {
+  const home = setupTmp();
+  seedPinnedPstack(home);
+  const oc = join(home, '.config/opencode');
+  mkdirSync(oc, { recursive: true });
+  const env = claudeEnv(home);
+  const first = run(env, 'setup');
+  assert.equal(first.status, 0, first.stdout + first.stderr);
+
+  const sheetPath = join(oc, 'pstack-models.md');
+  const sheet = readFileSync(sheetPath, 'utf8');
+  const cell = role => (sheet.split('\n').find(line => line.startsWith(`${role}: `)) ?? '').slice(role.length + 2);
+  const short = value => value.split(',').map(entry => entry.trim().split('/').at(-1)).join(', ');
+  assert.equal(short(cell('feature, refactoring')), 'deepseek-v4p1-flash-1214#high');
+  assert.equal(short(cell('reviewer')), 'gpt-6.1-terra#medium');
+  assert.equal(short(cell('escalation')), 'claude-opus-5-6#low');
+  assert.equal(short(cell('arena runners')), 'gpt-6.1-terra#medium, deepseek-v4p1-flash-1214#high');
+  assert.match(sheet, /^default effort: high$/m);
+
+  const second = run(env, 'setup');
+  assert.equal(second.status, 0, second.stdout + second.stderr);
+  assert.equal(readFileSync(sheetPath, 'utf8'), sheet);
+  assert.match(second.stdout, /^ok .*opencode\/pstack-models\.md$/m);
+  assert.doesNotMatch(second.stdout, /^(created|updated|relinked|removed) /m);
+});
+
 test('agy wiring: GEMINI instructions, hooks entry preserving other hooks, skills and model sheet', () => {
   const home = setupTmp();
   seedPinnedPstack(home);

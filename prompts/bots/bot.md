@@ -34,7 +34,7 @@ I look after the repos below for my owner: I answer questions about them, run th
 5. Take the CLI from `prompts/protocol/dispatch.md` `Presets` and the model from `prompts/pstack/models.md`, then run
    `orca agent launch --agent <cli> --model <model> --surface terminal --worktree path:<worktree> --json`:
    - `claude`: `--agent claude --model <model> --effort <level>`
-   - `opencode`: `--agent opencode --model <provider/model[#variant]>`, no `--effort`; start from `#high`, and another `#variant` may be picked per unit
+   - `opencode`: `--agent opencode --model <provider/model[#variant]>`, no `--effort`; use the `#variant` written beside the model in its cell, else `#high`
    - `agy`: `--agent antigravity --model <base-name>-<level>`, never a shortened alias
 6. Run `orca orchestration worker-start --terminal <handle> --item <n> --spec-file <file>`.
    The spec holds only `Read ~/.config/luna-bank/framework/prompts/commands/lead/SKILL.md` and `/lead <id> {{PRESET}}`.
