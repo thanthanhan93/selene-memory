@@ -64,7 +64,7 @@ test('protocol on one side and missing on the other fails even when the rest is 
   );
   assert.equal(r.same, false);
   assert.deepEqual(r.protocol, ['protocol occurrences in stdout: poc=1 new=0']);
-  assert.equal(r.pStdout, `${GUIDE}<PROTOCOL>`);
+  assert.equal(r.pStdout, `${GUIDE}~PROTOCOL~`);
   assert.equal(r.nStdout, GUIDE);
 });
 
@@ -79,8 +79,8 @@ test('protocol twice on one side and once on the other fails even when the rest 
   );
   assert.equal(r.same, false);
   assert.deepEqual(r.protocol, ['protocol occurrences in stdout: poc=2 new=1']);
-  assert.equal(r.pStdout, `${GUIDE}<PROTOCOL><PROTOCOL>`);
-  assert.equal(r.nStdout, `${GUIDE}<PROTOCOL>`);
+  assert.equal(r.pStdout, `${GUIDE}~PROTOCOL~~PROTOCOL~`);
+  assert.equal(r.nStdout, `${GUIDE}~PROTOCOL~`);
 });
 
 test('a protocol moved relative to guide, me and inbox fails even when its count matches', () => {
@@ -97,8 +97,69 @@ test('a protocol moved relative to guide, me and inbox fails even when its count
   assert.deepEqual(r.protocol, []);
   assert.deepEqual(r.expectProblems, []);
   assert.notEqual(r.pStdout, r.nStdout);
-  assert.ok(r.pStdout.indexOf('<PROTOCOL>') < r.pStdout.indexOf(INBOX));
-  assert.ok(r.nStdout.indexOf('<PROTOCOL>') > r.nStdout.indexOf(INBOX));
+  assert.ok(r.pStdout.indexOf('~PROTOCOL~') < r.pStdout.indexOf(INBOX));
+  assert.ok(r.nStdout.indexOf('~PROTOCOL~') > r.nStdout.indexOf(INBOX));
+});
+
+test('a literal marker inside surrounding content cannot hide a moved protocol', () => {
+  const meta = { kind: { name: 'one-group bot' }, cmdKey: 'group cds' };
+  const guide = `${GUIDE}- Keep ~/bank literal.\n- Literal ~PROTOCOL~ and <PROTOCOL> text.\n`;
+  const inbox = INBOX;
+  const oldMarkerRun = compareRun(
+    { status: 0, stdout: `${guide}\n${PROTO_OLD.trim()}<PROTOCOL>\n${inbox}`, stderr: '' },
+    { status: 0, stdout: `${guide}\n<PROTOCOL>${PROTO_NEW}\n${inbox}`, stderr: '' },
+    meta,
+    CTX,
+  );
+  assert.equal(oldMarkerRun.same, false);
+  assert.deepEqual(oldMarkerRun.protocol, []);
+  assert.deepEqual(oldMarkerRun.expectProblems, []);
+  assert.notEqual(oldMarkerRun.pStdout, oldMarkerRun.nStdout);
+
+  const newMarkerRun = compareRun(
+    { status: 0, stdout: `${guide}\n${PROTO_OLD.trim()}~PROTOCOL~\n${inbox}`, stderr: '' },
+    { status: 0, stdout: `${guide}\n~PROTOCOL~${PROTO_NEW}\n${inbox}`, stderr: '' },
+    meta,
+    CTX,
+  );
+  assert.equal(newMarkerRun.same, false);
+  assert.deepEqual(newMarkerRun.protocol, []);
+  assert.deepEqual(newMarkerRun.expectProblems, []);
+  assert.notEqual(newMarkerRun.pStdout, newMarkerRun.nStdout);
+});
+
+test('a real content marker on both sides with no protocol passes escaped', () => {
+  const meta = { kind: { name: 'one-group bot' }, cmdKey: 'group cds' };
+  const guide = `${GUIDE}- Keep ~/bank literal.\n- Literal ~PROTOCOL~ and <PROTOCOL> text.\n`;
+  const out = `${guide}${INBOX}`;
+  const r = compareRun(
+    { status: 0, stdout: out, stderr: '' },
+    { status: 0, stdout: out, stderr: '' },
+    meta,
+    CTX,
+  );
+  assert.equal(r.same, true);
+  assert.deepEqual(r.protocol, []);
+  assert.deepEqual(r.expectProblems, []);
+  assert.equal(r.pStdout, `${guide.replaceAll('~', '~~')}${INBOX}`);
+});
+
+test('protocol text containing a tilde is removed rather than escaped', () => {
+  const meta = { kind: { name: 'one-group bot' }, cmdKey: 'group cds' };
+  const proto = '# Group memory protocol\n\n- Bank at ~/bank\n';
+  const protocol = { exact: proto, trimmed: proto.trim() };
+  const ctx = { roots: [], pocProtocol: protocol, newProtocol: protocol };
+  const out = `${GUIDE}- Keep ~/bank literal.\n${INBOX}${proto.trim()}`;
+  const r = compareRun(
+    { status: 0, stdout: out, stderr: '' },
+    { status: 0, stdout: out, stderr: '' },
+    meta,
+    ctx,
+  );
+  assert.equal(r.same, true);
+  assert.deepEqual(r.protocol, []);
+  assert.deepEqual(r.expectProblems, []);
+  assert.equal(r.pStdout, `${GUIDE}- Keep ~~/bank literal.\n${INBOX}~PROTOCOL~`);
 });
 
 test('a change in surrounding guide, me or inbox text or order still fails', () => {

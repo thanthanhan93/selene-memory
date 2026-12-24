@@ -314,11 +314,23 @@ export function countOccurrences(text, needle) {
  * @param {ProtocolTexts} protocol
  */
 export function stripProtocol(text, protocol) {
-  let s = text;
-  for (const needle of [protocol.exact, protocol.trimmed]) {
-    if (needle) s = s.replaceAll(needle, '<PROTOCOL>');
+  const escape = '~';
+  const marker = `${escape}PROTOCOL${escape}`;
+  const needles = [protocol.exact, protocol.trimmed].filter(Boolean).sort((a, b) => b.length - a.length);
+  let out = '';
+  let at = 0;
+  while (at < text.length) {
+    const needle = needles.find(n => text.startsWith(n, at));
+    if (needle) {
+      out += marker;
+      at += needle.length;
+    } else {
+      const ch = text[at];
+      out += ch === escape ? escape + escape : ch;
+      at++;
+    }
   }
-  return s;
+  return out;
 }
 
 /**
