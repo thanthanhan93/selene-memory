@@ -665,7 +665,16 @@ function handleSubagentStop(event, { bank, cwd, env, cli }) {
       : undefined;
     const matched = !first ? matchSubagentDispatch(rows, { cli, actor, childSession, session }) : null;
     let role = first ? first.role : normalizeRole(event.agent_type);
-    if (matched?.role && matched.role !== '?' && isRefinableRole(role)) role = matched.role;
+    if (first) {
+      if (isRefinableRole(role)) {
+        const dispatchRole = rows.filter(r => r.action === 'dispatch' && r.cli === cli
+          && r.meta?.via === 'subagent' && r.meta?.child_session === childSession
+          && r.role && r.role !== '?').at(-1)?.role;
+        if (dispatchRole) role = dispatchRole;
+      }
+    } else if (matched?.role && matched.role !== '?' && isRefinableRole(role)) {
+      role = matched.role;
+    }
     const item = (first ? first.item : claimed || matched?.item) || fallbackItem;
     if (matched) {
       appendAction(

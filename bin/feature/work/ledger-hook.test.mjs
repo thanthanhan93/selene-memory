@@ -296,6 +296,52 @@ test('reviewer subagent with a dispatch row: a second, different verdict after u
   ]);
 });
 
+test('subagent reviewer verdict after a generic unit:done takes the reviewer role from a dispatch row for the same child', () => {
+  const { bank, wt, proj, env } = makeSandbox();
+  assert.equal(runHook('claude', {
+    hook_event_name: 'PostToolUse',
+    session_id: 'parent-late',
+    cwd: wt,
+    tool_name: 'Agent',
+    tool_input: { subagent_type: 'poteto-agent', prompt: 'do work' },
+    tool_response: { agentId: 'child-late' },
+  }, { cwd: wt, env }).status, 0);
+  assert.equal(runHook('claude', {
+    hook_event_name: 'SubagentStop',
+    session_id: 'parent-late',
+    cwd: wt,
+    agent_id: 'child-late',
+    agent_type: 'poteto-agent',
+    last_assistant_message: 'Done.',
+  }, { cwd: wt, env }).status, 0);
+  assert.equal(runHook('claude', {
+    hook_event_name: 'PostToolUse',
+    session_id: 'parent-late',
+    cwd: wt,
+    tool_name: 'Agent',
+    tool_input: { subagent_type: 'reviewer', prompt: 'review' },
+    tool_response: { agentId: 'child-late' },
+  }, { cwd: wt, env }).status, 0);
+  assert.equal(runHook('claude', {
+    hook_event_name: 'SubagentStop',
+    session_id: 'parent-late',
+    cwd: wt,
+    agent_id: 'child-late',
+    agent_type: 'poteto-agent',
+    last_assistant_message: 'VERDICT: APPROVE\nREVIEWED: 1111111..2222222',
+  }, { cwd: wt, env }).status, 0);
+
+  const rows = rowsOf(bank, proj);
+  assert.deepEqual(rows.map(r => [r.action, r.role]), [
+    ['dispatch', 'poteto-agent'],
+    ['unit:done', 'poteto-agent'],
+    ['dispatch', 'reviewer'],
+    ['review', 'reviewer'],
+  ]);
+  assert.equal(rows.filter(r => r.action === 'unit:done').length, 1);
+  assert.equal(rows.filter(r => r.action === 'review').length, 1);
+});
+
 test('opencode and agy subagent reviewer dispatches record reviewer role, unit:done and review', () => {
   const { bank, wt, proj, env } = makeSandbox();
   assert.equal(runHook('opencode', {
