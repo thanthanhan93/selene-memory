@@ -33,4 +33,5 @@ test('switch check writes nothing to the caller CLAUDE_CONFIG_DIR or XDG folders
   assert.deepEqual(caller.snapshot(), before);
   assert.equal(r.status, 0, r.stdout + r.stderr);
   assert.match(r.stdout, /^new uninstall: exit 0$/m);
+  assert.match(r.stdout, /^differences: none$/m);
 });

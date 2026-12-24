@@ -10,6 +10,7 @@ import { AGY_HOOK_KEY, agyHooksFile, agyHookSpec } from '../../entity/agy-hooks.
 import { readGroups } from '../../entity/group-memory.mjs';
 import { check } from '../bank/check.mjs';
 import { pstackPinStep, pstackStep, pstackSheetsStep } from './setup-pstack.mjs';
+import { botsStep } from './setup-bots.mjs';
 import { pluginStep } from './setup-plugin.mjs';
 
 const FRAMEWORK_SKILLS_DIR = join(ROOT, 'prompts', 'skills');
@@ -505,6 +506,7 @@ async function runSetup() {
   pstackSheetsStep(pinnedVer, pstackCtx);
   opencodeStep();
   agyHooksStep();
+  botsStep(pstackCtx);
   agySkillsStep(claude.skills);
   if (existsSync(BANK)) console.log();
   const bad = existsSync(BANK) ? check() : 0;

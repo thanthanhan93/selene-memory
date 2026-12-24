@@ -1,0 +1,177 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { existsSync, linkSync, lstatSync, mkdirSync, readFileSync, readlinkSync, readdirSync, symlinkSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { snapshotTree } from '../../testkit.mjs';
+import { bodyOf } from '../../infra/frontmatter.mjs';
+import { BASE, ROOT_DIR, claudeBin, run, seedPinnedPstack, tmp } from './setup-helpers.mjs';
+
+const TEMPLATE = bodyOf(readFileSync(join(ROOT_DIR, 'prompts', 'bots', 'bot.md'), 'utf8')).trim();
+const PRESET_REFS = '(Read `prompts/protocol/dispatch.md` and `prompts/pstack/models.md` for CLI and model choices).';
+
+/** @param {{ name: string, repos: string[], preset?: string | null }} config */
+function expectedSoul({ name, repos, preset = null }) {
+  const reposBlock = repos.length === 1
+    ? `Repo: \`${repos[0]}\`.`
+    : `Repos:\n${repos.map(r => `- \`${r}\``).join('\n')}`;
+  const presetLine = preset
+    ? `Preset: \`${preset}\` is the standing choice; any other preset needs the owner before each lead ${PRESET_REFS}`
+    : `Preset: none yet. Propose a preset with a reason and wait for the owner before each lead ${PRESET_REFS}`;
+  return `${TEMPLATE
+    .replaceAll('{{NAME}}', name)
+    .replaceAll('{{REPOS}}', reposBlock)
+    .replaceAll('{{PRESET_LINE}}', presetLine)
+    .replaceAll('{{PRESET}}', preset ?? '<preset settled with the owner>')}\n`;
+}
+
+function prepareHome() {
+  const home = tmp('bots-home-');
+  seedPinnedPstack(home);
+  return home;
+}
+
+/** @param {string} home @param {string} slug @param {object | string} [config] */
+function seedBot(home, slug, config) {
+  const dir = join(home, '.orca', 'bots', slug);
+  mkdirSync(dir, { recursive: true });
+  if (config !== undefined) {
+    writeFileSync(join(dir, 'bank-bot.json'), typeof config === 'string' ? config : JSON.stringify(config));
+  }
+  return dir;
+}
+
+/** @param {string} home */
+const setupEnv = home => ({ HOME: home, PATH: [claudeBin(), BASE].join(':'), MEMORY_BANK: join(home, 'bank') });
+
+test('bank setup renders SOUL.md for every bot with a valid bank-bot.json, with and without preset, one and several repos', () => {
+  const home = prepareHome();
+  const cases = [
+    { slug: 'solo', config: { name: 'Solo Bot', repos: ['/repos/one'] } },
+    { slug: 'solo-preset', config: { name: 'Solo Preset', repos: ['/repos/one'], preset: 'cheap' } },
+    { slug: 'multi', config: { name: 'Multi Bot', repos: ['/repos/a', '/repos/b'] } },
+    { slug: 'multi-preset', config: { name: 'Multi Preset', repos: ['/repos/a', '/repos/b'], preset: 'cheap' } },
+  ];
+  for (const { slug, config } of cases) seedBot(home, slug, config);
+  const r = run(setupEnv(home), 'setup');
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  for (const { slug, config } of cases) {
+    assert.equal(readFileSync(join(home, '.orca', 'bots', slug, 'SOUL.md'), 'utf8'), expectedSoul(config), slug);
+  }
+});
+
+test('bank setup leaves bots without bank-bot.json and every bot MEMORY.md and memory untouched', () => {
+  const home = prepareHome();
+  const plain = seedBot(home, 'plain');
+  writeFileSync(join(plain, 'SOUL.md'), '# hand kept\n\nbytes  \n');
+  writeFileSync(join(plain, 'MEMORY.md'), 'plain memory file\n');
+  mkdirSync(join(plain, 'memory'), { recursive: true });
+  writeFileSync(join(plain, 'memory', 'topic.md'), 'plain memory topic\n');
+  const managed = seedBot(home, 'managed', { repos: ['/repos/one'] });
+  writeFileSync(join(managed, 'MEMORY.md'), 'managed memory file\n');
+  mkdirSync(join(managed, 'memory'), { recursive: true });
+  writeFileSync(join(managed, 'memory', 'topic.md'), 'managed memory topic\n');
+
+  const plainSoul = readFileSync(join(plain, 'SOUL.md'));
+  const plainMemory = readFileSync(join(plain, 'MEMORY.md'));
+  const plainTree = snapshotTree(join(plain, 'memory'));
+  const managedMemory = readFileSync(join(managed, 'MEMORY.md'));
+  const managedTree = snapshotTree(join(managed, 'memory'));
+
+  const r = run(setupEnv(home), 'setup');
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  assert.ok(existsSync(join(managed, 'SOUL.md')));
+  assert.deepEqual(readFileSync(join(plain, 'SOUL.md')), plainSoul);
+  assert.deepEqual(readFileSync(join(plain, 'MEMORY.md')), plainMemory);
+  assert.deepEqual(snapshotTree(join(plain, 'memory')), plainTree);
+  assert.deepEqual(readFileSync(join(managed, 'MEMORY.md')), managedMemory);
+  assert.deepEqual(snapshotTree(join(managed, 'memory')), managedTree);
+  assert.equal(existsSync(join(home, 'bank', 'work', 'global', 'bots')), false);
+});
+
+test('bank setup --dry lists created and updated SOUL.md files and writes nothing', () => {
+  const home = prepareHome();
+  const fresh = seedBot(home, 'fresh', { repos: ['/repos/one'] });
+  const stale = seedBot(home, 'stale', { repos: ['/repos/two'] });
+  writeFileSync(join(stale, 'SOUL.md'), 'old soul\n');
+  const before = snapshotTree(home);
+  const r = run(setupEnv(home), 'setup', '--dry');
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  assert.match(r.stdout, /^would create ~\/\.orca\/bots\/fresh\/SOUL\.md$/m);
+  assert.match(r.stdout, /^would update ~\/\.orca\/bots\/stale\/SOUL\.md$/m);
+  assert.deepEqual(snapshotTree(home), before);
+  assert.equal(existsSync(join(fresh, 'SOUL.md')), false);
+  assert.equal(readFileSync(join(stale, 'SOUL.md'), 'utf8'), 'old soul\n');
+});
+
+test('bank setup rerun changes nothing and keeps each SOUL.md ok', () => {
+  const home = prepareHome();
+  const dir = seedBot(home, 'demo', { repos: ['/repos/one'], preset: 'cheap' });
+  const env = setupEnv(home);
+  const first = run(env, 'setup');
+  assert.equal(first.status, 0, first.stdout + first.stderr);
+  const soul = readFileSync(join(dir, 'SOUL.md'), 'utf8');
+  const before = snapshotTree(home);
+  const second = run(env, 'setup');
+  assert.equal(second.status, 0, second.stdout + second.stderr);
+  assert.match(second.stdout, /^ok ~\/\.orca\/bots\/demo\/SOUL\.md$/m);
+  assert.doesNotMatch(second.stdout, /^(created|updated) .*SOUL\.md$/m);
+  assert.deepEqual(snapshotTree(home), before);
+  assert.equal(readFileSync(join(dir, 'SOUL.md'), 'utf8'), soul);
+});
+
+test('bank setup reports an invalid bank-bot.json as a conflict and leaves its folder as it is', () => {
+  const home = prepareHome();
+  const dir = seedBot(home, 'broken', '{not json');
+  const before = snapshotTree(dir);
+  const r = run(setupEnv(home), 'setup');
+  assert.equal(r.status, 1, r.stdout + r.stderr);
+  assert.match(r.stdout, /^conflict ~\/\.orca\/bots\/broken\/bank-bot\.json /m);
+  assert.equal(existsSync(join(dir, 'SOUL.md')), false);
+  assert.deepEqual(snapshotTree(dir), before);
+});
+
+test('bank setup reports a SOUL.md that is a link or a folder as a conflict and leaves it as it is', () => {
+  const home = prepareHome();
+  const linked = seedBot(home, 'linked', { repos: ['/repos/one'] });
+  const target = join(tmp('soul-target-'), 'existing.md');
+  writeFileSync(target, 'existing soul\n');
+  symlinkSync(target, join(linked, 'SOUL.md'));
+  const folder = seedBot(home, 'folder', { repos: ['/repos/two'] });
+  mkdirSync(join(folder, 'SOUL.md'));
+  const r = run(setupEnv(home), 'setup');
+  assert.equal(r.status, 1, r.stdout + r.stderr);
+  assert.match(r.stdout, /^conflict ~\/\.orca\/bots\/linked\/SOUL\.md$/m);
+  assert.match(r.stdout, /^conflict ~\/\.orca\/bots\/folder\/SOUL\.md$/m);
+  assert.equal(readlinkSync(join(linked, 'SOUL.md')), target);
+  assert.equal(readFileSync(target, 'utf8'), 'existing soul\n');
+  assert.ok(lstatSync(join(folder, 'SOUL.md')).isDirectory());
+  assert.deepEqual(readdirSync(join(folder, 'SOUL.md')), []);
+});
+
+test('bank setup reports a hard-linked SOUL.md as a conflict and leaves both links byte-identical', () => {
+  const home = prepareHome();
+  const dir = seedBot(home, 'hard', { repos: ['/repos/one'] });
+  const target = join(tmp('soul-hard-target-'), 'shared.md');
+  writeFileSync(target, 'shared soul\n');
+  linkSync(target, join(dir, 'SOUL.md'));
+  const r = run(setupEnv(home), 'setup');
+  assert.equal(r.status, 1, r.stdout + r.stderr);
+  assert.match(r.stdout, /^conflict ~\/\.orca\/bots\/hard\/SOUL\.md$/m);
+  assert.equal(readFileSync(join(dir, 'SOUL.md'), 'utf8'), 'shared soul\n');
+  assert.equal(readFileSync(target, 'utf8'), 'shared soul\n');
+  assert.equal(lstatSync(target).nlink, 2);
+});
+
+test('bank setup reports a dangling bank-bot.json symlink as a conflict and leaves the link as it is', () => {
+  const home = prepareHome();
+  const dir = seedBot(home, 'dangling');
+  const missing = join(tmp('missing-config-'), 'gone.json');
+  symlinkSync(missing, join(dir, 'bank-bot.json'));
+  const before = snapshotTree(dir);
+  const r = run(setupEnv(home), 'setup');
+  assert.equal(r.status, 1, r.stdout + r.stderr);
+  assert.match(r.stdout, /^conflict ~\/\.orca\/bots\/dangling\/bank-bot\.json /m);
+  assert.equal(readlinkSync(join(dir, 'bank-bot.json')), missing);
+  assert.equal(existsSync(join(dir, 'SOUL.md')), false);
+  assert.deepEqual(snapshotTree(dir), before);
+});
