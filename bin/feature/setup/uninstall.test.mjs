@@ -2,6 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync, lstatSync, mkdirSync, readFileSync, readlinkSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
+import { snapshotTree } from '../../testkit.mjs';
 import { ROOT_DIR, claudeEnv, run, seedAgyPstack, seedPinnedPstack, tmp } from './setup-helpers.mjs';
 
 const OLD_FILES = [
@@ -62,6 +63,11 @@ function seedOldHome(home, old, bank) {
   for (const [p, t] of links) {
     mkdirSync(dirname(p), { recursive: true });
     symlinkSync(t, p);
+  }
+  for (const rel of ['.claude-plugin/plugin.json', 'hooks/hooks.json', 'prompts/commands/handoff/SKILL.md', 'prompts/commands/curate/SKILL.md', 'prompts/commands/curate/agents/curate-extractor.md']) {
+    const p = join(home, '.config/luna-bank/plugin-source', rel);
+    mkdirSync(dirname(p), { recursive: true });
+    writeFileSync(p, `old ${rel}\n`);
   }
   const oc = join(home, '.config/opencode');
   writeFileSync(join(oc, 'cli.json'), JSON.stringify({ plugins: ['./statusline', './bank-session-handle'] }, null, 2) + '\n');
@@ -126,6 +132,23 @@ test('new setup takes over old-system links, removes old links this repo does no
   assert.equal(readFileSync(join(home, '.claude/skills/user-skill/SKILL.md'), 'utf8'), '# user skill\n');
   assert.equal(readFileSync(join(home, '.config/opencode/commands/user-note.md'), 'utf8'), 'user note\n');
   assert.equal(realpathSync(join(home, '.claude/skills/foreign-link')), realpathSync(foreignTarget));
+});
+
+test('new setup replaces an old plugin-source with exactly the plugin files of this repo', () => {
+  const home = tmp('setup-plugin-takeover-'), bank = join(home, 'bank');
+  seedPinnedPstack(home);
+  seedAgyPstack(home);
+  seedOldHome(home, oldFramework(), bank);
+  const r = run(claudeEnv(home, { bank }), 'setup');
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+
+  const expected = ['.claude-plugin', 'hooks', 'prompts', 'prompts/agents', 'prompts/commands'];
+  for (const dir of ['.claude-plugin', 'hooks', 'prompts/agents', 'prompts/commands']) {
+    expected.push(...Object.keys(snapshotTree(join(ROOT_DIR, dir))).map(rel => `${dir}/${rel}`));
+  }
+  const staged = snapshotTree(join(home, '.config/luna-bank/plugin-source'));
+  assert.deepEqual(Object.keys(staged).sort(), expected.sort());
+  assert.equal(staged['prompts/commands/handoff/SKILL.md'], readFileSync(join(ROOT_DIR, 'prompts/commands/handoff/SKILL.md'), 'utf8'));
 });
 
 test('uninstall removes only what this repo owns, reverts config, and preserves user-written files', () => {
@@ -247,22 +270,23 @@ test('uninstall keeps user-created symlinks into this repo and removes the links
   ]) assert.throws(() => lstatSync(p), { code: 'ENOENT' }, p);
 });
 
-test('uninstall removes repo-owned plugin source files and keeps a user file inside plugin-source', () => {
-  const home = tmp('setup-plugin-user-'), bank = join(home, 'bank');
+test('uninstall removes plugin-source whole, and --dry only lists it', () => {
+  const home = tmp('setup-plugin-remove-'), bank = join(home, 'bank');
   seedPinnedPstack(home);
   const env = claudeEnv(home, { bank });
   const setup = run(env, 'setup');
   assert.equal(setup.status, 0, setup.stdout + setup.stderr);
   const stage = join(home, '.config/luna-bank/plugin-source');
-  const userFile = join(stage, 'notes/mine.md');
-  mkdirSync(dirname(userFile), { recursive: true });
-  writeFileSync(userFile, '# my note\n');
+  mkdirSync(join(stage, 'prompts/commands/curate'), { recursive: true });
+  writeFileSync(join(stage, 'prompts/commands/curate/SKILL.md'), '# curate\n');
+
+  const before = snapshotTree(home), dry = run(env, 'uninstall', '--dry');
+  assert.ok(dry.stdout.split('\n').includes(`would remove ${stage}`), dry.stdout);
+  assert.deepEqual(snapshotTree(home), before);
+
   const r = run(env, 'uninstall');
   assert.equal(r.status, 0, r.stdout + r.stderr);
-  assert.equal(readFileSync(userFile, 'utf8'), '# my note\n');
-  for (const rel of ['.claude-plugin/plugin.json', '.claude-plugin/marketplace.json', 'hooks/hooks.json', 'prompts/agents/implementer.md', 'prompts/commands/handoff/SKILL.md']) {
-    assert.equal(existsSync(join(stage, rel)), false, rel);
-  }
+  assert.equal(existsSync(stage), false);
 });
 
 test('uninstall keeps a user-edited model sheet and its opencode instruction', () => {

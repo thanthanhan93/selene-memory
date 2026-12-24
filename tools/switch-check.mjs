@@ -170,6 +170,9 @@ function main() {
 
   const { repo, learned } = seedLearnedSkills(home, env.MEMORY_BANK);
 
+  const pluginSource = join(home, '.config/luna-bank/plugin-source');
+  const stagedCurate = () => Object.keys(snapshot(pluginSource)).filter(rel => rel.includes('curate'));
+
   const step = (label, root, argv, cwd = base) => {
     const r = spawnSync(process.execPath, [join(root, 'bin/bank.mjs'), ...argv], { cwd, env, encoding: 'utf8' });
     if (r.error || r.status !== 0) {
@@ -189,6 +192,8 @@ function main() {
     const old = checkAssertions(home, NEW_ROOT, oldRoot);
     old.real(join(home, '.config/opencode/commands/curate.md'), join(oldRoot, 'prompts/commands/curate/SKILL.md'), 'old curate command');
     for (const [p, target] of learned) old.real(p, target, 'old learned skill link');
+    const oldCurate = stagedCurate();
+    if (!oldCurate.length) old.failures.push('old plugin-source: expected curate files');
     if (old.failures.length) throw new Error(old.failures.join('\n'));
 
     step('new setup', NEW_ROOT, ['setup']);
@@ -197,6 +202,8 @@ function main() {
     mid.absent(join(home, '.claude/skills/curate'), 'removed old skill');
     mid.absent(join(home, '.claude/skills/audit-knowledge'), 'removed old audit skill');
     mid.absent(join(home, '.claude/agents/curate-extractor.md'), 'removed old claude agent');
+    for (const rel of oldCurate) mid.absent(join(pluginSource, rel), 'removed old plugin-source file');
+    if (stagedCurate().length) mid.failures.push(`new plugin-source: expected no curate files, found ${stagedCurate().join(', ')}`);
     for (const [p] of learned) mid.absent(p, 'removed learned skill link');
     mid.real(join(repo, '.claude/skills/user-link'), join(home, '.config/opencode'), 'user link in repo');
     mid.real(join(home, '.config/luna-bank/framework'), NEW_ROOT, 'framework link');
@@ -217,6 +224,7 @@ function main() {
       [join(home, '.local/bin/bank'), 'bank binary link'],
       [join(home, '.config/luna-bank/framework'), 'framework link'],
       [join(home, '.config/luna-bank/bank'), 'bank config link'],
+      [pluginSource, 'plugin-source'],
       [join(home, '.claude/CLAUDE.md'), 'claude instructions link'],
       [join(home, '.claude/skills/handoff'), 'claude skill link'],
       [join(home, '.config/opencode/plugins/memory-bank.js'), 'opencode plugin link'],

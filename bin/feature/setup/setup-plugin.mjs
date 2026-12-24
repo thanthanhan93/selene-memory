@@ -1,10 +1,9 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { cpSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, readlinkSync, realpathSync, renameSync, rmSync, rmdirSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
-import { basename, dirname, join, relative, resolve, sep } from 'node:path';
+import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { basename, dirname, join, relative, resolve } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { CFG, HOME, ROOT } from '../../infra/roots.mjs';
 import { cfg } from '../../infra/config.mjs';
-import { safePath } from '../../infra/fs.mjs';
 import { withLock } from '../../infra/lock.mjs';
 import { readJson, tryJson } from '../../infra/util.mjs';
 
@@ -13,7 +12,6 @@ const MARKETPLACE_NAME = 'luna-bank';
 const PLUGIN_FILES = ['.claude-plugin/marketplace.json', 'hooks/hooks.json'];
 const PLUGIN_DIRS = ['prompts/commands', 'prompts/agents'];
 const PLUGIN_MANIFEST_REL = '.claude-plugin/plugin.json';
-const STAGED_MANIFEST = '.luna-bank-staged.json';
 
 /** @param {string} [cfgDir] */
 export const pluginSourceDir = (cfgDir = CFG) => join(cfgDir, 'plugin-source');
@@ -37,61 +35,6 @@ function listFilesSorted(root, dir = root, out = []) {
     else if (st.isFile()) out.push(relative(root, full));
   }
   return out;
-}
-
-/** @param {string} root @param {string} [dir] @param {string[]} [out] */
-function listEntriesSorted(root, dir = root, out = []) {
-  for (const e of readdirSync(dir, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name))) {
-    const full = join(dir, e.name);
-    if (e.isDirectory()) listEntriesSorted(root, full, out);
-    else out.push(relative(root, full));
-  }
-  return out.sort();
-}
-
-/** @param {string} dir */
-function readStagedManifest(dir) {
-  const raw = tryJson(join(dir, STAGED_MANIFEST));
-  return Array.isArray(raw?.files) ? raw.files.filter(f => typeof f === 'string') : null;
-}
-
-/** @param {string} repoRoot */
-function repoPluginFiles(repoRoot) {
-  const out = [PLUGIN_MANIFEST_REL];
-  for (const rel of PLUGIN_FILES) if (existsSync(join(repoRoot, rel))) out.push(rel);
-  for (const rel of PLUGIN_DIRS) {
-    const src = join(repoRoot, rel);
-    if (existsSync(src)) for (const sub of listEntriesSorted(src)) out.push(join(rel, sub));
-  }
-  return out;
-}
-
-/** @param {string} repoRoot @param {string} stageDir */
-function stageConflicts(repoRoot, stageDir) {
-  const owned = readStagedManifest(stageDir);
-  if (!owned) return [];
-  const staged = repoPluginFiles(repoRoot);
-  return listEntriesSorted(stageDir).filter(rel => !owned.includes(rel) &&
-    staged.some(s => s === rel || s.startsWith(rel + sep) || rel.startsWith(s + sep)));
-}
-
-/** @param {string} dir @param {Set<string>} owned @param {Set<string>} staged @param {string} target */
-function carryUnowned(dir, owned, staged, target) {
-  for (const rel of listEntriesSorted(dir)) {
-    if (owned.has(rel) || staged.has(rel)) continue;
-    const src = join(dir, rel), dest = join(target, rel);
-    mkdirSync(dirname(dest), { recursive: true });
-    if (lstatSync(src).isSymbolicLink()) symlinkSync(readlinkSync(src), dest);
-    else cpSync(src, dest);
-  }
-}
-
-/** @param {string} dir */
-function removeEmptyDirs(dir) {
-  for (const e of readdirSync(dir, { withFileTypes: true })) {
-    if (e.isDirectory()) removeEmptyDirs(join(dir, e.name));
-  }
-  if (readdirSync(dir).length === 0) rmdirSync(dir);
 }
 
 /** @param {string} dir @param {Buffer} manifestRaw */
@@ -164,9 +107,6 @@ function stagePluginSourceUnlocked(repoRoot, stageDir) {
     const version = computePluginVersion(tmpDir, manifestRaw);
     manifest.version = version;
     writeFileSync(join(tmpDir, PLUGIN_MANIFEST_REL), JSON.stringify(manifest, null, 2) + '\n');
-    const staged = listEntriesSorted(tmpDir), stagedSet = new Set(staged);
-    if (existsSync(stageDir)) carryUnowned(stageDir, new Set(readStagedManifest(stageDir) ?? stagedSet), stagedSet, tmpDir);
-    writeFileSync(join(tmpDir, STAGED_MANIFEST), JSON.stringify({ files: [...stagedSet, STAGED_MANIFEST].sort() }, null, 2) + '\n');
     let backedUp = false;
     if (existsSync(stageDir)) {
       renameSync(stageDir, backupDir);
@@ -188,26 +128,6 @@ function stagePluginSourceUnlocked(repoRoot, stageDir) {
     rmSync(tmpDir, { recursive: true, force: true });
     throw e;
   }
-}
-
-/** @param {string} dir @param {{ dry: boolean, say: (st: string, p: string) => void }} ctx */
-export function removePluginSource(dir, ctx) {
-  if (!existsSync(dir)) return;
-  const owned = new Set(readStagedManifest(dir) ?? repoPluginFiles(ROOT));
-  owned.add(STAGED_MANIFEST);
-  const targets = [...owned].map(rel => safePath(dir, rel)).filter(p => {
-    if (!p) return false;
-    try { lstatSync(p); return true; } catch { return false; }
-  });
-  if (ctx.dry) {
-    if (targets.length === listEntriesSorted(dir).length) ctx.say('would remove', dir);
-    else for (const p of targets) ctx.say('would remove', p);
-    return;
-  }
-  for (const p of targets) rmSync(p, { force: true });
-  removeEmptyDirs(dir);
-  if (existsSync(dir)) ctx.say('skip', dir);
-  else ctx.say('removed', dir);
 }
 
 /** @param {string} claudeDir @param {string} stageDir */
@@ -272,12 +192,6 @@ export function prunePluginCache(claudeDir, ctx) {
  * @param {string} claudeDir
  */
 function runPluginStep(ctx, stageDir, claudeDir) {
-  const conflicts = stageConflicts(ROOT, stageDir);
-  if (conflicts.length) {
-    for (const rel of conflicts) { ctx.addConflict(); ctx.say('conflict', join(stageDir, rel)); }
-    console.log('bank setup: plugin luna-bank not updated; move the files above out of plugin-source, then rerun bank setup');
-    return;
-  }
   if (!ctx.dry) stagePluginSourceUnlocked(ROOT, stageDir);
   const addCmds = [['plugin', 'marketplace', 'add', stageDir], ['plugin', 'install', PLUGIN_KEY]];
   const updateCmds = [['plugin', 'marketplace', 'update', MARKETPLACE_NAME], ['plugin', 'update', PLUGIN_KEY]];
