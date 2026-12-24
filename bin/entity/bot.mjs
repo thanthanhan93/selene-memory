@@ -1,4 +1,4 @@
-import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
+import { existsSync, lstatSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { basename, join, resolve } from 'node:path';
 import { cfg } from '../infra/config.mjs';
 import { bodyOf, parse } from '../infra/frontmatter.mjs';
@@ -31,7 +31,7 @@ function validateRepos(repos) {
  */
 export function readBotConfig(botDir) {
   const file = join(botDir, BOT_CONFIG_FILE);
-  if (!existsSync(file)) return null;
+  if (!lstatSync(file, { throwIfNoEntry: false })) return null;
   let raw;
   try { raw = JSON.parse(readFileSync(file, 'utf8')); }
   catch (e) { throw new Error(`invalid ${BOT_CONFIG_FILE}: ${/** @type {Error} */ (e).message}`); }
@@ -102,7 +102,6 @@ export function discoverManagedBots(botsRoot = orcaBotsDir()) {
     }
     if (!isDir) continue;
     const configPath = join(dir, BOT_CONFIG_FILE);
-    if (!existsSync(configPath)) continue;
     try {
       const config = readBotConfig(dir);
       if (config) out.push({ kind: 'template', slug: entry.name, dir, config });

@@ -15,7 +15,7 @@ import { discoverManagedBots, orcaBotsDir, renderBotSoul } from '../../entity/bo
 function syncSoul(soulPath, content, ctx) {
   const st = lstatSync(soulPath, { throwIfNoEntry: false });
   if (st) {
-    if (st.isSymbolicLink() || !st.isFile()) { ctx.addConflict(); return ctx.say('conflict', soulPath); }
+    if (st.isSymbolicLink() || !st.isFile() || st.nlink > 1) { ctx.addConflict(); return ctx.say('conflict', soulPath); }
     if (readFileSync(soulPath, 'utf8') === content) return ctx.say('ok', soulPath);
     if (ctx.dry) return ctx.say('would update', soulPath);
     writeFileSync(soulPath, content);

@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync, lstatSync, mkdirSync, readFileSync, readlinkSync, readdirSync, symlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, linkSync, lstatSync, mkdirSync, readFileSync, readlinkSync, readdirSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { snapshotTree } from '../../testkit.mjs';
 import { bodyOf } from '../../infra/frontmatter.mjs';
@@ -146,4 +146,32 @@ test('bank setup reports a SOUL.md that is a link or a folder as a conflict and 
   assert.equal(readFileSync(target, 'utf8'), 'existing soul\n');
   assert.ok(lstatSync(join(folder, 'SOUL.md')).isDirectory());
   assert.deepEqual(readdirSync(join(folder, 'SOUL.md')), []);
+});
+
+test('bank setup reports a hard-linked SOUL.md as a conflict and leaves both links byte-identical', () => {
+  const home = prepareHome();
+  const dir = seedBot(home, 'hard', { repos: ['/repos/one'] });
+  const target = join(tmp('soul-hard-target-'), 'shared.md');
+  writeFileSync(target, 'shared soul\n');
+  linkSync(target, join(dir, 'SOUL.md'));
+  const r = run(setupEnv(home), 'setup');
+  assert.equal(r.status, 1, r.stdout + r.stderr);
+  assert.match(r.stdout, /^conflict ~\/\.orca\/bots\/hard\/SOUL\.md$/m);
+  assert.equal(readFileSync(join(dir, 'SOUL.md'), 'utf8'), 'shared soul\n');
+  assert.equal(readFileSync(target, 'utf8'), 'shared soul\n');
+  assert.equal(lstatSync(target).nlink, 2);
+});
+
+test('bank setup reports a dangling bank-bot.json symlink as a conflict and leaves the link as it is', () => {
+  const home = prepareHome();
+  const dir = seedBot(home, 'dangling');
+  const missing = join(tmp('missing-config-'), 'gone.json');
+  symlinkSync(missing, join(dir, 'bank-bot.json'));
+  const before = snapshotTree(dir);
+  const r = run(setupEnv(home), 'setup');
+  assert.equal(r.status, 1, r.stdout + r.stderr);
+  assert.match(r.stdout, /^conflict ~\/\.orca\/bots\/dangling\/bank-bot\.json /m);
+  assert.equal(readlinkSync(join(dir, 'bank-bot.json')), missing);
+  assert.equal(existsSync(join(dir, 'SOUL.md')), false);
+  assert.deepEqual(snapshotTree(dir), before);
 });
