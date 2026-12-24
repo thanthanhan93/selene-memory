@@ -1,4 +1,4 @@
-// prompt-refs contract: every repo or framework-install file path in CLAUDE.md, docs/policies and prompts exists at the repo root, and no scanned file names a retired command. Used by: node --test bin/
+// prompt-refs contract: every repo or framework-install file path in CLAUDE.md, docs/policies and prompts exists at the repo root, and no scanned file names a retired command or an unknown bank subcommand. Used by: node --test bin/
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
@@ -12,6 +12,8 @@ const PATH_RE = /(?<![A-Za-z0-9_./~:-])((?:bin|tools|prompts|config|guards|docs)
 const FRAMEWORK_RE = /(?<![A-Za-z0-9_./~:-])(?:\$\{BANK_FRAMEWORK:-\$HOME\/\.config\/luna-bank\/framework\}|\$HOME\/\.config\/luna-bank\/framework|~\/\.config\/luna-bank\/framework|\$BANK_FRAMEWORK)\/([A-Za-z0-9_.-]+(?:\/[A-Za-z0-9_.-]+)*\.(?:mjs|json|js|ts|md|sh|html))(?![A-Za-z0-9_])/g;
 const MAP_PATH_RE = /^docs\/map(?:\.md|\/)/;
 const FENCE_RE = /^(\s*)(`{3,})/;
+const CODE_SPAN_RE = /(?<!`)(`+)(?!`)(.+?)(?<!`)\1(?!`)/g;
+const BANK_COMMAND_RE = /(?<![\w./-])bank +([a-z][a-z-]*)/g;
 const PLACEHOLDER_RE = /<[^>]*>|\$\{[^}]*\}|\*/;
 const DOC_EXT_RE = /\.(md|json|html)$/;
 const RETIRED_COMMANDS = [
@@ -29,6 +31,10 @@ const RETIRED_COMMANDS = [
   /\bbank skills-sync\b/,
   /\bbank uninstall\b/,
 ];
+const BANK_SUBCOMMANDS = new Set([
+  'context', 'group', 'check', 'search', 'sync', 'backlog', 'ledger', 'role-register', 'git-guard',
+  'agent-isolation', 'log-close', 'recent', 'context-check', 'guard', 'setup',
+]);
 
 export const extractPromptPaths = (file, text) => {
   const lines = text.split('\n');
@@ -73,6 +79,23 @@ export const retiredCommands = text => {
   });
   return hits;
 };
+
+export const bankSubcommands = text => {
+  const hits = [];
+  let fenceLen = 0;
+  text.split('\n').forEach((line, i) => {
+    const ticks = FENCE_RE.exec(line)?.[2].length ?? 0;
+    if (!fenceLen && ticks) { fenceLen = ticks; return; }
+    if (fenceLen && ticks >= fenceLen) { fenceLen = 0; return; }
+    const code = fenceLen ? [line] : [...line.matchAll(CODE_SPAN_RE)].map(m => m[2]);
+    for (const part of code) {
+      for (const m of part.matchAll(BANK_COMMAND_RE)) hits.push({ line: i + 1, sub: m[1] });
+    }
+  });
+  return hits;
+};
+
+export const unknownBankSubcommands = text => bankSubcommands(text).filter(h => !BANK_SUBCOMMANDS.has(h.sub));
 
 const walk = target => {
   const full = resolve(root, target);
@@ -166,5 +189,37 @@ test('prompt-refs: scanned files name no retired command', t => {
     retiredCommands(readFileSync(resolve(root, f), 'utf8')).map(h => `${f}:${h.line}: ${h.match}`),
   );
   t.diagnostic(`prompt-refs scanned: ${files.length} files`);
+  assert.deepEqual(bad, []);
+});
+
+test('prompt-refs: bank subcommands are read from inline code and fenced blocks, never from prose', () => {
+  const sample = [
+    'Run `bank backlog show <id>`, then `cd x && bank audit`.',
+    'The bank project name heads the note; `~/bank` holds it.',
+    '  ```sh',
+    '  bank curate --all',
+    '  ```',
+    'After the fence, a bank rule is prose and `bank role-register` is code.',
+  ].join('\n');
+  assert.deepEqual(bankSubcommands(sample), [
+    { line: 1, sub: 'backlog' },
+    { line: 1, sub: 'audit' },
+    { line: 4, sub: 'curate' },
+    { line: 6, sub: 'role-register' },
+  ]);
+  assert.deepEqual(unknownBankSubcommands(sample), [
+    { line: 1, sub: 'audit' },
+    { line: 4, sub: 'curate' },
+  ]);
+});
+
+test('prompt-refs: every bank subcommand in scanned files is a kept or planned one', t => {
+  const texts = scanFiles().map(f => ({ file: f, text: readFileSync(resolve(root, f), 'utf8') }));
+  const found = texts.flatMap(({ text }) => bankSubcommands(text));
+  assert.ok(found.length >= 20, `expected >=20 bank commands, got ${found.length}`);
+  t.diagnostic(`prompt-refs scanned: ${found.length} bank commands`);
+  const bad = texts.flatMap(({ file, text }) =>
+    unknownBankSubcommands(text).map(h => `${file}:${h.line}: bank ${h.sub}`),
+  );
   assert.deepEqual(bad, []);
 });

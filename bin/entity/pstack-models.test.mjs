@@ -190,6 +190,7 @@ test('orca seats row: rendered only on claude, excluded from modelNames and regi
     '| pstack role | claude | opencode | agy |',
     '| --- | --- | --- | --- |',
     '| feature | sonnet | m-o | m-a |',
+    '| implementer | role-implementer | - | - |',
     '| orca seats | antigravity | - | - |',
     EFFORT_SEC,
     '',
@@ -219,6 +220,8 @@ test('registryProblems: real repo is clean, accepts bare cells, and reports fixt
     '| pstack role | claude | opencode | agy |',
     '| --- | --- | --- | --- |',
     '| feature | sonnet | vendor/model-x | vendor/agy-x |',
+    '| lead | role-lead | - | - |',
+    '| implementer | role-implementer | - | - |',
     '| session hook | on | on | on |',
     EFFORT_SEC,
     '',
@@ -680,4 +683,93 @@ test('lead SKILL.md Setup opens with reading poteto-mode SKILL.md in full and re
   assert.match(firstBullet, /in full/);
   assert.match(firstBullet, /bank backlog comment <id> "Playbook: <name>"/);
   assert.match(firstBullet, /prompts\/pstack\/bank\.md/);
+});
+
+test('registryProblems: flags a Roles role outside ROLES even when Presets uses it too', () => {
+  /** @param {string} role */
+  const problemsFor = role => {
+    const d = tmp();
+    put(d, `prompts/agents/${role}.md`, `# ${role}\n`);
+    put(d, 'prompts/protocol/dispatch.md', [
+      '## Roles',
+      '| role | file |',
+      '| --- | --- |',
+      `| ${role} | prompts/agents/${role}.md |`,
+      '## Presets',
+      `| preset | ${role} |`,
+      '| --- | --- |',
+      '| cheap | claude |',
+      '',
+    ].join('\n'));
+    return registryProblems([
+      '## Models',
+      '| pstack role | claude | opencode | agy |',
+      '| --- | --- | --- | --- |',
+      `| ${role} | m-c | m-o | m-a |`,
+      EFFORT_SEC,
+      '',
+    ].join('\n'), d);
+  };
+  assert.deepEqual(problemsFor('ghost'), ['prompts/protocol/dispatch.md: role "ghost" is not a known role']);
+  assert.deepEqual(problemsFor('reviewer'), []);
+});
+
+test('registryProblems: flags a preset whose lead has no Models row', () => {
+  const d = tmp();
+  put(d, 'prompts/agents/implementer.md', '# implementer\n');
+  put(d, 'prompts/protocol/dispatch.md', [
+    '## Roles',
+    '| role | pstack need | file |',
+    '| --- | --- | --- |',
+    '| implementer | `feature, refactoring`, `bug-fix` | prompts/agents/implementer.md |',
+    '## Presets',
+    '| preset | lead | implementer |',
+    '| --- | --- | --- |',
+    '| solo | claude | claude |',
+    '',
+  ].join('\n'));
+  /** @param {string[]} extraRows */
+  const models = (...extraRows) => [
+    '## Models',
+    '| pstack role | claude | opencode | agy |',
+    '| --- | --- | --- | --- |',
+    '| feature, refactoring | m-c | - | - |',
+    '| bug-fix | m-c | - | - |',
+    ...extraRows,
+    EFFORT_SEC,
+    '',
+  ].join('\n');
+  assert.deepEqual(registryProblems(models(), d), [
+    'prompts/pstack/models.md: missing row "lead" for preset "solo" role "lead"',
+  ]);
+  assert.deepEqual(registryProblems(models('| lead | m-lead | - | - |'), d), []);
+});
+
+test('registryProblems: flags a preset role whose needed Models row has no model for the preset CLI', () => {
+  const d = tmp();
+  put(d, 'prompts/agents/reviewer.md', '# reviewer\n');
+  put(d, 'prompts/protocol/dispatch.md', [
+    '## Roles',
+    '| role | pstack need | file |',
+    '| --- | --- | --- |',
+    '| reviewer | `reviewer` | prompts/agents/reviewer.md |',
+    '## Presets',
+    '| preset | reviewer |',
+    '| --- | --- |',
+    '| company | opencode |',
+    '',
+  ].join('\n'));
+  /** @param {string} opencode */
+  const models = opencode => [
+    '## Models',
+    '| pstack role | claude | opencode | agy |',
+    '| --- | --- | --- | --- |',
+    `| reviewer | m-c | ${opencode} | m-a |`,
+    EFFORT_SEC,
+    '',
+  ].join('\n');
+  assert.deepEqual(registryProblems(models('-'), d), [
+    'prompts/pstack/models.md: row "reviewer" has no opencode model for preset "company" role "reviewer"',
+  ]);
+  assert.deepEqual(registryProblems(models('m-o'), d), []);
 });

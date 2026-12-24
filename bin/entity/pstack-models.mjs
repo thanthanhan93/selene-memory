@@ -2,6 +2,7 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { mds, safePath } from '../infra/fs.mjs';
+import { ROLES } from './role-map.mjs';
 
 export const PSTACK_MODELS_REL = join('prompts', 'pstack', 'models.md');
 export const DISPATCH_REL = join('prompts', 'protocol', 'dispatch.md');
@@ -226,28 +227,57 @@ function agentRegistryProblems(frameworkDir, roles, hasDispatch) {
   return bad;
 }
 
-/** @param {{ pstackRole?: string }[]} models @param {string} dispatchText */
-function roleModelProblems(models, dispatchText) {
+/** @param {string} dispatchText */
+function needsByRole(dispatchText) {
   const tab = parseTable(splitSections(dispatchText).get('Roles') ?? []);
-  if (!tab.header.includes('pstack need')) return [];
+  /** @type {Map<string, string[]>} */
+  const needs = new Map();
   const needIdx = tab.header.indexOf('pstack need');
+  if (needIdx < 0) return needs;
   const roleIdx = Math.max(0, tab.header.indexOf('role'));
-  const modelRoles = new Set();
+  for (const cells of tab.rows) {
+    const tokens = [...(cells[needIdx] ?? '').matchAll(/`([^`]+)`/g)]
+      .flatMap(m => m[1].split(',').map(t => t.trim()).filter(Boolean));
+    const role = (cells[roleIdx] ?? '').trim();
+    needs.set(role, [...(needs.get(role) ?? []), ...tokens]);
+  }
+  return needs;
+}
+
+/** @typedef {{ pstackRole: string, claude: string, opencode: string, agy: string }} ModelRow */
+
+/** @param {ModelRow[]} models */
+function modelRowsByPstackRole(models) {
+  /** @type {Map<string, ModelRow>} */
+  const rows = new Map();
   for (const row of models) {
-    for (const part of (row.pstackRole ?? '').split(',')) {
+    for (const part of row.pstackRole.split(',')) {
       const name = part.trim();
-      if (name) modelRoles.add(name);
+      if (name) rows.set(name, row);
     }
   }
+  return rows;
+}
+
+/** @param {Map<string, ModelRow>} modelRows @param {Map<string, string[]>} needs */
+function roleModelProblems(modelRows, needs) {
+  return [...needs].flatMap(([role, tokens]) => tokens
+    .filter(token => !modelRows.has(token))
+    .map(token => `prompts/protocol/dispatch.md: role "${role}" pstack need "${token}" has no row in prompts/pstack/models.md`));
+}
+
+/** @param {{ preset: string, cells: Record<string, string> }[]} presets @param {Map<string, ModelRow>} modelRows @param {Map<string, string[]>} needs */
+function presetModelProblems(presets, modelRows, needs) {
   const bad = [];
-  for (const cells of tab.rows) {
-    const role = (cells[roleIdx] ?? '').trim();
-    for (const m of (cells[needIdx] ?? '').matchAll(/`([^`]+)`/g)) {
-      for (const part of m[1].split(',')) {
-        const token = part.trim();
-        if (token && !modelRoles.has(token)) {
-          bad.push(`prompts/protocol/dispatch.md: role "${role}" pstack need "${token}" has no row in prompts/pstack/models.md`);
-        }
+  for (const { preset, cells } of presets) {
+    for (const [role, cli] of Object.entries(cells)) {
+      if (!CLI_SET.has(cli)) continue;
+      const roleNeeds = role === 'lead' ? [] : needs.get(role) ?? [];
+      for (const name of roleNeeds.length ? roleNeeds : [role]) {
+        const row = modelRows.get(name);
+        const cell = /** @type {Record<string, string> | undefined} */ (row)?.[cli];
+        if (!row) bad.push(`prompts/pstack/models.md: missing row "${name}" for preset "${preset}" role "${role}"`);
+        else if (!cell || cell === '-') bad.push(`prompts/pstack/models.md: row "${name}" has no ${cli} model for preset "${preset}" role "${role}"`);
       }
     }
   }
@@ -267,6 +297,7 @@ export function registryProblems(text, frameworkDir) {
   const roleSet = new Set(['lead']);
   for (const { role, file } of roles) {
     roleSet.add(role);
+    if (!ROLES.includes(role)) bad.push(`prompts/protocol/dispatch.md: role "${role}" is not a known role`);
     const full = safePath(frameworkDir, file);
     if (!full || !existsSync(full)) bad.push(`prompts/protocol/dispatch.md: role "${role}" file "${file}" missing`);
   }
@@ -304,7 +335,10 @@ export function registryProblems(text, frameworkDir) {
     }
   }
 
-  bad.push(...roleModelProblems(models, dispatchText));
+  const needs = needsByRole(dispatchText);
+  const modelRows = modelRowsByPstackRole(models);
+  bad.push(...roleModelProblems(modelRows, needs));
+  bad.push(...presetModelProblems(presets, modelRows, needs));
 
   const names = [...modelNames(models)].sort();
   if (!names.length) return bad;

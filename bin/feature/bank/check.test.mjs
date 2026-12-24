@@ -295,6 +295,8 @@ test('check: registry checks pass on the repo and report an unknown role, CLI an
     '| pstack role | claude | opencode | agy |',
     '| --- | --- | --- | --- |',
     '| feature | sonnet | m-o | m-a |',
+    '| lead | role-lead | - | - |',
+    '| implementer | role-implementer | - | - |',
     '| session hook | on | on | on |',
     '## Effort levels',
     '| cli | carry | levels |',
