@@ -303,6 +303,7 @@ export function registryProblems(text, frameworkDir) {
   }
   bad.push(...agentRegistryProblems(frameworkDir, roles, hasDispatch));
 
+  if (hasDispatch && !presets.length) bad.push('prompts/protocol/dispatch.md: Presets table missing or empty');
   for (const { preset, cells } of presets) {
     for (const [role, cli] of Object.entries(cells)) {
       if (!roleSet.has(role)) bad.push(`prompts/protocol/dispatch.md: preset "${preset}" names unknown role "${role}"`);

@@ -19,7 +19,7 @@ First Read the `knowledge.md` path the Memory bank protocol names; its Overview 
    Write `Related` in both A and B per `knowledge.md` Overview note.
 4. **Draft and gaps.** Draft per `knowledge.md` Overview note.
    Mark gaps; ask the user about each gap one question at a time (external docs, Related, aliases); explore where the user points.
-5. **Split.** Split every non-pointer line out of Purpose and sections: for an explaining fact that passes the knowledge test (`prompts/protocol/knowledge.md`), run `bank search` for it first, then update the matching note or write a new one in `knowledge/<project>/<slug>.md`; a fact about the project's own code or design goes to its docs (`knowledge.md` Where behaviour facts live); drop task state and lines duplicating `docs/map.md`.
+5. **Split.** Split every non-pointer line out of Purpose and sections: for an explaining fact that passes the knowledge test (`~/.config/luna-bank/framework/prompts/protocol/knowledge.md`), run `bank search` for it first, then update the matching note or write a new one in `knowledge/<project>/<slug>.md`; a fact about the project's own code or design goes to its docs (`knowledge.md` Where behaviour facts live); drop task state and lines duplicating `docs/map.md`.
    Splitting happens only in `/overview`, never in a session.
 6. **Approve, write, log.** Show the diff of `overview.md` (and B's) plus the split list (`to note <path>` / `dropped: <why>`) for approval; write only after approval.
    Then update the session log per `/log`, ending the `Done:` line with `(bank: knowledge/<project>/overview.md)` (plus any split or related paths).

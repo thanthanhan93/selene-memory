@@ -17,6 +17,13 @@ const EFFORT_SEC = [
   '| agy | `-<level>` id suffix | low, medium, high, xhigh |',
 ].join('\n');
 
+const PRESETS_SEC = [
+  '## Presets',
+  '| preset |',
+  '| --- |',
+  '| cheap (default) |',
+].join('\n');
+
 const FIXTURE_DISPATCH = [
   '## Roles',
   '| role | file |',
@@ -267,7 +274,7 @@ test('registryProblems: real repo is clean, accepts bare cells, and reports fixt
 test('registryProblems: prose and fences in the Models section are scanned, table rows are not', () => {
   const d = tmp();
   put(d, 'prompts/agents/a.md', 'x\n');
-  put(d, 'prompts/protocol/dispatch.md', '## Roles\n| role | file |\n| --- | --- |\n| implementer | prompts/agents/a.md |\n');
+  put(d, 'prompts/protocol/dispatch.md', `## Roles\n| role | file |\n| --- | --- |\n| implementer | prompts/agents/a.md |\n${PRESETS_SEC}\n`);
   const text = [
     '| opus |',
     '## Models', 'cell holds `opus @xhigh` here', '```', '## Fake', 'opus in fence', '```',
@@ -285,7 +292,7 @@ test('registryProblems: prose and fences in the Models section are scanned, tabl
 test('registryProblems: flags empty Models table, empty role, empty cells, and trailing comma entries', () => {
   const d = tmp();
   put(d, 'prompts/agents/a.md', 'x\n');
-  put(d, 'prompts/protocol/dispatch.md', '## Roles\n| role | file |\n| --- | --- |\n| implementer | prompts/agents/a.md |\n');
+  put(d, 'prompts/protocol/dispatch.md', `## Roles\n| role | file |\n| --- | --- |\n| implementer | prompts/agents/a.md |\n${PRESETS_SEC}\n`);
   const noModels = [
     '## Models', '| pstack role | claude | opencode | agy |', '| --- | --- | --- | --- |',
     EFFORT_SEC, '',
@@ -308,7 +315,7 @@ test('registryProblems: flags empty Models table, empty role, empty cells, and t
 test('registryProblems: flags effort suffixes in Models role cells', () => {
   const d = tmp();
   put(d, 'prompts/agents/a.md', 'x\n');
-  put(d, 'prompts/protocol/dispatch.md', '## Roles\n| role | file |\n| --- | --- |\n| implementer | prompts/agents/a.md |\n');
+  put(d, 'prompts/protocol/dispatch.md', `## Roles\n| role | file |\n| --- | --- |\n| implementer | prompts/agents/a.md |\n${PRESETS_SEC}\n`);
   const text = [
     '## Models', '| pstack role | claude | opencode | agy |', '| --- | --- | --- | --- |',
     '| feature | sonnet @high | m#high | vendor/agy-x-medium |',
@@ -324,7 +331,7 @@ test('registryProblems: flags effort suffixes in Models role cells', () => {
 test('registryProblems: flags missing/empty Effort levels, unknown CLI, and derives agy suffix check from parsed levels', () => {
   const d = tmp();
   put(d, 'prompts/agents/a.md', 'x\n');
-  put(d, 'prompts/protocol/dispatch.md', '## Roles\n| role | file |\n| --- | --- |\n| implementer | prompts/agents/a.md |\n');
+  put(d, 'prompts/protocol/dispatch.md', `## Roles\n| role | file |\n| --- | --- |\n| implementer | prompts/agents/a.md |\n${PRESETS_SEC}\n`);
   const missing = [
     '## Models', '| pstack role | claude | opencode | agy |', '| --- | --- | --- | --- |',
     '| feature | sonnet | m-a | vendor/agy-x-medium |', '',
@@ -483,7 +490,7 @@ test('parseModels, renderSheet, modelNames, registryProblems edge cases', () => 
   assert.deepEqual(registryProblems(/** @type {string} */ (/** @type {unknown} */ (123)), tmp()), ['prompts/pstack/models.md: missing or empty']);
   const d = tmp();
   put(d, 'prompts/agents/a.md', 'm.1+2\n');
-  put(d, 'prompts/protocol/dispatch.md', '## Roles\n| role | file |\n| --- | --- |\n| implementer | prompts/agents/a.md |\n');
+  put(d, 'prompts/protocol/dispatch.md', `## Roles\n| role | file |\n| --- | --- |\n| implementer | prompts/agents/a.md |\n${PRESETS_SEC}\n`);
   const commaProbs = registryProblems([
     '## Models', '| pstack role | claude | opencode | agy |', '| --- | --- | --- | --- |',
     '| feature | opus @high, sonnet | m.1+2 | m-b-low, m-a |',
@@ -515,6 +522,7 @@ test('registryProblems: flags a Roles row pstack need with no Models row', () =>
     '| --- | --- | --- |',
     '| implementer | `feature`, `bug-fix` | prompts/agents/implementer.md |',
     '| reviewer | `reviewer` | prompts/agents/reviewer.md |',
+    PRESETS_SEC,
     '',
   ].join('\n'));
   const withoutReviewer = [
@@ -550,6 +558,28 @@ test('registryProblems: flags a Roles row pstack need with no Models row', () =>
   );
 });
 
+test('registryProblems: flags a missing or empty Presets table and accepts one with a preset row', () => {
+  /** @param {string[]} presetLines */
+  const problemsFor = (...presetLines) => {
+    const d = tmp();
+    put(d, 'prompts/agents/implementer.md', '# implementer\n');
+    put(d, 'prompts/protocol/dispatch.md', [
+      '## Roles',
+      '| role | file |',
+      '| --- | --- |',
+      '| implementer | prompts/agents/implementer.md |',
+      ...presetLines,
+      '',
+    ].join('\n'));
+    return registryProblems(MINIMAL_MODELS, d);
+  };
+  const missing = ['prompts/protocol/dispatch.md: Presets table missing or empty'];
+  assert.deepEqual(problemsFor(), missing);
+  assert.deepEqual(problemsFor('## Presets'), missing);
+  assert.deepEqual(problemsFor('## Presets', '| preset |', '| --- |'), missing);
+  assert.deepEqual(problemsFor(PRESETS_SEC), []);
+});
+
 test('registryProblems: flags an agent .md file on disk with no Roles row', () => {
   const d = tmp();
   put(d, 'prompts/agents/implementer.md', '# implementer\n');
@@ -559,6 +589,7 @@ test('registryProblems: flags an agent .md file on disk with no Roles row', () =
     '| role | file |',
     '| --- | --- |',
     '| implementer | prompts/agents/implementer.md |',
+    PRESETS_SEC,
     '',
   ].join('\n'));
   const probs = registryProblems(MINIMAL_MODELS, d);
@@ -576,6 +607,7 @@ test('registryProblems: flags plugin.json agents missing an entry that a Roles r
     '| --- | --- |',
     '| implementer | prompts/agents/implementer.md |',
     '| reviewer | prompts/agents/reviewer.md |',
+    PRESETS_SEC,
     '',
   ].join('\n'));
   put(d, '.claude-plugin/plugin.json', JSON.stringify({
@@ -595,6 +627,7 @@ test('registryProblems: flags plugin.json agents carrying an entry no Roles row 
     '| role | file |',
     '| --- | --- |',
     '| implementer | prompts/agents/implementer.md |',
+    PRESETS_SEC,
     '',
   ].join('\n'));
   put(d, '.claude-plugin/plugin.json', JSON.stringify({
