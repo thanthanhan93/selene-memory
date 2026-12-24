@@ -5,7 +5,36 @@ import { dirname, join } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { pathToFileURL } from 'node:url';
 import { g, mkrepo, note, put, snapshotTree, tmp } from '../../testkit.mjs';
+import { HOME } from '../../infra/roots.mjs';
+import { orcaClaudeProfilesDir } from './setup-pstack.mjs';
 import { ROOT_DIR, callerConfig, claudeEnv, run, seedAgyPstack, seedPinnedPstack, tmp as setupTmp } from './setup-helpers.mjs';
+
+/** @param {Record<string, string | undefined>} vars @param {() => void} fn */
+function withEnv(vars, fn) {
+  /** @type {Record<string, string | undefined>} */
+  const saved = {};
+  for (const [k, v] of Object.entries(vars)) {
+    saved[k] = process.env[k];
+    if (v === undefined) delete process.env[k];
+    else process.env[k] = v;
+  }
+  try { fn(); } finally {
+    for (const [k, v] of Object.entries(saved)) {
+      if (v === undefined) delete process.env[k];
+      else process.env[k] = v;
+    }
+  }
+}
+
+test('orcaClaudeProfilesDir: uses ORCA_USER_DATA_PATH/claude-profiles when set and present, else the Mac path', () => {
+  const mac = join(HOME, 'Library', 'Application Support', 'orca', 'claude-profiles');
+  const data = tmp('orca-data-');
+  const profiles = join(data, 'claude-profiles');
+  mkdirSync(profiles, { recursive: true });
+  withEnv({ ORCA_USER_DATA_PATH: data }, () => assert.equal(orcaClaudeProfilesDir(), profiles));
+  withEnv({ ORCA_USER_DATA_PATH: tmp('orca-no-profiles-') }, () => assert.equal(orcaClaudeProfilesDir(), mac));
+  withEnv({ ORCA_USER_DATA_PATH: undefined }, () => assert.equal(orcaClaudeProfilesDir(), mac));
+});
 
 const copiedFramework = () => {
   const root = tmp('setup-fw-');
