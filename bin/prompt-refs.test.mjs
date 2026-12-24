@@ -1,0 +1,149 @@
+// prompt-refs contract: every repo file path in CLAUDE.md, docs/policies and prompts exists at the repo root, and no scanned file names a retired command. Used by: node --test bin/
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
+import { dirname, join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
+const SCAN_TARGETS = ['CLAUDE.md', 'docs/policies', 'prompts'];
+const EXAMPLE_MARKER = '<!-- example-path -->';
+const PATH_RE = /(?<![A-Za-z0-9_./~:-])((?:bin|tools|prompts|config|guards|docs\/policies|docs\/spec)\/[A-Za-z0-9_.-]+(?:\/[A-Za-z0-9_.-]+)*\.(?:mjs|json|js|ts|md|sh|html))(?![A-Za-z0-9_])/g;
+const FENCE_RE = /^(\s*)(`{3,})/;
+const PLACEHOLDER_RE = /<[^>]*>|\$\{[^}]*\}|\*/;
+const DOC_EXT_RE = /\.(md|json|html)$/;
+const RETIRED_COMMANDS = [
+  /--measure\b/,
+  /\blog-sweep\b/,
+  /\bclean-rules\b/,
+  /\bsession-analysis\b/,
+  /\/curate\b/,
+  /\bbank audit\b/,
+  /\bbank curate\b/,
+  /\bbank ui\b/,
+  /\bbank project\b(?!\s+name\b)/,
+  /\bbank tool-event\b/,
+  /\bbank skills-sync\b/,
+  /\bbank uninstall\b/,
+];
+
+export const extractPromptPaths = (file, text) => {
+  const lines = text.split('\n');
+  const out = [];
+  for (let i = 0; i < lines.length; i += 1) {
+    const line = lines[i];
+    if (line.trim() === EXAMPLE_MARKER) {
+      i += 1;
+      const open = i < lines.length ? FENCE_RE.exec(lines[i]) : null;
+      if (open) {
+        const closeRe = new RegExp(`^\\s*\`{${open[2].length},}\\s*$`);
+        i += 1;
+        while (i < lines.length && !closeRe.test(lines[i])) i += 1;
+      }
+      continue;
+    }
+    if (line.includes(EXAMPLE_MARKER)) continue;
+    for (const m of line.matchAll(PATH_RE)) {
+      if (!PLACEHOLDER_RE.test(m[1])) out.push({ file, line: i + 1, ref: m[1] });
+    }
+  }
+  return out;
+};
+
+export const resolvePromptPath = (ref, repoRoot = root) =>
+  existsSync(resolve(repoRoot, ref)) ? null : `file missing: ${ref}`;
+
+export const retiredCommands = text => {
+  const hits = [];
+  text.split('\n').forEach((line, i) => {
+    for (const re of RETIRED_COMMANDS) {
+      const m = re.exec(line);
+      if (m) hits.push({ line: i + 1, match: m[0] });
+    }
+  });
+  return hits;
+};
+
+const walk = target => {
+  const full = resolve(root, target);
+  if (!existsSync(full)) return [];
+  const st = statSync(full);
+  if (st.isFile()) return [target];
+  return readdirSync(full, { withFileTypes: true }).flatMap(e => {
+    const child = join(target, e.name);
+    if (e.isDirectory()) return walk(child);
+    return e.isFile() && DOC_EXT_RE.test(e.name) ? [child] : [];
+  });
+};
+
+export const scanFiles = (targets = SCAN_TARGETS) => targets.flatMap(walk);
+
+export const collectPromptPaths = (targets = SCAN_TARGETS) =>
+  scanFiles(targets).flatMap(f => extractPromptPaths(f, readFileSync(resolve(root, f), 'utf8')));
+
+test('prompt-refs: extracts repo paths and skips foreign prefixes, placeholders, generic map paths, and example markers', () => {
+  const sample = [
+    'See `bin/bank.mjs` and `prompts/agents/implementer.md`.',
+    'Ignore `~/.config/luna-bank/framework/prompts/pstack/models.md` and `audit/guards/ledger.json` and `a/bin/x.mjs`.',
+    'Ignore `bank:config/CLAUDE.md` but check `docs/policies/prompt-standards.md`.',
+    'Example: `prompts/protocol/protocol.md` <!-- example-path -->',
+    'Dynamic: `prompts/agents/<role>.md` and `bin/feature/${dir}/x.mjs`.',
+    'Generic map paths: `docs/map.md` and `docs/map/area.md`.',
+  ].join('\n');
+  assert.deepEqual(extractPromptPaths('docs/policies/x.md', sample), [
+    { file: 'docs/policies/x.md', line: 1, ref: 'bin/bank.mjs' },
+    { file: 'docs/policies/x.md', line: 1, ref: 'prompts/agents/implementer.md' },
+    { file: 'docs/policies/x.md', line: 3, ref: 'docs/policies/prompt-standards.md' },
+  ]);
+});
+
+test('prompt-refs: standalone example-path marker skips next line or fenced block only', () => {
+  const sample = [
+    '<!-- example-path -->',
+    '=== "2. Descriptor (`bin/cmd/scan.mjs`)"',
+    'Real after tab: `bin/bank.mjs`.',
+    '    <!-- example-path -->',
+    '    ```text',
+    '    bin/entity/a.mjs:1: entity imports feature (bin/feature/b.mjs)',
+    '    ```',
+    '    Real after fence: `prompts/agents/reviewer.md`.',
+  ].join('\n');
+  assert.deepEqual(extractPromptPaths('docs/policies/x.md', sample), [
+    { file: 'docs/policies/x.md', line: 3, ref: 'bin/bank.mjs' },
+    { file: 'docs/policies/x.md', line: 8, ref: 'prompts/agents/reviewer.md' },
+  ]);
+});
+
+test('prompt-refs: missing static path fails resolution', () => {
+  assert.equal(resolvePromptPath('bin/bank.mjs', root), null);
+  assert.equal(resolvePromptPath('prompts/protocol/protocol.md', root), 'file missing: prompts/protocol/protocol.md');
+});
+
+test('prompt-refs: every repo file path in CLAUDE.md, docs/policies and prompts resolves at the repo root', t => {
+  const refs = collectPromptPaths();
+  assert.ok(refs.length >= 20, `expected >=20 refs, got ${refs.length}`);
+  t.diagnostic(`prompt-refs scanned: ${refs.length} refs`);
+  const bad = refs.flatMap(({ file, line, ref }) => {
+    const err = resolvePromptPath(ref, root);
+    return err ? [`${file}:${line}: ${err}`] : [];
+  });
+  assert.deepEqual(bad, []);
+});
+
+test('prompt-refs: retired command detector flags a sample and leaves a clean sample alone', () => {
+  const flagged = retiredCommands('Run `bank ui` on the status bullet.\nNever edit with --measure here.\n');
+  assert.deepEqual(flagged, [
+    { line: 1, match: 'bank ui' },
+    { line: 2, match: '--measure' },
+  ]);
+  assert.deepEqual(retiredCommands('The bank project name heads the note.\n').length, 0);
+});
+
+test('prompt-refs: scanned files name no retired command', t => {
+  const files = scanFiles();
+  const bad = files.flatMap(f =>
+    retiredCommands(readFileSync(resolve(root, f), 'utf8')).map(h => `${f}:${h.line}: ${h.match}`),
+  );
+  t.diagnostic(`prompt-refs scanned: ${files.length} files`);
+  assert.deepEqual(bad, []);
+});
