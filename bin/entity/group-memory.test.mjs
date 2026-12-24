@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import fs, { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import fs, { chmodSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { syncBuiltinESMExports } from 'node:module';
 import { join } from 'node:path';
 import { g, mkrepo, put, snapshotTree, tmp } from '../testkit.mjs';
@@ -72,6 +72,38 @@ test('redactText: planted secrets are redacted, ordinary sentences, dates and 42
   assert.ok(!out.includes('912 345 678'));
 });
 
+test('redactText: a quoted secret value holding spaces is redacted whole, quotes included', () => {
+  const cases = [
+    ['use password="alpha beta" now', 'use [redacted] now'],
+    ["use password='alpha beta' now", 'use [redacted] now'],
+    ['password="alphabetagamma delta" now', '[redacted] now'],
+    ['Password : "alpha beta gamma"', '[redacted]'],
+    ['password is "alpha beta", ok', '[redacted], ok'],
+    ["api_key = 'alpha beta'", '[redacted]'],
+    ['password="alpha \\"beta gamma" now', '[redacted] now'],
+    ['password="alpha beta\\" now', '[redacted] now'],
+    ['password="it\'s alpha beta" now', '[redacted] now'],
+    ['pass: "alpha beta"', '[redacted]'],
+    ["pass là 'alpha beta'", '[redacted]'],
+    ['mật khẩu là "alpha beta" nhé', '[redacted] nhé'],
+    ["mật khẩu của tôi là: 'alpha beta' nhé", '[redacted] nhé'],
+    ['mật mã = "alpha beta"', '[redacted]'],
+    ['mã khoá: "alpha beta"', '[redacted]'],
+    ['mã khóa là "alpha beta"', '[redacted]'],
+    ['password="<alpha beta>"', '[redacted]'],
+    ['password="alpha -----BEGIN PRIVATE KEY-----\\nSYNTHETIC\\n-----END PRIVATE KEY-----"', '[redacted]'],
+    ['password="alpha beta" and token=\'gamma delta\'', '[redacted] and [redacted]'],
+  ];
+  for (const [line, want] of cases) assert.equal(redactText(line), want, line);
+  for (const line of [
+    'he said "alpha beta" about the password',
+    'please pass "the salt shaker"',
+    'title = "alpha beta"',
+    'token = "$VAR"',
+    'password: "<your-password>"',
+  ]) assert.equal(redactText(line), line);
+});
+
 test('redactText: a PEM private-key block is redacted whole, header through END or to end of text', () => {
   const block = '-----BEGIN PRIVATE KEY-----\nSYNTHETIC_PRIVATE_KEY_BODY_SAMPLE_123456\n-----END PRIVATE KEY-----';
   const out = redactText(`before\n${block}\nafter`);
@@ -87,6 +119,11 @@ test('redactText: a PEM private-key block is redacted whole, header through END 
   assert.equal(outNoEnd, 'prefix [redacted]');
   assert.ok(!outNoEnd.includes('SYNTHETIC_UNTERMINATED_BODY'));
   assert.ok(!outNoEnd.includes('PRIVATE KEY'));
+
+  const joined = 'secret = "-----BEGIN PRIVATE KEY-----\\n" + "SYNTHETIC_JOINED_BODY"';
+  assert.doesNotMatch(redactText(joined), /SYNTHETIC_JOINED_BODY|PRIVATE KEY/);
+  const led = 'secret = "alpha beta -----BEGIN PRIVATE KEY-----\\n" + "SYNTHETIC_JOINED_BODY"';
+  assert.doesNotMatch(redactText(led), /alpha|beta|SYNTHETIC_JOINED_BODY|PRIVATE KEY/);
 });
 
 test('readInbox skips malformed lines and leaves the file unchanged', () => {
@@ -127,6 +164,8 @@ test('dropLesson restores already replaced files when a later rename fails', t =
   writeFileSync(join(dir, 'guide.md'), Buffer.from('# Guide \xff\n\n- old lesson\n', 'latin1'));
   writeFileSync(join(dir, 'howto', 'ops.md'), '# Ops\n\n- old lesson\n');
   writeFileSync(join(dir, 'cases.jsonl'), JSON.stringify({ text: 'a', lesson: 'a', status: 'active' }) + '\n');
+  const modes = { 'guide.md': 0o600, 'howto/ops.md': 0o440, 'cases.jsonl': 0o640 };
+  for (const [rel, mode] of Object.entries(modes)) chmodSync(join(dir, rel), mode);
   const before = snapshotTree(dir);
   const guideBytes = readFileSync(join(dir, 'guide.md'));
   const realRename = fs.renameSync;
@@ -144,6 +183,7 @@ test('dropLesson restores already replaced files when a later rename fails', t =
     assert.ok(replaced.includes(join(dir, 'guide.md')), `${failing}: guide was not replaced before the failure`);
     assert.deepEqual(snapshotTree(dir), before, failing);
     assert.deepEqual(readFileSync(join(dir, 'guide.md')), guideBytes, failing);
+    for (const [rel, mode] of Object.entries(modes)) assert.equal(statSync(join(dir, rel)).mode & 0o7777, mode, `${failing}: mode of ${rel}`);
   }
 });
 

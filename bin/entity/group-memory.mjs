@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync, appendFileSync, renameSync, realpathSync, rmSync } from 'node:fs';
+import { chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, writeFileSync, appendFileSync, renameSync, realpathSync, rmSync } from 'node:fs';
 import { basename, dirname, join, resolve, sep } from 'node:path';
 import { BANK } from '../infra/roots.mjs';
 import { cfg } from '../infra/config.mjs';
@@ -80,6 +80,18 @@ const BARE_PASS_RE = new RegExp(
   + '["\']?(?=[^\\s"\'<>]*[0-9.])(?![$<{]|process\\.env)(?![^\\s"\'<>]*[()])[^\\s"\'<>]{4,}',
   'giu',
 );
+const SECRET_QUOTED_RE = new RegExp(
+  `(?:${SECRET_PREFIX}|(?<![\\p{L}\\p{N}_])pass(?![\\p{L}\\p{N}_]))(?:\\s*[:=]+\\s*|\\s+(?:là|is)\\s*[:=]*\\s*)`
+  + '("(?:(?:\\\\.|[^"\\\\])*|[^"]*)"|\'(?:(?:\\\\.|[^\'\\\\])*|[^\']*)\')',
+  'gisu',
+);
+const OPEN_PEM_RE = /-----BEGIN [A-Z ]*PRIVATE KEY-----(?!.*-----END [A-Z ]*PRIVATE KEY-----)/s;
+const redactQuoted = (m, quoted) => {
+  if (!/\s/.test(quoted)) return m;
+  const pem = quoted.search(OPEN_PEM_RE);
+  // Keep an open PEM header so redact() still removes the key body after the closing quote.
+  return pem < 0 ? '[redacted]' : `[redacted]${quoted.slice(pem)}`;
+};
 const TRAILING_PUNCT_RE = /[.,;:!?…)\]}>"']+$/u;
 const SECRET_CHAR_RE = /[\d]|[^\p{L}\p{N}\s"'<>]/u;
 const LOWER_RE = /\p{Ll}/u;
@@ -91,7 +103,7 @@ const looksLikeSecretValue = v => {
 };
 
 export function redactText(t) {
-  return redact(String(t))
+  return redact(String(t).replace(SECRET_QUOTED_RE, redactQuoted))
     .replace(SECRET_KV_RE, '[redacted]')
     .replace(SECRET_WORD_RE, (m, val) => (looksLikeSecretValue(val) ? '[redacted]' : m))
     .replace(BARE_PASS_RE, '[redacted]')
@@ -188,14 +200,20 @@ export function readCases(name, bank = BANK) {
 
 /** @param {{ path: string, content: string }[]} writes */
 function replaceFilesTogether(writes) {
-  const files = writes.map(w => ({
-    ...w,
-    tmp: `${w.path}.tmp-${process.pid}`,
-    original: existsSync(w.path) ? readFileSync(w.path) : null,
-  }));
+  const files = writes.map(w => {
+    const st = lstatSync(w.path, { throwIfNoEntry: false });
+    return {
+      ...w,
+      tmp: `${w.path}.tmp-${process.pid}`,
+      original: st ? { bytes: readFileSync(w.path), mode: st.mode & 0o7777 } : null,
+    };
+  });
   const replaced = [];
   try {
-    for (const f of files) writeFileSync(f.tmp, f.content);
+    for (const f of files) {
+      writeFileSync(f.tmp, f.content, { mode: f.original?.mode });
+      if (f.original) chmodSync(f.tmp, f.original.mode);
+    }
     for (const f of files) {
       renameSync(f.tmp, f.path);
       replaced.push(f);
@@ -205,7 +223,11 @@ function replaceFilesTogether(writes) {
     for (const f of replaced) {
       try {
         if (f.original === null) rmSync(f.path);
-        else writeFileSync(f.path, f.original);
+        else {
+          chmodSync(f.path, f.original.mode | 0o200);
+          writeFileSync(f.path, f.original.bytes);
+          chmodSync(f.path, f.original.mode);
+        }
       } catch { unrestored.push(f.path); }
     }
     for (const f of files) try { rmSync(f.tmp, { force: true }); } catch {}
@@ -221,17 +243,26 @@ function readDropTarget(path, rel) {
   catch (e) { throw new Error(`bank: group ${rel}: ${/** @type {Error} */ (e).message}`); }
 }
 
+function regularFileExists(path) {
+  const st = lstatSync(path, { throwIfNoEntry: false });
+  if (st && !st.isFile()) throw new Error(`${path}: not a regular file`);
+  return st !== undefined;
+}
+
 /** @param {string} name @param {string} text @param {{ bank?: string, now?: number }} [opts] */
 export function dropLesson(name, text, { bank = BANK, now = Date.now() } = {}) {
   const target = String(text).trim();
   if (!target) return { removed: 0, files: [] };
   return withGroupWriteLock(name, bank, () => {
-    const cases = readCases(name, bank);
     const files = [];
     const gp = guidePath(name, bank);
-    if (existsSync(gp)) files.push({ path: gp, rel: 'guide.md' });
+    if (regularFileExists(gp)) files.push({ path: gp, rel: 'guide.md' });
     const hd = howtoDir(name, bank);
-    if (existsSync(hd)) for (const f of readdirSync(hd).filter(n => n.endsWith('.md')).sort()) files.push({ path: join(hd, f), rel: `howto/${f}` });
+    if (existsSync(hd)) for (const f of readdirSync(hd).filter(n => n.endsWith('.md')).sort()) {
+      if (regularFileExists(join(hd, f))) files.push({ path: join(hd, f), rel: `howto/${f}` });
+    }
+    regularFileExists(casesPath(name, bank));
+    const cases = readCases(name, bank);
     const loaded = files.map(f => ({ ...f, text: readDropTarget(f.path, f.rel) }));
     let removed = 0;
     const changed = [];
