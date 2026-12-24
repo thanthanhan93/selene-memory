@@ -67,7 +67,7 @@ Scope: the whole bank.
 | `prompts/group-protocol.md` | file missing, or a `${BANK_REF}/<file>.md` it names is missing | error | - |
 | `prompts/protocol/*.md` | file not named in `prompts/group-protocol.md`, except `backlog.md` | error | - |
 | `prompts/pstack/version` | missing, empty, or not a bare semver | error | - |
-| `prompts/protocol/dispatch.md` | missing or empty; a Roles row names an unknown role or a missing role file; a Roles row pstack need has no Models row; a Presets cell names an unknown role or CLI | error | - |
+| `prompts/protocol/dispatch.md` | missing or empty; Presets table missing or empty; a Roles row names an unknown role or a missing role file; a Roles row pstack need has no Models row; a Presets cell names an unknown role or CLI | error | - |
 | `prompts/agents/*.md` | file not listed in `prompts/protocol/dispatch.md` Roles | error | - |
 | `prompts/pstack/models.md` | missing or empty; Models or Effort levels table missing or empty; a row has an empty pstack role, an empty or malformed cell, or an effort suffix in a cell; an Effort levels row names an unknown CLI; a preset role's `pstack need` (or the role name when it has none, and always for `lead`) has no Models row, or that row has no model for the preset's CLI | error | - |
 | `prompts/agents/*.md`, `prompts/pstack/*.md`, `prompts/protocol/dispatch.md` | a model name from the Models table appears outside the `Models` table of `prompts/pstack/models.md` | error | - |
