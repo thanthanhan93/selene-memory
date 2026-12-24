@@ -1,11 +1,10 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { chmodSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { g, mkrepo, put, tmp } from '../testkit.mjs';
 import {
-  resolveGroup, redactText, readCases, recordCase, addDroppedCase, clearProcessedInbox,
-  snapshotInboxRaw, readInbox, dropLesson, isDroppedLine, meDroppedSectionsText,
+  resolveGroup, redactText, readCases, addDroppedCase, readInbox, dropLesson, meDroppedSectionsText,
 } from './group-memory.mjs';
 
 test('resolveGroup: repo, git worktree, multi-group, none, bot dir, and repo outside every group', () => {
@@ -72,69 +71,40 @@ test('redactText: planted secrets are redacted, ordinary sentences, dates and 42
   assert.ok(!out.includes('912 345 678'));
 });
 
-test('recordCase on malformed or unreadable cases file throws and never overwrites', (t) => {
-  const bank = tmp('grp-cases-');
-  const dir = join(bank, 'groups', 'cds');
-  mkdirSync(dir, { recursive: true });
-  const casesFile = join(dir, 'cases.jsonl');
-  const old = JSON.stringify({ at: '2026-12-20T00:00:00.000Z', text: 'old', lesson: 'Old.', count: 1, status: 'active' }) + '\n';
-  const raw = old + 'not valid json\n';
-  writeFileSync(casesFile, raw);
-  assert.throws(() => recordCase('cds', { text: 'new', lesson: 'New.', at: '2026-12-23T00:00:00.000Z' }, bank), /cases/i);
-  assert.equal(readFileSync(casesFile, 'utf8'), raw);
-  assert.throws(() => addDroppedCase('cds', { text: 'new', lesson: 'New.', at: '2026-12-23T00:00:00.000Z' }, bank), /cases/i);
-  assert.equal(readFileSync(casesFile, 'utf8'), raw);
+test('redactText: a PEM private-key block is redacted whole, header through END or to end of text', () => {
+  const block = '-----BEGIN PRIVATE KEY-----\nSYNTHETIC_PRIVATE_KEY_BODY_SAMPLE_123456\n-----END PRIVATE KEY-----';
+  const out = redactText(`before\n${block}\nafter`);
+  assert.equal(out, 'before\n[redacted]\nafter');
+  assert.ok(!out.includes('PRIVATE KEY'));
+  assert.ok(!out.includes('SYNTHETIC_PRIVATE_KEY_BODY'));
 
-  writeFileSync(casesFile, old);
-  chmodSync(casesFile, 0o000);
-  try {
-    try { readFileSync(casesFile); t.skip('file mode does not deny read'); return; }
-    catch {}
-    assert.throws(() => recordCase('cds', { text: 'new', lesson: 'New.', at: '2026-12-23T00:00:00.000Z' }, bank));
-  } finally {
-    chmodSync(casesFile, 0o644);
-  }
-  assert.equal(readFileSync(casesFile, 'utf8'), old);
+  const rsa = '-----BEGIN RSA PRIVATE KEY-----\nSYNTHETIC_RSA_BODY\n-----END RSA PRIVATE KEY-----';
+  assert.equal(redactText(rsa), '[redacted]');
+
+  const noEnd = 'prefix -----BEGIN PRIVATE KEY-----\nSYNTHETIC_UNTERMINATED_BODY\nstill body';
+  const outNoEnd = redactText(noEnd);
+  assert.equal(outNoEnd, 'prefix [redacted]');
+  assert.ok(!outNoEnd.includes('SYNTHETIC_UNTERMINATED_BODY'));
+  assert.ok(!outNoEnd.includes('PRIVATE KEY'));
 });
 
-test('clearProcessedInbox on unreadable inbox throws and never overwrites; malformed lines are skipped on read', (t) => {
-  const bank = tmp('grp-inbox-');
+test('readInbox skips malformed lines and leaves the file unchanged', () => {
+  const bank = tmp('grp-inbox-read-');
   const dir = join(bank, 'groups', 'cds');
   mkdirSync(dir, { recursive: true });
-  const inboxFile = join(dir, 'inbox.jsonl');
   const line = JSON.stringify({ at: '2026-12-23T19:00:00.000Z', text: 'keep me' });
-  writeFileSync(inboxFile, line + '\n');
-  chmodSync(inboxFile, 0o000);
-  try {
-    try { readFileSync(inboxFile); t.skip('file mode does not deny read'); return; }
-    catch {}
-    assert.throws(() => clearProcessedInbox('cds', [line], bank));
-  } finally {
-    chmodSync(inboxFile, 0o644);
-  }
-  assert.equal(readFileSync(inboxFile, 'utf8'), line + '\n');
-
-  const bank2 = tmp('grp-inbox-bad-');
-  const dir2 = join(bank2, 'groups', 'cds');
-  mkdirSync(dir2, { recursive: true });
-  const raw = line + '\n' + 'not json\n';
-  writeFileSync(join(dir2, 'inbox.jsonl'), raw);
-  assert.deepEqual(readInbox('cds', bank2), [{ at: '2026-12-23T19:00:00.000Z', text: 'keep me' }]);
-  assert.equal(readFileSync(join(dir2, 'inbox.jsonl'), 'utf8'), raw);
-  assert.equal(snapshotInboxRaw('cds', bank2).length, 2);
+  const raw = line + '\nnot json\n' + JSON.stringify({ at: 'x', text: 42 }) + '\n';
+  writeFileSync(join(dir, 'inbox.jsonl'), raw);
+  assert.deepEqual(readInbox('cds', bank), [{ at: '2026-12-23T19:00:00.000Z', text: 'keep me' }]);
+  assert.equal(readFileSync(join(dir, 'inbox.jsonl'), 'utf8'), raw);
 });
 
-test('recordCase, addDroppedCase, isDroppedLine and dropLesson: drop removes guide and howto lines and records the case', () => {
+test('dropLesson removes guide and howto lines and records the dropped case', () => {
   const bank = tmp('grp-drop-');
   const dir = join(bank, 'groups', 'cds');
   mkdirSync(join(dir, 'howto'), { recursive: true });
   writeFileSync(join(dir, 'guide.md'), '# Guide\n\n- old lesson\n- keep lesson\n');
   writeFileSync(join(dir, 'howto', 'ops.md'), '# Ops\n\n- old lesson\n- keep howto\n');
-  const active = recordCase('cds', { text: 'Repeated', lesson: 'Lesson.', at: '2026-12-23T00:00:00.000Z' }, bank);
-  assert.equal(active.count, 1);
-  recordCase('cds', { text: 'Repeated', lesson: 'Lesson.', at: '2026-12-24T00:00:00.000Z' }, bank);
-  assert.equal(readCases('cds', bank)[0].count, 2);
-
   const res = dropLesson('cds', 'old lesson', { bank, now: 1700000000000 });
   assert.deepEqual(res, { removed: 2, files: ['guide.md', 'howto/ops.md'] });
   assert.equal(readFileSync(join(dir, 'guide.md'), 'utf8'), '# Guide\n\n- keep lesson\n');
@@ -144,8 +114,9 @@ test('recordCase, addDroppedCase, isDroppedLine and dropLesson: drop removes gui
   assert.ok(dropped);
   assert.equal(dropped.text, 'old lesson');
   assert.equal(dropped.lesson, 'old lesson');
-  assert.equal(isDroppedLine(cases, '- old lesson'), true);
-  assert.equal(isDroppedLine(cases, '- keep lesson'), false);
+  const again = addDroppedCase('cds', { text: 'old lesson', lesson: 'old lesson', at: '2026-12-24T00:00:00.000Z' }, bank);
+  assert.equal(again.text, 'old lesson');
+  assert.equal(readCases('cds', bank).filter(c => c.status === 'dropped').length, 1);
 });
 
 test('meDroppedSectionsText keeps only Replies and Decisions sections', () => {

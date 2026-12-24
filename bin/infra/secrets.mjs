@@ -2,7 +2,7 @@
 export const SECRET_PATTERNS = [
   ['aws key', /\bAKIA[0-9A-Z]{16}\b/], ['github token', /\b(gh[pousr]_[A-Za-z0-9]{36,}|github_pat_\w{20,})/],
   ['api key sk-', /\bsk-[A-Za-z0-9_-]{20,}/], ['slack token', /\bxox[abprs]-[A-Za-z0-9-]{10,}/],
-  ['private key', /-----BEGIN [A-Z ]*PRIVATE KEY-----/], ['jwt', /\beyJ[\w-]{10,}\.eyJ[\w-]{10,}\.[\w-]{10,}/],
+  ['private key', /-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?(?:-----END [A-Z ]*PRIVATE KEY-----|$)/], ['jwt', /\beyJ[\w-]{10,}\.eyJ[\w-]{10,}\.[\w-]{10,}/],
   ['gcp api key', /\bAIza[\w-]{35}/], ['stripe key', /\b[sr]k_live_[A-Za-z0-9]{20,}/], ['npm token', /\bnpm_[A-Za-z0-9]{36}\b/],
   ['url credentials', /\b[a-z][a-z0-9+.-]*:\/\/[^\s:/@<>${}]*:[^\s@/<>${}]{3,}@/i], ['bearer token', /\bBearer\s+[A-Za-z0-9._~+/=-]{20,}/],
   ['assignment', /\b(api[_-]?key|secret|password|passwd|token)\b["']?\s*[:=]\s*["']?(?![$<{]|process\.env)(?![^\s"'<>]*[()])(?![A-Za-z_$]+\??(?:\.[A-Za-z_$]+)+(?![\w$]))[^\s"'<>]{12,}/i],

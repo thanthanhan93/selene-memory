@@ -128,8 +128,21 @@ export function appendInbox(name, text, { bank = BANK, now = Date.now() } = {}) 
   const entry = { at: new Date(now).toISOString(), text: redactText(text) };
   withInboxLock(name, bank, () => {
     const f = inboxPath(name, bank);
+    let sep = '';
+    if (existsSync(f)) {
+      const raw = readTextStrict(f, 'group inbox');
+      for (const line of raw.split('\n')) {
+        const s = line.trim();
+        if (!s) continue;
+        let o;
+        try { o = JSON.parse(s); }
+        catch (e) { throw new Error(`bank: group inbox ${f}: ${/** @type {Error} */ (e).message}`); }
+        if (!o || typeof o !== 'object' || typeof o.text !== 'string') throw new Error(`bank: group inbox ${f}: malformed line`);
+      }
+      sep = raw === '' || raw.endsWith('\n') ? '' : '\n';
+    }
     mkdirSync(dirname(f), { recursive: true });
-    appendFileSync(f, JSON.stringify(entry) + '\n');
+    appendFileSync(f, sep + JSON.stringify(entry) + '\n');
   });
   return entry;
 }
@@ -155,31 +168,6 @@ function readTextStrict(f, label) {
   catch (e) { throw new Error(`bank: ${label} ${f}: ${/** @type {Error} */ (e).message}`); }
 }
 
-export function snapshotInboxRaw(name, bank = BANK) {
-  const f = inboxPath(name, bank);
-  if (!existsSync(f)) return [];
-  return readTextStrict(f, 'group inbox').split('\n').filter(l => l !== '');
-}
-
-export function clearProcessedInbox(name, rawSnapshot, bank = BANK) {
-  return withInboxLock(name, bank, () => {
-    const f = inboxPath(name, bank);
-    const counts = new Map();
-    for (const l of rawSnapshot) counts.set(l, (counts.get(l) || 0) + 1);
-    const current = snapshotInboxRaw(name, bank);
-    const keep = [];
-    for (const l of current) {
-      const n = counts.get(l) || 0;
-      if (n > 0) counts.set(l, n - 1);
-      else keep.push(l);
-    }
-    const tmp = `${f}.tmp-${process.pid}`;
-    writeFileSync(tmp, keep.length ? keep.join('\n') + '\n' : '');
-    renameSync(tmp, f);
-    return keep.length;
-  });
-}
-
 export function readCases(name, bank = BANK) {
   const f = casesPath(name, bank);
   if (!existsSync(f)) return [];
@@ -202,30 +190,6 @@ function writeCases(name, cases, bank) {
 }
 
 const normText = s => String(s ?? '').trim().toLowerCase().replace(/\s+/g, ' ');
-const droppedMatch = (c, text, lesson) => {
-  const ct = normText(c.text), cl = normText(c.lesson), nt = normText(text), nl = normText(lesson);
-  return (ct !== '' && (ct === nt || ct === nl)) || (cl !== '' && (cl === nt || cl === nl));
-};
-
-/** @param {string} name @param {{ text?: string, lesson?: string, at?: string, status?: string }} [opts] @param {string} [bank] */
-export function recordCase(name, { text, lesson, at, status = 'active' } = {}, bank = BANK) {
-  const cases = readCases(name, bank);
-  const nt = normText(text);
-  const dropped = cases.find(c => c && c.status === 'dropped' && droppedMatch(c, text, lesson));
-  if (dropped) return dropped;
-  const active = cases.find(c => c && c.status !== 'dropped' && normText(c.text) === nt);
-  if (active) {
-    active.count = (Number(active.count) || 1) + 1;
-    active.at = at;
-    active.lesson = redactText(lesson);
-    writeCases(name, cases, bank);
-    return active;
-  }
-  const entry = { at, text: redactText(text), lesson: redactText(lesson), count: 1, status };
-  cases.push(entry);
-  writeCases(name, cases, bank);
-  return entry;
-}
 
 /** @param {string} name @param {{ text?: string, lesson?: string, at?: string }} [opts] @param {string} [bank] */
 export function addDroppedCase(name, { text, lesson, at } = {}, bank = BANK) {
@@ -239,20 +203,9 @@ export function addDroppedCase(name, { text, lesson, at } = {}, bank = BANK) {
   return entry;
 }
 
-const normLine = s => normText(String(s).replace(/^-\s+/, ''));
-export function isDroppedLine(cases, line) {
-  const n = normLine(line);
-  if (!n) return false;
-  for (const c of cases || []) {
-    if (!c || c.status !== 'dropped') continue;
-    for (const field of [c.lesson, c.text]) {
-      const t = normText(field);
-      if (!t) continue;
-      if (n === t) return true;
-      if (Math.min(n.length, t.length) >= 12 && (n.includes(t) || t.includes(n))) return true;
-    }
-  }
-  return false;
+function readDropTarget(path, rel) {
+  try { return readFileSync(path, 'utf8'); }
+  catch (e) { throw new Error(`bank: group ${rel}: ${/** @type {Error} */ (e).message}`); }
 }
 
 /** @param {string} name @param {string} text @param {{ bank?: string, now?: number }} [opts] */
@@ -266,10 +219,12 @@ export function dropLesson(name, text, { bank = BANK, now = Date.now() } = {}) {
     if (existsSync(gp)) files.push({ path: gp, rel: 'guide.md' });
     const hd = howtoDir(name, bank);
     if (existsSync(hd)) for (const f of readdirSync(hd).filter(n => n.endsWith('.md')).sort()) files.push({ path: join(hd, f), rel: `howto/${f}` });
+    const loaded = files.map(f => ({ ...f, text: readDropTarget(f.path, f.rel) }));
     let removed = 0;
     const changed = [];
-    for (const { path, rel } of files) {
-      const lines = load2(path).split('\n');
+    const writes = [];
+    for (const { path, rel, text: content } of loaded) {
+      const lines = content.split('\n');
       const keep = [];
       let count = 0;
       for (const l of lines) {
@@ -278,12 +233,15 @@ export function dropLesson(name, text, { bank = BANK, now = Date.now() } = {}) {
         keep.push(l);
       }
       if (count > 0) {
-        const tmp = `${path}.tmp-${process.pid}`;
-        writeFileSync(tmp, keep.join('\n'));
-        renameSync(tmp, path);
+        writes.push({ path, content: keep.join('\n') });
         removed += count;
         changed.push(rel);
       }
+    }
+    for (const { path, content } of writes) {
+      const tmp = `${path}.tmp-${process.pid}`;
+      writeFileSync(tmp, content);
+      renameSync(tmp, path);
     }
     addDroppedCase(name, { text: target, lesson: target, at: new Date(now).toISOString() }, bank);
     return { removed, files: changed };
@@ -342,11 +300,6 @@ export function groupContextBlocks({ cwd, mode, bank = BANK } = {}) {
   if (groups.length === 1) blocks.push(mode === 'main' ? inboxBlock(groups[0].name, bank) : guideBlock(groups[0].name, bank));
   else if (groups.length > 1) blocks.push(multiBlock(groups));
   return blocks.filter(Boolean);
-}
-
-/** @param {{ cwd?: string, mode?: string, bank?: string }} [opts] */
-export function groupContext(opts = {}) {
-  return groupContextBlocks(opts).join('\n\n');
 }
 
 export function guideText(cwd, bank = BANK) {

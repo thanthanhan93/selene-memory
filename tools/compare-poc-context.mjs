@@ -8,6 +8,26 @@ import { execFileSync, spawnSync } from 'node:child_process';
 const NEW_ROOT = realpathSync(resolve(dirname(fileURLToPath(import.meta.url)), '..'));
 const DEFAULT_POC = '/Users/than.an/workspace/luna-bank-framework/.worktrees/lbf-363-group-memory-poc';
 
+const FIX = {
+  meReply: 'Reply line one for the owner.',
+  meReply2: 'Reply line two.',
+  meDecision: 'Decision line one.',
+  meBefore: 'Check the work context first.',
+  meEvidence: 'Read the source before citing it.',
+  guideCds: 'Use small commits.',
+  guideCds2: 'Run the tests before reporting.',
+  guideOps: 'Check the queue before a deploy.',
+  inboxCds: 'Owner wants short replies first.',
+  inboxCds2: 'Always show the command that proved a fact.',
+  inboxOps: 'Ops inbox line.',
+};
+const ME = '# How I work (me.md)';
+const GROUPS = '# Groups';
+const SAID = '## Said today';
+const PROTOCOL = '# Group memory protocol';
+const GUIDE_CDS = '# Group cds guide';
+const GUIDE_OPS = '# Group ops guide';
+
 function parseArgs(argv) {
   let poc = DEFAULT_POC, out = '';
   for (let i = 0; i < argv.length; i++) {
@@ -50,29 +70,29 @@ function buildFixture() {
   gitInit(repoOutside);
   put(bank, 'me.md', [
     '## Replies',
-    '- Reply line one for the owner.',
-    '- Reply line two.',
+    `- ${FIX.meReply}`,
+    `- ${FIX.meReply2}`,
     '',
     '## Decisions',
-    '- Decision line one.',
+    `- ${FIX.meDecision}`,
     '',
     '## Before acting',
-    '- Check the work context first.',
+    `- ${FIX.meBefore}`,
     '',
     '## Evidence',
-    '- Read the source before citing it.',
+    `- ${FIX.meEvidence}`,
     '',
   ].join('\n'));
   put(bank, 'groups/cds/group.json', JSON.stringify({ repos: [repoInCds], bots: [oneBot, orcafy] }));
-  put(bank, 'groups/cds/guide.md', '# Guide\n\n- Use small commits.\n- Run the tests before reporting.\n');
+  put(bank, 'groups/cds/guide.md', `# Guide\n\n- ${FIX.guideCds}\n- ${FIX.guideCds2}\n`);
   put(bank, 'groups/cds/howto/deploy.md', '# Deploy\n\n- Run the deploy script.\n');
   put(bank, 'groups/cds/inbox.jsonl', [
-    JSON.stringify({ at: '2026-12-23T09:00:00.000Z', text: 'Owner wants short replies first.' }),
-    JSON.stringify({ at: '2026-12-23T10:00:00.000Z', text: 'Always show the command that proved a fact.' }),
+    JSON.stringify({ at: '2026-12-23T09:00:00.000Z', text: FIX.inboxCds }),
+    JSON.stringify({ at: '2026-12-23T10:00:00.000Z', text: FIX.inboxCds2 }),
   ].join('\n') + '\n');
   put(bank, 'groups/ops/group.json', JSON.stringify({ repos: [], bots: [orcafy] }));
-  put(bank, 'groups/ops/guide.md', '# Guide\n\n- Check the queue before a deploy.\n');
-  put(bank, 'groups/ops/inbox.jsonl', JSON.stringify({ at: '2026-12-23T11:00:00.000Z', text: 'Ops inbox line.' }) + '\n');
+  put(bank, 'groups/ops/guide.md', `# Guide\n\n- ${FIX.guideOps}\n`);
+  put(bank, 'groups/ops/inbox.jsonl', JSON.stringify({ at: '2026-12-23T11:00:00.000Z', text: FIX.inboxOps }) + '\n');
   put(home, '.orca/bots/OneBot/bank-bot.json', JSON.stringify({ name: 'OneBot', repos: [repoInCds], preset: 'cheap' }));
   put(home, '.orca/bots/Orcafy/bank-bot.json', JSON.stringify({ name: 'Orcafy', repos: [repoInCds], preset: 'cheap' }));
   mkdirSync(fakeBin, { recursive: true });
@@ -139,6 +159,123 @@ function kinds(fx) {
     { name: 'subagent', cwd: fx.repoInCds, env: {}, commands: SUBAGENT_COMMANDS },
     { name: 'lead', cwd: fx.repoInCds, env: { ORCA_TERMINAL_HANDLE: 'term_lead' }, commands: LEAD_COMMANDS },
   ];
+}
+
+/** @param {string[]} [includes] @param {string[]} [excludes] */
+const check = (includes = [], excludes = []) => ({ includes, excludes });
+const EMPTY = { empty: true };
+
+const CHECKS = {
+  'one-group bot': {
+    'glossary': check([ME, FIX.meReply, FIX.meDecision, FIX.meBefore], [SAID, FIX.inboxCds, GUIDE_CDS, FIX.guideCds, GROUPS]),
+    'glossary --inbox --group': check([SAID, FIX.inboxCds], [ME, FIX.meReply, GUIDE_CDS]),
+    'glossary --inbox': check([SAID, FIX.inboxCds], [ME, FIX.meReply, GUIDE_CDS]),
+    'protocol': check([PROTOCOL, GUIDE_CDS, FIX.guideCds], [FIX.meReply, SAID]),
+    'protocol --part 1': check([PROTOCOL], [GUIDE_CDS, FIX.guideCds]),
+    'protocol --part 2': check([GUIDE_CDS, FIX.guideCds], [PROTOCOL, ME]),
+    'rules': EMPTY,
+    'rules --global': EMPTY,
+    'skills': EMPTY,
+    'group cds': check([GUIDE_CDS, FIX.guideCds, SAID, FIX.inboxCds]),
+    'group ops': check([GUIDE_OPS, FIX.guideOps, SAID, FIX.inboxOps]),
+    'role': check(['"role":"bot"']),
+  },
+  'multi-group bot': {
+    'glossary': check([ME, FIX.meReply, GROUPS, '- cds:', '- ops:'], [SAID, FIX.inboxCds, FIX.inboxOps, GUIDE_CDS, GUIDE_OPS, FIX.guideCds, FIX.guideOps]),
+    'glossary --inbox --group': EMPTY,
+    'glossary --inbox': EMPTY,
+    'protocol': check([PROTOCOL], [GUIDE_CDS, GUIDE_OPS, FIX.guideCds, FIX.guideOps]),
+    'protocol --part 1': check([PROTOCOL]),
+    'protocol --part 2': EMPTY,
+    'rules': EMPTY,
+    'rules --global': EMPTY,
+    'skills': EMPTY,
+    'group cds': check([GUIDE_CDS, FIX.guideCds, SAID, FIX.inboxCds]),
+    'group ops': check([GUIDE_OPS, FIX.guideOps, SAID, FIX.inboxOps]),
+    'role': check(['"role":"bot"']),
+  },
+  'ordinary session in a repo': {
+    'glossary': check([ME, FIX.meReply, FIX.meDecision, FIX.meBefore], [SAID, GUIDE_CDS, FIX.guideCds, GROUPS]),
+    'glossary --inbox --group': check([SAID, FIX.inboxCds], [ME, GUIDE_CDS]),
+    'glossary --inbox': check([SAID, FIX.inboxCds], [ME, GUIDE_CDS]),
+    'protocol': check([PROTOCOL, GUIDE_CDS, FIX.guideCds], [FIX.meReply, SAID]),
+    'protocol --part 1': check([PROTOCOL], [GUIDE_CDS, FIX.guideCds]),
+    'protocol --part 2': check([GUIDE_CDS, FIX.guideCds], [PROTOCOL, ME]),
+    'rules': EMPTY,
+    'rules --global': EMPTY,
+    'skills': EMPTY,
+    'group cds': check([GUIDE_CDS, FIX.guideCds, SAID, FIX.inboxCds]),
+    'group ops': check([GUIDE_OPS, FIX.guideOps, SAID, FIX.inboxOps]),
+    'role': check(['"hit":false']),
+  },
+  'repo outside every group': {
+    'glossary': check([ME, FIX.meReply], [SAID, GROUPS, GUIDE_CDS, FIX.guideCds]),
+    'glossary --inbox --group': EMPTY,
+    'glossary --inbox': EMPTY,
+    'protocol': check([PROTOCOL], [GUIDE_CDS, GUIDE_OPS, FIX.guideCds, FIX.guideOps]),
+    'protocol --part 1': check([PROTOCOL], [GUIDE_CDS, FIX.guideCds]),
+    'protocol --part 2': EMPTY,
+    'rules': EMPTY,
+    'rules --global': EMPTY,
+    'skills': EMPTY,
+    'group cds': check([GUIDE_CDS, FIX.guideCds, SAID, FIX.inboxCds]),
+    'group ops': check([GUIDE_OPS, FIX.guideOps, SAID, FIX.inboxOps]),
+    'role': check(['"hit":false']),
+  },
+  'Orca worker': {
+    'glossary': EMPTY,
+    'glossary --inbox --group': EMPTY,
+    'glossary --inbox': EMPTY,
+    'protocol': check([GUIDE_CDS, FIX.guideCds], [PROTOCOL, ME, FIX.meReply, SAID]),
+    'protocol --part 1': EMPTY,
+    'protocol --part 2': check([GUIDE_CDS, FIX.guideCds], [PROTOCOL, ME]),
+    'rules': check([ME, FIX.meBefore], [FIX.meReply, FIX.meDecision, GUIDE_CDS, SAID]),
+    'rules --global': check([ME, FIX.meBefore], [FIX.meReply, FIX.meDecision]),
+    'skills': EMPTY,
+    'group cds': check([GUIDE_CDS, FIX.guideCds, SAID, FIX.inboxCds]),
+    'group ops': check([GUIDE_OPS, FIX.guideOps, SAID, FIX.inboxOps]),
+    'role': check(['"mode":"worker"']),
+    'protocol --part 1 --group': EMPTY,
+    'protocol --part 2 --group': check([GUIDE_CDS, FIX.guideCds], [PROTOCOL, ME]),
+    'subagent --cli opencode --worker': check([ME, FIX.meBefore, GUIDE_CDS, FIX.guideCds], [FIX.meReply, FIX.meDecision, PROTOCOL]),
+    'subagent --cli claude --worker': check([ME, FIX.meBefore, GUIDE_CDS, FIX.guideCds], [FIX.meReply, FIX.meDecision, PROTOCOL]),
+  },
+  'subagent': {
+    'subagent --cli claude': check([ME, FIX.meBefore, GUIDE_CDS, FIX.guideCds], [FIX.meReply, FIX.meDecision, '## Replies', '## Decisions', PROTOCOL]),
+    'subagent --cli opencode': check([ME, FIX.meBefore, GUIDE_CDS, FIX.guideCds], [FIX.meReply, FIX.meDecision, '## Replies', '## Decisions', PROTOCOL]),
+    'subagent --cli agy': check([ME, FIX.meBefore, GUIDE_CDS, FIX.guideCds], [FIX.meReply, FIX.meDecision, '## Replies', '## Decisions', PROTOCOL]),
+    'subagent --cli opencode --worker': check([ME, FIX.meBefore, GUIDE_CDS, FIX.guideCds], [FIX.meReply, FIX.meDecision, '## Replies', '## Decisions', PROTOCOL]),
+  },
+  'lead': {
+    'lead': check([PROTOCOL, '## Replies', FIX.meReply, '## Decisions', FIX.meDecision, SAID, FIX.inboxCds, FIX.inboxCds2], [FIX.meBefore, FIX.meEvidence, GUIDE_CDS, FIX.guideCds]),
+    'role': check(['"role":"lead"']),
+    'glossary': check([ME, FIX.meReply, FIX.meDecision, FIX.meBefore], [SAID, GUIDE_CDS]),
+    'glossary --inbox --group': check([SAID, FIX.inboxCds], [ME, GUIDE_CDS]),
+    'glossary --inbox': check([SAID, FIX.inboxCds], [ME, GUIDE_CDS]),
+    'protocol': check([PROTOCOL, GUIDE_CDS, FIX.guideCds], [FIX.meReply]),
+    'protocol --part 1': check([PROTOCOL], [GUIDE_CDS]),
+    'protocol --part 2': check([GUIDE_CDS, FIX.guideCds], [PROTOCOL]),
+    'rules': EMPTY,
+    'rules --global': EMPTY,
+    'skills': EMPTY,
+    'group cds': check([GUIDE_CDS, FIX.guideCds]),
+    'group ops': check([GUIDE_OPS, FIX.guideOps]),
+  },
+};
+
+/** @param {{ name: string } | string} kind @param {string} label */
+function problemsFor(kind, label, stdout) {
+  const name = typeof kind === 'string' ? kind : kind.name;
+  const spec = CHECKS[name]?.[label];
+  if (!spec) return [`no expected-content check defined for ${name} / ${label}`];
+  const out = [];
+  if (spec.empty) {
+    if (stdout !== '') out.push(`expected empty stdout, got ${stdout.length} chars`);
+    return out;
+  }
+  for (const s of spec.includes || []) if (!stdout.includes(s)) out.push(`PoC stdout missing ${JSON.stringify(s)}`);
+  for (const s of spec.excludes || []) if (stdout.includes(s)) out.push(`PoC stdout unexpectedly contains ${JSON.stringify(s)}`);
+  return out;
 }
 
 function runFramework(root, fx, list) {
@@ -226,11 +363,20 @@ function unifiedDiff(aText, bText, labelA, labelB) {
 
 function main() {
   const { poc, out } = parseArgs(process.argv.slice(2));
-  if (!existsSync(join(poc, 'bin', 'bank.mjs'))) {
+  if (!existsSync(join(NEW_ROOT, 'bin', 'bank.mjs'))) {
+    console.error(`compare-poc-context: new repo root lacks bin/bank.mjs: ${NEW_ROOT}`);
+    return 2;
+  }
+  let pocRoot = '';
+  try { pocRoot = realpathSync(poc); } catch { pocRoot = ''; }
+  if (!pocRoot || !existsSync(join(pocRoot, 'bin', 'bank.mjs'))) {
     console.error(`compare-poc-context: PoC bank.mjs not found under ${poc}`);
     return 2;
   }
-  const pocRoot = realpathSync(poc);
+  if (pocRoot === NEW_ROOT) {
+    console.error(`compare-poc-context: --poc resolves to the new repo root (${pocRoot}); pass an independent PoC checkout`);
+    return 2;
+  }
   const fx = buildFixture();
   const list = kinds(fx);
   try {
@@ -249,22 +395,31 @@ function main() {
       rmSync(join(fx.bank, '.cache'), { recursive: true, force: true });
       const newResults = runFramework(NEW_ROOT, fx, [kind]).get(kind.name);
       report.push('', `## ${kind.name}`);
+      let pocNonEmpty = false;
       for (let i = 0; i < kind.commands.length; i++) {
         compared++;
         const p = pocResults[i], n = newResults[i];
+        if (p.stdout.trim() !== '') pocNonEmpty = true;
         const label = `bank ${kind.commands[i].join(' ')}`;
+        const cmdKey = kind.commands[i].slice(1).join(' ');
         const pStdout = normalize(p.stdout, roots), nStdout = normalize(n.stdout, roots);
         const pStderr = normalize(p.stderr, roots), nStderr = normalize(n.stderr, roots);
-        const same = p.status === n.status && pStdout === nStdout && pStderr === nStderr;
+        const expectProblems = problemsFor(kind, cmdKey, pStdout);
+        const same = p.status === n.status && pStdout === nStdout && pStderr === nStderr && expectProblems.length === 0;
         if (same) {
           report.push(`PASS ${label}`);
           continue;
         }
         mismatches++;
         report.push(`FAIL ${label}`);
+        for (const msg of expectProblems) report.push(`expect: ${msg}`);
         if (p.status !== n.status) report.push(`exit: poc=${p.status} new=${n.status}`);
         if (pStdout !== nStdout) report.push(unifiedDiff(pStdout, nStdout, `poc ${label} stdout`, `new ${label} stdout`).trimEnd());
         if (pStderr !== nStderr) report.push(unifiedDiff(pStderr, nStderr, `poc ${label} stderr`, `new ${label} stderr`).trimEnd());
+      }
+      if (!pocNonEmpty) {
+        mismatches++;
+        report.push(`FAIL ${kind.name}: PoC produced no non-empty output`);
       }
     }
     report.push('', `RESULT: ${mismatches === 0 ? 'PASS' : 'FAIL'} (${compared - mismatches}/${compared} commands matched, ${mismatches} mismatch(es))`);
