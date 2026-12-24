@@ -7,7 +7,7 @@
 | Input | Condition | Observable result | On failure |
 |---|---|---|---|
 | `log-close <file>` | normal | `closed: <now>` stamped once | - |
-| `log-close` | no file arg, or file missing | stderr usage (`usage: bank log-close <file>`) or `file not found`, exit 0 | not closed |
+| `log-close` | no file arg, or file missing | stderr usage (`usage: bank log-close <file>`) or `file not found`, naming `bank log-close --help`, exit 2 | not closed |
 
 ### 7. Recent
 
@@ -16,7 +16,7 @@
 | Input | Condition | Observable result | On failure |
 |---|---|---|---|
 | `--days N` | normal | per project, current first, one line per log, newest open time first: open time, close state (`closed`, `curated, no close time`, or `open <age>`), slug; read-only | - |
-| args | other forms, `--days` below 1 | `usage: bank recent [--days N]`, exit 2 | none |
+| args | other forms, `--days` below 1 | `usage: bank recent [--days N]; run "bank recent --help"`, exit 2 | none |
 | result | empty | `no sessions logged`, exit 0 | none |
 | bank | missing | missing-bank message, exit 2 | none |
 
@@ -39,7 +39,7 @@ Index cache: SQLite at `<bank>/.cache/bank.db`, tables `notes(path, hash, summar
 | `OLLAMA_HOST` | not loopback | no request sent; FTS only | note text never leaves the machine |
 | embedding | stops part way | `# mode: hybrid (partial index: ...)` | next call embeds the rest |
 | `--k` | not an integer ≥ 1 | stderr warning, k = 5 | - |
-| terms | none usable | usage on stderr, exit 0 | - |
+| terms | none usable | usage on stderr naming `bank search --help`, exit 2 | - |
 | cache | not writable | stderr warning; in-memory index | slower, not persisted |
 | cache | corrupt or old schema | deleted and rebuilt once, warning | second failure exits 2 |
 | `--index` | normal | embeds every note with no shared budget; one summary line | - |
@@ -174,7 +174,7 @@ Every Markdown page under `groups/<group>/howto/` must be named, and every named
 |---|---|---|---|
 | `bank ledger` | normal | prints matching rows in time order (`t`, cli, session prefix, actor, role, item, action, detail), joining a `commit` row's PR from `gh` | `gh` fails: rows print without the PR |
 | `bank ledger` | filters | `--item`, `--since <YYYY-MM-DD\|Nd\|ISO>`, `--actor`, `--session <prefix>`, `--project`; default project from cwd repo else session project list; empty prints `no ledger events` | invalid flag or `--since`: stderr, exit 2; missing bank or no project: exit 2 |
-| `bank ledger add` | normal | appends one row with action, item, detail, branch, cli, session, actor, role from flags or env and role map | invalid flags or missing action: silent exit 0; missing bank: exit 0, nothing written |
+| `bank ledger add` | normal | appends one row with action, item, detail, branch, cli, session, actor, role from flags or env and role map | invalid flags or missing action: stderr naming `bank ledger --help`, exit 2; missing bank: exit 0, nothing written |
 | `bank ledger-hook` | hook JSON | records kept rows: `dispatch` (subagent Agent/SubagentStart, orca worker-start, failed worker-start), `unit:done`, `review`, `pr:open`; writes the role-map spawning marker on PreToolUse worker-start; a failing dispatch stage is recorded from PostToolUseFailure | empty or invalid stdin: silent exit 0 |
 | `unit:done` | subagent path | written once per finished unit only when it matches a `dispatch` row (child session match, or legacy null-child_session match by parent session/actor); a repeated Stop of the same child keeps first role and item and writes no second `unit:done`; a Stop with no matching dispatch row (e.g. a Claude internal fork) writes no `unit:done` | - |
 | `unit:done` | orca `worker_done` path | `--dispatch-id` must match a `dispatch` row's `meta.dispatch_id` and no earlier `unit:done` for that dispatch may exist; otherwise no `unit:done` is written, also when the dispatch row arrives later; repeated `worker_done` events add no second `unit:done` | - |

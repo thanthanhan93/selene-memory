@@ -191,14 +191,15 @@ test('ledger add resolves role from role-map, cli and session from env, and item
   assert.equal(rows[0].detail, 'ready -> running');
 });
 
-test('ledger errors: invalid flags and since exit 2, missing bank exits 2, add flags fail open', () => {
+test('ledger errors: invalid flags and since exit 2, missing bank exits 2, add bad flags exit 2', () => {
   const { root, bank, repo, wt } = makeEnvSandbox();
   const env = cleanCliEnv(bank);
 
   const badFlag = runBank(['ledger', '--bogus', 'x'], { cwd: repo, env });
   assert.equal(badFlag.status, 2);
   assert.match(badFlag.stderr, /unknown option --bogus/);
-  assert.match(badFlag.stderr, /usage: bank\.mjs ledger/);
+  assert.match(badFlag.stderr, /usage: bank ledger/);
+  assert.match(badFlag.stderr, /bank ledger --help/);
 
   const missingValue = runBank(['ledger', '--item'], { cwd: repo, env });
   assert.equal(missingValue.status, 2);
@@ -217,9 +218,13 @@ test('ledger errors: invalid flags and since exit 2, missing bank exits 2, add f
   assert.match(noProject.stderr, /ledger needs a project/);
 
   const addBad = runBank(['ledger', 'add', '--bogus', 'x'], { cwd: wt, env });
-  assert.equal(addBad.status, 0);
+  assert.equal(addBad.status, 2);
+  assert.match(addBad.stderr, /unknown option --bogus/);
+  assert.match(addBad.stderr, /bank ledger --help/);
   const addNoAction = runBank(['ledger', 'add', '--item', 'x'], { cwd: wt, env });
-  assert.equal(addNoAction.status, 0);
+  assert.equal(addNoAction.status, 2);
+  assert.match(addNoAction.stderr, /missing --action/);
+  assert.match(addNoAction.stderr, /bank ledger --help/);
   assert.equal(existsSync(join(bank, 'work')), false);
 });
 

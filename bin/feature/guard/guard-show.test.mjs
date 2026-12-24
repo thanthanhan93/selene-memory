@@ -118,7 +118,7 @@ test('show: unknown id -> exit 2 and message on stderr, stdout empty', async () 
     const r = await capture(() => main([id], { bank: b, root: b }));
     assert.equal(r.code, 2, id);
     assert.equal(r.out, '', id);
-    assert.equal(r.err, `bank: guard show: unknown guard ${id}`);
+    assert.equal(r.err, `bank: guard show: unknown guard ${id}; run "bank guard --help"`);
   }
 });
 
@@ -128,7 +128,7 @@ test('show: id in two scopes -> exit 2 naming both scopes; --scope picks one and
   putGuard(b, 'proj', 'dup');
   const amb = await capture(() => main(['dup'], { bank: b, root: b }));
   assert.equal(amb.code, 2);
-  assert.equal(amb.err, 'bank: guard show: dup is declared in scopes global, proj; pass --scope <scope>');
+  assert.equal(amb.err, 'bank: guard show: dup is declared in scopes global, proj; pass --scope <scope>; run "bank guard --help"');
   const ok = await capture(() => main(['dup', '--scope', 'proj'], { bank: b, root: b }));
   assert.equal(ok.code, 0);
   assert.ok(ok.out.split('\n').includes('scope: proj'));
@@ -138,7 +138,7 @@ test('show: no id -> usage, exit 2', async () => {
   const b = mkbank();
   const r = await capture(() => main([], { bank: b, root: b }));
   assert.equal(r.code, 2);
-  assert.equal(r.err, 'usage: bank guard show <id> [--scope <scope>]');
+  assert.equal(r.err, 'usage: bank guard show <id> [--scope <scope>]; run "bank guard --help"');
   assert.equal((await capture(() => main(['--scope', 'x'], { bank: b, root: b }))).code, 2);
 });
 
@@ -149,7 +149,7 @@ test('show: a removed id is unknown', async () => {
   writeFileSync(join(dir, 'GUARD.md'), '---\nid: old\n---\nx\n');
   const r = await capture(() => main(['old'], { bank: b, root: b }));
   assert.equal(r.code, 2);
-  assert.equal(r.err, 'bank: guard show: unknown guard old');
+  assert.equal(r.err, 'bank: guard show: unknown guard old; run "bank guard --help"');
 });
 
 test('show via the CLI: bank guard show <id> exits 0, bank guard show nope exits 2', () => {

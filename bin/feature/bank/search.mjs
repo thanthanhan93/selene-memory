@@ -10,6 +10,7 @@ export { knowledgeFiles };
 import { cacheRoot, dbPath, initCacheDir } from '../../entity/cache.mjs';
 import { BANK, NO_BANK } from '../../infra/roots.mjs';
 import { cfg } from '../../infra/config.mjs';
+import { usageError } from '../../infra/help.mjs';
 
 const embedModel = () => cfg('external.embed_model');
 
@@ -296,9 +297,13 @@ export const formatPlain = ({ status, hits }) => [
   ...(hits.length ? hits.flatMap(h => [`${h.path}\t${h.via}\t${strength(h)}\t${h.summary}`, `  > ${h.snippet}`]) : ['# no matches']),
 ].join('\n');
 
+const FLAGS = new Set(['--k', '--fts-only', '--sem-only', '--json', '--index']);
+
 /** @param {string[]} args */
 export async function searchMain([sub, ...rest]) {
   const a = [sub, ...rest].filter(x => x !== undefined), ki = a.indexOf('--k');
+  const unknown = a.find(x => x.startsWith('--') && !FLAGS.has(x));
+  if (unknown) { console.error(usageError('search', `bank: search: unknown flag ${unknown}`)); return 2; }
   const defaultK = cfg('search.default_k_count');
   let k = defaultK;
   if (ki >= 0) { const v = a[ki + 1]; if (/^\d+$/.test(v ?? '') && +v >= 1) k = +v; else console.error(`bank: search: --k needs an integer >= 1 (got ${v ?? 'nothing'}); using ${defaultK}`); }
@@ -307,7 +312,7 @@ export async function searchMain([sub, ...rest]) {
   if (!existsSync(BANK)) { console.error(NO_BANK); return 2; }
   try {
     if (a.includes('--index')) { const r = await indexAll(BANK); console.log(`indexed ${r.notes} notes, ${r.chunks} chunks embedded`); return 0; }
-    if (!hasTerms(q)) { console.error('usage: bank.mjs search <terms...> [--k N] [--fts-only|--sem-only] [--json] | search --index (exit 0 on usage error, 2 on unexpected error)'); return 0; }
+    if (!hasTerms(q)) { console.error(usageError('search', 'usage: bank search <terms...> [--k N] [--fts-only|--sem-only] [--json] | bank search --index')); return 2; }
     const r = await searchFull(BANK, q, { k, mode });
     if (a.includes('--json')) console.log(JSON.stringify({ mode: r.mode, status: r.status, results: r.hits }));
     else console.log(formatPlain(r));

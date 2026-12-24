@@ -7,6 +7,7 @@ import { findGuard, tally, byVersion, eventsOf } from '../../entity/guard-view.m
 import { BANK, NO_BANK, ROOT } from '../../infra/roots.mjs';
 import { load2 } from '../../infra/fs.mjs';
 import { one } from '../../infra/util.mjs';
+import { usageError } from '../../infra/help.mjs';
 
 const USAGE = 'usage: bank guard show <id> [--scope <scope>]';
 /** @typedef {ReturnType<typeof readGuards>[number]} Guard */
@@ -52,15 +53,15 @@ export async function main(args, ctx = {}) {
   for (let i = 0; i < args.length; i++) {
     if (args[i] === '--scope' && i + 1 < args.length && !args[i + 1].startsWith('--')) scope = args[++i];
     else if (!args[i].startsWith('--') && !id) id = args[i];
-    else { console.error(USAGE); return 2; }
+    else { console.error(usageError('guard', USAGE)); return 2; }
   }
-  if (!id) { console.error(USAGE); return 2; }
+  if (!id) { console.error(usageError('guard', USAGE)); return 2; }
   const bank = ctx.bank ?? BANK;
   const root = ctx.root ?? ROOT;
   if (!existsSync(bank)) { console.error(NO_BANK); return 2; }
   const found = findGuard(readGuards(root), id, scope);
-  if (found.error === 'unknown') { console.error(`bank: guard show: unknown guard ${id}`); return 2; }
-  if (found.error === 'ambiguous') { console.error(`bank: guard show: ${id} is declared in scopes ${found.scopes.join(', ')}; pass --scope <scope>`); return 2; }
+  if (found.error === 'unknown') { console.error(usageError('guard', `bank: guard show: unknown guard ${id}`)); return 2; }
+  if (found.error === 'ambiguous') { console.error(usageError('guard', `bank: guard show: ${id} is declared in scopes ${found.scopes.join(', ')}; pass --scope <scope>`)); return 2; }
   let recs = /** @type {ReturnType<typeof readSignals>} */ ([]);
   try { recs = readSignals(bank); } catch (e) { const err = /** @type {NodeJS.ErrnoException} */ (e); console.error(`bank: guard show: signals unreadable (${err.code ?? err.message})`); }
   for (const l of await showLines(found.guard, recs)) console.log(l);

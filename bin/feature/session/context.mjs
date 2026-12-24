@@ -6,6 +6,7 @@ import { load2, clip, cap } from '../../infra/fs.mjs';
 import { orcaTerminalHandle, isOrcaDispatched, isValidHandle, readSessionHandle, resolveSessionRole, writeRoleEntry, markWorkerSession, botRoleFromCwd } from '../../entity/role-map.mjs';
 import { botContext } from '../../entity/bot.mjs';
 import { groupContextBlocks, groupListText, guideText, groupNotebook, groupDir, inboxText, meDroppedSectionsText } from '../../entity/group-memory.mjs';
+import { usageError } from '../../infra/help.mjs';
 
 const GROUP_PROTOCOL = new URL('../../../prompts/group-protocol.md', import.meta.url);
 const BANK_BIN = fileURLToPath(new URL('../../bank.mjs', import.meta.url));
@@ -82,7 +83,7 @@ function blockLabel(block) {
 /** @param {string[]} args */
 function subagentMain(args) {
   const cli = args[args.indexOf('--cli') + 1], worker = args.includes('--worker');
-  if (!args.includes('--cli') || !CLIS.includes(cli)) { console.error(`usage: bank context subagent --cli <${CLIS.join('|')}> [--worker]`); return 0; }
+  if (!args.includes('--cli') || !CLIS.includes(cli)) { console.error(usageError('context', `usage: bank context subagent --cli <${CLIS.join('|')}> [--worker]`)); return 0; }
   if (!existsSync(BANK)) return 0;
   try {
     const claude = cli === 'claude', sliceMax = cfg('context.slice_max_chars');
@@ -106,7 +107,7 @@ function subagentMain(args) {
 /** @param {string[]} rest */
 function groupNotebookMain(rest) {
   const name = rest[0];
-  if (!name) { console.error('usage: bank context group <name>'); return 0; }
+  if (!name) { console.error(usageError('context', 'usage: bank context group <name>')); return 0; }
   if (!existsSync(BANK)) return 0;
   if (!existsSync(groupDir(name, BANK))) { console.error(`bank: context group: unknown group ${name}`); return 0; }
   const text = groupNotebook(name, BANK);
@@ -159,12 +160,12 @@ export async function contextMain([sub, ...rest]) {
   if (sub === 'subagent') return subagentMain(rest);
   if (sub === 'group') return groupNotebookMain(rest);
   if (!['rules', 'skills', 'glossary', 'protocol'].includes(sub)) {
-    console.error('usage: bank context <rules [--global] | skills | glossary [--inbox] [--group] | protocol [--part 1|2] [--group] | lead | group <name> | role [--session <id>] | subagent --cli <claude|opencode|agy> [--worker]>');
+    console.error(usageError('context', 'usage: bank context <rules [--global] | skills | glossary [--inbox] [--group] | protocol [--part 1|2] [--group] | lead | group <name> | role [--session <id>] | subagent --cli <claude|opencode|agy> [--worker]>'));
     return 0;
   }
   const partArg = sub === 'protocol' && rest.includes('--part') ? rest[rest.indexOf('--part') + 1] : '';
   if (sub === 'protocol' && rest.includes('--part') && partArg !== '1' && partArg !== '2') {
-    console.error('usage: bank context protocol [--part 1|2]');
+    console.error(usageError('context', 'usage: bank context protocol [--part 1|2]'));
     return 0;
   }
   if (sub === 'rules' && !existsSync(BANK)) { console.error(NO_BANK); return 0; }

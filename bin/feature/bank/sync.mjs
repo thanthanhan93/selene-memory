@@ -12,6 +12,7 @@ import { isDir } from '../../infra/fs.mjs';
 import { secretHits, scanExempt } from '../../infra/secrets.mjs';
 import { today } from '../../infra/time.mjs';
 import { spawnDetached } from '../../infra/detach.mjs';
+import { usageError } from '../../infra/help.mjs';
 
 /** @param {string} text */
 const secretIn = text => secretHits(text)[0]?.name;
@@ -117,7 +118,7 @@ export async function snapshotBank(msgFile = '') {
   if (msgFile) {
     try { readFileSync(msgFile); } catch (e) {
       const err = /** @type {NodeJS.ErrnoException} */ (e);
-      messages.push({ level: 'error', text: `bank sync: cannot read --msg file: ${err.code || err.message}` });
+      messages.push({ level: 'error', text: usageError('sync', `bank sync: cannot read --msg file: ${err.code || err.message}`) });
       return { code: 1, stop: true, committed: false, held: [], messages };
     }
   }

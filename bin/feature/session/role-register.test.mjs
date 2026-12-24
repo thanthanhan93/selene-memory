@@ -51,7 +51,7 @@ test('role-register: rejects bad arguments and missing bank with exit 2', () => 
     const r = run(bank, repo, ...args);
     assert.equal(r.status, 2, args.join(' '));
     assert.equal(r.stdout, '');
-    assert.match(r.stderr, /^usage: bank\.mjs role-register --terminal <handle> --role </);
+    assert.match(r.stderr, /^usage: bank role-register --terminal <handle> --role </);
   }
   const missing = join(tmp(), 'nobank');
   const nb = spawnBank(['role-register', '--terminal', 'term_1', '--role', 'lead'], { env: { ...process.env, MEMORY_BANK: missing }, cwd: repo });

@@ -1,8 +1,9 @@
 import { BANK } from '../../infra/roots.mjs';
 import { okId } from '../../entity/backlog.mjs';
 import { ROLES, isValidHandle, roleMode, writeRoleEntry } from '../../entity/role-map.mjs';
+import { usageError } from '../../infra/help.mjs';
 
-export const ROLE_REGISTER_USAGE = `usage: bank.mjs role-register --terminal <handle> --role <${ROLES.join('|')}> [--item <id>]`;
+export const ROLE_REGISTER_USAGE = `usage: bank role-register --terminal <handle> --role <${ROLES.join('|')}> [--item <id>]`;
 
 /** @param {string[]} args */
 function parseArgs(args) {
@@ -25,7 +26,7 @@ function parseArgs(args) {
 export function roleRegisterMain(args = [], { bank = BANK } = {}) {
   const parsed = parseArgs(args);
   if (!parsed.ok) {
-    console.error(ROLE_REGISTER_USAGE);
+    console.error(usageError('role-register', ROLE_REGISTER_USAGE));
     return 2;
   }
   try {

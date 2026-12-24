@@ -190,8 +190,8 @@ test('setup installs a bank command that runs from the shell', () => {
   assert.equal(r.status, 0, r.stdout + r.stderr);
   const h = spawnSync(join(home, '.local/bin/bank'), ['--help'], { env, encoding: 'utf8' });
   assert.equal(h.status, 0, h.stdout + h.stderr + (h.error?.message ?? ''));
-  assert.match(h.stdout, /^usage: bank <command> \[args\]$/m);
-  assert.match(h.stdout, /^\s+setup\s+wire CLI links, hooks, plugin and pstack$/m);
+  assert.match(h.stdout, /^bank - memory and kanban for agents$/m);
+  assert.match(h.stdout, /^\s+setup\s+install into Claude, opencode and agy$/m);
 });
 
 /** @param {Array<[string, string]>} links */
