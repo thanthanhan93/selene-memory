@@ -1,6 +1,8 @@
 import { readFileSync, writeFileSync, mkdirSync, renameSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 
+/** @param {unknown} s */
+export const one = s => String(s).replace(/\s+/g, ' ').trim();
 /** @param {string | URL} f */
 export const readJson = f => JSON.parse(readFileSync(f, 'utf8'));
 /** @param {string | URL} f */

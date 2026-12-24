@@ -1,5 +1,7 @@
 import { readFileSync } from 'node:fs';
 
+export const DAY_MS = 864e5;
+
 /** @type {Record<string, any>} */
 let FILE;
 
@@ -38,4 +40,9 @@ export function cfg(key, env = process.env) {
     return valid && n > 0 ? n : dflt;
   }
   return typeof raw === 'string' && raw !== '' ? raw : dflt;
+}
+
+/** @param {string} key */
+export function cfgDefault(key) {
+  return entry(key).default;
 }
