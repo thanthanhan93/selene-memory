@@ -2,6 +2,7 @@ import { readFileSync, readdirSync, existsSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { inRoot } from './roots.mjs';
 import { cfg } from './config.mjs';
+import { parse } from './frontmatter.mjs';
 
 const INDEX_W = 80;
 
@@ -17,6 +18,8 @@ export const mdsDeep = (d, { soft = false } = {}) => filesDeep(d, { soft, keep: 
 export const isDir = p => { try { return statSync(p).isDirectory(); } catch { return false; } };
 /** @param {string | URL} f */
 export const load2 = f => { try { return readFileSync(f, 'utf8'); } catch { return ''; } };
+/** @param {string} file */
+export const load = file => { try { return parse(readFileSync(file, 'utf8')); } catch (e) { const err = /** @type {NodeJS.ErrnoException} */ (e); console.error(`bank: skipped ${file}: ${err.code || err.message}`); return null; } };
 /** @param {string} s @param {number} [n] */
 export const clip = (s, n = INDEX_W) => { s = s.replace(/\s+/g, ' ').trim(); return s.length > n ? s.slice(0, n - 1) + '…' : s; };
 /** @param {string} s @param {number} [max] */

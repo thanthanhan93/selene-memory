@@ -4,6 +4,8 @@ import { BANK } from '../infra/roots.mjs';
 import { mdsDeep } from '../infra/fs.mjs';
 
 export const notesRoot = (bank = BANK) => join(bank, 'knowledge');
+export const noteDir = scope => join(notesRoot(), scope);
+export const overviewPath = project => join(noteDir(project), 'overview.md');
 /** @param {string} scope @param {string} f */
 export const noteRel = (scope, f) => join('knowledge', scope, f);
 /** @param {string} f */

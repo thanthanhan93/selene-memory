@@ -51,6 +51,8 @@ export const gitChecked = (...a) => {
 /** @param {...unknown} a */
 export const git = (...a) => gitChecked(...a).out;
 /** @param {string} [cwd] */
+export const branch = (cwd) => { const b = git('symbolic-ref', '--short', '-q', 'HEAD', { cwd }); return b && !b.split('/').includes('..') ? b : ''; };
+/** @param {string} [cwd] */
 export const project = cwd => {
   const g = git('rev-parse', '--path-format=absolute', '--git-common-dir', { cwd }); if (!g) return '';
   if (g.includes('/.git/modules/')) return basename(g);
@@ -60,4 +62,27 @@ export const project = cwd => {
 export const repoRoot = cwd => {
   const g = git('rev-parse', '--path-format=absolute', '--git-common-dir', { cwd }); if (!g) return '';
   return dirname(g);
+};
+
+/** @param {string} gitDir */
+export const worktrees = gitDir => {
+  if (!gitDir) return null;
+  const out = git('worktree', 'list', '--porcelain', { cwd: gitDir });
+  if (!out) return null;
+  const tips = new Map();
+  for (const l of git('for-each-ref', '--format=%(refname:short) %(committerdate:unix)', 'refs/heads', { cwd: gitDir }).split('\n')) {
+    const i = l.lastIndexOf(' '); if (i > 0) tips.set(l.slice(0, i), Number(l.slice(i + 1)) * 1000 || 0);
+  }
+  /** @type {{ path: string, branch: string, main: boolean, commitMs: number }[]} */
+  const res = [];
+  out.split('\n\n').forEach((blk, idx) => {
+    let path = '', br = '', bare = false;
+    for (const l of blk.split('\n')) {
+      if (l.startsWith('worktree ')) path = l.slice(9);
+      else if (l.startsWith('branch ')) br = l.slice(7).replace(/^refs\/heads\//, '');
+      else if (l === 'bare') bare = true;
+    }
+    if (path && !bare) res.push({ path, branch: br, main: idx === 0, commitMs: tips.get(br) ?? 0 });
+  });
+  return res;
 };
