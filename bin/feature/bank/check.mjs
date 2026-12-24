@@ -37,6 +37,10 @@ export function protocolProblems(root = ROOT) {
     named.add(m[1]);
     if (!existsSync(join(dir, m[1]))) bad.push(`prompts/group-protocol.md: ref \${BANK_REF}/${m[1]} missing`);
   }
+  const claude = join(root, 'CLAUDE.md');
+  if (existsSync(claude)) {
+    for (const m of load2(claude).matchAll(/prompts\/protocol\/([a-zA-Z0-9._-]+\.md)/g)) named.add(m[1]);
+  }
   let files = /** @type {string[]} */ ([]);
   try { files = readdirSync(dir).filter(f => f.endsWith('.md')).sort(); } catch {}
   for (const f of files) if (!named.has(f)) bad.push(`prompts/protocol/${f}: not named in prompts/group-protocol.md`);

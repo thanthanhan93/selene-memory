@@ -87,7 +87,7 @@ Scope: the whole bank.
 | `groups/<group>/inbox.jsonl` | a non-blank line does not parse, or lacks string `text` | error with line number | - |
 | `groups/<group>/cases.jsonl` | a non-blank line does not parse, or lacks string `text` and `lesson` | error with line number | - |
 | `prompts/group-protocol.md` | file missing, or a `${BANK_REF}/<file>.md` it names is missing | error | - |
-| `prompts/protocol/*.md` | file not named in `prompts/group-protocol.md` | error | - |
+| `prompts/protocol/*.md` | file not named in `prompts/group-protocol.md` or `CLAUDE.md` | error | - |
 | note `summary:` | over 80 chars | warn: `<path>: summary <n> chars`, shorten to one line | - |
 | non-overview live note | over `knowledge.note_warn_chars` | warn: split into sub-subject notes | - |
 | knowledge refs | line ref `file:123`, missing source path, or unknown commit | warn: reference the file only / missing path / unknown commit; invalidated notes and invalidated fact lines skipped | - |

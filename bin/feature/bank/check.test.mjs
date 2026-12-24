@@ -271,6 +271,10 @@ test('protocolProblems: missing/empty protocol, missing ref and unnamed file err
   assert.deepEqual(protocolProblems(root), []);
   put(root, 'prompts/protocol/extra.md', '# E\n');
   assert.deepEqual(protocolProblems(root), ['prompts/protocol/extra.md: not named in prompts/group-protocol.md']);
+  put(root, 'CLAUDE.md', '- Before changing or adding a guard: Read `prompts/protocol/extra.md`.\n');
+  assert.deepEqual(protocolProblems(root), []);
+  put(root, 'prompts/protocol/other.md', '# O\n');
+  assert.deepEqual(protocolProblems(root), ['prompts/protocol/other.md: not named in prompts/group-protocol.md']);
 });
 
 test('formatCheck groups warnings under headers and puts unmatched under Other; no groups keeps header only', () => {
