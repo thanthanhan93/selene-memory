@@ -1,0 +1,12 @@
+{
+  "kind": "event.location.shutdown",
+  "data": {
+    "id": "evt_1dc12ab0a001V9J47UmTHlebmt",
+    "created": 1794693573386,
+    "type": "location.shutdown",
+    "location": {
+      "directory": "/home/user/workspace/demo-app/.worktrees/demo-opencode"
+    },
+    "data": {}
+  }
+}

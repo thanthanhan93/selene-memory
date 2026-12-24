@@ -1,0 +1,30 @@
+{
+  "kind": "hook.tool.execute.after",
+  "data": {
+    "tool": "subagent",
+    "sessionID": "ses_ddd75344effeQG7KIBEdT6rm0e",
+    "input": {
+      "agent": "general",
+      "description": "probe count",
+      "prompt": "Reply with the word OK only."
+    },
+    "status": "completed",
+    "result": {
+      "output": {
+        "sessionID": "ses_ddd750006ffeOPbQnoBMBJAnDD",
+        "status": "running",
+        "output": "The subagent is working in the background (sessionID: ses_ddd750006ffeOPbQnoBMBJAnDD). You will receive a <background-result kind=\"subagent\"> message when it goes idle, and again after each later round of work.\nDO NOT sleep, poll, proactively check on its progress, or duplicate this subagent's work.\nWork on non-overlapping tasks, or briefly tell the user what you launched and end your response.\nTo send it follow-ups or change its instructions while it runs, call subagent again with this sessionID."
+      },
+      "content": [
+        {
+          "type": "text",
+          "text": "The subagent is working in the background (sessionID: ses_ddd750006ffeOPbQnoBMBJAnDD). You will receive a <background-result kind=\"subagent\"> message when it goes idle, and again after each later round of work.\nDO NOT sleep, poll, proactively check on its progress, or duplicate this subagent's work.\nWork on non-overlapping tasks, or briefly tell the user what you launched and end your response.\nTo send it follow-ups or change its instructions while it runs, call subagent again with this sessionID."
+        }
+      ],
+      "metadata": {
+        "sessionID": "ses_ddd750006ffeOPbQnoBMBJAnDD",
+        "status": "running"
+      }
+    }
+  }
+}

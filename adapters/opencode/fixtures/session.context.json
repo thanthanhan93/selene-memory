@@ -1,0 +1,21 @@
+{
+  "kind": "session.context",
+  "data": {
+    "data": [
+      {
+        "id": "msg_demo_review",
+        "type": "assistant",
+        "agent": "reviewer",
+        "model": { "id": "demo-model-small", "providerID": "demo-provider", "variant": "default" },
+        "content": [
+          {
+            "type": "text",
+            "text": "VERDICT: APPROVE\nREVIEWED: 1111111..2222222"
+          }
+        ],
+        "cost": 0,
+        "tokens": { "input": 1200, "output": 40, "reasoning": 0, "cache": { "read": 0, "write": 0 } }
+      }
+    ]
+  }
+}

@@ -1,0 +1,17 @@
+{
+  "artifactDirectoryPath": "/home/user/.gemini/antigravity-cli/brain/e8adee9b-d6af-491f-974d-0630ce118c45",
+  "continuationActive": false,
+  "conversationId": "e8adee9b-d6af-491f-974d-0630ce118c45",
+  "cwd": "/home/user/workspace/demo-app/.worktrees/agy-adapter-parity",
+  "error": "",
+  "executionNum": 0,
+  "fullyIdle": false,
+  "hookEventName": "Stop",
+  "lastUserInput": "Use invoke_subagent once with TypeName='research', Role='File Counter', Prompt='List files in the root of this workspace and reply with the count only.' Wait for it to finish, then reply DONE.",
+  "modelName": "gemini-3.8-flash-low",
+  "terminationReason": "NO_TOOL_CALL",
+  "transcriptPath": "/home/user/.gemini/antigravity-cli/brain/e8adee9b-d6af-491f-974d-0630ce118c45/.system_generated/logs/transcript_full.jsonl",
+  "workspacePaths": [
+    "/home/user/workspace/demo-app/.worktrees/agy-adapter-parity"
+  ]
+}

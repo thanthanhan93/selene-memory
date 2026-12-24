@@ -1,0 +1,29 @@
+{
+  "kind": "session.get",
+  "data": {
+    "id": "ses_e6bebb6d3ffeu61K1R3EbwvfBS",
+    "projectID": "8fc12f28b7d2d0ed1e7eca3d4e1eb18fc3a1094a",
+    "model": {
+      "id": "demo-model-small",
+      "providerID": "demo-provider",
+      "variant": "default"
+    },
+    "cost": 0,
+    "tokens": {
+      "input": 0,
+      "output": 0,
+      "reasoning": 0,
+      "cache": {
+        "read": 0,
+        "write": 0
+      }
+    },
+    "time": {
+      "created": 1793485720035,
+      "updated": 1793485720114
+    },
+    "location": {
+      "directory": "/home/user/workspace/demo-app/.worktrees/arch-s7-fixtures-1031"
+    }
+  }
+}

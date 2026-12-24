@@ -1,0 +1,31 @@
+{
+  "kind": "event.session.instructions.updated",
+  "data": {
+    "id": "evt_194144a38001rDNXcXW6wp1YiR",
+    "created": 1793485720120,
+    "metadata": {
+      "instructions": {
+        "initial": true
+      }
+    },
+    "type": "session.instructions.updated",
+    "durable": {
+      "aggregateID": "ses_e6bebb6d3ffeu61K1R3EbwvfBS",
+      "seq": 3,
+      "version": 2
+    },
+    "location": {
+      "directory": "/home/user/workspace/demo-app/.worktrees/arch-s7-fixtures-1031"
+    },
+    "data": {
+      "sessionID": "ses_e6bebb6d3ffeu61K1R3EbwvfBS",
+      "delta": {
+        "core/codemode": "6a877575f6ff7b6f53dbb41360063664237e126cf90fa3067bf08ce34a210c97",
+        "core/skill-guidance": "b27971d2ae7ac2d6ea63aa5514b45dbb582e01b362649aaa53a57ee632e6b6a6",
+        "core/instructions": "311666b85d039391dba3732491ad83bf1dc734e46f401786006a4cd73f45142d",
+        "core/date": "95219933f52e27bc9e1942a54b509ff842c6ad715ece5eddf1b42bba9eb2278e",
+        "core/environment": "28c8c0657d1ecc636710c7cb26ed278d68878fd6072992daafba46a2e2c90e9b"
+      }
+    }
+  }
+}

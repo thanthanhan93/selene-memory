@@ -1,0 +1,16 @@
+{
+  "kind": "event.session.execution.started",
+  "data": {
+    "id": "evt_194144a33001FCZtwhpGZsc2Sr",
+    "created": 1793485720115,
+    "type": "session.execution.started",
+    "durable": {
+      "aggregateID": "ses_e6bebb6d3ffeu61K1R3EbwvfBS",
+      "seq": 2,
+      "version": 1
+    },
+    "data": {
+      "sessionID": "ses_e6bebb6d3ffeu61K1R3EbwvfBS"
+    }
+  }
+}
