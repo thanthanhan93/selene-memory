@@ -13,7 +13,7 @@ const EFFORT_SEC = [
   '| cli | carry | levels |',
   '| --- | --- | --- |',
   '| claude | `@level` | low, medium, high, xhigh, max |',
-  '| opencode | `#variant` | low, high, max |',
+  '| opencode | `#variant` | low, medium, high, max |',
   '| agy | `-<level>` id suffix | low, medium, high, xhigh |',
 ].join('\n');
 
@@ -74,7 +74,7 @@ test('parseModels parses roles, presets (stripping default), models, and effort'
   assert.deepEqual(models.at(-1), { pstackRole: 'session hook', claude: 'on', opencode: 'on', agy: 'on' });
   assert.deepEqual(effort, [
     { cli: 'claude', carry: '`@level`', levels: ['low', 'medium', 'high', 'xhigh', 'max'] },
-    { cli: 'opencode', carry: '`#variant`', levels: ['low', 'high', 'max'] },
+    { cli: 'opencode', carry: '`#variant`', levels: ['low', 'medium', 'high', 'max'] },
     { cli: 'agy', carry: '`-<' + 'level>` id suffix', levels: ['low', 'medium', 'high', 'xhigh'] },
   ]);
 });
@@ -109,9 +109,12 @@ test('renderSheet renders expected header, generated line, role rows, and tail s
   assert.ok(opencode.endsWith('\n'));
   assert.match(opencode, /for OpenCode 2/);
   assert.match(opencode, /`subagent` call/);
-  assert.match(opencode, /default variant/);
-  assert.match(opencode, /\(levels: low, high, max\)/);
-  assert.match(opencode, /The default effort is `#high`/);
+  assert.match(opencode, /`#variant` \(levels: low, medium, high, max\)/);
+  assert.match(opencode, /pass the model with the level written in its cell, each entry of a panel list on its own/);
+  assert.match(opencode, /a value without a level runs at the default effort `#high`/);
+  assert.match(opencode, /raise the level only after a run failed its check, and record why on the ticket/);
+  assert.doesNotMatch(opencode, /default variant/);
+  assert.doesNotMatch(opencode, /picks the level per unit/);
   assert.ok(opencode.includes(gen));
   assert.doesNotMatch(opencode, /User policy:/);
   assert.match(opencode, /^default effort: high$/m);
@@ -148,7 +151,8 @@ test('renderSheet renders header from fixture Effort levels table, drops bare-ar
 
   const oc = renderSheet(parsed, 'opencode');
   assert.ok(oc.includes('(levels: alpha, beta)'), oc);
-  assert.ok(!oc.includes('low, high, max'), oc);
+  assert.ok(!oc.includes('low, medium, high, max'), oc);
+  assert.match(oc, /a value without a level runs at the default effort; raise the level only after a run failed its check, and record why on the ticket\./);
 
   const agyNoDefault = renderSheet(parsed, 'agy');
   assert.ok(agyNoDefault.includes('(`-one`, `-two`).'), agyNoDefault);
@@ -312,19 +316,28 @@ test('registryProblems: flags empty Models table, empty role, empty cells, and t
   assert.ok(probs.some(p => p.includes('Models row "arena" claude cell "opus @high," has empty entry')), probs.join('\n'));
 });
 
-test('registryProblems: flags effort suffixes in Models role cells', () => {
+test('registryProblems: accepts opencode #level entries, reports unknown level, and flags claude and agy suffixes', () => {
   const d = tmp();
   put(d, 'prompts/agents/a.md', 'x\n');
   put(d, 'prompts/protocol/dispatch.md', `## Roles\n| role | file |\n| --- | --- |\n| implementer | prompts/agents/a.md |\n${PRESETS_SEC}\n`);
-  const text = [
+  const models = (...rows) => [
     '## Models', '| pstack role | claude | opencode | agy |', '| --- | --- | --- | --- |',
-    '| feature | sonnet @high | m#high | vendor/agy-x-medium |',
+    ...rows,
     EFFORT_SEC, '',
   ].join('\n');
-  const probs = registryProblems(text, d);
+
+  assert.deepEqual(registryProblems(models('| feature | sonnet | m#high | vendor/agy-x |'), d), []);
+  assert.deepEqual(registryProblems(models('| arena runners | opus, sonnet | m-a#medium, m-b#max | vendor/agy-x, vendor/agy-y |'), d), []);
+
+  const unknown = registryProblems(models('| feature | sonnet | m#turbo | vendor/agy-x |'), d);
+  assert.deepEqual(unknown, [
+    'prompts/pstack/models.md: Models row "feature" opencode cell "m#turbo" carries unknown effort level "turbo" (opencode levels: low, medium, high, max)',
+  ]);
+
+  const probs = registryProblems(models('| feature | sonnet @high | m @xhigh | vendor/agy-x-medium |'), d);
   assert.equal(probs.length, 3, probs.join('\n'));
   assert.ok(probs.some(p => p.includes('Models row "feature" claude cell "sonnet @high"')), probs.join('\n'));
-  assert.ok(probs.some(p => p.includes('Models row "feature" opencode cell "m#high"')), probs.join('\n'));
+  assert.ok(probs.some(p => p.includes('Models row "feature" opencode cell "m @xhigh"')), probs.join('\n'));
   assert.ok(probs.some(p => p.includes('Models row "feature" agy cell "vendor/agy-x-medium"')), probs.join('\n'));
 });
 
@@ -378,6 +391,7 @@ test('prompts/bots/bot.md: points to switch-agy-account skill and has no literal
   const bot = readFileSync(join(ROOT, 'prompts', 'bots', 'bot.md'), 'utf8');
   assert.ok(bot.includes('prompts/skills/utility/switch-agy-account/SKILL.md'), 'prompts/bots/bot.md missing switch-agy-account pointer');
   assert.ok(bot.includes('Another preset needs the owner first.'), 'prompts/bots/bot.md missing preset-switch rule');
+  assert.ok(bot.includes('- `opencode`: `--agent opencode --model <provider/model[#variant]>`, no `--effort`; use the `#variant` written beside the model in its cell, else `#high`'), 'prompts/bots/bot.md missing opencode level rule');
   const skill = readFileSync(join(ROOT, 'prompts', 'skills', 'utility', 'switch-agy-account', 'SKILL.md'), 'utf8');
   for (const needle of [
     'orca account list --json',
@@ -689,6 +703,52 @@ test('real dispatch.md presets and models.md agy rows match LBF-327 Part 4', () 
   const opencodeSheet = renderSheet(parsed, 'opencode');
   assert.match(opencodeSheet, /#high/);
   assert.match(opencodeSheet, /^default effort: high$/m);
+});
+
+test('real models.md opencode cells carry the settled effort levels, ladder, and rendered rule', () => {
+  const dispatchText = readFileSync(join(ROOT, DISPATCH_REL), 'utf8');
+  const parsed = parseModels(realText(), dispatchText);
+  assert.deepEqual(parsed.effort.find(e => e.cli === 'opencode')?.levels, ['low', 'medium', 'high', 'max']);
+
+  const byRole = Object.fromEntries(parsed.models.map(row => [row.pstackRole, row]));
+  assert.equal(byRole['default effort']?.opencode, 'high');
+  const expected = {
+    'feature, refactoring': 'jet-general/deepseek-v4p1-flash-1214#high',
+    'bug-fix': 'jet-general/deepseek-v4p1-flash-1214#high',
+    'perf-issue': 'jet-general/deepseek-v4p1-flash-1214#high',
+    hillclimb: 'jet-general/gpt-6.1-terra#medium',
+    'judgment and prose': 'jet-general/gpt-6.1-terra#medium',
+    'strongest judgment': 'jet-general/gpt-6.1-terra#medium',
+    'arena runners': 'jet-general/gpt-6.1-terra#medium, jet-general/deepseek-v4p1-flash-1214#high',
+    'arena cross-judge pool': 'jet-general/gpt-6.1-terra#medium, jet-general/deepseek-v4p1-flash-1214#high',
+    'swarm workers': 'jet-general/deepseek-v4p1-flash-1214#high',
+    'interrogate reviewers': 'jet-general/gpt-6.1-terra#medium, jet-general/deepseek-v4p1-flash-1214#high',
+    'thermos reviewers': 'jet-general/gpt-6.1-terra#medium',
+    'no-comments reviewer': 'jet-general/deepseek-v4p1-flash-1214#high',
+    reviewer: 'jet-general/gpt-6.1-terra#medium',
+    explore: 'jet-general/deepseek-v4p1-flash-1214#high',
+    lead: 'jet-general/deepseek-v4p1-flash-1214#high',
+    escalation: 'jet-general/claude-opus-5-6#low',
+  };
+  for (const [role, cell] of Object.entries(expected)) assert.equal(byRole[role]?.opencode, cell, role);
+
+  const settled = {
+    'jet-general/gpt-6.1-terra': 'medium',
+    'jet-general/deepseek-v4p1-flash-1214': 'high',
+    'jet-general/claude-opus-5-6': 'low',
+  };
+  for (const row of parsed.models) {
+    if (['default effort', 'session hook', 'orca seats'].includes(row.pstackRole)) continue;
+    for (const entry of row.opencode.split(',').map(s => s.trim())) {
+      const m = entry.match(/^(.+)#(\S+)$/);
+      assert.ok(m, `${row.pstackRole}: ${entry} carries no level`);
+      assert.equal(m[2], settled[m[1]], `${row.pstackRole}: ${entry}`);
+    }
+  }
+
+  const sheet = renderSheet(parsed, 'opencode');
+  assert.ok(sheet.includes('pass the model with the level written in its cell, each entry of a panel list on its own; a value without a level runs at the default effort `#high`; raise the level only after a run failed its check, and record why on the ticket.'));
+  assert.doesNotMatch(sheet, /default variant|picks the level per unit/);
 });
 
 test('real dispatch.md has only Roles and Presets sections and parses 3-column Roles table (LBF-327 Part 8)', () => {

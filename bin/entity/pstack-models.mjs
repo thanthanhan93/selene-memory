@@ -20,8 +20,8 @@ function renderHeader(cli, levels, defaultEffort) {
     return `Per-role model overrides for pstack skills. Each pstack SKILL.md names its defaults in a Models section; the values here override those defaults. Delete a line to fall back to the skill default. A value of \`inherit-parent\` or \`auto\` runs that role on the parent session's model (the \`Agent\` call omits \`model\`); an alias entry in a panel list still counts toward that panel's fan-out. A model may carry a reasoning effort, as in \`opus @xhigh\` (levels: ${levels.join(', ')}); the role's subagent then runs at that level, each entry of a panel list on its own. \`default effort\` sets the level for a value without one; \`session\` uses the runtime's platform mapping to start from the parent session's effort. On Codex this requires active-turn metadata or an explicit effort choice. \`session hook: off\` stops the supported runtime's pstack routing hook from injecting the poteto-mode mandate; any other value, or no line, leaves it on.`;
   }
   if (cli === 'opencode') {
-    const defaultClause = defaultEffort ? ` The default effort is \`#${defaultEffort}\`: it is the starting level only, and the orchestrator picks the level per unit by the difficulty of the unit without asking.` : '';
-    return `Per-role model overrides for pstack skills, for OpenCode 2. Each pstack SKILL.md names its defaults in a Models section; the values here override those defaults. Delete a line to fall back to the skill default. A value of \`inherit-parent\` or \`auto\` runs that role on the parent session's model (the \`subagent\` call omits \`model\`). A model may carry a \`#variant\` (levels: ${levels.join(', ')}); a value with no \`#variant\` runs the model's default variant.${defaultClause}`;
+    const defaultClause = defaultEffort ? ` \`#${defaultEffort}\`` : '';
+    return `Per-role model overrides for pstack skills, for OpenCode 2. Each pstack SKILL.md names its defaults in a Models section; the values here override those defaults. Delete a line to fall back to the skill default. A value of \`inherit-parent\` or \`auto\` runs that role on the parent session's model (the \`subagent\` call omits \`model\`). A model may carry a \`#variant\` (levels: ${levels.join(', ')}); pass the model with the level written in its cell, each entry of a panel list on its own; a value without a level runs at the default effort${defaultClause}; raise the level only after a run failed its check, and record why on the ticket.`;
   }
   const suffixes = levels.map(l => `\`-${l}\``).join(', ');
   const agyClause = defaultEffort ? `${suffixes}; default \`-${defaultEffort}\`` : suffixes;
@@ -284,6 +284,26 @@ function presetModelProblems(presets, modelRows, needs) {
   return bad;
 }
 
+const OC_LEVEL_RE = /^([^@#]+)#(\S+)$/;
+
+/** @param {string} role @param {string} cell @param {string[]} levels */
+function opencodeCellProblems(role, cell, levels) {
+  const levelSet = new Set(levels);
+  const bad = [];
+  for (const part of cell.split(',')) {
+    const entry = part.trim();
+    const m = entry.match(OC_LEVEL_RE);
+    if (m) {
+      if (!levelSet.has(m[2])) {
+        bad.push(`prompts/pstack/models.md: Models row "${role}" opencode cell "${cell}" carries unknown effort level "${m[2]}" (opencode levels: ${levels.join(', ')})`);
+      }
+    } else if (/[@#]/.test(entry)) {
+      bad.push(`prompts/pstack/models.md: Models row "${role}" opencode cell "${cell}" carries an effort suffix (effort is chosen per unit; see the default effort row)`);
+    }
+  }
+  return bad;
+}
+
 /** @param {string} text @param {string} frameworkDir */
 export function registryProblems(text, frameworkDir) {
   if (typeof text !== 'string' || !text.trim()) return ['prompts/pstack/models.md: missing or empty'];
@@ -318,6 +338,7 @@ export function registryProblems(text, frameworkDir) {
   }
   const agyLevels = effort.find(e => e.cli === 'agy')?.levels ?? [];
   const agySuffixRe = agyLevels.length ? new RegExp(`-(?:${agyLevels.map(escRe).join('|')})$`) : null;
+  const opencodeLevels = effort.find(e => e.cli === 'opencode')?.levels ?? [];
 
   if (!models.length) bad.push('prompts/pstack/models.md: Models table missing or empty');
   for (const row of models) {
@@ -330,6 +351,8 @@ export function registryProblems(text, frameworkDir) {
         bad.push(`prompts/pstack/models.md: Models row "${role}" ${cli} cell "${cell}" has empty entry`);
       } else if (cli === 'agy' && agySuffixRe && cell !== '-' && cell.split(',').some(p => agySuffixRe.test(p.trim()))) {
         bad.push(`prompts/pstack/models.md: Models row "${role}" agy cell "${cell}" carries an effort name suffix (compose <base>-<level> at dispatch; see the default effort row)`);
+      } else if (cli === 'opencode' && cell !== '-') {
+        bad.push(...opencodeCellProblems(role, cell, opencodeLevels));
       } else if (cell !== '-' && cell.split(',').some(p => /(?:\s*@\S+|#\S+)$/.test(p.trim()))) {
         bad.push(`prompts/pstack/models.md: Models row "${role}" ${cli} cell "${cell}" carries an effort suffix (effort is chosen per unit; see the default effort row)`);
       }
