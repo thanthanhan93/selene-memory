@@ -78,3 +78,21 @@ Scope: the whole bank.
 
 A `guide.md` names a howto page when it contains `howto/<name>.md`, or a backticked `<name>.md` on a `read ... first` pointer line, or a backticked filename that matches an existing page under `howto/`.
 Every Markdown page under `groups/<group>/howto/` must be named, and every named page must exist.
+
+### Group learn
+
+**Trigger/Input**: `bank group learn [--group <name>] [--dry] [--since <iso|Nd|Nh>] [--now <iso>]`; owner messages from Claude, opencode and agy transcripts, group `inbox.jsonl`, `guide.md`, `howto/*.md`, `me.md` and `cases.jsonl`; cursor at `<bank>/.cache/group-learn/<name>.json`.
+The reader window starts at the cursor `lastRunAt`, else `now - group_memory.first_run_window_ms`, or at `--since` when given.
+
+| Input | Condition | Observable result | On failure |
+|---|---|---|---|
+| group | normal | report on stdout under `# Group <name>`, then `Cost: $<n>`; exit 0 | - |
+| run | first three counted runs (type `runs` below 3; a counted run has flagged messages or inbox items and processed all input) | guide and howto changes are marked `(proposed, not applied)`; guide and howto files are not written | - |
+| run | run 4 on | guide and howto files are edited; `me.md` is never edited, its proposals appear only in the report | - |
+| inbox line | processed | removed from `inbox.jsonl` after the report is built and files are written; lines added during the run stay | unprocessed or malformed lines stay with a warning; cursor not advanced |
+| run | model call, scan parse, reader or concurrent guide, howto or cases change fails | no writes; inbox, guide, howto, cases and cursor stay as they were | error line, exit 1 |
+| `--dry` | normal | prints diff and report; writes no file, cursor or cache dir | - |
+| `--group` | unknown name, bad flag or value | usage or unknown-group message on stderr | exit 2 |
+| groups dir | missing or unreadable | stderr error | exit 1 |
+| groups dir entry | directory without `group.json` | ignored | - |
+| run | `--group` omitted | every listed group in turn | one group failing sets exit 1 and the rest still run |
