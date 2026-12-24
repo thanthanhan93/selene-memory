@@ -284,7 +284,7 @@ function presetModelProblems(presets, modelRows, needs) {
   return bad;
 }
 
-const OC_LEVEL_RE = /^([^@#]+)#(\S+)$/;
+const OC_LEVEL_RE = /^([^\s@#]+)#(\S+)$/;
 
 /** @param {string} role @param {string} cell @param {string[]} levels */
 function opencodeCellProblems(role, cell, levels) {

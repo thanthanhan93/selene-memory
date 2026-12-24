@@ -2,7 +2,7 @@
 
 ## Models
 
-Reference, not a limit: start from these cells; with strong evidence from the task, the lead may use another model on the same CLI and records why.
+Reference, not a limit: start from these cells; with strong evidence from the task, the lead may use another model on the same CLI, or another effort on claude and agy, and records why.
 On opencode, pass the model with the level written in its cell; a value without a level runs at the default effort; raise the level only after a run failed its check, and record why on the ticket.
 When that run also fails its check, hire the `escalation` model and record why on the ticket; when it is refused for budget, use `jet-general/claude-sonnet-5-6#high`.
 

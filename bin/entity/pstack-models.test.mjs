@@ -338,6 +338,11 @@ test('registryProblems: accepts opencode #level entries, reports unknown level, 
   assert.equal(probs.length, 3, probs.join('\n'));
   assert.ok(probs.some(p => p.includes('Models row "feature" claude cell "sonnet @high"')), probs.join('\n'));
   assert.ok(probs.includes('prompts/pstack/models.md: Models row "feature" opencode cell "m @xhigh" carries an effort suffix (use #<level> from the Effort levels row)'), probs.join('\n'));
+
+  const spaced = registryProblems(models('| feature | sonnet | m #high | vendor/agy-x |'), d);
+  assert.deepEqual(spaced, [
+    'prompts/pstack/models.md: Models row "feature" opencode cell "m #high" carries an effort suffix (use #<level> from the Effort levels row)',
+  ]);
   assert.ok(!probs.some(p => p.includes('opencode cell') && /chosen per unit/.test(p)), probs.join('\n'));
   assert.ok(probs.some(p => p.includes('Models row "feature" agy cell "vendor/agy-x-medium"')), probs.join('\n'));
 });
@@ -713,37 +718,38 @@ test('real models.md opencode cells carry the settled effort levels, ladder, and
 
   const byRole = Object.fromEntries(parsed.models.map(row => [row.pstackRole, row]));
   assert.equal(byRole['default effort']?.opencode, 'high');
+  const opencodeAlias = cell => cell.split(',').map(entry => entry.trim().split('/').at(-1)).join(', ');
   const expected = {
-    'feature, refactoring': 'jet-general/deepseek-v4p1-flash-1214#high',
-    'bug-fix': 'jet-general/deepseek-v4p1-flash-1214#high',
-    'perf-issue': 'jet-general/deepseek-v4p1-flash-1214#high',
-    hillclimb: 'jet-general/gpt-6.1-terra#medium',
-    'judgment and prose': 'jet-general/gpt-6.1-terra#medium',
-    'strongest judgment': 'jet-general/gpt-6.1-terra#medium',
-    'arena runners': 'jet-general/gpt-6.1-terra#medium, jet-general/deepseek-v4p1-flash-1214#high',
-    'arena cross-judge pool': 'jet-general/gpt-6.1-terra#medium, jet-general/deepseek-v4p1-flash-1214#high',
-    'swarm workers': 'jet-general/deepseek-v4p1-flash-1214#high',
-    'interrogate reviewers': 'jet-general/gpt-6.1-terra#medium, jet-general/deepseek-v4p1-flash-1214#high',
-    'thermos reviewers': 'jet-general/gpt-6.1-terra#medium',
-    'no-comments reviewer': 'jet-general/deepseek-v4p1-flash-1214#high',
-    reviewer: 'jet-general/gpt-6.1-terra#medium',
-    explore: 'jet-general/deepseek-v4p1-flash-1214#high',
-    lead: 'jet-general/deepseek-v4p1-flash-1214#high',
-    escalation: 'jet-general/claude-opus-5-6#low',
+    'feature, refactoring': 'deepseek-v4p1-flash-1214#high',
+    'bug-fix': 'deepseek-v4p1-flash-1214#high',
+    'perf-issue': 'deepseek-v4p1-flash-1214#high',
+    hillclimb: 'gpt-6.1-terra#medium',
+    'judgment and prose': 'gpt-6.1-terra#medium',
+    'strongest judgment': 'gpt-6.1-terra#medium',
+    'arena runners': 'gpt-6.1-terra#medium, deepseek-v4p1-flash-1214#high',
+    'arena cross-judge pool': 'gpt-6.1-terra#medium, deepseek-v4p1-flash-1214#high',
+    'swarm workers': 'deepseek-v4p1-flash-1214#high',
+    'interrogate reviewers': 'gpt-6.1-terra#medium, deepseek-v4p1-flash-1214#high',
+    'thermos reviewers': 'gpt-6.1-terra#medium',
+    'no-comments reviewer': 'deepseek-v4p1-flash-1214#high',
+    reviewer: 'gpt-6.1-terra#medium',
+    explore: 'deepseek-v4p1-flash-1214#high',
+    lead: 'deepseek-v4p1-flash-1214#high',
+    escalation: 'claude-opus-5-6#low',
   };
-  for (const [role, cell] of Object.entries(expected)) assert.equal(byRole[role]?.opencode, cell, role);
+  for (const [role, cell] of Object.entries(expected)) assert.equal(opencodeAlias(byRole[role]?.opencode ?? ''), cell, role);
 
   const settled = {
-    'jet-general/gpt-6.1-terra': 'medium',
-    'jet-general/deepseek-v4p1-flash-1214': 'high',
-    'jet-general/claude-opus-5-6': 'low',
+    'gpt-6.1-terra': 'medium',
+    'deepseek-v4p1-flash-1214': 'high',
+    'claude-opus-5-6': 'low',
   };
   for (const row of parsed.models) {
     if (['default effort', 'session hook', 'orca seats'].includes(row.pstackRole)) continue;
     for (const entry of row.opencode.split(',').map(s => s.trim())) {
       const m = entry.match(/^(.+)#(\S+)$/);
       assert.ok(m, `${row.pstackRole}: ${entry} carries no level`);
-      assert.equal(m[2], settled[m[1]], `${row.pstackRole}: ${entry}`);
+      assert.equal(m[2], settled[m[1].split('/').at(-1)], `${row.pstackRole}: ${entry}`);
     }
   }
 

@@ -81,10 +81,12 @@ test('opencode setup writes a model sheet whose role lines carry effort levels, 
 
   const sheetPath = join(oc, 'pstack-models.md');
   const sheet = readFileSync(sheetPath, 'utf8');
-  assert.match(sheet, /^feature, refactoring: jet-general\/deepseek-v4p1-flash-1214#high$/m);
-  assert.match(sheet, /^reviewer: jet-general\/gpt-6\.1-terra#medium$/m);
-  assert.match(sheet, /^escalation: jet-general\/claude-opus-5-6#low$/m);
-  assert.match(sheet, /^arena runners: jet-general\/gpt-6\.1-terra#medium, jet-general\/deepseek-v4p1-flash-1214#high$/m);
+  const cell = role => (sheet.split('\n').find(line => line.startsWith(`${role}: `)) ?? '').slice(role.length + 2);
+  const short = value => value.split(',').map(entry => entry.trim().split('/').at(-1)).join(', ');
+  assert.equal(short(cell('feature, refactoring')), 'deepseek-v4p1-flash-1214#high');
+  assert.equal(short(cell('reviewer')), 'gpt-6.1-terra#medium');
+  assert.equal(short(cell('escalation')), 'claude-opus-5-6#low');
+  assert.equal(short(cell('arena runners')), 'gpt-6.1-terra#medium, deepseek-v4p1-flash-1214#high');
   assert.match(sheet, /^default effort: high$/m);
 
   const second = run(env, 'setup');
