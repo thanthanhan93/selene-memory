@@ -1,0 +1,12 @@
+{
+  "name": "luna-bank",
+  "description": "Memory bank hooks and prompts: context injections, guards, session logs, ledger and sync.",
+  "author": { "name": "selene-memory" },
+  "commands": "./prompts/commands/",
+  "agents": [
+    "./prompts/agents/reviewer.md",
+    "./prompts/agents/thinker.md",
+    "./prompts/agents/implementer.md",
+    "./prompts/agents/researcher.md"
+  ]
+}

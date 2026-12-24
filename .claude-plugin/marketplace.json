@@ -1,0 +1,5 @@
+{
+  "name": "luna-bank",
+  "owner": { "name": "selene-memory" },
+  "plugins": [{ "name": "luna-bank", "source": "./", "description": "Memory bank hooks" }]
+}

@@ -30,6 +30,7 @@
     "gh_ms": { "default": 5000, "env": "BANK_GH_TIMEOUT_MS" },
     "embed_budget_ms": { "default": 5000, "env": "BANK_EMBED_BUDGET_MS" },
     "embed_index_ms": { "default": 120000, "env": "BANK_EMBED_INDEX_TIMEOUT_MS" },
+    "setup_lock_wait_ms": { "default": 120000, "env": "BANK_SETUP_LOCK_WAIT_MS" },
     "lock_wait_ms": { "default": 10000, "env": "BANK_LOCK_WAIT_MS" },
     "lock_stale_ms": { "default": 60000, "env": "BANK_LOCK_STALE_MS" },
     "lock_poll_ms": { "default": 20, "env": "BANK_LOCK_POLL_MS" },
