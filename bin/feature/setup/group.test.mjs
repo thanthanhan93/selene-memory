@@ -53,14 +53,15 @@ test('group inbox and drop reject an unknown group and do not create it', async 
   assert.doesNotMatch(readFileSync(join(bank, 'groups/cds/guide.md'), 'utf8'), /existing lesson/);
 });
 
-test('group usage and errors: usage without on/off/status/learn, --group name, multi-group, no group', () => {
+test('group usage and errors: usage without on/off/status, --group name, multi-group, no group', () => {
   const { home, bank, repo } = fixture('grp-usage-');
   const env = envOf(home, bank);
-  for (const args of [[], ['on'], ['off'], ['status'], ['learn']]) {
+  for (const args of [[], ['on'], ['off'], ['status']]) {
     const r = spawnBank(['group', ...args], { env, cwd: repo });
     assert.equal(r.status, 2, args.join(' '));
     assert.match(r.stderr, /^usage: bank group </);
-    assert.doesNotMatch(r.stderr, /on\|off|status|learn/);
+    assert.doesNotMatch(r.stderr, /on\|off|status/);
+    assert.match(r.stderr, /learn/);
   }
   const noText = spawnBank(['group', 'inbox'], { env, cwd: repo });
   assert.equal(noText.status, 2);
