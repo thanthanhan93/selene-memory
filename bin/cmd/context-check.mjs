@@ -1,16 +1,11 @@
-import { readFileSync } from 'node:fs';
 import { contextCheck } from '../feature/session/context-check.mjs';
 
 export default {
   needsBank: false,
   stdin: true,
-  run() {
-    let raw = '';
-    if (!process.stdin.isTTY) {
-      try { raw = readFileSync(0, 'utf8'); } catch {}
-    }
+  run(_args, { rawStdin }) {
     try {
-      contextCheck(raw);
+      contextCheck(rawStdin ?? '');
     } catch (e) {
       console.error(`bank: context-check: ${/** @type {Error} */ (e).message}`);
     }

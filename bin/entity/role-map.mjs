@@ -1,4 +1,4 @@
-import { appendFileSync, existsSync, readFileSync } from 'node:fs';
+import { appendFileSync, existsSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { BANK } from '../infra/roots.mjs';
@@ -53,6 +53,17 @@ export const roleMissLogPath = (bank = BANK) => join(cacheRoot(bank), 'role-map-
 export const spawningMarkerPath = (bank = BANK) => join(cacheRoot(bank), 'role-map-spawning');
 export const workerSessionsPath = (bank = BANK) => join(cacheRoot(bank), 'role-map-worker-sessions');
 
+/** @param {{ bank?: string, now?: number }} [opts] */
+export function writeSpawningMarker({ bank = BANK, now = Date.now() } = {}) {
+  initCacheDir(bank);
+  const target = spawningMarkerPath(bank);
+  const tmp = `${target}.${process.pid}.tmp`;
+  try {
+    writeFileSync(tmp, `${new Date(now).toISOString()}\n`);
+    renameSync(tmp, target);
+  } catch (e) { rmSync(tmp, { force: true }); throw e; }
+}
+
 /** @param {{ bank?: string, now?: number, windowMs?: number }} [opts] */
 export function spawningMarkerFresh({ bank = BANK, now = Date.now(), windowMs = cfg('timeouts.role_map_spawning_ms') } = {}) {
   let raw = '';
@@ -88,6 +99,39 @@ export function readRoleEntry(handle, bank = BANK) {
     role: v.role,
     mode,
     ...(item ? { item } : {}),
+    registeredAt: typeof v.registeredAt === 'string' ? v.registeredAt : '',
+  };
+}
+
+/** @param {string} handle @param {string} [bank] */
+export const launchEntryPath = (handle, bank = BANK) => (isValidHandle(handle) ? join(roleMapDir(bank), `${handle}.launch.json`) : '');
+
+/** @param {string} handle @param {{ cli?: string, model?: string, worktree?: string, bank?: string, now?: number }} [opts] */
+export function writeLaunchEntry(handle, { cli = '', model = '', worktree = '', bank = BANK, now = Date.now() } = {}) {
+  if (!isValidHandle(handle)) throw new Error(`invalid terminal handle: ${String(handle || '')}`);
+  initCacheDir(bank);
+  const entry = {
+    handle,
+    cli: String(cli ?? ''),
+    model: typeof model === 'string' ? model : '',
+    worktree: typeof worktree === 'string' ? worktree : '',
+    registeredAt: new Date(now).toISOString(),
+  };
+  writeJson(launchEntryPath(handle, bank), entry);
+  return entry;
+}
+
+/** @param {string} handle @param {string} [bank] */
+export function readLaunchEntry(handle, bank = BANK) {
+  const file = launchEntryPath(handle, bank);
+  if (!file) return null;
+  const v = tryJson(file);
+  if (!v || typeof v !== 'object' || Array.isArray(v)) return null;
+  return {
+    handle: typeof v.handle === 'string' && v.handle ? v.handle : handle,
+    cli: typeof v.cli === 'string' ? v.cli : '',
+    model: typeof v.model === 'string' ? v.model : '',
+    worktree: typeof v.worktree === 'string' ? v.worktree : '',
     registeredAt: typeof v.registeredAt === 'string' ? v.registeredAt : '',
   };
 }
@@ -221,4 +265,22 @@ export function markWorkerSession(sid, bank = BANK, role = '') {
     if (prev && (!validRole || prev === validRole || (isSessionWorkerRole(prev) && !isWorkerRole(validRole)))) return;
     appendFileSync(workerSessionsPath(bank), `${validRole ? `${sid}\t${validRole}` : sid}\n`);
   } catch (e) { const err = /** @type {Error} */ (e); console.error(`bank: role-map: markWorkerSession: ${err.message}`); }
+}
+
+/** @param {string} [bank] */
+export const rolesDir = (bank = BANK) => join(cacheRoot(bank), 'roles');
+
+/** @param {string} proj @param {string} [bank] */
+export const dispatcherSessionPath = (proj, bank = BANK) => join(rolesDir(bank), proj, 'dispatcher-session.json');
+
+/** @param {string} proj @param {string} [bank] */
+export function readDispatcherSession(proj, bank = BANK) {
+  if (!proj) return null;
+  const v = tryJson(dispatcherSessionPath(proj, bank));
+  if (!v || typeof v !== 'object' || Array.isArray(v)) return null;
+  return {
+    sessionId: typeof v.sessionId === 'string' ? v.sessionId.trim() : '',
+    address: typeof v.address === 'string' ? v.address.trim() : '',
+    registeredAt: typeof v.registeredAt === 'string' ? v.registeredAt : '',
+  };
 }
