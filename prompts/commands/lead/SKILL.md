@@ -31,21 +31,18 @@ Orca's "no subagents" note is overridden: hiring in-session subagents is this ta
 
 3. **Check and review.**
    - Implementer done: run applicable tests and CI gates on that head, then read the full diff yourself.
-   - When the ticket or the playbook requires an independent reviewer (`bug-fix` names its cases): hire independent `reviewer` with resolved SHAs `<base-sha>..<head-sha>` (never refs).
-   - `CHANGES`/`REJECT`: hire `implementer` to fix (commit on top, never amend).
-   - Two failed rounds: stop and report blocked with the finding, its evidence and the assumption the fixes share.
-   - Coordinator or owner authorizes one more round: run `implementer` with `escalation` (`~/.config/luna-bank/framework/prompts/pstack/models.md`), then review once more; if that fails, stop and report blocked again.
+   - The ticket or the playbook requires an independent reviewer: hire one `reviewer` with resolved SHAs `<base-sha>..<head-sha>` (never refs), once.
+   - Findings: have `implementer` fix once (commit on top, never amend), rerun the tests, and list each finding still open in the PR.
 
 4. **Open the PR.**
    - Before PR: `git fetch`, merge `origin/<default-branch>` (never rebase), run full suite on final head.
-   - Independent review required: get `reviewer` `APPROVE` on exact final head before the PR.
    - PR: open ready (`~/.config/luna-bank/framework/prompts/pstack/bank.md`); own until merge-ready (CI green, no conflict, no open thread).
 
 5. **Close and report.**
    - Start this step only when step 4 holds in full on the final head, CI green included.
    - Read `~/.config/luna-bank/framework/prompts/protocol/kanban.md` (`Todo`, `Review`), run `bank backlog show <id>`, tick finished Todos (`bank backlog todo <id> --done ...`).
    - Read `~/.config/luna-bank/framework/prompts/protocol/log.md`; write log before reporting.
-   - Coordinator-spawned: send `worker_done` once with PR URL, final head SHA, reviewer verdict on that head (or `no independent review required` with the playbook name), log path, exact checks + results, what was not checked, and one `Knowledge:` line naming each note added, corrected or invalidated with its source (`Knowledge: none` when no note changed).
+   - Coordinator-spawned: send `worker_done` once with PR URL, final head SHA, reviewer verdict with the SHA it covers and each finding still open (or `no independent review required` with the playbook name), log path, exact checks + results, what was not checked, and one `Knowledge:` line naming each note added, corrected or invalidated with its source (`Knowledge: none` when no note changed).
    - Owner-invoked: report same summary; stay open.
 
 ## Always
