@@ -262,4 +262,3 @@ test('ledger: defaults project from session list when cwd is not a git repo; unc
   assert.doesNotMatch(rCheckout.stdout, /i-1/);
   void root;
 });
-

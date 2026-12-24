@@ -4,8 +4,9 @@ import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'n
 import { spawnSync } from 'node:child_process';
 import { join } from 'node:path';
 import { SCRIPT, tmp, mkrepo, g } from '../../testkit.mjs';
-import { readActions } from '../../entity/action-ledger.mjs';
-import { writeRoleEntry, readRoleEntry } from '../../entity/role-map.mjs';
+import { spawnProc } from '../../testkit/proc.mjs';
+import { readActions, withLedgerLock } from '../../entity/action-ledger.mjs';
+import { writeRoleEntry, readRoleEntry, sessionHandleDir, sessionHandlePath } from '../../entity/role-map.mjs';
 import { linkText } from '../../entity/backlog.mjs';
 
 function makeSandbox() {
@@ -51,6 +52,18 @@ function runHook(cli, payload, { cwd, env }) {
     input: typeof payload === 'string' ? payload : JSON.stringify(payload),
     encoding: 'utf8',
   });
+}
+
+/** @param {string} cli @param {Record<string, unknown>} payload @param {{ root: string, cwd: string, env: NodeJS.ProcessEnv, t: import('node:test').TestContext, count?: number }} opts */
+async function runHooksAtOnce(cli, payload, { root, cwd, env, t, count = 12 }) {
+  const input = join(root, 'event.json');
+  writeFileSync(input, JSON.stringify(payload));
+  const results = await Promise.all(Array.from({ length: count }, () => spawnProc(
+    '/bin/sh',
+    ['-c', 'input="$1"; shift; exec "$@" < "$input"', 'sh', input, process.execPath, SCRIPT, 'ledger-hook', '--cli', cli],
+    { cwd, env: { ...env, BANK_LOCK_WAIT_MS: '60000', BANK_GIT_TIMEOUT_MS: '60000' }, t },
+  ).done));
+  for (const r of results) assert.deepEqual([r.code, r.out, r.err], [0, '', '']);
 }
 
 /** @param {string} bank @param {string} proj */
@@ -550,6 +563,97 @@ test('session Stop with a non-bank agent falls back to role-map and session role
     ['ses-build-map', 'reviewer', 'APPROVE', '1111111..2222222'],
     ['ses-build-role', 'reviewer', 'CHANGES', '3333333..4444444'],
   ]);
+});
+
+test('session Stop with a non-bank agent finds the reviewer role through the session handle mapping', () => {
+  const { bank, wt, proj, env } = makeSandbox();
+  writeRoleEntry('term_mapped_rev', 'reviewer', { bank });
+  mkdirSync(sessionHandleDir(bank), { recursive: true });
+  writeFileSync(sessionHandlePath('ses-mapped', bank), JSON.stringify({ handle: 'term_mapped_rev' }));
+  const stop = runHook('opencode', {
+    hook_event_name: 'Stop',
+    session_id: 'ses-mapped',
+    cwd: wt,
+    agent: 'build',
+    last_assistant_message: 'VERDICT: APPROVE\nREVIEWED: 1111111..2222222',
+  }, { cwd: wt, env });
+  assert.equal(stop.status, 0, stop.stderr);
+
+  assert.deepEqual(rowsOf(bank, proj).map(r => [r.action, r.session, r.actor, r.role, r.meta.verdict]), [
+    ['review', 'ses-mapped', 'term_mapped_rev', 'reviewer', 'APPROVE'],
+  ]);
+});
+
+test('simultaneous duplicate subagent Stops write one unit:done and one review', async t => {
+  const { root, bank, wt, proj, env } = makeSandbox();
+  const disp = runHook('claude', {
+    hook_event_name: 'PostToolUse',
+    session_id: 'parent-race',
+    cwd: wt,
+    tool_name: 'Agent',
+    tool_input: { subagent_type: 'reviewer', prompt: 'review' },
+    tool_response: { agentId: 'child-race' },
+  }, { cwd: wt, env });
+  assert.equal(disp.status, 0, disp.stderr);
+  await runHooksAtOnce('claude', {
+    hook_event_name: 'SubagentStop',
+    session_id: 'parent-race',
+    cwd: wt,
+    agent_id: 'child-race',
+    agent_type: 'reviewer',
+    last_assistant_message: 'VERDICT: APPROVE\nREVIEWED: 1111111..2222222',
+  }, { root, cwd: wt, env, t });
+  assert.deepEqual(rowsOf(bank, proj).map(r => r.action), ['dispatch', 'unit:done', 'review']);
+});
+
+test('simultaneous duplicate session Stops write one review', async t => {
+  const { root, bank, wt, proj, env } = makeSandbox();
+  await runHooksAtOnce('opencode', {
+    hook_event_name: 'Stop',
+    session_id: 'ses-race',
+    cwd: wt,
+    agent: 'reviewer',
+    last_assistant_message: 'VERDICT: APPROVE\nREVIEWED: 1111111..2222222',
+  }, { root, cwd: wt, env, t });
+  assert.deepEqual(rowsOf(bank, proj).map(r => r.action), ['review']);
+});
+
+test('simultaneous duplicate orca worker_done events write one unit:done and one review', async t => {
+  const { root, bank, repo, wt, proj, env } = makeSandbox();
+  const start = runHook('claude', {
+    hook_event_name: 'PostToolUse',
+    session_id: 'lead-race',
+    cwd: repo,
+    tool_name: 'Bash',
+    tool_input: { command: `orca orchestration worker-start --agent claude --worktree path:${wt} --spec "Read prompts/agents/reviewer.md" --json` },
+    tool_response: { stdout: JSON.stringify({ result: { dispatchId: 'ctx_ace1', terminal: 'term_race' } }) },
+  }, { cwd: repo, env });
+  assert.equal(start.status, 0, start.stderr);
+  await runHooksAtOnce('claude', {
+    hook_event_name: 'PostToolUse',
+    session_id: 'worker-race',
+    cwd: wt,
+    tool_name: 'Bash',
+    tool_input: { command: 'orca orchestration send --type worker_done --from term_race --dispatch-id ctx_ace1 --subject done --body "VERDICT: APPROVE"' },
+    tool_response: '',
+  }, { root, cwd: wt, env, t });
+  assert.deepEqual(rowsOf(bank, proj).map(r => r.action), ['dispatch', 'unit:done', 'review']);
+});
+
+test('a Stop that cannot take the ledger lock reports it, writes nothing and exits 0', () => {
+  const { bank, wt, proj, env } = makeSandbox();
+  withLedgerLock(proj, () => {
+    const stop = runHook('opencode', {
+      hook_event_name: 'Stop',
+      session_id: 'ses-locked',
+      cwd: wt,
+      agent: 'reviewer',
+      last_assistant_message: 'VERDICT: APPROVE',
+    }, { cwd: wt, env: { ...env, BANK_LOCK_WAIT_MS: '1' } });
+    assert.equal(stop.status, 0);
+    assert.match(stop.stderr, /ledger demo-proj: lock held by another writer/);
+  }, { bank });
+  assert.deepEqual(rowsOf(bank, proj), []);
 });
 
 test('dropped kinds are never written: git commit/merge and log-close Bash events, backlog comment/todo, role-register', () => {

@@ -3,9 +3,9 @@ import { resolve } from 'node:path';
 import { BANK } from '../../infra/roots.mjs';
 import { branch, project } from '../../infra/git.mjs';
 import { orcaJson } from '../../infra/orca.mjs';
-import { appendAction, FINDING_KINDS, GENERIC_ROLE, readActions } from '../../entity/action-ledger.mjs';
+import { appendAction, FINDING_KINDS, GENERIC_ROLE, readActions, withLedgerLock } from '../../entity/action-ledger.mjs';
 import { bdir, claimedBy } from '../../entity/backlog.mjs';
-import { botRoleFromCwd, isValidHandle, orcaTerminalHandle, readLaunchEntry, readRoleEntry, readSessionRoles, roleMode, writeLaunchEntry, writeRoleEntry, writeSpawningMarker } from '../../entity/role-map.mjs';
+import { botRoleFromCwd, isValidHandle, orcaTerminalHandle, readLaunchEntry, readRoleEntry, readSessionHandle, readSessionRoles, roleMode, writeLaunchEntry, writeRoleEntry, writeSpawningMarker } from '../../entity/role-map.mjs';
 import { hasFlag, readFlag, resolveToken, splitCommandSegments } from '../../infra/shell-parse.mjs';
 
 const REVIEWER_ROLES = new Set(['reviewer']);
@@ -482,7 +482,9 @@ function handleOrcaWorkerDone(tokens, event, { bank, cwd, env, cli }) {
     if (rows[i].action === 'dispatch' && rows[i].meta?.dispatch_id === dispatchId) { dispatchRow = rows[i]; break; }
   }
   if (!dispatchRow) return;
-  if (rows.some(r => r.action === 'unit:done' && r.meta?.dispatch_id === dispatchId)) return;
+  /** @param {Array<Record<string, any>>} ledger */
+  const isDone = ledger => ledger.some(r => r.action === 'unit:done' && r.meta?.dispatch_id === dispatchId);
+  if (isDone(rows)) return;
   const handle = from || orcaTerminalHandle(env);
   const roleEntry = handle ? readRoleEntry(handle, bank) : null;
   let role = roleEntry?.role || undefined;
@@ -502,46 +504,50 @@ function handleOrcaWorkerDone(tokens, event, { bank, cwd, env, cli }) {
   }
   const report = parseReportFields(`${subject}\n${body}`);
   const detail = `dispatch=${dispatchId || '-'} role=${role || '?'} status=${outcome}${report.commit ? ` commit=${report.commit}` : ''}`;
-  appendAction(
-    {
-      action: 'unit:done',
-      cli,
-      session: event.session_id || '',
-      ...(from ? { actor: from } : {}),
-      ...(role ? { role } : {}),
-      ...(item ? { item } : {}),
-      detail,
-      meta: { via: 'orca', child_session: event.session_id || null, dispatch_id: dispatchId, task_id: taskId, status: outcome, commit: report.commit, tests: report.tests },
-    },
-    { bank, cwd, env },
-  );
-  const sessionReview = rows.some(r => r.action === 'review' && r.cli === cli
-    && r.meta?.via === 'session' && String(r.session || '') === String(event.session_id || '')
-    && sameReviewReport(r.meta, report));
-  if (REVIEWER_ROLES.has(/** @type {string} */ (role)) && !sessionReview) {
+  withLedgerLock(proj, () => {
+    const current = readActions({ project: proj, bank });
+    if (isDone(current)) return;
     appendAction(
       {
-        action: 'review',
+        action: 'unit:done',
         cli,
         session: event.session_id || '',
         ...(from ? { actor: from } : {}),
-        role,
+        ...(role ? { role } : {}),
         ...(item ? { item } : {}),
-        detail: `dispatch=${dispatchId || '-'} verdict=${report.verdict || '-'} range=${report.range || '-'}`,
-        meta: {
-          via: 'orca',
-          child_session: event.session_id || null,
-          dispatch_id: dispatchId,
-          verdict: report.verdict,
-          ...(report.verdict === null && report.verdict_raw ? { verdict_raw: report.verdict_raw } : {}),
-          range: report.range,
-          findings: report.findings,
-          findings_by_kind: report.findings_by_kind,
-        },
+        detail,
+        meta: { via: 'orca', child_session: event.session_id || null, dispatch_id: dispatchId, task_id: taskId, status: outcome, commit: report.commit, tests: report.tests },
       },
       { bank, cwd, env },
     );
-  }
+    const sessionReview = current.some(r => r.action === 'review' && r.cli === cli
+      && r.meta?.via === 'session' && String(r.session || '') === String(event.session_id || '')
+      && sameReviewReport(r.meta, report));
+    if (REVIEWER_ROLES.has(/** @type {string} */ (role)) && !sessionReview) {
+      appendAction(
+        {
+          action: 'review',
+          cli,
+          session: event.session_id || '',
+          ...(from ? { actor: from } : {}),
+          role,
+          ...(item ? { item } : {}),
+          detail: `dispatch=${dispatchId || '-'} verdict=${report.verdict || '-'} range=${report.range || '-'}`,
+          meta: {
+            via: 'orca',
+            child_session: event.session_id || null,
+            dispatch_id: dispatchId,
+            verdict: report.verdict,
+            ...(report.verdict === null && report.verdict_raw ? { verdict_raw: report.verdict_raw } : {}),
+            range: report.range,
+            findings: report.findings,
+            findings_by_kind: report.findings_by_kind,
+          },
+        },
+        { bank, cwd, env },
+      );
+    }
+  }, { bank });
 }
 
 /** @param {string[]} tokens @param {Record<string, any>} event @param {HookCtx} ctx */
@@ -626,47 +632,98 @@ function handleSubagentStop(event, { bank, cwd, env, cli }) {
   const session = event.session_id ? String(event.session_id) : '';
   const proj = project(cwd);
   const actor = String(event.actor || orcaTerminalHandle(env) || '?');
-  const rows = proj ? readActions({ project: proj, bank }) : [];
-  const first = childSession
-    ? rows.find(r => r.action === 'unit:done' && r.cli === cli && r.meta?.via === 'subagent' && r.meta?.child_session === childSession)
-    : undefined;
-  const matched = proj && !first ? matchSubagentDispatch(rows, { cli, actor, childSession, session }) : null;
-  if (!first && !matched) return;
-  let role = first ? first.role : normalizeRole(event.agent_type);
-  if (matched?.role && matched.role !== '?' && isRefinableRole(role)) role = matched.role;
-  const br = branch(cwd) || '';
-  const claimed = proj && br && br !== '?' && br !== 'HEAD' ? claimedBy(proj, br, bank) : '';
-  const item = first ? first.item || undefined : claimed || matched?.item || undefined;
-  const status = event.status ? String(event.status) : 'stopped';
-  const report = parseReportFields(event.last_assistant_message);
-  if (!first) {
-    appendAction(
-      {
-        action: 'unit:done',
-        cli,
-        session: event.session_id || '',
-        role,
-        ...(item !== undefined ? { item } : {}),
-        detail: `child=${childSession || '-'} role=${role} status=${status}${report.commit ? ` commit=${report.commit}` : ''}`,
-        meta: { via: 'subagent', child_session: childSession, dispatch_id: null, status, commit: report.commit, tests: report.tests },
-      },
-      { bank, cwd, env },
-    );
+  withLedgerLock(proj, () => {
+    const rows = readActions({ project: proj, bank });
+    const first = childSession
+      ? rows.find(r => r.action === 'unit:done' && r.cli === cli && r.meta?.via === 'subagent' && r.meta?.child_session === childSession)
+      : undefined;
+    const matched = !first ? matchSubagentDispatch(rows, { cli, actor, childSession, session }) : null;
+    if (!first && !matched) return;
+    let role = first ? first.role : normalizeRole(event.agent_type);
+    if (matched?.role && matched.role !== '?' && isRefinableRole(role)) role = matched.role;
+    const br = branch(cwd) || '';
+    const claimed = br && br !== '?' && br !== 'HEAD' ? claimedBy(proj, br, bank) : '';
+    const item = first ? first.item || undefined : claimed || matched?.item || undefined;
+    const status = event.status ? String(event.status) : 'stopped';
+    const report = parseReportFields(event.last_assistant_message);
+    if (!first) {
+      appendAction(
+        {
+          action: 'unit:done',
+          cli,
+          session: event.session_id || '',
+          role,
+          ...(item !== undefined ? { item } : {}),
+          detail: `child=${childSession || '-'} role=${role} status=${status}${report.commit ? ` commit=${report.commit}` : ''}`,
+          meta: { via: 'subagent', child_session: childSession, dispatch_id: null, status, commit: report.commit, tests: report.tests },
+        },
+        { bank, cwd, env },
+      );
+    }
+    const latestReview = rows.filter(r => r.action === 'review' && r.cli === cli && r.meta?.via === 'subagent' && r.meta?.child_session === childSession).at(-1);
+    const repeatsLatestReview = latestReview !== undefined && sameReviewReport(latestReview.meta, report);
+    if (REVIEWER_ROLES.has(/** @type {string} */ (role)) && (report.verdict || report.verdict_raw) && !repeatsLatestReview) {
+      appendAction(
+        {
+          action: 'review',
+          cli,
+          session: event.session_id || '',
+          role,
+          ...(item !== undefined ? { item } : {}),
+          detail: `child=${childSession || '-'} verdict=${report.verdict || '-'} range=${report.range || '-'}`,
+          meta: {
+            via: 'subagent',
+            child_session: childSession,
+            dispatch_id: null,
+            verdict: report.verdict,
+            ...(report.verdict === null && report.verdict_raw ? { verdict_raw: report.verdict_raw } : {}),
+            range: report.range,
+            findings: report.findings,
+            findings_by_kind: report.findings_by_kind,
+          },
+        },
+        { bank, cwd, env },
+      );
+    }
+  }, { bank });
+}
+
+/** @param {Record<string, any>} event @param {HookCtx} ctx */
+function handleSessionStop(event, { bank, cwd, env, cli }) {
+  const sessionId = String(event.session_id || event.conversationId || '');
+  const proj = project(cwd);
+  const rawRole = event.agent_type || event.agent || event.role || '';
+  let role = rawRole ? normalizeRole(rawRole) : '?';
+  const given = String(event.actor || orcaTerminalHandle(env) || '');
+  const actor = given && given !== '?' ? given : readSessionHandle(sessionId, bank);
+  if (!roleMode(role)) {
+    const entry = actor ? readRoleEntry(actor, bank) : null;
+    if (entry?.role) role = entry.role;
+    else {
+      const sessionRole = sessionId ? readSessionRoles(bank).get(sessionId) : '';
+      role = sessionRole || botRoleFromCwd(cwd) || '?';
+    }
   }
-  const latestReview = rows.filter(r => r.action === 'review' && r.cli === cli && r.meta?.via === 'subagent' && r.meta?.child_session === childSession).at(-1);
-  const repeatsLatestReview = latestReview !== undefined && sameReviewReport(latestReview.meta, report);
-  if (REVIEWER_ROLES.has(/** @type {string} */ (role)) && (report.verdict || report.verdict_raw) && !repeatsLatestReview) {
+  if (!REVIEWER_ROLES.has(role)) return;
+  const report = parseReportFields(event.last_assistant_message);
+  if (!(report.verdict || report.verdict_raw)) return;
+  withLedgerLock(proj, () => {
+    const rows = readActions({ project: proj, bank });
+    const latestReview = rows.filter(r => r.action === 'review' && r.cli === cli
+      && (r.meta?.via === 'session' || r.meta?.via === 'orca')
+      && String(r.session || '') === sessionId).at(-1);
+    if (latestReview !== undefined && sameReviewReport(latestReview.meta, report)) return;
     appendAction(
       {
         action: 'review',
         cli,
-        session: event.session_id || '',
+        session: sessionId,
+        ...(actor ? { actor } : {}),
         role,
-        ...(item !== undefined ? { item } : {}),
-        detail: `child=${childSession || '-'} verdict=${report.verdict || '-'} range=${report.range || '-'}`,
+        detail: `session=${sessionId || '-'} verdict=${report.verdict || '-'} range=${report.range || '-'}`,
         meta: {
-          via: 'subagent',
-          child_session: childSession,
+          via: 'session',
+          child_session: null,
           dispatch_id: null,
           verdict: report.verdict,
           ...(report.verdict === null && report.verdict_raw ? { verdict_raw: report.verdict_raw } : {}),
@@ -677,53 +734,7 @@ function handleSubagentStop(event, { bank, cwd, env, cli }) {
       },
       { bank, cwd, env },
     );
-  }
-}
-
-/** @param {Record<string, any>} event @param {HookCtx} ctx */
-function handleSessionStop(event, { bank, cwd, env, cli }) {
-  const sessionId = String(event.session_id || event.conversationId || '');
-  const proj = project(cwd);
-  const rawRole = event.agent_type || event.agent || event.role || '';
-  let role = rawRole ? normalizeRole(rawRole) : '?';
-  const actor = String(event.actor || orcaTerminalHandle(env) || '');
-  if (!roleMode(role)) {
-    const entry = actor && actor !== '?' ? readRoleEntry(actor, bank) : null;
-    if (entry?.role) role = entry.role;
-    else {
-      const sessionRole = sessionId ? readSessionRoles(bank).get(sessionId) : '';
-      role = sessionRole || botRoleFromCwd(cwd) || '?';
-    }
-  }
-  if (!REVIEWER_ROLES.has(role)) return;
-  const report = parseReportFields(event.last_assistant_message);
-  if (!(report.verdict || report.verdict_raw)) return;
-  const rows = proj ? readActions({ project: proj, bank }) : [];
-  const latestReview = rows.filter(r => r.action === 'review' && r.cli === cli
-    && (r.meta?.via === 'session' || r.meta?.via === 'orca')
-    && String(r.session || '') === sessionId).at(-1);
-  if (latestReview !== undefined && sameReviewReport(latestReview.meta, report)) return;
-  appendAction(
-    {
-      action: 'review',
-      cli,
-      session: sessionId,
-      ...(actor && actor !== '?' ? { actor } : {}),
-      role,
-      detail: `session=${sessionId || '-'} verdict=${report.verdict || '-'} range=${report.range || '-'}`,
-      meta: {
-        via: 'session',
-        child_session: null,
-        dispatch_id: null,
-        verdict: report.verdict,
-        ...(report.verdict === null && report.verdict_raw ? { verdict_raw: report.verdict_raw } : {}),
-        range: report.range,
-        findings: report.findings,
-        findings_by_kind: report.findings_by_kind,
-      },
-    },
-    { bank, cwd, env },
-  );
+  }, { bank });
 }
 
 /** @param {string} cmd */

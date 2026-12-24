@@ -3,8 +3,10 @@ import { dirname, join } from 'node:path';
 import { BANK } from '../infra/roots.mjs';
 import { cfg, DAY_MS } from '../infra/config.mjs';
 import { branch, project } from '../infra/git.mjs';
+import { withLock } from '../infra/lock.mjs';
 import { DATE_RE, today } from '../infra/time.mjs';
 import { claimedBy } from './backlog.mjs';
+import { cacheRoot, initCacheDir } from './cache.mjs';
 import { isProjectName } from './project.mjs';
 import {
   botRoleFromCwd,
@@ -120,6 +122,24 @@ export function appendAction(event = {}, { bank = BANK, cwd = process.cwd(), env
     const err = /** @type {Error} */ (e);
     console.error(`bank: action-ledger: ${err.message}`);
     return null;
+  }
+}
+
+/** Runs a read-check-append of one project's ledger while no other process runs one; a failure is reported and appends nothing.
+ * @param {string} proj @param {() => void} fn @param {{ bank?: string }} [opts] */
+export function withLedgerLock(proj, fn, { bank = BANK } = {}) {
+  if (!proj || !isProjectName(proj) || !bank || !existsSync(bank)) return;
+  try {
+    initCacheDir(bank);
+    withLock(join(cacheRoot(bank), 'ledger', proj), fn, {
+      waitMs: cfg('timeouts.lock_wait_ms'),
+      staleMs: cfg('timeouts.lock_stale_ms'),
+      pollMs: cfg('timeouts.lock_poll_ms'),
+      label: `ledger ${proj}`,
+    });
+  } catch (e) {
+    const err = /** @type {Error} */ (e);
+    console.error(`bank: action-ledger: ${err.message}`);
   }
 }
 
