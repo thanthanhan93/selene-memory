@@ -139,8 +139,7 @@ export async function snapshotBank(msgFile = '') {
     if (name) messages.push({ level: 'warn', text: `bank sync: held back ${f} (possible secret ${name})` });
     return !!name;
   });
-  let snap = await runGit(['add', '-A']);
-  if (snap.status === 0 && held.length) snap = await runGit(['reset', '-q', '--', ...held]);
+  let snap = await runGit(['add', '-A', '--', '.', ...held.map(f => `:(exclude,literal)${f}`)]);
   let committed = false;
   if (snap.status === 0 && (await runGit(['diff', '--cached', '--quiet'])).status !== 0) {
     const day = today();

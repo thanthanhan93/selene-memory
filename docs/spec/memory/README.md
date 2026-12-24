@@ -51,10 +51,10 @@ Scope: the whole bank.
 
 | Input | Condition | Observable result | On failure |
 |---|---|---|---|
-| bank | normal | `bank check: ok` or `bank check: <n> error, <m> warn`; error findings under `ERROR`, warn findings grouped under `[Summaries]`, `[Notes]`, `[Refs]`, `[Groups]`, `[Session size]`; then a `SIZE (chars)` table with one row per group showing what a main session of that group loads (resolved `prompts/group-protocol.md`, bank `me.md`, group `guide.md`, today's inbox entries, as `bank context` shows) and the `context.total_warn_chars` limit; plain text; exit 1 on any error, else 0 | user fixes the file |
+| bank | normal | `bank check: ok` or `bank check: <n> error, <m> warn`; error findings under `ERROR`, warn findings grouped under `[Summaries]`, `[Notes]`, `[Refs]`, `[Groups]`, `[Session size]`; then a `SIZE (chars)` table with one row per group showing what a main session of that group loads (the resolved `prompts/group-protocol.md`, bank `me.md`, and the group notebook: `guide.md` plus inbox entries, as `bank context` shows) and the `context.total_warn_chars` limit; plain text; exit 1 on any error, else 0 | user fixes the file |
 | bank | missing | missing-bank message on stderr, exit 1 | none |
 | knowledge note | missing frontmatter | error | - |
-| knowledge note | missing `created` or `summary`, or missing `source` (`source` may be per-fact as `(source: ...)`; not required for an invalidation-only fact note or an overview) | error | - |
+| knowledge note | missing `created` or `summary`, or missing `source` (`source` may be per-fact as `(source: ...)`; not required for an overview or a note whose fact lines are all invalidated) | error | - |
 | any `.md` file under the bank | matches a secret-detection pattern | error with path:line and pattern name, never the value | - |
 | `groups/<group>/group.json` | missing or invalid: not a JSON object with string arrays `repos` and `bots` | error | - |
 | `groups/<group>/guide.md` | missing | error | - |
@@ -67,7 +67,7 @@ Scope: the whole bank.
 | note `summary:` | over 80 chars | warn: `<path>: summary <n> chars`, shorten to one line | - |
 | non-overview live note | over `knowledge.note_warn_chars` | warn: split into sub-subject notes | - |
 | knowledge refs | line ref `file:123`, missing source path, or unknown commit | warn: reference the file only / missing path / unknown commit; invalidated notes and invalidated fact lines skipped | - |
-| group session load | resolved `prompts/group-protocol.md`, bank `me.md`, group `guide.md` and today's inbox entries over `context.total_warn_chars` | warn only | - |
+| group session load | the resolved `prompts/group-protocol.md`, bank `me.md`, and the group notebook (`guide.md` plus inbox entries, as `bank context` shows) over `context.total_warn_chars` | warn only | - |
 
 A `guide.md` names a howto page when it contains `howto/<name>.md`, or a backticked `<name>.md` on a `read ... first` pointer line, or a backticked filename that matches an existing page under `howto/`.
 Every Markdown page under `groups/<group>/howto/` must be named, and every named page must exist.

@@ -67,11 +67,21 @@ test('knowledgeFiles: lists invalidated notes; callers exclude them via isInvali
   assert.equal(isInvalid(fmOf('p/live.md')), false);
 });
 
-test('noteProblems: subject note with per-fact (source: ...) needs no frontmatter source; overview still does', () => {
+test('noteProblems: subject note with per-fact (source: ...) needs no frontmatter source; overview may omit source', () => {
   const body = '- Fact one (source: src/a.ts)\n- Fact two (source: cmd foo(1), 2026-11-22)\n';
   assert.deepEqual(noteProblems(N, { created: 'c', summary: 'x' }, body), []);
   assert.deepEqual(noteProblems(N, { created: 'c', summary: 'x' }, '- No source here\n'), [`${N}: missing frontmatter field 'source'`]);
-  assert.deepEqual(noteProblems('knowledge/p/overview.md', { created: 'c', summary: 'x' }, body), ['knowledge/p/overview.md: missing frontmatter field \'source\'']);
+  assert.deepEqual(noteProblems('knowledge/p/overview.md', { created: 'c', summary: 'x' }, body), []);
+  assert.deepEqual(noteProblems('overview.md', { created: 'c', summary: 'x' }, '- No source here\n'), []);
+});
+
+test('noteProblems: invalidation-only note needs no source; live fact note without source fails', () => {
+  const dead = '- Old fact (source: src/a.ts; invalid_at: 2026-11-22)\n';
+  assert.deepEqual(noteProblems(N, { created: 'c', summary: 'x' }, dead), []);
+  assert.deepEqual(noteProblems(N, { created: 'c', summary: 'x' }, '- Live fact\n- Old fact (invalid_at: 2026-11-22)\n'), [`${N}: missing frontmatter field 'source'`]);
+  assert.deepEqual(noteProblems(N, { created: 'c', summary: 'x' }, '- Live fact\n'), [`${N}: missing frontmatter field 'source'`]);
+  assert.deepEqual(noteProblems(N, { created: 'c', summary: 'x' }), [`${N}: missing frontmatter field 'source'`]);
+  assert.deepEqual(noteProblems(N, { summary: 'x' }, dead), [`${N}: missing frontmatter field 'created'`]);
 });
 
 test('extractFactSource / factSources / isInvalidFactLine / stripInvalidFacts', () => {

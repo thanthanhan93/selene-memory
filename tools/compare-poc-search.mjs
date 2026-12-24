@@ -1,4 +1,4 @@
-// Tool: compare new bank search with the PoC on one temp bank. Run: node tools/compare-poc-search.mjs [--poc <dir>]. Used by: SM-2 search check.
+// Tool: compare new bank search with the PoC on one temp bank. Run: node tools/compare-poc-search.mjs [--poc <dir>]. Used by: owner.
 import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';

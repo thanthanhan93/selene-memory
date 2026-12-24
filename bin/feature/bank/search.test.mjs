@@ -604,6 +604,18 @@ test('per-fact invalid_at strips only the invalidated fact from search while kee
   rmSync(b, { recursive: true });
 });
 
+test('cache: existing .cache/.gitignore is preserved by search', async () => {
+  const b = tmp();
+  put(b, 'knowledge/p/a.md', note('Alpha note', 's', 'alpha body'));
+  mkdirSync(join(b, '.cache'), { recursive: true });
+  writeFileSync(join(b, '.cache', '.gitignore'), 'keep-me\n');
+  const res = await search(b, 'alpha', { mode: 'fts' });
+  assert.equal(res.length, 1);
+  assert.equal(res[0].path, 'knowledge/p/a.md');
+  assert.equal(readFileSync(join(b, '.cache', '.gitignore'), 'utf8'), 'keep-me\n');
+  rmSync(b, { recursive: true });
+});
+
 test('all-invalid fact lines exclude the note from FTS and semantic search, also after transitioning from live', async () => {
   const b = tmp(), e = stub();
   put(b, 'knowledge/p/dead.md', '---\ncreated: 2026-11-22\nsummary: Zebra facts\n---\n## Facts\n- Zebra is striped (source: src/a.ts; invalid_at: 2026-11-22)\n');

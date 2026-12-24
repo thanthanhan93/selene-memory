@@ -111,6 +111,24 @@ test('bank sync: holds back a secret file while committing and pushing the rest'
   assert.match(g(env.bank, 'status', '--porcelain', '-uall'), /\?\? work\/myproj\/secret\.md/);
 });
 
+test('bank sync: held-back secret keeps a staged clean version committed while the worktree secret stays local', () => {
+  const env = mkSyncRepos();
+  const token = 'ghp_' + 'a'.repeat(36);
+  put(env.bank, 'a.md', '# Clean\n');
+  g(env.bank, 'add', 'a.md');
+  put(env.bank, 'a.md', `token ${token}\n`);
+  const r = run(env.bank, env.bank, 'sync');
+  assert.equal(r.status, 0, r.stderr);
+  assert.match(r.stderr, /bank sync: held back a\.md \(possible secret github token\)/);
+  const snaps = snapshots(env.bank);
+  assert.equal(snaps.length, 1);
+  assert.equal(g(env.bank, 'show', `${snaps[0]}:a.md`), '# Clean\n');
+  assert.equal(g(env.remote, 'show', `${snaps[0]}:a.md`), '# Clean\n');
+  assert.equal(readFileSync(join(env.bank, 'a.md'), 'utf8'), `token ${token}\n`);
+  assert.ok(!g(env.bank, 'log', '-p', '--all', '--format=%s').includes(token));
+  assert.match(g(env.bank, 'status', '--porcelain', '-uall'), /^ M a\.md\n$/);
+});
+
 test('bank sync: .gitignore keeps group inbox and cases out of the commit while guide is committed', () => {
   const env = mkSyncRepos();
   put(env.bank, '.gitignore', 'groups/cds/inbox.jsonl\ngroups/cds/cases.jsonl\n');

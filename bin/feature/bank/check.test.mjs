@@ -96,6 +96,42 @@ test('check: secret in me.md, group guide and howto errors without printing the 
   assert.doesNotMatch(r.stdout + r.stderr, /possible secret/);
 });
 
+test('check: secret in hidden markdown paths errors with location and no value; clean hidden markdown passes', () => {
+  const secret = 'AKIA' + 'ABCDEFGHIJKLMNOP';
+  for (const rel of ['.private/secret.md', 'docs/.hidden/secret.md']) {
+    const bank = tmp('chk-hidden-secret-');
+    put(bank, rel, `token ${secret}\n`);
+    const r = checkRun(bank);
+    assert.equal(r.status, 1, rel);
+    assert.ok(r.stdout.includes(`${rel}:1: possible secret (aws key); remove or rotate`), `${rel}: ${r.stdout}`);
+    assert.ok(!r.stdout.includes(secret), rel);
+    assert.ok(!r.stderr.includes(secret), rel);
+  }
+  const clean = tmp('chk-hidden-ok-');
+  put(clean, '.private/clean.md', 'plain text\n');
+  put(clean, 'docs/.hidden/clean.md', 'plain text\n');
+  const r = checkRun(clean);
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  assert.doesNotMatch(r.stdout + r.stderr, /possible secret/);
+});
+
+test('check: overview and invalidation-only notes pass without source; live fact note without source fails', () => {
+  const bank = tmp('chk-source-');
+  put(bank, 'knowledge/p/overview.md', noteText({ source: '', body: '- Overview line\n' }));
+  let r = checkRun(bank);
+  assert.equal(r.status, 0, r.stdout);
+  put(bank, 'knowledge/p/dead.md', noteText({ source: '', body: '- Old fact (source: src/a.ts; invalid_at: 2026-11-22)\n' }));
+  r = checkRun(bank);
+  assert.equal(r.status, 0, r.stdout);
+  put(bank, 'knowledge/p/live.md', noteText({ source: '', body: '- Live fact\n' }));
+  r = checkRun(bank);
+  assert.equal(r.status, 1, r.stdout);
+  assert.match(r.stdout, /knowledge\/p\/live\.md: missing frontmatter field 'source'/);
+  put(bank, 'knowledge/p/live.md', noteText({ source: '', body: '- Live fact (source: src/a.ts)\n' }));
+  r = checkRun(bank);
+  assert.equal(r.status, 0, r.stdout);
+});
+
 test('check: group.json missing or invalid errors; valid passes', () => {
   const bank = tmp('chk-group-');
   put(bank, 'groups/g/guide.md', '# Guide\n');
@@ -329,4 +365,26 @@ test('check: session load over total_warn_chars warns; short guide under the lim
   assert.equal(r.status, 0, r.stdout);
   assert.doesNotMatch(r.stdout, /session load/);
   assert.match(r.stdout, / {2}g\s+\d+ \/ 60000/);
+});
+
+test('check: inbox entries count toward session load and can trip total_warn_chars', () => {
+  const over = tmp('chk-inbox-over-');
+  put(over, 'groups/g/group.json', '{"repos":[],"bots":[]}');
+  put(over, 'groups/g/guide.md', '# Guide\n');
+  const inbox = Array.from({ length: 5 }, (_, i) => JSON.stringify({ at: '2026-01-01T00:00:00.000Z', text: `inbox entry ${i} ${'x'.repeat(40)}` })).join('\n') + '\n';
+  put(over, 'groups/g/inbox.jsonl', inbox);
+  let r = checkRun(over, { env: { BANK_CTX_TOTAL_WARN_CHARS: '200' } });
+  assert.equal(r.status, 0, r.stdout);
+  assert.match(r.stdout, /\[Session size\] 1/);
+  const m = r.stdout.match(/warn: groups\/g: session load (\d+) chars, warn at 200/);
+  assert.ok(m, r.stdout);
+  assert.ok(Number(m[1]) > 200);
+  assert.match(r.stdout, new RegExp(`  g\\s+${m[1]} / 200`));
+  const under = tmp('chk-inbox-ok-');
+  put(under, 'groups/g/group.json', '{"repos":[],"bots":[]}');
+  put(under, 'groups/g/guide.md', '# Guide\n');
+  put(under, 'groups/g/inbox.jsonl', '{"text":"short"}\n');
+  r = checkRun(under);
+  assert.equal(r.status, 0, r.stdout);
+  assert.doesNotMatch(r.stdout, /session load/);
 });

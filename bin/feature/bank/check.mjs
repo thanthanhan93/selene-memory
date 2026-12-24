@@ -112,7 +112,7 @@ function staleRefWarns() {
 function secretProblems() {
   const bad = /** @type {string[]} */ ([]);
   for (const rel of mdsDeep(BANK, { soft: true })) {
-    if (rel.split('/').some(s => s.startsWith('.'))) continue;
+    if (rel === '.git' || rel.startsWith('.git/')) continue;
     if (scanExempt(rel)) continue;
     for (const { line, name } of secretHits(load2(join(BANK, rel)))) {
       bad.push(`${rel}:${line}: possible secret (${name}); remove or rotate`);
