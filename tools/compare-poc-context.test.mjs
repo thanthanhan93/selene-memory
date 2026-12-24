@@ -64,7 +64,8 @@ test('protocol on one side and missing on the other fails even when the rest is 
   );
   assert.equal(r.same, false);
   assert.deepEqual(r.protocol, ['protocol occurrences in stdout: poc=1 new=0']);
-  assert.equal(r.pStdout, r.nStdout);
+  assert.equal(r.pStdout, `${GUIDE}<PROTOCOL>`);
+  assert.equal(r.nStdout, GUIDE);
 });
 
 test('protocol twice on one side and once on the other fails even when the rest is identical', () => {
@@ -78,7 +79,26 @@ test('protocol twice on one side and once on the other fails even when the rest 
   );
   assert.equal(r.same, false);
   assert.deepEqual(r.protocol, ['protocol occurrences in stdout: poc=2 new=1']);
-  assert.equal(r.pStdout, r.nStdout);
+  assert.equal(r.pStdout, `${GUIDE}<PROTOCOL><PROTOCOL>`);
+  assert.equal(r.nStdout, `${GUIDE}<PROTOCOL>`);
+});
+
+test('a protocol moved relative to guide, me and inbox fails even when its count matches', () => {
+  const meta = { kind: { name: 'one-group bot' }, cmdKey: 'group cds' };
+  const middleOut = `${GUIDE}\n${PROTO_OLD.trim()}\n\n${INBOX}`;
+  const endOut = `${GUIDE}\n\n${INBOX}${PROTO_NEW}`;
+  const r = compareRun(
+    { status: 0, stdout: middleOut, stderr: '' },
+    { status: 0, stdout: endOut, stderr: '' },
+    meta,
+    CTX,
+  );
+  assert.equal(r.same, false);
+  assert.deepEqual(r.protocol, []);
+  assert.deepEqual(r.expectProblems, []);
+  assert.notEqual(r.pStdout, r.nStdout);
+  assert.ok(r.pStdout.indexOf('<PROTOCOL>') < r.pStdout.indexOf(INBOX));
+  assert.ok(r.nStdout.indexOf('<PROTOCOL>') > r.nStdout.indexOf(INBOX));
 });
 
 test('a change in surrounding guide, me or inbox text or order still fails', () => {

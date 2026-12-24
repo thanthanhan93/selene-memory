@@ -316,7 +316,7 @@ export function countOccurrences(text, needle) {
 export function stripProtocol(text, protocol) {
   let s = text;
   for (const needle of [protocol.exact, protocol.trimmed]) {
-    if (needle) s = s.replaceAll(needle, '');
+    if (needle) s = s.replaceAll(needle, '<PROTOCOL>');
   }
   return s;
 }
