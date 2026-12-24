@@ -50,7 +50,6 @@ Plan: <path>                    # optional
 - Commands (which edits go through them: protocol `Backlog item` Change):
   - `show <id>`: bounded read view; displays `<key> <title>` (title alone when unkeyed).
   - `tag add|rm <id|key> <tag>`: add or remove a lowercase slug on request; a key names its exact open or done item, a done id its latest file; repeated add and absent removal leave the item unchanged.
-  - `migrate-colors`: backfill missing parent colors in every project; existing colors stay unchanged; a missing parent, palette exhaustion or two active groups sharing a color writes nothing in any project and names each conflict.
   - `status <id> [<status>] [--intent <s>] [--waits-on <item|condition>] [--cause <path:line|PR n>] [--catchable yes|no] [--dispatch <id>] [--comment "<text>"] [--by <author>]`: run by the status mover (`kanban.md` Mover).
     - `--by` defaults to the session role from the role-map, else `user`; any mover without a role-map entry (including a bot) passes `--by <agent>`.
     - `<status>` is optional when editing `--intent`, `--waits-on`, `--cause`, or `--catchable`; pre-dispatch lane derives as in Add, while `running`/`review`/`blocked` are mover-set and `done` comes from Done.
