@@ -25,6 +25,24 @@ const canon = p => {
 };
 const under = (p, dir) => p === dir || p.startsWith(dir + sep);
 
+/** @param {unknown} v @returns {v is string} */
+const isString = v => typeof v === 'string';
+
+/** @param {unknown} value @returns {{ repos: string[], bots: string[] } | null} */
+export function groupShape(value) {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
+  const g = /** @type {Record<string, unknown>} */ (value);
+  if (!Array.isArray(g.repos) || !Array.isArray(g.bots)) return null;
+  return { repos: g.repos.filter(isString), bots: g.bots.filter(isString) };
+}
+
+/** @param {unknown} value @returns {boolean} */
+export function isStrictGroupJson(value) {
+  if (!groupShape(value)) return false;
+  const g = /** @type {{ repos: unknown[], bots: unknown[] }} */ (value);
+  return g.repos.every(isString) && g.bots.every(isString);
+}
+
 export function readGroups(bank = BANK) {
   const root = groupsRoot(bank);
   if (!existsSync(root)) return [];
@@ -37,11 +55,12 @@ export function readGroups(bank = BANK) {
     let g;
     try { g = readJson(f); }
     catch (err) { console.error(`bank: group memory: ${f}: ${/** @type {Error} */ (err).message}`); continue; }
-    if (!g || typeof g !== 'object' || !Array.isArray(g.repos) || !Array.isArray(g.bots)) {
+    const shape = groupShape(g);
+    if (!shape) {
       console.error(`bank: group memory: ${f}: invalid group.json`);
       continue;
     }
-    out.push({ name: e.name, repos: g.repos.filter(r => typeof r === 'string'), bots: g.bots.filter(b => typeof b === 'string') });
+    out.push({ name: e.name, repos: shape.repos, bots: shape.bots });
   }
   return out;
 }

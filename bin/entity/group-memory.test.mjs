@@ -31,6 +31,13 @@ test('resolveGroup: repo, git worktree, multi-group, none, bot dir, and repo out
   assert.deepEqual(resolveGroup(join(botDir, 'sub'), botBank), { kind: 'group', group: { name: 'cds', repos: [], bots: [botDir] } });
 });
 
+test('resolveGroup keeps a group whose arrays mix strings and non-strings, using only the strings', () => {
+  const bank = tmp('grp-mixed-');
+  const repo = mkrepo('mixed');
+  put(bank, 'groups/cds/group.json', JSON.stringify({ repos: [1, repo, null], bots: [{}, '/bot'] }));
+  assert.deepEqual(resolveGroup(repo, bank), { kind: 'group', group: { name: 'cds', repos: [repo], bots: ['/bot'] } });
+});
+
 test('readInbox skips malformed lines and leaves the file unchanged', () => {
   const bank = tmp('grp-inbox-read-');
   const dir = join(bank, 'groups', 'cds');
