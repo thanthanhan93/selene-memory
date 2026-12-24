@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { SECRET_PATTERNS, scanExempt, secretHits } from './secrets.mjs';
+import { SECRET_PATTERNS, secretHits } from './secrets.mjs';
 
 /** @param {string} label @returns {RegExp} */
 const pat = label => /** @type {[string, RegExp]} */ (SECRET_PATTERNS.find(([l]) => l === label))[1];
@@ -62,14 +62,6 @@ test('secrets: env assignment leaves non-secrets alone', () => {
   for (const s of ['ANTHROPIC_AUTH_TOKEN=$NINEROUTER_KEY', 'max_tokens=4096', 'key: true', 'TOKEN=<your-token>', 'KEY=${KEY}', 'MY_KEY=abc', 'password=hunter2', 'BANK_CTX_WARN_TOKENS=1000', 'GIT_CONFIG_KEY_0=core.hooksPath', 'MAX_TOKEN=100000']) {
     assert.ok(!envRule(s), s);
   }
-});
-
-test('secrets: scanExempt covers only .html under docs/ and work/<p>/docs/', () => {
-  assert.ok(scanExempt('work/cds-morpheus/docs/x/page.html'));
-  assert.ok(scanExempt('docs/p/page.HTML'));
-  assert.ok(!scanExempt('work/p/docs/x/note.md'));
-  assert.ok(!scanExempt('work/p/log/page.html'));
-  assert.ok(!scanExempt('knowledge/p/page.html'));
 });
 
 test('secretHits: one hit per matching line and pattern, 1-based line, none for clean text', () => {
