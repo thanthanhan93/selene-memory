@@ -1,0 +1,12 @@
+{
+  "expect": "pass",
+  "event": {
+    "hook_event_name": "PreToolUse",
+    "session_id": "s1",
+    "cwd": "/tmp",
+    "tool_name": "Bash",
+    "tool_input": {
+      "command": "node --test --test-reporter=dot bin/feature/guard/guard-dispatch.test.mjs"
+    }
+  }
+}

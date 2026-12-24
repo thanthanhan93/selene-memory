@@ -3,8 +3,10 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { spawnSync, execFileSync } from 'node:child_process';
 import { after } from 'node:test';
+import { today } from './infra/time.mjs';
 
 export const SCRIPT = new URL('./bank.mjs', import.meta.url).pathname;
+export const GUARD_DEADLINE_MS = process.env.BANK_TEST_GUARD_DEADLINE_MS ?? '5000';
 process.env.MEMORY_BANK = '/nonexistent/bank-test-memory-bank';
 process.env.GIT_AUTHOR_NAME ??= 't';
 process.env.GIT_AUTHOR_EMAIL ??= 't@t';
@@ -68,6 +70,36 @@ export const mkbank = () => {
   return b;
 };
 export const note = (/** @type {string} */ s, /** @type {string} */ extra = '') => `---\nsource: src/a.ts\ncreated: 2026-01-01\nsummary: ${s}\n${extra}---\nbody\n`;
+const guardMd = (/** @type {Record<string, unknown>} */ fm = {}, /** @type {string} */ body = 'msg') => '---\n' + Object.entries(fm).map(([k, v]) => `${k}: ${Array.isArray(v) ? `[${v.join(', ')}]` : v}\n`).join('') + '---\n' + body + '\n';
+/** @param {string} bank @param {string} scope @param {string} id @param {{ fm?: Record<string, unknown>, body?: string, check?: string, fixtures?: Record<string, unknown> }} [opts] */
+export const putGuard = (bank, scope, id, { fm = {}, body = 'msg', check, fixtures = {} } = {}) => {
+  const dir = join(bank, 'guards', scope, id);
+  mkdirSync(dir, { recursive: true });
+  const decl = { id, behaviour: 'b of ' + id, effect: 'block', event: 'before-tool', source: 'user order', created: today(), 'match-tool': 'Bash', ...fm };
+  writeFileSync(join(dir, 'GUARD.md'), guardMd(decl, body));
+  if (check !== undefined) writeFileSync(join(dir, 'check.mjs'), check);
+  for (const [name, obj] of Object.entries(fixtures)) {
+    mkdirSync(join(dir, 'fixtures'), { recursive: true });
+    writeFileSync(join(dir, 'fixtures', `${name}.json`), JSON.stringify(obj));
+  }
+  return dir;
+};
+/** @param {string} bank @param {string} project @param {object[]} recs @param {{ sid?: string, now?: Date }} [opts] */
+export const putSignals = async (bank, project, recs, { sid = 'abcdef12', now = new Date() } = {}) => {
+  const { appendSignal } = await import('./entity/guard-signal.mjs');
+  for (const r of recs) appendSignal(r, { bank, project, sid, now });
+};
+
+/** Polls `check` until it returns a truthy value; the ceiling is generous so a loaded host never fails a wait, a pass returns at once. @returns {Promise<any>} the truthy value, or the last falsy value at the ceiling */
+export async function waitUntil(check, { timeoutMs = 30000, pollMs = 10 } = {}) {
+  const end = Date.now() + timeoutMs;
+  let v = await check();
+  while (!v && Date.now() < end) {
+    await new Promise(r => setTimeout(r, pollMs));
+    v = await check();
+  }
+  return v;
+}
 /** @param {string} root */
 export function snapshotTree(root) {
   /** @type {Record<string, string>} */

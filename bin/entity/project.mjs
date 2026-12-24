@@ -1,3 +1,4 @@
+// Project entity: the one owner of the project-name format (work/<p>/, knowledge/<p>/, --project <p>) and of which projects exist.
 import { readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { notesRoot } from './note.mjs';

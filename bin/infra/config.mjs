@@ -41,3 +41,8 @@ export function cfg(key, env = process.env) {
   }
   return typeof raw === 'string' && raw !== '' ? raw : dflt;
 }
+
+/** @param {string} key */
+export function cfgDefault(key) {
+  return entry(key).default;
+}

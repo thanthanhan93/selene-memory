@@ -5,10 +5,13 @@ import { spawnSync } from 'node:child_process';
 import { BANK, NO_BANK, ROOT } from '../../infra/roots.mjs';
 import { cfg } from '../../infra/config.mjs';
 import { git, gitMs, project } from '../../infra/git.mjs';
-import { mdsDeep, load2 } from '../../infra/fs.mjs';
+import { mds, mdsDeep, dirs, load2 } from '../../infra/fs.mjs';
 import { parse } from '../../infra/frontmatter.mjs';
 import { secretHits, scanExempt } from '../../infra/secrets.mjs';
 import { noteProblems, summaryWarns, isInvalid, isInvalidFactLine, extractFactSource, isOverview, notesRoot, noteRel } from '../../entity/note.mjs';
+import { readGuards, guardFoldersWithoutDecl } from '../../entity/guard.mjs';
+import { guardProblems, folderProblems } from '../../entity/guard-lint.mjs';
+import { runFixtures } from '../guard/guard-check.mjs';
 import { isStrictGroupJson, groupsRoot, groupDir, guidePath, inboxPath, casesPath, howtoDir, mePath, groupNotebook } from '../../entity/group-memory.mjs';
 import { registryProblems, versionProblems, PSTACK_MODELS_REL } from '../../entity/pstack-models.mjs';
 import { groupProtocol } from '../session/context.mjs';
@@ -35,12 +38,40 @@ export function protocolProblems(root = ROOT) {
     named.add(m[1]);
     if (!existsSync(join(dir, m[1]))) bad.push(`prompts/group-protocol.md: ref \${BANK_REF}/${m[1]} missing`);
   }
+  const claude = join(root, 'CLAUDE.md');
+  if (existsSync(claude)) {
+    for (const m of load2(claude).matchAll(/prompts\/protocol\/([a-zA-Z0-9._-]+\.md)/g)) {
+      named.add(m[1]);
+      if (!existsSync(join(dir, m[1]))) bad.push(`CLAUDE.md: ref prompts/protocol/${m[1]} missing`);
+    }
+  }
   let files = /** @type {string[]} */ ([]);
   try { files = readdirSync(dir).filter(f => f.endsWith('.md')).sort(); } catch {}
   const allowedUnnamed = new Set(['backlog.md']);
   for (const f of files) if (!named.has(f) && !allowedUnnamed.has(f)) bad.push(`prompts/protocol/${f}: not named in prompts/group-protocol.md`);
   return bad;
 }
+
+const LOG_HEADINGS = ['Done', 'Failures', 'Lessons', 'Facts', 'Open', 'Handoff'];
+const LOG_SHAPES = [['Done', 'Open'], ['Done', 'Failures', 'Lessons', 'Facts', 'Open']];
+/** @param {string[]} lines @param {string} h */
+const logHeadingAt = (lines, h) => lines.findIndex(l => new RegExp(`^(?:#+\\s+)?${h}:`).test(l));
+/** @param {string[]} lines */
+function logHeadingsOk(lines) {
+  const present = LOG_HEADINGS.filter(h => logHeadingAt(lines, h) >= 0).sort((a, c) => logHeadingAt(lines, a) - logHeadingAt(lines, c));
+  const tail = present.includes('Handoff') ? ['Handoff'] : [];
+  return LOG_SHAPES.some(shape => {
+    const want = [...shape, ...tail];
+    return present.length === want.length && want.every((h, i) => present[i] === h);
+  });
+}
+/** @param {string} body @param {string} rel */
+export const lintLog = (body, rel) => {
+  const b = body.replace(/\n$/, '').split('\n'), w = /** @type {string[]} */ ([]);
+  if (!logHeadingsOk(b)) w.push(`warn: ${rel} headings: need Done:, Open: in order with optional Handoff: after Open (historical Done:, Failures:, Lessons:, Facts:, Open:)`);
+  if (b.some(l => /^#+\s+(Done|Failures|Lessons|Facts|Open|Handoff):?(\s|$)/.test(l))) w.push(`warn: ${rel} markdown heading: use plain 'Done:', 'Open:', 'Handoff:' (historical 'Failures:', 'Lessons:', 'Facts:')`);
+  return w;
+};
 
 /** @returns {{ bad: string[], warn: string[] }} */
 function knowledgeProblems() {
@@ -236,6 +267,19 @@ export function checkData({ root = ROOT } = {}) {
   warn.push(...knowledge.warn);
   bad.push(...secretProblems());
   bad.push(...groupProblems());
+  const guards = readGuards(root);
+  for (const g of guards) {
+    const r = guardProblems(`guards/${g.scope}/${g.id}`, g.fm, g.body, g.hasCheck);
+    bad.push(...r.bad);
+    warn.push(...r.warn.map(w => `warn: ${w}`));
+  }
+  bad.push(...folderProblems(guards, guardFoldersWithoutDecl(root), dirs(join(root, 'guards'))));
+  for (const p of dirs(join(BANK, 'work'))) {
+    for (const f of mds(join(BANK, 'work', p, 'log'))) {
+      const pl = parse(load2(join(BANK, 'work', p, 'log', f)));
+      warn.push(...lintLog(pl.body || '', `work/${p}/log/${f}`));
+    }
+  }
   const session = sessionSizes();
   warn.push(...session.warn);
   return { bad: [...new Set(bad)], warn, sizes: session.sizes, limit: session.limit };
@@ -248,6 +292,8 @@ const WARN_GROUPS = [
   ['Refs', /^warn: knowledge\/.+:\d+: .+ \((?:line ref; ref the file only|missing path|unknown commit)\)$/],
   ['Groups', /^warn: groups\/[^:]+: (?!session load \d+ chars)/],
   ['Session size', /^warn: groups\/[^:]+: session load \d+ chars, warn at \d+$/],
+  ['Guards', /^warn: guards\//],
+  ['Log format', /^warn: work\/.*\/log\//],
 ];
 
 /** @param {string[]} warn @returns {Array<[string, string[]]>} */
@@ -285,8 +331,15 @@ export function check() {
   return result.bad.length ? 1 : 0;
 }
 
-/** Prints the check and returns 1 on errors, 2 on an unexpected failure. */
-export async function checkWithFixtures() {
-  try { return check(); }
-  catch (e) { console.error(`bank: check: ${e instanceof Error ? e.message : String(e)}`); return 2; }
+/** Prints the check and returns 1 on errors, 2 on an unexpected failure. @param {{ root?: string }} [opts] */
+export async function checkWithFixtures({ root } = {}) {
+  try {
+    if (!existsSync(BANK)) { console.error(NO_BANK); return 1; }
+    const result = checkData({ root });
+    const guards = readGuards(root);
+    const runs = await Promise.all(guards.map(async g => ({ g, r: await runFixtures(g) })));
+    for (const { g, r } of runs) if (!r.pass) result.bad.push(`guards/${g.scope}/${g.id}: fixtures failed: ${r.failed.join(', ')}`);
+    console.log(formatCheck(result));
+    return result.bad.length ? 1 : 0;
+  } catch (e) { console.error(`bank: check: ${e instanceof Error ? e.message : String(e)}`); return 2; }
 }

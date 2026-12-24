@@ -1,4 +1,6 @@
-export const ALIASES = {};
+export const ALIASES = {
+  'context-guard': 'context-check',
+};
 
 export const COMMANDS = [
   { name: 'context', summary: 'session context blocks', load: () => import('./cmd/context.mjs') },
@@ -12,4 +14,8 @@ export const COMMANDS = [
   { name: 'role-register', summary: 'register an agent terminal role', load: () => import('./cmd/role-register.mjs') },
   { name: 'git-guard', summary: 'guard git commands against bank rules', load: () => import('./cmd/git-guard.mjs') },
   { name: 'agent-isolation', summary: 'enforce agent worktree isolation', load: () => import('./cmd/agent-isolation.mjs') },
+  { name: 'log-close', summary: 'stamp a session log closed', load: () => import('./cmd/log-close.mjs') },
+  { name: 'recent', summary: 'session timeline across projects', load: () => import('./cmd/recent.mjs') },
+  { name: 'context-check', summary: 'warn when session context passes its limit', load: () => import('./cmd/context-check.mjs') },
+  { name: 'guard', summary: 'run and inspect guards', load: () => import('./cmd/guard.mjs') },
 ];

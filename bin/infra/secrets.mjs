@@ -18,3 +18,6 @@ export const scanExempt = rel => /\.html$/i.test(rel) && /^(work\/[^/]+\/)?docs\
  * @returns {{ line: number, name: string }[]}
  */
 export const secretHits = text => text.split('\n').flatMap((l, i) => SECRET_PATTERNS.filter(([, re]) => re.test(l)).map(([name]) => ({ line: i + 1, name })));
+
+/** @param {string} t */
+export const redact = t => SECRET_PATTERNS.reduce((x, [, re]) => x.replace(new RegExp(re.source, re.flags.replace('g', '') + 'g'), '[redacted]'), t);

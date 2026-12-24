@@ -1,0 +1,11 @@
+{
+ "expect": "fire",
+ "event": {
+  "hook_event_name": "PostToolUse",
+  "tool_name": "Bash",
+  "tool_input": {
+   "command": "gh pr merge 293 --merge"
+  },
+  "cwd": "/home/x/proj"
+ }
+}

@@ -9,7 +9,13 @@
   "knowledge": {
     "note_warn_chars": { "default": 10000, "env": "BANK_NOTE_WARN_CHARS" }
   },
+  "budgets": {
+    "guard_check_budget_fraction": { "default": 0.75, "env": "BANK_GUARD_CHECK_BUDGET_FRACTION" }
+  },
   "context": {
+    "warn_tokens": { "default": 200000, "env": "BANK_CTX_WARN_TOKENS" },
+    "lead_handoff_tokens": { "default": 220000, "env": "BANK_CTX_LEAD_HANDOFF_TOKENS" },
+    "turn_nudge_turns": { "default": 10, "env": "BANK_TURN_NUDGE_TURNS" },
     "slice_max_chars": { "default": 20000, "env": "BANK_CTX_SLICE_MAX_CHARS" },
     "total_warn_chars": { "default": 60000, "env": "BANK_CTX_TOTAL_WARN_CHARS" }
   },
@@ -34,6 +40,8 @@
     "role_map_wait_ms": { "default": 5000, "env": "BANK_ROLE_MAP_WAIT_MS" },
     "role_map_spawning_ms": { "default": 15000, "env": "BANK_ROLE_MAP_SPAWNING_MS" },
     "role_map_poll_ms": { "default": 50, "env": "BANK_ROLE_MAP_POLL_MS" },
+    "guard_dispatch_ms": { "default": 4000, "env": "BANK_GUARD_DISPATCH_TIMEOUT_MS" },
+    "guard_check_ms": { "default": 2000, "env": "BANK_GUARD_CHECK_TIMEOUT_MS" },
     "gemini_ms": { "default": 180000, "env": "BANK_GEMINI_TIMEOUT_MS" },
     "gemini_orca_ms": { "default": 15000, "env": "BANK_GEMINI_ORCA_TIMEOUT_MS" },
     "gemini_poll_ms": { "default": 1500, "env": "BANK_GEMINI_POLL_MS" },
@@ -81,5 +89,11 @@
     "learn_timeout_ms": { "default": 300000, "env": "BANK_GROUP_LEARN_TIMEOUT_MS" },
     "learn_scan_model": { "default": "sonnet", "env": "BANK_GROUP_LEARN_SCAN_MODEL" },
     "learn_sort_model": { "default": "opus", "env": "BANK_GROUP_LEARN_SORT_MODEL" }
+  },
+  "windows": {
+    "signal_days": { "default": 30, "env": "BANK_SIGNAL_DAYS" }
+  },
+  "serve": {
+    "signal_settle_ms": { "default": 2000, "env": "BANK_SERVE_SIGNAL_SETTLE_MS" }
   }
 }

@@ -24,6 +24,8 @@ export const filesDeep = (d, { soft = false, keep = () => true, rel = '', root =
 export const mdsDeep = (d, { soft = false } = {}) => filesDeep(d, { soft, keep: f => f.endsWith('.md') });
 /** @param {string} p */
 export const isDir = p => { try { return statSync(p).isDirectory(); } catch { return false; } };
+/** @param {string} d */
+export const dirs = d => existsSync(d) ? readdirSync(d).filter(f => isDir(join(d, f))) : [];
 /** @param {string | URL} f */
 export const load2 = f => { try { return readFileSync(f, 'utf8'); } catch { return ''; } };
 /** @param {string} file */
