@@ -1,10 +1,10 @@
-import { existsSync, lstatSync, readdirSync, readFileSync, readlinkSync, realpathSync, rmSync, unlinkSync, rmdirSync, writeFileSync } from 'node:fs';
+import { existsSync, lstatSync, readdirSync, readFileSync, readlinkSync, realpathSync, unlinkSync, rmdirSync, writeFileSync } from 'node:fs';
 import { join, dirname, resolve } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { BANK, HOME, CFG, ROOT } from '../../infra/roots.mjs';
 import { tryJson } from '../../infra/util.mjs';
 import { AGY_HOOK_KEY, agyHooksFile } from '../../entity/agy-hooks.mjs';
-import { pluginSourceDir } from './setup-plugin.mjs';
+import { pluginSourceDir, removePluginSource as removeOwnedPluginSource } from './setup-plugin.mjs';
 import { claudeRulesSheet, opencodeJson, opencodeSheet, pstackSheets, orcaClaudeProfileHomes, ORCA_PROFILE_SHEET_TARGET, PSTACK_RULES_LINK_TARGET } from './setup-pstack.mjs';
 import { setupLockDir, skillsHome } from './setup.mjs';
 
@@ -175,11 +175,7 @@ function removePstackSheets() {
 }
 
 function removePluginSource() {
-  const dir = pluginSourceDir();
-  if (!existsSync(dir)) return;
-  if (dryMode) return say('would remove', dir);
-  rmSync(dir, { recursive: true, force: true });
-  say('removed', dir);
+  removeOwnedPluginSource(pluginSourceDir(), { dry: dryMode, say });
 }
 
 function removeEmptyConfigDir() {

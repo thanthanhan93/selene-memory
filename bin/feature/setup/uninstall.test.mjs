@@ -199,6 +199,24 @@ test('uninstall removes only what this repo owns, reverts config, and preserves 
   assert.equal(readlinkSync(oldLink), join(old, 'bin/bank.mjs'));
 });
 
+test('uninstall removes repo-owned plugin source files and keeps a user file inside plugin-source', () => {
+  const home = tmp('setup-plugin-user-'), bank = join(home, 'bank');
+  seedPinnedPstack(home);
+  const env = claudeEnv(home, { bank });
+  const setup = run(env, 'setup');
+  assert.equal(setup.status, 0, setup.stdout + setup.stderr);
+  const stage = join(home, '.config/luna-bank/plugin-source');
+  const userFile = join(stage, 'notes/mine.md');
+  mkdirSync(dirname(userFile), { recursive: true });
+  writeFileSync(userFile, '# my note\n');
+  const r = run(env, 'uninstall');
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  assert.equal(readFileSync(userFile, 'utf8'), '# my note\n');
+  for (const rel of ['.claude-plugin/plugin.json', '.claude-plugin/marketplace.json', 'hooks/hooks.json', 'prompts/agents/implementer.md', 'prompts/commands/handoff/SKILL.md']) {
+    assert.equal(existsSync(join(stage, rel)), false, rel);
+  }
+});
+
 test('uninstall keeps a user-edited model sheet and its opencode instruction', () => {
   const home = tmp('setup-edited-sheet-'), bank = join(home, 'bank');
   seedPinnedPstack(home);

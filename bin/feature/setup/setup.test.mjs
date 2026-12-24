@@ -1,9 +1,21 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync, mkdirSync, readFileSync, readlinkSync, realpathSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, readFileSync, readlinkSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { spawnSync } from 'node:child_process';
 import { snapshotTree, tmp } from '../../testkit.mjs';
 import { ROOT_DIR, claudeEnv, run, seedAgyPstack, seedPinnedPstack, tmp as setupTmp } from './setup-helpers.mjs';
+
+const copiedFramework = () => {
+  const root = tmp('setup-fw-');
+  for (const entry of ['bin', 'config', 'prompts', 'adapters', 'hooks', '.claude-plugin', 'CLAUDE.md']) {
+    cpSync(join(ROOT_DIR, entry), join(root, entry), { recursive: true });
+  }
+  return root;
+};
+
+/** @param {string} root @param {NodeJS.ProcessEnv} env @param {...string} args */
+const runFrom = (root, env, ...args) => spawnSync(process.execPath, [join(root, 'bin/bank.mjs'), ...args], { env, encoding: 'utf8' });
 
 test('Claude wiring: links, plugin staging, hooks, playbook and model sheets', () => {
   const home = setupTmp(), log = join(tmp('setup-log-'), 'calls.txt');
@@ -115,6 +127,31 @@ test('setup second run changes nothing and reports no change', () => {
   assert.equal(second.status, 0, second.stdout + second.stderr);
   assert.deepEqual(snapshotTree(home), before);
   assert.doesNotMatch(second.stdout, /^(created|updated|relinked|removed) /m);
+});
+
+test('setup rerun preserves a user file in plugin-source and removes stale repo-owned files', () => {
+  const fw = copiedFramework();
+  const home = setupTmp();
+  seedPinnedPstack(home);
+  seedAgyPstack(home);
+  const env = claudeEnv(home);
+  const stage = join(home, '.config/luna-bank/plugin-source');
+  mkdirSync(join(fw, 'prompts/commands/legacy'), { recursive: true });
+  writeFileSync(join(fw, 'prompts/commands/legacy/SKILL.md'), '# legacy\n');
+  const first = runFrom(fw, env, 'setup');
+  assert.equal(first.status, 0, first.stdout + first.stderr);
+  assert.ok(existsSync(join(stage, 'prompts/commands/legacy/SKILL.md')));
+
+  rmSync(join(fw, 'prompts/commands/legacy'), { recursive: true, force: true });
+  const userFile = join(stage, 'notes/mine.md');
+  mkdirSync(join(stage, 'notes'), { recursive: true });
+  writeFileSync(userFile, '# my note\n');
+
+  const second = runFrom(fw, env, 'setup');
+  assert.equal(second.status, 0, second.stdout + second.stderr);
+  assert.equal(readFileSync(userFile, 'utf8'), '# my note\n');
+  assert.equal(existsSync(join(stage, 'prompts/commands/legacy/SKILL.md')), false);
+  assert.ok(existsSync(join(stage, 'prompts/commands/handoff/SKILL.md')));
 });
 
 test('setup writes only below the temp HOME and MEMORY_BANK, and a conflict is reported and not overwritten', () => {

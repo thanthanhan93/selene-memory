@@ -18,6 +18,20 @@ const fakeBin = (workers = []) => {
   return dir;
 };
 
+const opencodeBinary = () => {
+  const dir = tmp('oc-opencode-bin-');
+  const bin = join(dir, 'opencode');
+  writeFileSync(bin, '#!/bin/sh\necho "Unexpected positional arguments" >&2\nexit 1\n');
+  chmodSync(bin, 0o755);
+  return bin;
+};
+
+const withExecPath = async (value, fn) => {
+  const prev = process.execPath;
+  process.execPath = value;
+  try { return await fn(); } finally { process.execPath = prev; }
+};
+
 const groupBank = (repo, prefix) => {
   const bank = join(tmp(prefix), 'bank');
   put(bank, 'me.md', '## Replies\n- REPLIES_WORD\n\n## Decisions\n- DECISIONS_WORD\n\n## Before acting\n- BEFORE_ACTING_WORD\n');
@@ -98,6 +112,45 @@ test('opencode start: a session opened right after plugin setup gets its context
     assert.match(out, /# How I work \(me\.md\)/);
     assert.match(out, /REPLIES_WORD/);
     assert.match(out, /# Group memory protocol/);
+    await p.dispose();
+  });
+});
+
+test('context: plugin calls bank with node when opencode runs it with its own execPath', async () => {
+  const repo = mkrepo('oc-execpath-ctx');
+  const bank = groupBank(repo, 'oc-execpath-ctx-');
+  const bin = fakeBin();
+  const env = { ...process.env, HOME: join(tmp('oc-execpath-ctx-home-'), 'home'), MEMORY_BANK: bank, PATH: `${bin}:${process.env.PATH}`, ORCA_TERMINAL_HANDLE: '', ORCA_AGENT_LAUNCH: '', ORCA_AGENT_SESSION_ID: '', ORCA_STRUCTURED_SESSION: '', BANK_DISPATCH: '' };
+  await withEnv(env, async () => {
+    const p = await loadPlugin({ directory: repo });
+    const out = await withExecPath(opencodeBinary(), () => contextText(p, 'ses_demo_oc_execpath_context'));
+    assert.match(out, /# How I work \(me\.md\)/);
+    assert.match(out, /REPLIES_WORD/);
+    await p.dispose();
+  });
+});
+
+test('Stop: plugin records a review with node when opencode runs it with its own execPath', async () => {
+  const { bank, wt, proj, env } = ledgerSandbox('oc-execpath-stop-');
+  writeRoleEntry('term_rev_oc_execpath', 'reviewer', { bank });
+  await withEnv({ ...env, MEMORY_BANK: bank, ORCA_TERMINAL_HANDLE: 'term_rev_oc_execpath', BANK_TEST_WAIT_MS: '3000' }, async () => {
+    const sid = 'ses_demo_oc_execpath_stop';
+    const p = await loadPlugin({
+      directory: wt,
+      get: async () => ({ ...fx('session.get'), location: { directory: wt }, agent: 'build' }),
+    });
+    await withExecPath(opencodeBinary(), async () => {
+      p.emit(ev('session.execution.succeeded', sid));
+      const rows = await pollUntil(() => {
+        const reviews = readLedger(bank, proj).filter(r => r.action === 'review');
+        return reviews.length ? reviews : null;
+      });
+      assert.ok(rows, 'expected one review row');
+      assert.equal(rows.length, 1);
+      assert.equal(rows[0].cli, 'opencode');
+      assert.equal(rows[0].session, sid);
+      assert.equal(rows[0].role, 'reviewer');
+    });
     await p.dispose();
   });
 });

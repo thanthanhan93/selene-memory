@@ -59,7 +59,7 @@ const bankEnv = (env, cwd, input, ...a) => {
   const extraWait = needsRoleWait ? (Number(process.env.BANK_ROLE_MAP_WAIT_MS) || c0.roleWaitMs) : 0;
   const timeout = (Number(process.env.BANK_ADAPTER_TIMEOUT_MS) || c0.adapterMs) + extraWait;
   return new Promise(ok => {
-    const c = execFile(process.execPath, [SCRIPT, ...a], { cwd, encoding: 'utf8', timeout, ...(env ? { env } : {}) }, (e, out) => {
+    const c = execFile('node', [SCRIPT, ...a], { cwd, encoding: 'utf8', timeout, ...(env ? { env } : {}) }, (e, out) => {
       if (e) reportError(cwd, 'bank:', e.message, { event: input?.hook_event_name || a[0], sid: input?.session_id });
       ok(e ? '' : out.trim());
     });
@@ -122,7 +122,7 @@ const verdictOf = out => {
 const isErrorResult = e => Number.isFinite(e?.result?.metadata?.exit) && e.result.metadata.exit !== 0;
 
 const detach = (prefix, args, opts, input) => {
-  detachBg(process.execPath, args, { ...opts, ...(input !== undefined ? { input: JSON.stringify(input) } : {}), onError: e => reportError(opts?.cwd, prefix, e.message, { event: args[1] }) });
+  detachBg('node', args, { ...opts, ...(input !== undefined ? { input: JSON.stringify(input) } : {}), onError: e => reportError(opts?.cwd, prefix, e.message, { event: args[1] }) });
 };
 
 function newWorld(ctx) {
@@ -179,7 +179,7 @@ function newWorld(ctx) {
     if (adapterMs() === null) return;
     try {
       const env = serverEnv('');
-      detachBg(process.execPath, [SCRIPT, 'sync', '--bg'], { ...(env ? { env } : {}), onError: err => reportError(undefined, 'bank: sync:', err.message, { event: 'location.shutdown' }) });
+      detachBg('node', [SCRIPT, 'sync', '--bg'], { ...(env ? { env } : {}), onError: err => reportError(undefined, 'bank: sync:', err.message, { event: 'location.shutdown' }) });
     } catch (err) { reportError(undefined, 'bank: sync:', err.message, { event: 'location.shutdown' }); }
   };
   return W;
