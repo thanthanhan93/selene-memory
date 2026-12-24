@@ -10,7 +10,7 @@ const T0 = Date.parse('2026-12-23T10:00:00.000Z');
 const untilMs = T0 + 3600000;
 const repo = '/repo';
 
-test('Claude transcript returns only the owner words, strips Orca notes, drops tool output, agent mail and worker_done', () => {
+test('Claude transcript returns owner words and pasted text, strips Orca notes, drops tool output, agent mail and worker_done', () => {
   const base = tmp('owner-msg-claude-');
   const root = join(base, 'projects');
   const dir = join(root, 'p');
@@ -22,6 +22,7 @@ test('Claude transcript returns only the owner words, strips Orca notes, drops t
     { type: 'user', timestamp: new Date(T0 - 2500).toISOString(), cwd: repo, message: { content: 'worker_done id=1' } },
     { type: 'user', timestamp: new Date(T0 - 2000).toISOString(), cwd: repo, message: { content: '[Orca: msg from bot]\nowner fix this' } },
     { type: 'user', timestamp: new Date(T0 - 1000).toISOString(), cwd: repo, message: { content: 'owner second words' } },
+    { type: 'user', timestamp: new Date(T0 - 500).toISOString(), cwd: repo, message: { content: [{ type: 'text', text: 'pasted claude line one\npasted claude line two' }] } },
   ];
   writeFileSync(join(dir, 's.jsonl'), records.map(r => JSON.stringify(r)).join('\n') + '\n');
   const msgs = readOwnerMessages({
@@ -32,15 +33,16 @@ test('Claude transcript returns only the owner words, strips Orca notes, drops t
     opencodeDb: join(base, 'none.db'),
     agyDirPath: join(base, 'none-agy'),
   });
-  assert.deepEqual(msgs.map(m => m.msg), ['owner fix this', 'owner second words']);
-  assert.deepEqual(msgs.map(m => m.n), [1, 2]);
-  assert.deepEqual(msgs.map(m => m.cli), ['claude', 'claude']);
-  assert.deepEqual(msgs.map(m => m.cwd), [repo, repo]);
+  assert.deepEqual(msgs.map(m => m.msg), ['owner fix this', 'owner second words', 'pasted claude line one\npasted claude line two']);
+  assert.deepEqual(msgs.map(m => m.n), [1, 2, 3]);
+  assert.deepEqual(msgs.map(m => m.cli), ['claude', 'claude', 'claude']);
+  assert.deepEqual(msgs.map(m => m.cwd), [repo, repo, repo]);
   assert.equal(msgs[0].before, 'assistant says before');
   assert.equal(msgs[1].before, 'assistant says before');
+  assert.equal(msgs[2].before, 'assistant says before');
 });
 
-test('opencode database returns only the owner words, drops tool output, agent mail and worker_done', () => {
+test('opencode database returns owner words and pasted text, drops tool output, agent mail and worker_done', () => {
   const base = tmp('owner-msg-opencode-');
   const dbPath = join(base, 'opencode.db');
   const db = new DatabaseSync(dbPath);
@@ -55,6 +57,7 @@ test('opencode database returns only the owner words, drops tool output, agent m
   insertMsg.run('m4', 'ses_1', 'user', T0 - 2500, JSON.stringify({ text: 'worker_done id=1' }));
   insertMsg.run('m5', 'ses_1', 'user', T0 - 2000, JSON.stringify({ text: '[Orca: bot note]\nowner fix opencode' }));
   insertMsg.run('m6', 'ses_1', 'user', T0 - 1000, JSON.stringify({ text: 'owner second opencode words' }));
+  insertMsg.run('m7', 'ses_1', 'user', T0 - 500, JSON.stringify({ content: [{ type: 'text', text: 'pasted opencode line one\npasted opencode line two' }] }));
   db.close();
   const msgs = readOwnerMessages({
     inGroup: cwd => cwd === repo,
@@ -64,15 +67,16 @@ test('opencode database returns only the owner words, drops tool output, agent m
     opencodeDb: dbPath,
     agyDirPath: join(base, 'none-agy'),
   });
-  assert.deepEqual(msgs.map(m => m.msg), ['owner fix opencode', 'owner second opencode words']);
-  assert.deepEqual(msgs.map(m => m.n), [1, 2]);
-  assert.deepEqual(msgs.map(m => m.cli), ['opencode', 'opencode']);
-  assert.deepEqual(msgs.map(m => m.cwd), [repo, repo]);
+  assert.deepEqual(msgs.map(m => m.msg), ['owner fix opencode', 'owner second opencode words', 'pasted opencode line one\npasted opencode line two']);
+  assert.deepEqual(msgs.map(m => m.n), [1, 2, 3]);
+  assert.deepEqual(msgs.map(m => m.cli), ['opencode', 'opencode', 'opencode']);
+  assert.deepEqual(msgs.map(m => m.cwd), [repo, repo, repo]);
   assert.equal(msgs[0].before, 'assistant says before');
   assert.equal(msgs[1].before, 'assistant says before');
+  assert.equal(msgs[2].before, 'assistant says before');
 });
 
-test('agy transcript returns only the owner words, drops tool output, agent mail and worker_done', () => {
+test('agy transcript returns owner words and pasted text, drops tool output, agent mail and worker_done', () => {
   const base = tmp('owner-msg-agy-');
   const agy = join(base, 'agy');
   mkdirSync(agy, { recursive: true });
@@ -89,6 +93,7 @@ test('agy transcript returns only the owner words, drops tool output, agent mail
     { type: 'USER_INPUT', created_at: new Date(T0 - 2500).toISOString(), content: '<USER_REQUEST>worker_done id=1</USER_REQUEST>' },
     { type: 'USER_INPUT', created_at: new Date(T0 - 2000).toISOString(), content: '<USER_REQUEST>[Orca: note] owner fix agy</USER_REQUEST>' },
     { type: 'USER_INPUT', created_at: new Date(T0 - 1000).toISOString(), content: '<USER_REQUEST>owner second agy words</USER_REQUEST>' },
+    { type: 'USER_INPUT', created_at: new Date(T0 - 500).toISOString(), content: '<USER_REQUEST>pasted agy line one\npasted agy line two</USER_REQUEST>' },
   ];
   writeFileSync(join(logs, 'transcript.jsonl'), records.map(r => JSON.stringify(r)).join('\n') + '\n');
   const msgs = readOwnerMessages({
@@ -99,10 +104,11 @@ test('agy transcript returns only the owner words, drops tool output, agent mail
     opencodeDb: join(base, 'none.db'),
     agyDirPath: agy,
   });
-  assert.deepEqual(msgs.map(m => m.msg), ['owner fix agy', 'owner second agy words']);
-  assert.deepEqual(msgs.map(m => m.n), [1, 2]);
-  assert.deepEqual(msgs.map(m => m.cli), ['agy', 'agy']);
-  assert.deepEqual(msgs.map(m => m.cwd), [repo, repo]);
+  assert.deepEqual(msgs.map(m => m.msg), ['owner fix agy', 'owner second agy words', 'pasted agy line one\npasted agy line two']);
+  assert.deepEqual(msgs.map(m => m.n), [1, 2, 3]);
+  assert.deepEqual(msgs.map(m => m.cli), ['agy', 'agy', 'agy']);
+  assert.deepEqual(msgs.map(m => m.cwd), [repo, repo, repo]);
   assert.equal(msgs[0].before, 'assistant says before');
   assert.equal(msgs[1].before, 'assistant says before');
+  assert.equal(msgs[2].before, 'assistant says before');
 });

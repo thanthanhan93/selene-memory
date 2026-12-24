@@ -6,7 +6,7 @@ import { tmp, SCRIPT, snapshotTree } from '../../testkit.mjs';
 import { spawnProc } from '../../testkit/proc.mjs';
 import { cfg } from '../../infra/config.mjs';
 import { appendInbox, dropLesson } from '../../entity/group-memory.mjs';
-import { learnGroup } from './group-learn.mjs';
+import { learnGroup, runLearn } from './group-learn.mjs';
 
 const scanModel = cfg('group_memory.learn_scan_model');
 const NOW = Date.parse('2026-12-23T20:00:00.000Z');
@@ -206,6 +206,31 @@ test('failed model call leaves inbox, guide, cases and cursor bytes unchanged', 
     assert.match(res.error ?? '', error, prefix);
     assert.deepEqual(files.map(f => readFileSync(f, 'utf8')), before, prefix);
   }
+});
+
+test('report write failure leaves inbox, guide, howto, cases and cursor bytes unchanged', async () => {
+  const { bank, dir } = setup();
+  writeFileSync(join(dir, 'inbox.jsonl'), twoLineInbox());
+  seedCursor(bank, 'cds', { runs: 3 });
+  const watched = [
+    join(dir, 'inbox.jsonl'),
+    join(dir, 'guide.md'),
+    join(dir, 'howto', 'ops.md'),
+    join(dir, 'cases.jsonl'),
+    join(bank, '.cache', 'group-learn', 'cds.json'),
+  ];
+  const before = watched.map(f => readFileSync(f, 'utf8'));
+  const printed = [];
+  const out = s => {
+    if (/Learning report|Cost:/.test(s)) throw new Error('stdout closed');
+    printed.push(s);
+  };
+  const code = await runLearn(['--group', 'cds', '--now', new Date(NOW).toISOString(), '--since', '2026-12-20T00:00:00.000Z'], { bank, ask: askAll, out });
+  assert.equal(code, 1);
+  assert.match(printed.join(''), /cds: error: stdout closed/);
+  assert.ok(!printed.join('').includes('Learning report'));
+  assert.ok(!printed.join('').includes('Cost:'));
+  assert.deepEqual(watched.map(f => readFileSync(f, 'utf8')), before);
 });
 
 test('first run with no cursor and failing ask leaves no cursor file', async () => {

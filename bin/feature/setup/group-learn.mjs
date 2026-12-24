@@ -538,8 +538,8 @@ function buildReport({ name, untilMs, files, changes, meProposals, unsure, unsur
   return lines.join('\n');
 }
 
-/** @param {{ name: string, bank?: string, dry?: boolean, nowMs?: number, sinceMs?: number, ask?: any, reader?: any }} opts */
-export async function learnGroup({ name, bank = BANK, dry = false, nowMs = Date.now(), sinceMs, ask = askClaude, reader = readOwnerMessages }) {
+/** @param {{ name: string, bank?: string, dry?: boolean, nowMs?: number, sinceMs?: number, ask?: any, reader?: any, writeReport?: (result: any) => void }} opts */
+export async function learnGroup({ name, bank = BANK, dry = false, nowMs = Date.now(), sinceMs, ask = askClaude, reader = readOwnerMessages, writeReport }) {
   const untilMs = nowMs;
   const at = new Date(untilMs).toISOString();
   let cost = 0;
@@ -562,13 +562,13 @@ export async function learnGroup({ name, bank = BANK, dry = false, nowMs = Date.
     pendingIssues = dedupeIssues(issues);
     if (!messages.length && !inboxItems.length) {
       const unsure = malformed.map(m => ({ text: 'malformed inbox line kept', words: clipText(m.line, 200) }));
-      if (!unsure.length) {
-        const report = buildReport({ name, untilMs, files, changes: [], meProposals: [], unsure: [], unsureBy: new Map(), issues: pendingIssues });
-        if (!dry) writeCursor(name, bank, { lastRunAt: at, cost: 0, runs: prevRuns, pending: pendingIssues });
-        return { group: name, report, diff: '', cost: 0, changed: [], meProposals: [], unsure: [], issues: pendingIssues };
-      }
       const report = buildReport({ name, untilMs, files, changes: [], meProposals: [], unsure, unsureBy: new Map(), issues: pendingIssues });
-      return { group: name, report, diff: '', cost: 0, changed: [], meProposals: [], unsure, issues: pendingIssues };
+      const result = { group: name, report, diff: '', cost: 0, changed: [], meProposals: [], unsure, issues: pendingIssues };
+      if (!dry) {
+        writeReport?.(result);
+        if (!unsure.length) writeCursor(name, bank, { lastRunAt: at, cost: 0, runs: prevRuns, pending: pendingIssues });
+      }
+      return result;
     }
     const casesBefore = existsSync(casesPath(name, bank)) ? readFileSync(casesPath(name, bank), 'utf8') : '';
     const flags = [];
@@ -619,6 +619,7 @@ export async function learnGroup({ name, bank = BANK, dry = false, nowMs = Date.
       }
       const casesNow = existsSync(casesPath(name, bank)) ? readFileSync(casesPath(name, bank), 'utf8') : '';
       if (casesNow !== casesBefore) return { error: 'file changed during the run; retry' };
+      writeReport?.(result);
       for (const e of writtenFiles) writeAtomic(e.path, e.text);
       for (const spec of applied.plannedCases) recordCase(name, spec, bank);
       if (processedRaw.length) clearProcessedInbox(name, processedRaw, bank);
@@ -736,9 +737,13 @@ export async function runLearn(args = [], { bank = BANK, ask, out = s => process
   let code = 0;
   for (const name of names) {
     out(`# Group ${name}\n`);
+    const writeReport = opts.dry ? undefined : res => {
+      out(res.report.endsWith('\n') ? res.report : `${res.report}\n`);
+      out(`Cost: $${res.cost.toFixed(4)}\n`);
+    };
     let res;
     try {
-      res = await learnGroup({ name, bank, dry: opts.dry, nowMs, sinceMs, ask });
+      res = await learnGroup({ name, bank, dry: opts.dry, nowMs, sinceMs, ask, writeReport });
     } catch (e) {
       console.error(`bank: group learn: ${name}: ${/** @type {Error} */ (e).message}`);
       out(`${name}: error: ${/** @type {Error} */ (e).message}\n`);
@@ -750,9 +755,11 @@ export async function runLearn(args = [], { bank = BANK, ask, out = s => process
       code = 1;
       continue;
     }
-    if (opts.dry && res.diff) out(res.diff.endsWith('\n') ? res.diff : `${res.diff}\n`);
-    out(res.report.endsWith('\n') ? res.report : `${res.report}\n`);
-    out(`Cost: $${res.cost.toFixed(4)}\n`);
+    if (opts.dry) {
+      if (res.diff) out(res.diff.endsWith('\n') ? res.diff : `${res.diff}\n`);
+      out(res.report.endsWith('\n') ? res.report : `${res.report}\n`);
+      out(`Cost: $${res.cost.toFixed(4)}\n`);
+    }
   }
   return code;
 }
