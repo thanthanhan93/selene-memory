@@ -1,12 +1,12 @@
 import { existsSync, lstatSync, readdirSync, readFileSync, readlinkSync, realpathSync, unlinkSync, rmdirSync, writeFileSync } from 'node:fs';
-import { basename, dirname, join, resolve, sep } from 'node:path';
+import { basename, join, resolve, sep } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { BANK, HOME, CFG, ROOT } from '../../infra/roots.mjs';
 import { tryJson } from '../../infra/util.mjs';
 import { AGY_HOOK_KEY, agyHooksFile } from '../../entity/agy-hooks.mjs';
 import { pluginSourceDir, removePluginSource as removeOwnedPluginSource } from './setup-plugin.mjs';
 import { claudeRulesSheet, opencodeJson, opencodeSheet, pstackSheets, orcaClaudeProfileHomes, ORCA_PROFILE_SHEET_TARGET, PSTACK_RULES_LINK_TARGET } from './setup-pstack.mjs';
-import { frameworkSkills, opencodeAgentLinks, opencodeCommandLinks, setupLockDir, skillsHome } from './setup.mjs';
+import { commandLinkName, frameworkSkills, opencodeAgentLinks, opencodeCommandLinks, setupLockDir, skillsHome } from './setup.mjs';
 
 const OPENCODE_SESSION_HANDLE_PLUGIN = './bank-session-handle';
 let dryMode = false;
@@ -74,7 +74,7 @@ function removeOpencodeLinks() {
   removeLink(join(oc, 'bank-session-handle'), join(ROOT, 'adapters', 'opencode', 'session-handle'));
   removeOpencodeCliPlugin(oc);
   removeLinksIn(join(oc, 'agents'), opencodeAgentLinks(), basename);
-  removeLinksIn(join(oc, 'commands'), opencodeCommandLinks(), target => `${basename(dirname(target))}.md`);
+  removeLinksIn(join(oc, 'commands'), opencodeCommandLinks(), commandLinkName);
 }
 
 function removeAgyHooks() {

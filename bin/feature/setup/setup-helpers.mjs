@@ -1,6 +1,6 @@
 import { mkdirSync, writeFileSync, chmodSync, symlinkSync, readFileSync, accessSync, statSync, constants } from 'node:fs';
 import { dirname, join } from 'node:path';
-import { SCRIPT, tmp as kitTmp, spawnBank } from '../../testkit.mjs';
+import { SCRIPT, snapshotTree, tmp as kitTmp, spawnBank } from '../../testkit.mjs';
 
 export { SCRIPT };
 export const ROOT_DIR = join(dirname(SCRIPT), '..');
@@ -135,4 +135,19 @@ export const seedAgyPstack = (home, ver = PSTACK_PIN) => {
   const dir = join(home, '.gemini/config/plugins/pstack');
   mkdirSync(dir, { recursive: true });
   writeFileSync(join(dir, 'plugin.json'), JSON.stringify({ name: 'pstack', version: ver }));
+};
+
+/** @returns {{ configDir: string, skills: string, vars: Record<string, string>, snapshot: () => Record<string, string>[] }} a caller's config folders outside the temp HOME, with `skills` linked elsewhere as in an Orca profile */
+export const callerConfig = () => {
+  const configDir = tmp('caller-claude-'), skills = tmp('caller-skills-'), xdg = tmp('caller-xdg-');
+  mkdirSync(join(skills, 'user-skill'));
+  writeFileSync(join(skills, 'user-skill', 'SKILL.md'), '# user skill\n');
+  symlinkSync(join(ROOT_DIR, 'prompts', 'commands', 'handoff'), join(skills, 'handoff'));
+  symlinkSync(skills, join(configDir, 'skills'));
+  return {
+    configDir,
+    skills,
+    vars: { CLAUDE_CONFIG_DIR: configDir, XDG_CONFIG_HOME: xdg, XDG_DATA_HOME: xdg },
+    snapshot: () => [configDir, skills, xdg].map(d => snapshotTree(d)),
+  };
 };

@@ -53,6 +53,30 @@ function seedHome(home, ver) {
   writeFileSync(userNote, 'user note\n');
 }
 
+/** @param {string} home @param {string} bank */
+function seedLearnedSkills(home, bank) {
+  const repo = join(home, 'work/proj');
+  mkdirSync(repo, { recursive: true });
+  const git = (/** @type {string} */ cwd, /** @type {string[]} */ ...args) => {
+    const r = spawnSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', ...args], { cwd, env: { PATH: basePath(), HOME: home }, encoding: 'utf8' });
+    if (r.status !== 0) throw new Error(`git ${args[0]}: ${r.stderr}`);
+  };
+  for (const [scope, name] of [['global', 'learned-global'], ['proj', 'learned-repo']]) {
+    const dir = mkdirDir(bank, `skills/${scope}/${name}`);
+    writeFileSync(join(dir, 'SKILL.md'), `---\nname: ${name}\ndescription: "Use when testing the switch."\nsource: src/a.ts\ncreated: 2026-01-01\n---\nbody\n`);
+  }
+  const group = mkdirDir(bank, 'groups/team');
+  writeFileSync(join(group, 'group.json'), JSON.stringify({ repos: [repo], bots: [] }) + '\n');
+  writeFileSync(join(group, 'guide.md'), '# Team\n');
+  for (const dir of [repo, bank]) git(dir, 'init', '-q');
+  git(repo, 'commit', '-q', '--allow-empty', '-m', 'init');
+  symlinkSync(join(home, '.config/opencode'), join(mkdirDir(repo, '.claude/skills'), 'user-link'));
+  return { repo, learned: [
+    [join(home, '.claude/skills/learned-global'), join(bank, 'skills/global/learned-global')],
+    [join(repo, '.claude/skills/learned-repo'), join(bank, 'skills/proj/learned-repo')],
+  ] };
+}
+
 function snapshot(root) {
   /** @type {Record<string, string>} */
   const out = {};
@@ -137,15 +161,17 @@ function main() {
   symlinkSync(target, join(mkdirDir(home, '.claude/skills'), 'foreign-link'));
 
   seedHome(home, newVer);
-  const env = Object.fromEntries(Object.entries(process.env).filter(([k, v]) => typeof v === 'string' && !k.startsWith('BANK_') && !k.startsWith('ORCA_') && k !== 'CLAUDE_CONFIG_DIR' && k !== 'NODE_TEST_CONTEXT'));
+  const env = Object.fromEntries(Object.entries(process.env).filter(([k, v]) => typeof v === 'string' && !/^(BANK_|ORCA_|XDG_|CLAUDE_CONFIG_DIR$|NODE_TEST_CONTEXT$)/.test(k)));
   env.HOME = home;
   env.MEMORY_BANK = join(home, 'bank');
   env.PATH = `${stubDir}:${basePath()}`;
   env.BANK_DEPENDENCY_FETCH = 'off';
   env.BANK_GIT_HOOKS_DIR = join(home, '.git-hooks');
 
-  const step = (label, root, argv) => {
-    const r = spawnSync(process.execPath, [join(root, 'bin/bank.mjs'), ...argv], { cwd: base, env, encoding: 'utf8' });
+  const { repo, learned } = seedLearnedSkills(home, env.MEMORY_BANK);
+
+  const step = (label, root, argv, cwd = base) => {
+    const r = spawnSync(process.execPath, [join(root, 'bin/bank.mjs'), ...argv], { cwd, env, encoding: 'utf8' });
     if (r.error || r.status !== 0) {
       console.error(`${label}: exit ${r.status ?? 'error'}`);
       if (r.error) console.error(r.error.message);
@@ -158,9 +184,11 @@ function main() {
 
   try {
     step('old setup', oldRoot, ['setup']);
+    step('old skills-sync', oldRoot, ['skills-sync'], repo);
     const first = snapshot(home);
     const old = checkAssertions(home, NEW_ROOT, oldRoot);
     old.real(join(home, '.config/opencode/commands/curate.md'), join(oldRoot, 'prompts/commands/curate/SKILL.md'), 'old curate command');
+    for (const [p, target] of learned) old.real(p, target, 'old learned skill link');
     if (old.failures.length) throw new Error(old.failures.join('\n'));
 
     step('new setup', NEW_ROOT, ['setup']);
@@ -169,6 +197,8 @@ function main() {
     mid.absent(join(home, '.claude/skills/curate'), 'removed old skill');
     mid.absent(join(home, '.claude/skills/audit-knowledge'), 'removed old audit skill');
     mid.absent(join(home, '.claude/agents/curate-extractor.md'), 'removed old claude agent');
+    for (const [p] of learned) mid.absent(p, 'removed learned skill link');
+    mid.real(join(repo, '.claude/skills/user-link'), join(home, '.config/opencode'), 'user link in repo');
     mid.real(join(home, '.config/luna-bank/framework'), NEW_ROOT, 'framework link');
     mid.real(join(home, '.local/bin/bank'), join(NEW_ROOT, 'bin/bank.mjs'), 'bank binary link');
     mid.real(join(home, '.claude/CLAUDE.md'), join(NEW_ROOT, 'prompts/global/CLAUDE.md'), 'claude instructions link');
@@ -202,6 +232,7 @@ function main() {
     console.log('uninstall ownership and user files: ok');
 
     step('old setup (final)', oldRoot, ['setup']);
+    step('old skills-sync (final)', oldRoot, ['skills-sync'], repo);
     const last = snapshot(home);
     const changes = diff(first, last);
     console.log(`snapshot: ${Object.keys(first).length} entries`);

@@ -4,9 +4,10 @@ import { spawnSync } from 'node:child_process';
 import { styleText } from 'node:util';
 import { BANK, HOME, CFG, ROOT } from '../../infra/roots.mjs';
 import { cfg } from '../../infra/config.mjs';
-import { gitMs } from '../../infra/git.mjs';
+import { gitMs, worktrees } from '../../infra/git.mjs';
 import { lockPath, lockToken, releaseLock, takeLock } from '../../infra/lock.mjs';
 import { AGY_HOOK_KEY, agyHooksFile, agyHookSpec } from '../../entity/agy-hooks.mjs';
+import { readGroups } from '../../entity/group-memory.mjs';
 import { check } from '../bank/check.mjs';
 import { pstackPinStep, pstackStep, pstackSheetsStep } from './setup-pstack.mjs';
 import { pluginStep } from './setup-plugin.mjs';
@@ -72,10 +73,21 @@ function linkTargetOf(path) {
   } catch { return ''; }
 }
 
-/** @param {string} path */
+/** @param {string} path @returns {boolean} true for a link into another framework checkout, or a dangling link into this one */
 function ownedFrameworkLink(path) {
   const raw = linkTargetOf(path);
-  return Boolean(raw) && (Boolean(frameworkRootOf(raw)) || isFrameworkRoot(raw));
+  if (!raw) return false;
+  const root = frameworkRootOf(raw) || (isFrameworkRoot(raw) ? raw : '');
+  return Boolean(root) && (realOrSelf(root) !== ROOT || !existsSync(raw));
+}
+
+/** @param {string} target */
+export const commandLinkName = target => `${basename(dirname(target))}.md`;
+
+/** @param {string} path @param {(target: string) => string} [nameOf] the name setup gives a link to `target` */
+function staleFrameworkLink(path, nameOf = basename) {
+  const raw = linkTargetOf(path);
+  return Boolean(frameworkRootOf(raw)) && ownedFrameworkLink(path) && nameOf(raw) === basename(path);
 }
 
 /** @param {string} [dir] */
@@ -192,7 +204,7 @@ function unlinkStale(path, target) {
   try { targetReal = realpathSync(target); } catch { targetReal = realOrSelf(target); }
   let rawReal = '';
   try { rawReal = realpathSync(raw); } catch { rawReal = realOrSelf(raw); }
-  if (raw !== resolve(target) && rawReal !== targetReal && !frameworkRootOf(raw)) return;
+  if (raw !== resolve(target) && rawReal !== targetReal && !staleFrameworkLink(path)) return;
   if (dryMode) return say('would remove', path);
   unlinkSync(path);
   say('removed', path);
@@ -316,16 +328,13 @@ export const skillsHome = (env = process.env, home = HOME) => {
   return d ? join(d, 'skills') : join(home, '.claude', 'skills');
 };
 
-/** @param {string} dir @param {Set<string>} live */
-function removeStaleFrameworkLinks(dir, live) {
+/** @param {string} dir @param {Set<string>} live @param {(target: string) => string} [nameOf] */
+function removeStaleFrameworkLinks(dir, live, nameOf = basename) {
   if (!existsSync(dir)) return;
   for (const name of readdirSync(dir)) {
     if (live.has(name)) continue;
     const p = join(dir, name);
-    let st; try { st = lstatSync(p); } catch { continue; }
-    if (!st.isSymbolicLink()) continue;
-    const raw = linkTargetOf(p);
-    if (!raw || !frameworkRootOf(raw)) continue;
+    if (!staleFrameworkLink(p, nameOf)) continue;
     if (dryMode) { say('would remove', p); continue; }
     unlinkSync(p);
     say('removed', p);
@@ -338,10 +347,30 @@ function removeLegacyRulesLink() {
   if (!st.isSymbolicLink()) return;
   const raw = linkTargetOf(p);
   if (!raw) return;
-  if (!frameworkRootOf(raw) && !underDir(raw, join(BANK, 'rules', 'global'))) return;
+  if (!ownedFrameworkLink(p) && !underDir(raw, join(BANK, 'rules', 'global'))) return;
   if (dryMode) return say('would remove', p);
   unlinkSync(p);
   say('removed', p);
+}
+
+/** @returns {string[]} the skills folders the old system linked learned skills into */
+function learnedSkillDirs() {
+  const checkouts = readGroups(BANK).flatMap(g => g.repos).flatMap(repo => [repo, ...(worktrees(repo) ?? []).map(w => w.path)]);
+  return [...new Set([skillsHome(), ...checkouts.map(c => join(c, '.claude', 'skills'))])];
+}
+
+function removeLearnedSkillLinks() {
+  const learned = join(BANK, 'skills');
+  for (const dir of learnedSkillDirs()) {
+    if (!existsSync(dir) || underDir(dir, learned)) continue;
+    for (const name of readdirSync(dir)) {
+      const p = join(dir, name), raw = linkTargetOf(p);
+      if (!raw || !underDir(dirname(raw), learned)) continue;
+      if (dryMode) { say('would remove', p); continue; }
+      unlinkSync(p);
+      say('removed', p);
+    }
+  }
 }
 
 function claudeLinks() {
@@ -353,6 +382,7 @@ function claudeLinks() {
     if (skills.has(n)) { dupes++; conflicts++; say('conflict', n, `${shortPath(/** @type {string} */ (skills.get(n)))} and ${shortPath(d)}: two framework skills share a name`); } else skills.set(n, d);
   }
   if (dupes) return null;
+  removeLearnedSkillLinks();
   for (const [n, d] of skills) link(join(skillsHome(), n), d, true);
   removeStaleFrameworkLinks(skillsHome(), new Set(skills.keys()));
   removeStaleFrameworkLinks(join(HOME, '.claude', 'agents'), new Set());
@@ -409,9 +439,9 @@ function opencodeStep() {
   link(join(oc, 'plugins', 'memory-bank.js'), join(ROOT, 'adapters', 'opencode', 'bank.js'));
   link(join(oc, 'bank-session-handle'), join(ROOT, 'adapters', 'opencode', 'session-handle'), true);
   syncOpencodeCliJson(join(oc, 'cli.json'));
-  for (const [dir, links] of /** @type {[string, Map<string, string>][]} */ ([['agents', opencodeAgentLinks()], ['commands', opencodeCommandLinks()]])) {
+  for (const [dir, links, nameOf] of /** @type {[string, Map<string, string>, (target: string) => string][]} */ ([['agents', opencodeAgentLinks(), basename], ['commands', opencodeCommandLinks(), commandLinkName]])) {
     for (const [name, target] of links) link(join(oc, dir, name), target);
-    removeStaleFrameworkLinks(join(oc, dir), new Set(links.keys()));
+    removeStaleFrameworkLinks(join(oc, dir), new Set(links.keys()), nameOf);
   }
 }
 

@@ -1,10 +1,11 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { cpSync, existsSync, mkdirSync, readFileSync, readlinkSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { cpSync, existsSync, lstatSync, mkdirSync, readFileSync, readlinkSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
 import { spawnSync } from 'node:child_process';
-import { snapshotTree, tmp } from '../../testkit.mjs';
-import { ROOT_DIR, claudeEnv, run, seedAgyPstack, seedPinnedPstack, tmp as setupTmp } from './setup-helpers.mjs';
+import { pathToFileURL } from 'node:url';
+import { g, mkrepo, note, put, snapshotTree, tmp } from '../../testkit.mjs';
+import { ROOT_DIR, callerConfig, claudeEnv, run, seedAgyPstack, seedPinnedPstack, tmp as setupTmp } from './setup-helpers.mjs';
 
 const copiedFramework = () => {
   const root = tmp('setup-fw-');
@@ -129,6 +130,119 @@ test('setup second run changes nothing and reports no change', () => {
   assert.doesNotMatch(second.stdout, /^(created|updated|relinked|removed) /m);
 });
 
+/** @param {Array<[string, string]>} links */
+const seedLinks = links => {
+  for (const [p, target] of links) {
+    mkdirSync(dirname(p), { recursive: true });
+    symlinkSync(target, p);
+  }
+};
+
+/** @param {string} home @param {Array<[string, string]>} links */
+const lostLinks = (home, links) => links.filter(([p, target]) => {
+  try { return readlinkSync(p) !== target; } catch { return true; }
+}).map(([p]) => p.slice(home.length + 1));
+
+test('setup rerun keeps user-created symlinks into this repo and still removes stale framework links', () => {
+  const home = setupTmp(), oc = join(home, '.config/opencode'), old = copiedFramework();
+  seedPinnedPstack(home);
+  seedAgyPstack(home);
+  mkdirSync(oc, { recursive: true });
+  const env = claudeEnv(home);
+  const first = run(env, 'setup');
+  assert.equal(first.status, 0, first.stdout + first.stderr);
+
+  /** @type {Array<[string, string]>} */
+  const userLinks = [
+    [join(home, '.claude/skills/my-handoff-copy'), join(ROOT_DIR, 'prompts/commands/handoff')],
+    [join(home, '.claude/skills/utility'), join(home, '.config/luna-bank/framework/prompts/skills/utility')],
+    [join(home, '.claude/skills/my-curate'), join(old, 'prompts/commands/curate')],
+    [join(home, '.claude/agents/reviewer.md'), join(ROOT_DIR, 'prompts/agents/reviewer.md')],
+    [join(home, '.claude/rules/bank'), join(ROOT_DIR, 'prompts/protocol')],
+    [join(home, '.gemini/config/skills/my-handoff-copy'), join(ROOT_DIR, 'prompts/commands/handoff')],
+    [join(oc, 'agents/my-reviewer.md'), join(ROOT_DIR, 'prompts/agents/reviewer.md')],
+    [join(oc, 'commands/my-handoff.md'), join(ROOT_DIR, 'prompts/commands/handoff/SKILL.md')],
+    [join(home, '.agents/playbooks/orca.md'), join(ROOT_DIR, 'prompts/pstack/bank.md')],
+  ];
+  /** @type {Array<[string, string]>} */
+  const stale = [
+    [join(home, '.claude/skills/curate'), join(old, 'prompts/commands/curate')],
+    [join(home, '.claude/agents/curate-extractor.md'), join(old, 'prompts/commands/curate/agents/curate-extractor.md')],
+    [join(home, '.gemini/config/skills/curate'), join(old, 'prompts/commands/curate')],
+    [join(oc, 'commands/curate.md'), join(old, 'prompts/commands/curate/SKILL.md')],
+    [join(home, '.claude/skills/retired'), join(ROOT_DIR, 'prompts/commands/retired')],
+    [join(oc, 'commands/retired.md'), join(ROOT_DIR, 'prompts/commands/retired/SKILL.md')],
+    [join(oc, 'agents/retired.md'), join(ROOT_DIR, 'prompts/agents/retired.md')],
+  ];
+  seedLinks([...userLinks, ...stale]);
+
+  const second = run(env, 'setup');
+  assert.equal(second.status, 0, second.stdout + second.stderr);
+  assert.deepEqual(lostLinks(home, userLinks), []);
+  for (const [p] of stale) assert.throws(() => lstatSync(p), { code: 'ENOENT' }, p);
+});
+
+test('setup reports a conflict for a user symlink into this repo under a name setup provides, and keeps it', () => {
+  const home = setupTmp();
+  seedPinnedPstack(home);
+  /** @type {Array<[string, string]>} */
+  const userLinks = [
+    [join(home, '.claude/skills/handoff'), join(ROOT_DIR, 'prompts/commands/log')],
+    [join(home, '.claude/CLAUDE.md'), join(ROOT_DIR, 'prompts/global/references/final-report.md')],
+  ];
+  seedLinks(userLinks);
+  const r = run(claudeEnv(home), 'setup');
+  assert.deepEqual(lostLinks(home, userLinks), []);
+  assert.equal(r.status, 1, r.stdout + r.stderr);
+  assert.match(r.stdout, /^conflict ~\/\.claude\/skills\/handoff /m);
+  assert.match(r.stdout, /^conflict ~\/\.claude\/CLAUDE\.md /m);
+});
+
+test('setup removes learned-skill links from the global and repo skills folders, and --dry only lists them', () => {
+  const home = setupTmp(), bank = join(home, 'bank'), repo = mkrepo('proj'), elsewhere = tmp('elsewhere-');
+  const worktree = join(tmp('proj-wt-'), 'wt');
+  g(repo, 'worktree', 'add', '-q', worktree, '-b', 'wt');
+  seedPinnedPstack(home);
+  mkdirSync(bank);
+  g(bank, 'init', '-q');
+  const skill = (/** @type {string} */ name) => note('s').replace('---\n', `---\nname: ${name}\ndescription: "Use when testing."\n`);
+  put(bank, 'skills/global/learned/SKILL.md', skill('learned'));
+  put(bank, 'skills/proj/learned-repo/SKILL.md', skill('learned-repo'));
+  put(bank, 'groups/team/group.json', JSON.stringify({ repos: [repo, join(home, 'missing-repo')], bots: [] }));
+  put(bank, 'groups/team/guide.md', '# Team\n');
+  symlinkSync(join(bank, 'skills/global/learned'), join(elsewhere, 'my-alias'));
+  put(repo, '.claude/skills/real/SKILL.md', '# real\n');
+  const skills = join(home, '.claude/skills'), repoSkills = join(repo, '.claude/skills'), wtSkills = join(worktree, '.claude/skills');
+  /** @type {Array<[string, string]>} */
+  const learned = [
+    [join(skills, 'learned'), join(bank, 'skills/global/learned')],
+    [join(skills, 'gone'), join(bank, 'skills/global/gone')],
+    [join(skills, 'via-config'), join(home, '.config/luna-bank/bank/skills/global/learned')],
+    [join(repoSkills, 'learned-repo'), join(bank, 'skills/proj/learned-repo')],
+    [join(wtSkills, 'learned-repo'), join(bank, 'skills/proj/learned-repo')],
+  ];
+  /** @type {Array<[string, string]>} */
+  const userLinks = [
+    [join(skills, 'mine'), elsewhere],
+    [join(skills, 'my-alias'), join(elsewhere, 'my-alias')],
+    [join(repoSkills, 'mine'), elsewhere],
+    [join(repoSkills, 'my-notes'), join(bank, 'groups/team')],
+  ];
+  seedLinks([[join(home, '.config/luna-bank/bank'), bank], ...learned, ...userLinks]);
+  const env = claudeEnv(home, { bank }), before = [home, repo, worktree].map(d => snapshotTree(d));
+
+  const dry = run(env, 'setup', '--dry');
+  assert.deepEqual([home, repo, worktree].map(d => snapshotTree(d)), before);
+  assert.deepEqual(learned.filter(([p]) => !dry.stdout.includes(`would remove ${p.replace(home, '~')}\n`)), [], dry.stdout);
+
+  const bankBefore = snapshotTree(join(bank, 'skills')), r = run(env, 'setup');
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  for (const [p] of learned) assert.throws(() => lstatSync(p), { code: 'ENOENT' }, p);
+  assert.deepEqual(lostLinks(home, userLinks), []);
+  assert.equal(readFileSync(join(repoSkills, 'real/SKILL.md'), 'utf8'), '# real\n');
+  assert.deepEqual(snapshotTree(join(bank, 'skills')), bankBefore);
+});
+
 test('setup rerun preserves a user file in plugin-source and removes stale repo-owned files', () => {
   const fw = copiedFramework();
   const home = setupTmp();
@@ -225,4 +339,19 @@ test('setup writes only below the temp HOME and MEMORY_BANK, and a conflict is r
   assert.equal(r.status, 1, r.stdout + r.stderr);
   assert.match(r.stdout, /^conflict ~\/\.local\/bin\/bank/m);
   assert.equal(readFileSync(join(conflictHome, '.local/bin/bank'), 'utf8'), 'mine\n');
+});
+
+test('setup and uninstall through the setup test helpers write nothing to the caller CLAUDE_CONFIG_DIR or XDG folders', () => {
+  const caller = callerConfig(), before = caller.snapshot(), home = tmp('helper-home-');
+  seedPinnedPstack(home);
+  const helpers = pathToFileURL(join(ROOT_DIR, 'bin/feature/setup/setup-helpers.mjs')).href;
+  const code = `const { claudeEnv, run } = await import(${JSON.stringify(helpers)});
+    const env = claudeEnv(${JSON.stringify(home)});
+    const left = Object.keys({ ...process.env, ...env }).filter(k => k === 'CLAUDE_CONFIG_DIR' || k.startsWith('XDG_'));
+    process.stdout.write(JSON.stringify({ left, codes: ['setup', 'uninstall'].map(c => run(env, c).status) }) + '\\n');`;
+  const env = { ...process.env, ...caller.vars };
+  delete env.NODE_TEST_CONTEXT;
+  const r = spawnSync(process.execPath, ['--input-type=module', '-e', code], { env, encoding: 'utf8' });
+  assert.deepEqual(caller.snapshot(), before);
+  assert.deepEqual(JSON.parse(r.stdout.split('\n')[0]), { left: [], codes: [0, 0] }, r.stdout + r.stderr);
 });

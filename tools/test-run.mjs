@@ -12,7 +12,7 @@ export function buildTestEnv({ baseEnv = process.env, home, bank } = {}) {
   /** @type {Record<string, string>} */
   const env = {};
   for (const [k, v] of Object.entries(baseEnv)) {
-    if (k.startsWith('BANK_') || k.startsWith('ORCA_') || k === 'NODE_TEST_CONTEXT') continue;
+    if (/^(BANK_|ORCA_|XDG_|CLAUDE_CONFIG_DIR$|NODE_TEST_CONTEXT$)/.test(k)) continue;
     if (typeof v === 'string') env[k] = v;
   }
   env.HOME = home;

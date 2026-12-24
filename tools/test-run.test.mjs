@@ -7,6 +7,7 @@ import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { buildTestEnv } from './test-run.mjs';
 import { mkrepo, put, spawnBank, tmp } from '../bin/testkit.mjs';
+import { callerConfig, claudeEnv, run, seedPinnedPstack } from '../bin/feature/setup/setup-helpers.mjs';
 
 const RUNNER = fileURLToPath(new URL('./test-run.mjs', import.meta.url));
 
@@ -61,6 +62,19 @@ test('a caller HOME holding group-memory state.json on does not change context o
   assert.equal(dirty.out, clean.out);
   assert.match(dirty.out, /ME_REPLY/);
   assert.notEqual(dirty.home, callerHome);
+});
+
+test('setup and uninstall under the test runner env write nothing to the caller CLAUDE_CONFIG_DIR or XDG folders', () => {
+  const caller = callerConfig(), before = caller.snapshot(), home = tmp('runner-home-'), bank = join(home, 'bank');
+  seedPinnedPstack(home);
+  const env = buildTestEnv({ baseEnv: { ...claudeEnv(home, { bank }), ...caller.vars }, home, bank });
+  const setup = run(env, 'setup');
+  assert.deepEqual(caller.snapshot(), before);
+  assert.equal(setup.status, 0, setup.stdout + setup.stderr);
+  assert.ok(existsSync(join(home, '.claude/skills/handoff')));
+  const uninstall = run(env, 'uninstall');
+  assert.deepEqual(caller.snapshot(), before);
+  assert.equal(uninstall.status, 0, uninstall.stdout + uninstall.stderr);
 });
 
 test('test runner passes tests, propagates failure exit code, and removes its temp HOME and MEMORY_BANK', () => {
