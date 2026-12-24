@@ -27,7 +27,37 @@ function checkFixtures(root) {
 
 const repoRoot = () => {
   const root = tmp('chk-repo-');
-  put(root, 'prompts/group-protocol.md', '# Protocol\n');
+  put(root, 'prompts/group-protocol.md', 'Read ${BANK_REF}/knowledge.md and ${BANK_REF}/dispatch.md\n');
+  put(root, 'prompts/protocol/knowledge.md', '# Knowledge\n');
+  put(root, 'prompts/protocol/dispatch.md', [
+    '## Roles',
+    '| role | file |',
+    '| --- | --- |',
+    '| implementer | prompts/agents/implementer.md |',
+    '## Presets',
+    '| preset | implementer | lead |',
+    '| --- | --- | --- |',
+    '| cheap (default) | claude | claude |',
+    '',
+  ].join('\n'));
+  put(root, 'prompts/agents/implementer.md', '# implementer\n');
+  put(root, 'prompts/pstack/models.md', [
+    '## Models',
+    '| pstack role | claude | opencode | agy |',
+    '| --- | --- | --- | --- |',
+    '| feature | sonnet | m-o | m-a |',
+    '| lead | role-lead | - | - |',
+    '| implementer | role-implementer | - | - |',
+    '| session hook | on | on | on |',
+    '## Effort levels',
+    '| cli | carry | levels |',
+    '| --- | --- | --- |',
+    '| claude | `@level` | low, high |',
+    '| opencode | `#variant` | low, high |',
+    '| agy | `-<level>` id suffix | low, high |',
+    '',
+  ].join('\n'));
+  put(root, 'prompts/pstack/version', '1.0.0\n');
   return root;
 };
 
