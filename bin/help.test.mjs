@@ -4,6 +4,7 @@ import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { COMMANDS } from './registry.mjs';
+import { formatCommandHelp } from './infra/help.mjs';
 import { spawnBank, tmp, mkbank, mkrepo, snapshotTree } from './testkit.mjs';
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
@@ -109,6 +110,47 @@ test('hook help never reads or processes stdin', () => {
   assert.match(git.stdout, /^bank git-guard - /);
   assert.equal(git.stderr, '');
   assert.deepEqual(snapshotTree(bank), before);
+});
+
+test('command help aligns subcommand descriptions and wraps a long usage', () => {
+  const out = formatCommandHelp({
+    name: 'demo',
+    section: 'agent',
+    summary: 'demo command',
+    description: 'Demo command.',
+    subcommands: [
+      { usage: 'short', description: 'short description' },
+      { usage: 'a-very-long-usage-that-must-wrap-its-description', description: 'long description' },
+      { usage: 'mid <id>', description: 'middle description' },
+    ],
+    examples: ['bank demo'],
+    load: async () => ({}),
+  });
+  const lines = out.split('\n');
+  const shortLine = lines.find(l => l.trimStart().startsWith('short '));
+  const midLine = lines.find(l => l.trimStart().startsWith('mid '));
+  const longLine = lines.find(l => l.trimStart().startsWith('a-very-long-usage'));
+  assert.ok(shortLine && midLine && longLine, out);
+  const column = shortLine.indexOf('short description');
+  assert.ok(column > 2, out);
+  assert.equal(midLine.indexOf('middle description'), column, out);
+  assert.equal(longLine.includes('long description'), false, out);
+  assert.equal(lines[lines.indexOf(longLine) + 1].indexOf('long description'), column, out);
+  for (const cmd of COMMANDS.filter(c => c.subcommands?.length)) {
+    const help = formatCommandHelp(cmd).split('\n');
+    const cols = new Set();
+    for (const s of cmd.subcommands) {
+      const at = help.findIndex(l => l === `  ${s.usage}` || l.startsWith(`  ${s.usage} `));
+      assert.ok(at >= 0, `${cmd.name}: ${s.usage}`);
+      const inline = help[at].indexOf(s.description);
+      if (inline >= 0) cols.add(inline);
+      else {
+        assert.equal(help[at + 1].trim(), s.description, `${cmd.name}: ${s.usage}`);
+        cols.add(help[at + 1].indexOf(s.description));
+      }
+    }
+    assert.equal(cols.size, 1, `${cmd.name}: ${[...cols].join(',')}`);
+  }
 });
 
 test('help after a subcommand prints the command help', () => {

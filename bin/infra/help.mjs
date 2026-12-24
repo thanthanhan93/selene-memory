@@ -1,3 +1,4 @@
+const MAX_SUBCOMMAND_USAGE = 32;
 const SECTION_ORDER = ['everyday', 'maintenance', 'agent', 'hooks'];
 const SECTION_TITLES = {
   everyday: 'Everyday',
@@ -49,7 +50,15 @@ export function formatMainHelp(commands, { all = false } = {}) {
 export function formatCommandHelp(cmd) {
   const lines = [`bank ${cmd.name} - ${cmd.description}`];
   if (cmd.subcommands?.length) {
-    lines.push('', 'Subcommands:', ...cmd.subcommands.map(s => `  ${s.usage}  ${s.description}`));
+    const fitting = cmd.subcommands.filter(s => s.usage.length <= MAX_SUBCOMMAND_USAGE);
+    const maxUsage = fitting.length ? Math.max(...fitting.map(s => s.usage.length)) : 0;
+    const width = maxUsage + 3;
+    const continuation = ' '.repeat(2 + width);
+    lines.push('', 'Subcommands:', ...cmd.subcommands.flatMap(s => (
+      s.usage.length <= maxUsage
+        ? [`  ${s.usage.padEnd(width)}${s.description}`]
+        : [`  ${s.usage}`, `${continuation}${s.description}`]
+    )));
   }
   if (cmd.flags?.length) {
     const width = Math.max(...cmd.flags.map(f => f.flag.length)) + 3;
