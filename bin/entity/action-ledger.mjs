@@ -5,7 +5,7 @@ import { cfg, DAY_MS } from '../infra/config.mjs';
 import { branch, project } from '../infra/git.mjs';
 import { withLock } from '../infra/lock.mjs';
 import { DATE_RE, today } from '../infra/time.mjs';
-import { claimedBy } from './backlog.mjs';
+import { claimedBy, ITEM_KEY_RE, resolveItemFile } from './backlog.mjs';
 import { cacheRoot, initCacheDir } from './cache.mjs';
 import { isProjectName } from './project.mjs';
 import {
@@ -165,13 +165,19 @@ export function parseSinceMs(since, now = new Date()) {
   return Number.isNaN(parsed) ? NaN : parsed;
 }
 
-/** @param {{ project?: string, item?: string, since?: string | number | Date, actor?: string, session?: string, bank?: string, now?: Date }} [opts] */
-export function readActions({ project: proj, item = '', since = '', actor = '', session = '', bank = BANK, now = new Date() } = {}) {
+/** @param {{ project?: string, item?: string, since?: string | number | Date, actor?: string, session?: string, action?: string, role?: string, bank?: string, now?: Date }} [opts] */
+export function readActions({ project: proj, item = '', since = '', actor = '', session = '', action = '', role = '', bank = BANK, now = new Date() } = {}) {
   if (!proj || !isProjectName(proj) || !bank) return [];
   const dir = actionLedgerDir(proj, bank);
   if (!existsSync(dir)) return [];
   const sinceMs = parseSinceMs(since, now);
   if (Number.isNaN(sinceMs)) return [];
+  const itemTrimmed = item ? String(item).trim() : '';
+  const isKey = Boolean(itemTrimmed && ITEM_KEY_RE.test(itemTrimmed));
+  const resolvedItem = isKey ? resolveItemFile(proj, itemTrimmed, bank)?.id || '' : '';
+  const itemUpper = itemTrimmed.toUpperCase();
+  const itemPrefix = `${itemTrimmed.toLowerCase()}-`;
+  const roleFilter = role ? String(role).trim().toLowerCase() : '';
   const files = readdirSync(dir).filter(f => /^\d{4}-\d{2}\.jsonl$/.test(f)).sort();
   const rows = [];
   for (const f of files) {
@@ -182,7 +188,19 @@ export function readActions({ project: proj, item = '', since = '', actor = '', 
       let row;
       try { row = JSON.parse(line); } catch { continue; }
       if (!row || typeof row !== 'object' || Array.isArray(row)) continue;
-      if (item && row.item !== item) continue;
+      if (itemTrimmed) {
+        if (isKey) {
+          const matchesResolved = Boolean(resolvedItem && row.item === resolvedItem);
+          const matchesExact = row.item === itemTrimmed;
+          const matchesMetaKey = typeof row.meta?.key === 'string' && row.meta.key.trim().toUpperCase() === itemUpper;
+          const matchesPrefix = !resolvedItem && typeof row.item === 'string' && row.item.toLowerCase().startsWith(itemPrefix);
+          if (!matchesResolved && !matchesExact && !matchesMetaKey && !matchesPrefix) continue;
+        } else if (row.item !== itemTrimmed) {
+          continue;
+        }
+      }
+      if (action && row.action !== action) continue;
+      if (roleFilter && row.role !== roleFilter) continue;
       if (actor && row.actor !== actor) continue;
       if (session && !(typeof row.session === 'string' && row.session.startsWith(session))) continue;
       if (sinceMs !== null) {

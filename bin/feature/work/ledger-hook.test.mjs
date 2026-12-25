@@ -589,6 +589,25 @@ test('pr:open is recorded from gh pr create and dry-run writes nothing', () => {
   assert.equal(rows[0].item, 'feat-ledger');
 });
 
+test('pr:open from outside a git repo records under the PR URL repo project', () => {
+  const { bank, env } = makeSandbox();
+  const outside = tmp();
+  const r = runHook('claude', {
+    hook_event_name: 'PostToolUse',
+    session_id: 'disp-sess-outside',
+    cwd: outside,
+    tool_name: 'Bash',
+    tool_input: { command: 'gh pr create --title "feat: outside" --body "ok"' },
+    tool_response: 'https://github.com/org/url-repo.git/pull/888\n',
+  }, { cwd: outside, env });
+  assert.equal(r.status, 0, r.stderr);
+  const rows = rowsOf(bank, 'url-repo');
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0].action, 'pr:open');
+  assert.equal(rows[0].meta.pr, 888);
+  assert.equal(rows[0].meta.url, 'https://github.com/org/url-repo.git/pull/888');
+});
+
 test('separate reviewer session: Claude Stop with role-map, opencode Stop with agent, agy Stop with conversationId/session_id', () => {
   const { bank, wt, proj, env } = makeSandbox();
   writeRoleEntry('term_rev_claude', 'reviewer', { bank });

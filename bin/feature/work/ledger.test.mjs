@@ -267,3 +267,56 @@ test('ledger: defaults project from session list when cwd is not a git repo; unc
   assert.doesNotMatch(rCheckout.stdout, /i-1/);
   void root;
 });
+
+test('ledger filters: --action, --role, and --item <KEY>', () => {
+  const { bank, repo, proj } = makeEnvSandbox();
+  const bd = join(bank, 'work', proj, 'backlog');
+  mkdirSync(bd, { recursive: true });
+  writeFileSync(join(bd, 'sm-23-fix-ledger.md'), '---\nkey: SM-23\nkind: fix\nstatus: ready\n---\n# Fix ledger\n');
+  const env = cleanCliEnv(bank);
+  appendAction({ project: proj, action: 'backlog:add', item: 'sm-23-fix-ledger', role: 'lead', detail: 'added' }, { bank, cwd: repo, env });
+  appendAction({ project: proj, action: 'review', item: 'sm-23-fix-ledger', role: 'reviewer', detail: 'reviewed' }, { bank, cwd: repo, env });
+  appendAction({ project: proj, action: 'backlog:drop', item: 'sm-99-gone', role: 'lead', detail: 'dropped' }, { bank, cwd: repo, env });
+
+  const byAction = runBank(['ledger', '--action', 'review'], { cwd: repo, env });
+  assert.equal(byAction.status, 0, byAction.stderr);
+  assert.match(byAction.stdout, /reviewed/);
+  assert.doesNotMatch(byAction.stdout, /added|dropped/);
+
+  const byRole = runBank(['ledger', '--role', 'reviewer'], { cwd: repo, env });
+  assert.equal(byRole.status, 0, byRole.stderr);
+  assert.match(byRole.stdout, /reviewed/);
+  assert.doesNotMatch(byRole.stdout, /added|dropped/);
+
+  const byKey = runBank(['ledger', '--item', 'SM-23'], { cwd: repo, env });
+  assert.equal(byKey.status, 0, byKey.stderr);
+  assert.match(byKey.stdout, /added/);
+  assert.match(byKey.stdout, /reviewed/);
+  assert.doesNotMatch(byKey.stdout, /dropped/);
+
+  const byDroppedKey = runBank(['ledger', '--item', 'sm-99'], { cwd: repo, env });
+  assert.equal(byDroppedKey.status, 0, byDroppedKey.stderr);
+  assert.match(byDroppedKey.stdout, /dropped/);
+  assert.doesNotMatch(byDroppedKey.stdout, /added|reviewed/);
+});
+
+test('ledger add exits 2 outside a repo or on bad project name, and exits 0 silently on missing bank', () => {
+  const { root, bank } = makeEnvSandbox();
+  const outside = tmp();
+  const env = cleanCliEnv(bank);
+
+  const noRepo = runBank(['ledger', 'add', '--action', 'note', '--detail', 'outside'], { cwd: outside, env });
+  assert.equal(noRepo.status, 2);
+  assert.match(noRepo.stderr, /project|git repo/i);
+  assert.match(noRepo.stderr, /bank ledger --help/);
+
+  const badProj = runBank(['ledger', 'add', '--action', 'note', '--project', '../bad', '--detail', 'bad'], { cwd: outside, env });
+  assert.equal(badProj.status, 2);
+  assert.match(badProj.stderr, /invalid project name/i);
+  assert.match(badProj.stderr, /bank ledger --help/);
+
+  const missingBank = runBank(['ledger', 'add', '--action', 'note', '--detail', 'nobank'], { cwd: outside, env: cleanCliEnv(join(root, 'missing-bank')) });
+  assert.equal(missingBank.status, 0);
+  assert.equal(missingBank.stdout, '');
+  assert.equal(missingBank.stderr, '');
+});

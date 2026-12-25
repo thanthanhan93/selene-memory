@@ -584,7 +584,8 @@ export function workerFlags(summary, status) {
   if (status !== 'running' || !summary) return [];
   const leads = summary.leads || [];
   const flags = [];
-  if (leads.some(l => l.state === 'stopped' || l.state === 'failed')) flags.push('lead stopped');
+  const anyLeadLive = leads.some(l => l.liveness === 'live');
+  if (!anyLeadLive && leads.some(l => l.state === 'stopped' || l.state === 'failed')) flags.push('lead stopped');
   let deadChildren = 0;
   let anyLive = false;
   for (const l of leads) {

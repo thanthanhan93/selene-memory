@@ -379,7 +379,8 @@ test('show: key resolution and bounded output with configured limits', () => {
   assert.match(badKey.stderr, /unknown item SZ-9; run backlog list/);
 
   const unknownFlag = runB(bank, repo, bin, ['backlog', 'show', 'show-item', '--by']);
-  assert.equal(unknownFlag.status, 0, 'unused flags are ignored on show');
+  assert.equal(unknownFlag.status, 2, 'unknown flags are refused on show');
+  assert.match(unknownFlag.stderr, /unknown flag --by/);
 });
 
 test('list: statuses, parent and blocked sub-lines, drift, and cleanup block', () => {
@@ -657,4 +658,96 @@ test('status --parent: children rules hold after a later parent change, and a co
   assert.equal(conflict.status, 2);
   assert.match(conflict.stderr, /parent color conflict/);
   assert.match(readFileSync(join(bd, 'group-child.md'), 'utf8'), /^Parent: group-parent$/m);
+});
+
+test('strict flag validation: unknown flags and --flag=value exit 2 without mutating state', () => {
+  const bank = mkbank();
+  const repo = mkrepo('flag-proj', 'main');
+  const bin = mkBin();
+  const run = (...args) => runB(bank, repo, bin, ['backlog', ...args]);
+  const bd = join(bank, 'work/flag-proj/backlog');
+
+  assert.equal(run('add', 'Keep me', '--kind', 'feat', '--id', 'keep-me', '--intent', 'stays').status, 0);
+  const dryDrop = run('drop', 'keep-me', '--dry-run');
+  assert.equal(dryDrop.status, 2);
+  assert.match(dryDrop.stderr, /unknown flag --dry-run/);
+  assert.ok(existsSync(join(bd, 'keep-me.md')));
+
+  const typoAdd = run('add', 'Typo item', '--kind', 'feat', '--id', 'typo-item', '--intnt', 'oops');
+  assert.equal(typoAdd.status, 2);
+  assert.match(typoAdd.stderr, /unknown flag --intnt/);
+  assert.equal(existsSync(join(bd, 'typo-item.md')), false);
+
+  const eqFlag = run('add', 'Eq item', '--kind=feat', '--id', 'eq-item', '--intent', 'nope');
+  assert.equal(eqFlag.status, 2);
+  assert.match(eqFlag.stderr, /unknown flag --kind=feat/);
+  assert.equal(existsSync(join(bd, 'eq-item.md')), false);
+
+  const syncUnknown = run('sync', '--bogus');
+  assert.equal(syncUnknown.status, 2);
+  assert.match(syncUnknown.stderr, /unknown flag --bogus/);
+});
+
+test('waits-on resolves keys on add, status, and blocks start on stored key', () => {
+  const bank = mkbank();
+  const repo = mkrepo('wait-key-proj', 'main');
+  const bin = mkBin();
+  const run = (...args) => runB(bank, repo, bin, ['backlog', ...args]);
+  const bd = join(bank, 'work/wait-key-proj/backlog');
+
+  assert.equal(run('add', 'Blocker', '--kind', 'feat', '--id', 'blocker-item', '--intent', 'first').status, 0);
+  const blockerKey = run('show', 'blocker-item').stdout.match(/^key: (\S+)$/m)?.[1] || '';
+  assert.ok(blockerKey);
+
+  const added = run('add', 'Waiter', '--kind', 'feat', '--id', 'waiter-item', '--intent', 'second', '--waits-on', blockerKey);
+  assert.equal(added.status, 0, added.stderr);
+  assert.match(readFileSync(join(bd, 'waiter-item.md'), 'utf8'), /^waits-on: blocker-item$/m);
+
+  const unknownAdd = run('add', 'Bad waiter', '--kind', 'feat', '--id', 'bad-waiter', '--intent', 'x', '--waits-on', 'WKP-99');
+  assert.equal(unknownAdd.status, 2);
+  assert.match(unknownAdd.stderr, /unknown --waits-on 'WKP-99'/);
+  assert.equal(existsSync(join(bd, 'bad-waiter.md')), false);
+
+  assert.equal(run('add', 'Status waiter', '--kind', 'feat', '--id', 'status-waiter', '--intent', 'third').status, 0);
+  const statusSet = run('status', 'status-waiter', 'todo', '--waits-on', blockerKey.toLowerCase());
+  assert.equal(statusSet.status, 0, statusSet.stderr);
+  assert.match(readFileSync(join(bd, 'status-waiter.md'), 'utf8'), /^waits-on: blocker-item$/m);
+
+  const statusUnknown = run('status', 'status-waiter', 'todo', '--waits-on', 'WKP-99');
+  assert.equal(statusUnknown.status, 2);
+  assert.match(statusUnknown.stderr, /unknown --waits-on 'WKP-99'/);
+
+  put(bank, 'work/wait-key-proj/backlog/stored-key-waiter.md', `---\nkey: WKP-9\nkind: feat\nstatus: todo\nwaits-on: ${blockerKey}\n---\n# Stored key\nIntent: waits on stored key\nTodo:\n`);
+  const started = run('start', 'stored-key-waiter', '--assignee', 'agent-1');
+  assert.equal(started.status, 2);
+  assert.match(started.stderr, new RegExp(`waits-on open item '${blockerKey}'`));
+});
+
+test('keys are never reused after drop, and drop refuses open children unless --force', () => {
+  const bank = mkbank();
+  const repo = mkrepo('key-reuse-proj', 'main');
+  const bin = mkBin();
+  const run = (...args) => runB(bank, repo, bin, ['backlog', ...args]);
+  const bd = join(bank, 'work/key-reuse-proj/backlog');
+
+  assert.equal(run('add', 'First', '--kind', 'feat', '--id', 'first-item', '--intent', 'one').status, 0);
+  const firstKey = run('show', 'first-item').stdout.match(/^key: (\S+)$/m)?.[1] || '';
+  assert.match(firstKey, /-1$/);
+  const addRow = readActions({ project: 'key-reuse-proj', bank }).find(r => r.action === 'backlog:add');
+  assert.equal(addRow?.meta?.key, firstKey);
+
+  assert.equal(run('drop', 'first-item').status, 0);
+  assert.equal(run('add', 'Second', '--kind', 'feat', '--id', 'second-item', '--intent', 'two').status, 0);
+  const secondKey = run('show', 'second-item').stdout.match(/^key: (\S+)$/m)?.[1] || '';
+  assert.match(secondKey, /-2$/);
+
+  assert.equal(run('add', 'Child', '--kind', 'feat', '--id', 'child-item', '--parent', 'second-item', '--intent', 'kid').status, 0);
+  const refused = run('drop', 'second-item');
+  assert.equal(refused.status, 1);
+  assert.match(refused.stdout, /second-item has open children: child-item; close them first or --force/);
+  assert.ok(existsSync(join(bd, 'second-item.md')));
+
+  const forced = run('drop', 'second-item', '--force');
+  assert.equal(forced.status, 0, forced.stderr);
+  assert.equal(existsSync(join(bd, 'second-item.md')), false);
 });

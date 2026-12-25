@@ -1,12 +1,13 @@
 import { existsSync } from 'node:fs';
 import { BANK, NO_BANK } from '../../infra/roots.mjs';
+import { project } from '../../infra/git.mjs';
 import { prsByHead } from '../../infra/gh.mjs';
 import { isProjectName } from '../../entity/project.mjs';
 import { defaultProject } from '../../entity/session-projects.mjs';
 import { appendAction, parseSinceMs, readActions } from '../../entity/action-ledger.mjs';
 import { usageError } from '../../infra/help.mjs';
 
-const USAGE = 'usage: bank ledger [--item <id>] [--since <date|Nd>] [--actor <handle>] [--session <id>] [--project <name>] | ledger add --action <action> [--item <id>] [--detail <text>] [--branch <b>] [--cli <c>] [--session <id>] [--project <name>] [--actor <handle>] [--role <role>]';
+const USAGE = 'usage: bank ledger [--item <id|key>] [--action <action>] [--role <role>] [--since <date|Nd>] [--actor <handle>] [--session <id>] [--project <name>] | ledger add --action <action> [--item <id>] [--detail <text>] [--branch <b>] [--cli <c>] [--session <id>] [--project <name>] [--actor <handle>] [--role <role>]';
 const VALUE_FLAGS = new Set(['--action', '--item', '--detail', '--branch', '--cli', '--session', '--project', '--actor', '--role', '--since']);
 
 /** @param {string[]} args @returns {{ ok: true, flags: Record<string, string> } | { ok: false, error: string }} */
@@ -30,6 +31,12 @@ function addSubcommand(args, { bank = BANK, cwd = process.cwd(), env = process.e
   if (!parsed.ok) { console.error(usageError('ledger', `bank: ledger add: ${/** @type {{ ok: false, error: string }} */ (parsed).error}`)); return 2; }
   const { action, item, detail, branch: br, cli, session, project: proj, actor, role } = parsed.flags;
   if (!action) { console.error(usageError('ledger', 'bank: ledger add: missing --action')); return 2; }
+  if (!existsSync(bank)) return 0;
+  const resolvedProj = proj || project(cwd);
+  if (!resolvedProj || !isProjectName(resolvedProj)) {
+    console.error(usageError('ledger', `bank: ledger add: ${resolvedProj ? `invalid project name '${resolvedProj}'` : 'needs a project (git repo or --project <name>)'}`));
+    return 2;
+  }
   try {
     appendAction(
       { action, detail: detail || '', ...(item !== undefined ? { item } : {}), ...(br ? { branch: br } : {}), ...(cli ? { cli } : {}), ...(session !== undefined ? { session } : {}), ...(proj ? { project: proj } : {}), ...(actor ? { actor } : {}), ...(role ? { role } : {}) },
@@ -88,7 +95,7 @@ function readSubcommand(args, { bank = BANK, cwd = process.cwd(), env = process.
   if (!existsSync(bank)) { console.error(NO_BANK); return 2; }
   const parsed = parseFlags(args);
   if (!parsed.ok) { console.error(usageError('ledger', `bank: ledger: ${/** @type {{ ok: false, error: string }} */ (parsed).error}\n${USAGE}`)); return 2; }
-  const { item = '', since = '', actor = '', session = '', project: rawProj = '' } = parsed.flags;
+  const { item = '', action = '', role = '', since = '', actor = '', session = '', project: rawProj = '' } = parsed.flags;
   const proj = rawProj || defaultProject(cwd, { bank, env });
   if (!proj || !isProjectName(proj)) {
     console.error(usageError('ledger', 'bank: ledger needs a project (git repo or --project <name>)'));
@@ -98,7 +105,7 @@ function readSubcommand(args, { bank = BANK, cwd = process.cwd(), env = process.
     console.error(usageError('ledger', `bank: ledger: invalid --since '${since}' (use YYYY-MM-DD, Nd, or ISO timestamp)`));
     return 2;
   }
-  const rows = readActions(/** @type {Parameters<typeof readActions>[0]} */ (/** @type {unknown} */ ({ project: proj, item, since, actor, session, bank })));
+  const rows = readActions(/** @type {Parameters<typeof readActions>[0]} */ (/** @type {unknown} */ ({ project: proj, item, action, role, since, actor, session, bank })));
   for (const line of formatLedgerLines(rows, { cwd, lookupPrs })) console.log(line);
   return 0;
 }

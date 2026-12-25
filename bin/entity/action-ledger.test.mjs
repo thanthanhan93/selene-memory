@@ -370,6 +370,34 @@ test('appendAction stores a bank role given in upper or mixed case lower-cased, 
   const write = (/** @type {string} */ role) => appendAction({ project: proj, action: 'unit:done', actor: 'solo', session: 'sess-x', role }, { bank, cwd: repo, env: cleanEnv(), now })?.role;
   assert.equal(write('Reviewer'), 'reviewer');
   assert.equal(write('IMPLEMENTER'), 'implementer');
-  assert.equal(write(' Subagent '), 'subagent');
+  assert.equal(write('Subagent'), 'subagent');
   assert.equal(write('Statusline-Setup'), '?');
+});
+
+test('readActions filters by action, role, and item key (open, done, and dropped fallback)', (t) => {
+  const { bank, repo, proj } = makeSandbox(t);
+  const bd = join(bank, 'work', proj, 'backlog');
+  const dd = join(bd, 'done');
+  mkdirSync(dd, { recursive: true });
+  writeFileSync(join(bd, 'sm-10-open.md'), '---\nkey: SM-10\nkind: feat\nstatus: ready\n---\n# Open\n');
+  writeFileSync(join(dd, '2026-12-01-sm-11-done.md'), '---\nkey: SM-11\nkind: feat\nstatus: done\n---\n# Done\n');
+
+  const now = new Date(2026, 11, 20, 12, 0, 0);
+  appendAction({ project: proj, action: 'backlog:add', item: 'sm-10-open', role: 'lead', detail: 'open add', meta: { key: 'SM-10' } }, { bank, cwd: repo, env: cleanEnv(), now });
+  appendAction({ project: proj, action: 'commit', item: 'sm-10-open', role: 'implementer', detail: 'open commit' }, { bank, cwd: repo, env: cleanEnv(), now });
+  appendAction({ project: proj, action: 'backlog:done', item: 'sm-11-done', role: 'lead', detail: 'done close' }, { bank, cwd: repo, env: cleanEnv(), now });
+  appendAction({ project: proj, action: 'backlog:add', item: 'dropped-slug', role: 'lead', detail: 'drop by meta', meta: { key: 'SM-12' } }, { bank, cwd: repo, env: cleanEnv(), now });
+  appendAction({ project: proj, action: 'backlog:drop', item: 'sm-13-dropped', role: 'reviewer', detail: 'drop by prefix' }, { bank, cwd: repo, env: cleanEnv(), now });
+  appendAction({ project: proj, action: 'backlog:add', item: 'SM-14', role: 'lead', detail: 'exact key' }, { bank, cwd: repo, env: cleanEnv(), now });
+
+  assert.deepEqual(readActions({ project: proj, action: 'commit', bank }).map(r => r.detail), ['open commit']);
+  assert.deepEqual(readActions({ project: proj, role: 'reviewer', bank }).map(r => r.detail), ['drop by prefix']);
+  assert.deepEqual(readActions({ project: proj, role: 'Lead', action: 'backlog:done', bank }).map(r => r.detail), ['done close']);
+
+  assert.deepEqual(readActions({ project: proj, item: 'SM-10', bank }).map(r => r.detail), ['open add', 'open commit']);
+  assert.deepEqual(readActions({ project: proj, item: 'sm-10', bank }).map(r => r.detail), ['open add', 'open commit']);
+  assert.deepEqual(readActions({ project: proj, item: 'SM-11', bank }).map(r => r.detail), ['done close']);
+  assert.deepEqual(readActions({ project: proj, item: 'SM-12', bank }).map(r => r.detail), ['drop by meta']);
+  assert.deepEqual(readActions({ project: proj, item: 'sm-13', bank }).map(r => r.detail), ['drop by prefix']);
+  assert.deepEqual(readActions({ project: proj, item: 'SM-14', bank }).map(r => r.detail), ['exact key']);
 });

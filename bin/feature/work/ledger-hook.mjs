@@ -5,6 +5,7 @@ import { branch, project } from '../../infra/git.mjs';
 import { orcaJson } from '../../infra/orca.mjs';
 import { appendAction, FINDING_KINDS, GENERIC_ROLE, readActions, withLedgerLock } from '../../entity/action-ledger.mjs';
 import { bdir, claimedBy } from '../../entity/backlog.mjs';
+import { isProjectName } from '../../entity/project.mjs';
 import { botRoleFromCwd, isValidHandle, orcaTerminalHandle, readLaunchEntry, readRoleEntry, readSessionHandle, readSessionRoles, roleMode, writeLaunchEntry, writeRoleEntry, writeSpawningMarker } from '../../entity/role-map.mjs';
 import { hasFlag, readFlag, resolveToken, splitCommandSegments } from '../../infra/shell-parse.mjs';
 import { usageError } from '../../infra/help.mjs';
@@ -568,12 +569,20 @@ function handlePrOpen(tokens, event, { bank, cwd, env, cli }) {
   if (hasFlag(tokens, '--dry-run') || hasFlag(tokens, '--help') || hasFlag(tokens, '-h')) return;
   const head = readFlag(tokens, '--head');
   const text = responseText(event.tool_response);
-  const urlMatch = text.match(/https:\/\/[^\s]+\/pull\/(\d+)/);
-  const pr = urlMatch ? Number(urlMatch[1]) : (text.match(/\bPR\s*#?(\d+)\b/i)?.[1] ? Number(/** @type {RegExpMatchArray} */ (text.match(/\bPR\s*#?(\d+)\b/i))[1]) : null);
+  const urlMatch = text.match(/https:\/\/[^\s]+\/([^/\s]+)\/([^/\s]+)\/pull\/(\d+)/);
+  const fallbackUrlMatch = !urlMatch ? text.match(/https:\/\/[^\s]+\/pull\/(\d+)/) : null;
+  const pr = urlMatch
+    ? Number(urlMatch[3])
+    : (fallbackUrlMatch
+      ? Number(fallbackUrlMatch[1])
+      : (text.match(/\bPR\s*#?(\d+)\b/i)?.[1] ? Number(/** @type {RegExpMatchArray} */ (text.match(/\bPR\s*#?(\d+)\b/i))[1]) : null));
   if (pr === null) return;
-  const url = urlMatch ? urlMatch[0] : null;
+  const url = urlMatch ? urlMatch[0] : (fallbackUrlMatch ? fallbackUrlMatch[0] : null);
+  const repoName = urlMatch ? urlMatch[2].replace(/\.git$/, '') : '';
+  const proj = !project(cwd) && repoName && isProjectName(repoName) ? repoName : '';
   appendAction(
     {
+      ...(proj ? { project: proj } : {}),
       action: 'pr:open',
       cli,
       session: event.session_id || '',
