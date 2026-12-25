@@ -104,7 +104,7 @@ test('sync: a landing PR merged after link time moves the item to done/ with the
   assert.equal('p/a' in cacheOf(s), false);
 });
 
-test('sync: a merged item with open Todo lines stays in the backlog with its claim and prints not moved', () => {
+test('sync: a merged item with open Todo lines stays in the backlog with its claim, prints not moved, and stays visible in list without idle release', () => {
   const s = setup({ item: '# a\n\nTodo:\n- [ ] merge step\n- [ ] other\n- [x] done\n', cache: { 'p/a': { pr: 7, prState: 'OPEN', base: 'main', at: 'x', ghOk: true } } });
   const r = sync(s, { GH_PR: JSON.stringify([pr(7, 'MERGED', 'main', '2026-11-05T10:00:00Z')]) });
   assert.deepEqual(r.moved, []);
@@ -112,6 +112,15 @@ test('sync: a merged item with open Todo lines stays in the backlog with its cla
   assert.ok(existsSync(join(bdir(s), 'a.md')));
   assert.ok(existsSync(join(bdir(s), 'a.claim')));
   assert.equal(existsSync(join(bdir(s), 'done', DAY)), false);
+  const e = cacheOf(s)['p/a'];
+  assert.equal(e.pr, 7);
+  assert.equal(e.prState, 'MERGED');
+  assert.equal(e.openTodos, 2);
+  assert.equal(e.ghOk, true);
+  const listed = spawnBank(['backlog', 'list', '--project', 'p'], { env: envOf(s), cwd: s.repo });
+  assert.equal(listed.status, 0, listed.stderr);
+  assert.match(listed.stdout, /PR 7 merged, 2 open todos/);
+  assert.doesNotMatch(listed.stdout, /idle link: a /);
 });
 
 test('sync: a parent with an open child stays open when its PR merges; a later sync after the child is done lands it', () => {
@@ -425,4 +434,14 @@ test('sync: gh failure marks the cache entry and backlog list shows the gh as of
   const r = spawnBank(['backlog', 'list', '--project', 'p'], { env: envOf(s), cwd: s.repo });
   assert.equal(r.status, 0, r.stderr);
   assert.match(r.stdout, /^- a .*\[gh as of \d+[mhd]\]/m);
+});
+
+test('sync: promotes a todo item whose stored waits-on is a key once that item is done', () => {
+  const s = setup({ link: false, item: '---\nkey: PP-1\ncreated: 2026-11-21\nkind: feat\nstatus: todo\nwaits-on: PP-2\n---\n# a\nIntent: ship a\nTodo:\n' });
+  put(s.bank, 'work/p/backlog/done/blocker-item-2026-11-22.md', '---\nkey: PP-2\nstatus: done\n---\n# Blocker\n');
+  const r = sync(s, { GH_PR: '[]' });
+  assert.deepEqual(r.lines, ['a: todo -> ready (PP-2 done)']);
+  const aTxt = readFileSync(join(bdir(s), 'a.md'), 'utf8');
+  assert.match(aTxt, /^status: ready$/m);
+  assert.doesNotMatch(aTxt, /^waits-on:/m);
 });

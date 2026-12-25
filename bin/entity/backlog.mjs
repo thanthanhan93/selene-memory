@@ -25,7 +25,7 @@ export const claimKey = () => branch() || null;
 export const worktreeBranch = dir => /\/\.worktrees\/([^/]+)/.exec(dir || '')?.[1] || '';
 
 /**
- * @typedef {{ pr?: number | null, prState?: string | null, base?: string, at?: string, ghOk?: boolean, ci?: { state: string, pushAt?: string | null, greenAt?: string | null, at?: string } }} SyncCacheEntry
+ * @typedef {{ pr?: number | null, prState?: string | null, base?: string, at?: string, ghOk?: boolean, openTodos?: number, ci?: { state: string, pushAt?: string | null, greenAt?: string | null, at?: string } }} SyncCacheEntry
  * @typedef {{ branch: string, checkout: string, linked: string }} BacklogLink
  * @typedef {{ path: string, branch: string, main: boolean, commitMs: number }} WorktreeInfo
  * @typedef {{ id: string, key?: string, title: string, todos: string[], todoDone: number, todoTotal: number, owner: string, intent: string, parent: string | null, body: string, kind: string, status: string, assignee: string, waitsOn: string, dispatch: string, color: string, tags: string[], changedMs: number | null, idle: number | null, idleTier: string, checkout: string, linked: string, done?: boolean, state?: string, reason?: string, flags?: string[], drift?: string, pr?: number | null, cachedAt?: string }} BacklogItem
@@ -745,6 +745,26 @@ export function nextKeyNum(proj) {
     const dd = join(d, 'done');
     for (const m of doneNames(dd)) scanKey(join(dd, m[0]));
   }
+  const kp = projectKeyPrefix(proj);
+  const ledgerKeyRe = kp.ok ? new RegExp(`^${kp.prefix}-(\\d+)(?:-|$)`, 'i') : null;
+  const ledgerDir = join(dirname(d), 'ledger');
+  if (existsSync(ledgerDir)) {
+    for (const f of readdirSync(ledgerDir)) {
+      if (!f.endsWith('.jsonl')) continue;
+      for (const line of (load2(join(ledgerDir, f)) || '').split(/\r?\n/)) {
+        if (!line.trim()) continue;
+        let row;
+        try { row = JSON.parse(line); } catch { continue; }
+        if (row?.action !== 'backlog:add' && row?.action !== 'backlog:drop') continue;
+        const metaKey = typeof row.meta?.key === 'string' ? row.meta.key.trim().match(ITEM_KEY_RE) : null;
+        if (metaKey) max = Math.max(max, Number(metaKey[2]));
+        if (ledgerKeyRe && typeof row.item === 'string') {
+          const itemKey = row.item.trim().match(ledgerKeyRe);
+          if (itemKey) max = Math.max(max, Number(itemKey[1]));
+        }
+      }
+    }
+  }
   return max + 1;
 }
 /** @param {string} proj @param {string} ref @param {string} [bank] */
@@ -791,7 +811,9 @@ export function deriveLane(proj, { status = '', intent = '', waitsOn = '' } = {}
   if (!String(intent || '').trim()) return 'triage';
   const w = String(waitsOn || '').trim();
   if (!w) return 'ready';
-  if (okId(w) && !isOpen(proj, w) && (isDone || doneChecker(proj))(w)) return 'ready';
+  const resolved = ITEM_KEY_RE.test(w) ? resolveItemFile(proj, w) : null;
+  const wid = resolved ? resolved.id : w;
+  if (okId(wid) && !isOpen(proj, wid) && (isDone || doneChecker(proj))(wid)) return 'ready';
   return 'todo';
 }
 /** @param {string} line */
@@ -919,12 +941,18 @@ export const itemState = (item, link, cacheEntry, worktrees) => {
   const ce = link ? cacheEntry : null;
   const flags = [];
   if (ce?.ghOk === false) { const t = Date.parse(ce.at ?? ''); flags.push(`gh as of ${Number.isNaN(t) ? 'unknown' : ageText(Date.now() - t)}`); }
+  const mergedWithTodos = ce?.prState === 'MERGED' && typeof ce.openTodos === 'number';
+  if (mergedWithTodos) {
+    const count = Array.isArray(item.todos) ? item.todos.length : ce.openTodos;
+    flags.push(`PR ${ce.pr} merged, ${count} open todo${count === 1 ? '' : 's'}`);
+  }
   let state = 'open', reason = '';
   const hasCheckout = Boolean(link?.checkout && worktrees !== null);
   const wt = link ? worktrees?.find(w => !w.main && w.branch === link.branch) || null : null;
   if (item.done) state = 'done';
   else if (link) {
     if (ce?.prState === 'OPEN') state = 'in review';
+    else if (mergedWithTodos) state = 'merged';
     else if (wt) { state = 'in worktree'; reason = ageText(Date.now() - wt.commitMs); }
     else {
       state = 'idle';

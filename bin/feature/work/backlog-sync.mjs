@@ -3,7 +3,7 @@ import { BANK } from '../../infra/roots.mjs';
 import { today } from '../../infra/time.mjs';
 import { prsByHead, defaultBranch, prCi } from '../../infra/gh.mjs';
 import { parse, setFm } from '../../infra/frontmatter.mjs';
-import { items, linkOf, closeItem, okId, isOpen, doneChecker, mutateItem, deriveLane, intentOf } from '../../entity/backlog.mjs';
+import { items, linkOf, closeItem, okId, ITEM_KEY_RE, resolveItemFile, isOpen, doneChecker, mutateItem, deriveLane, intentOf } from '../../entity/backlog.mjs';
 import { appendAction } from '../../entity/action-ledger.mjs';
 import { readSyncCache, writeSyncCache, syncKey } from '../../entity/cache.mjs';
 
@@ -48,6 +48,8 @@ export function syncBacklog(/** @type {string} */ proj) {
           lines.push(`not moved ${id}: PR ${merged.number} merged ${date}; open children: ${(res.children ?? []).join(', ')}`);
         } else if (res.reason === 'todos') {
           lines.push(`not moved ${id}: PR ${merged.number} merged ${date}; ${res.todos} open Todo lines left`);
+          cache[key] = { pr: merged.number, prState: 'MERGED', base: merged.baseRefName, at: now, ghOk: true, openTodos: res.todos };
+          continue;
         } else {
           lines.push(`not moved ${id}: PR ${merged.number} merged ${date}; close refused: ${res.reason}`);
           continue;
@@ -62,16 +64,26 @@ export function syncBacklog(/** @type {string} */ proj) {
   }
   try { writeSyncCache(BANK, cache); } catch (e) { const err = /** @type {Error} */ (e); console.error(`bank: backlog sync: cache: ${err.message}`); }
   const isDone = doneChecker(proj);
+  const waitTarget = (/** @type {string} */ waitsOn) => {
+    if (!waitsOn) return null;
+    if (ITEM_KEY_RE.test(waitsOn)) {
+      const r = resolveItemFile(proj, waitsOn);
+      return r ? r.id : null;
+    }
+    return okId(waitsOn) ? waitsOn : null;
+  };
   for (const item of items(proj, { states: false })) {
     if (item.status !== 'todo' || !item.waitsOn) continue;
-    if (!okId(item.waitsOn) || isOpen(proj, item.waitsOn) || !isDone(item.waitsOn)) continue;
+    const waitId = waitTarget(item.waitsOn);
+    if (!waitId || isOpen(proj, waitId) || !isDone(waitId)) continue;
     try {
       const res = mutateItem(proj, item.id, content => {
         const { fm, body } = parse(content);
         if (fm?.status !== 'todo') return { ok: true, changed: false };
         const waitsOn = typeof fm['waits-on'] === 'string' ? fm['waits-on'].trim() : '';
-        if (!waitsOn || !okId(waitsOn) || isOpen(proj, waitsOn) || !isDone(waitsOn)) return { ok: true, changed: false };
-        const next = deriveLane(proj, { status: fm.status, intent: intentOf(body), waitsOn }, isDone);
+        const targetId = waitTarget(waitsOn);
+        if (!targetId || isOpen(proj, targetId) || !isDone(targetId)) return { ok: true, changed: false };
+        const next = deriveLane(proj, { status: fm.status, intent: intentOf(body), waitsOn: targetId }, isDone);
         if (next === fm.status) return { ok: true, changed: false };
         return { ok: true, changed: true, content: setFm(content, { status: next, 'waits-on': next === 'todo' ? waitsOn : null }), next, waitsOn };
       }, { failOpenSetup: true });

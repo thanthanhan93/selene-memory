@@ -125,6 +125,16 @@ test('workerStates with a live lead yields no flags; missing orca and non-runnin
   assert.equal(none, null);
 });
 
+test('workerFlags omits lead stopped when another lead is live', () => {
+  const summary = {
+    leads: [
+      { state: 'failed', liveness: 'dead', children: [] },
+      { state: 'running', liveness: 'live', children: [] },
+    ],
+  };
+  assert.deepEqual(workerFlags(summary, 'running'), []);
+});
+
 test('backlog list shows Orca worker flags from the orca binary on PATH', () => {
   const bank = mkbank();
   const repo = mkrepo('ws-proj', 'main');
