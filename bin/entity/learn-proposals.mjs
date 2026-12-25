@@ -37,7 +37,7 @@ export function ruleDedupKey(op, text) {
   return `${op}\0${normRuleText(text)}`;
 }
 
-/** @param {{ op: string, text?: string, before?: string }} item */
+/** @param {Record<string, any>} item */
 function dedupTextFor(item) {
   return item.op === 'delete' && !String(item.text ?? '').trim() ? String(item.before ?? '') : String(item.text ?? '');
 }
