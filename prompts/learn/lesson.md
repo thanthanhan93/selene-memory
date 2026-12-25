@@ -1,14 +1,36 @@
 # A lesson worth recording
 
-A line is worth recording when all four answers are right.
+Learn how the owner wants agents to work in future situations.
+A lesson may add, clarify, narrow, replace or remove a rule.
+Recommend a change only when all four answers are yes.
 
-1. Did the owner really say this?
-   The line holds only what the words say, read with the agent reply before them.
-2. Does it still hold for later work?
-   An order for one job, the choice of an option, and a plain question do not.
-   A question that corrects how the agent worked does.
-3. Is it new to the agents that need it?
-   It is not new when a file those agents read already holds it, or when the system or a prompt was already changed because of it.
-   Leads and workers read `me.md`, `guide.md`, howto files and the repo's docs; only the bot reads its `SOUL.md` and `MEMORY.md`.
-4. Without this line, would an agent get it wrong next time?
-   Name what it would do differently.
+1. Does the owner's evidence support this change?
+   Read the owner's words with the preceding agent reply.
+   Preserve the scope, conditions and exceptions.
+   Do not infer preferences from silence, agent summaries
+   or approval of a single result.
+
+2. Does it apply beyond the current task?
+   Keep lasting preferences, boundaries, conventions and
+   corrections, including corrections phrased as questions.
+   A clear lasting instruction needs no repetition.
+   One-job orders, temporary choices and plain questions
+   do not establish lasting guidance by themselves.
+   Keep system facts separate from work preferences.
+
+3. Is a change to the guidance needed?
+   Check what the intended agents can actually access
+   and what the system already enforces.
+   Do not duplicate guidance that already works.
+   An unclear, misplaced or outdated rule may need
+   clarification, replacement or removal.
+   A repeated mistake alone does not justify another rule.
+
+4. Would this change improve future behavior?
+   Name the situation and what the agent would do differently.
+   Keep changes that prevent mistakes or better match
+   the owner's preferences.
+   Reject vague advice and changes that add no useful behavior.
+
+When evidence is insufficient, answer unknown.
+Never invent a rule to fill the gap.

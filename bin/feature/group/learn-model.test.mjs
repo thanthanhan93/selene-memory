@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { chmodSync, mkdirSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmp } from '../../testkit.mjs';
 import { cfg } from '../../infra/config.mjs';
@@ -176,9 +176,10 @@ test('parseSortResponse validates links, kinds, proposals, new howto guidePointe
 });
 
 test('loadLearnPrompts embeds lesson.md in scan and sort prompts', () => {
+  const lesson = readFileSync(join(DEFAULT_PROMPTS_DIR, 'lesson.md'), 'utf8').trimEnd();
   const { scan, sort } = loadLearnPrompts(DEFAULT_PROMPTS_DIR);
-  assert.match(scan, /Did the owner really say this\?/);
-  assert.match(sort, /Did the owner really say this\?/);
+  assert.ok(scan.includes(lesson));
+  assert.ok(sort.includes(lesson));
   assert.ok(!scan.includes('{lesson}'));
   assert.ok(!sort.includes('{lesson}'));
 });
