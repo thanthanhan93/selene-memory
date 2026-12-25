@@ -36,9 +36,12 @@ All private event payloads and event-level state live under `<bank>/.cache/` (pr
 - `<bank>/.cache/owner-evidence/<16-hex>.json`: local evidence payload written atomically with mode `0o600` (`version`, `sourceId`, `evidenceRef`, `msg`, `before`, `repo`, `session`, `at`, `sourceEventId`, `meta`).
 - `<bank>/.cache/group-learn/events-state.json`: per-group event processing state keyed by `sourceId`. Contains only `evidenceRef` and per-group `{ state, at, errorCode? }` — never raw message text or reply text.
 
-## Known Synced-Storage Boundary (SM-44)
+## Existing Text-Storage Boundary (SM-44)
 
-Existing synced files still retain owner/reply text for compatibility with `plugin/` (Học UI) and existing tests until SM-44 migrates those readers:
+The current bank `.gitignore` ignores these files locally, so they are not committed by default:
 
-- `groups/learn/<day>.jsonl`: `ownerWords` and `agentReply`
-- `groups/<group>/cases.jsonl`: `text`
+- `groups/*/inbox.jsonl`
+- `groups/*/cases.jsonl` (`text`)
+- `groups/learn/*.jsonl` (`ownerWords` and `agentReply`)
+
+Never rely on bank `.gitignore` to protect new private writes. Those files still store owner/reply text today for compatibility with `plugin/` (Học UI) and existing tests until SM-44 migrates the reader, and should be treated as a potential sync boundary if ignore rules change. All new private event payloads must live only in `<bank>/.cache/owner-evidence/` (mode `0o600`, inside `.cache/` with `.cache/.gitignore` = `*\n`).

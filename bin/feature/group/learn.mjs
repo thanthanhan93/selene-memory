@@ -107,16 +107,24 @@ const eventSourceId = m => (typeof m.sourceId === 'string' && m.sourceId)
   ? m.sourceId
   : `${m.cli}:${m.session ?? m.sid ?? 'unknown'}:${m.sourceEventId ?? messageFingerprint(m)}`;
 
-function matchesSourceLink(link, messages) {
-  if (!link) return false;
+function findSourceLinkMatch(link, messages) {
+  if (!link) return null;
   for (const m of messages) {
     const sid = eventSourceId(m);
-    if (link.sourceId && sid === link.sourceId) return true;
+    if (link.sourceId && sid === link.sourceId) return m;
     if (link.session && link.sourceEventId && (m.session ?? m.sid) === link.session && m.sourceEventId === link.sourceEventId) {
-      return true;
+      return m;
     }
   }
-  return false;
+  return null;
+}
+
+function linkedItemOutcome(it, messagesBySourceId, flaggedNs, unprocessedScanNs, processedIds) {
+  const m = messagesBySourceId.get(it.linkedSourceId);
+  if (!m) return { resolved: true, errorCode: undefined };
+  if (unprocessedScanNs.has(m.n)) return { resolved: false, errorCode: 'scan_unprocessed' };
+  if (flaggedNs.has(m.n) && !processedIds.has(String(m.n))) return { resolved: false, errorCode: 'flag_unprocessed' };
+  return { resolved: true, errorCode: undefined };
 }
 
 function loadGroupInputs({ name, bank, group, reader, resolvedSince, untilMs, prevPending, prevSeenSet, resolvedSinceIso }) {
@@ -130,7 +138,8 @@ function loadGroupInputs({ name, bank, group, reader, resolvedSince, untilMs, pr
   const linkedInboxItems = [];
   const inboxItems = [];
   for (const it of rawInboxItems) {
-    if (matchesSourceLink(it.sourceLink, rawMessages)) linkedInboxItems.push(it);
+    const matched = findSourceLinkMatch(it.sourceLink, rawMessages);
+    if (matched) linkedInboxItems.push({ ...it, linkedSourceId: eventSourceId(matched) });
     else inboxItems.push(it);
   }
   const pendingIssues = attachPendingSince(dedupeIssues(issues), prevPending, resolvedSinceIso);
@@ -248,13 +257,20 @@ function summarizeRun({ name, untilMs, dry, proposeOnly, files, messages, flags,
     handoffs,
     acceptedMsgKeys,
   };
-  const linkedIdx = new Set(linkedInboxItems.map(i => i.idx));
+  const messagesBySourceId = new Map(messages.map(m => [eventSourceId(m), m]));
+  const resolvedLinkedIdx = new Set();
+  const keptLinkedInbox = [];
+  for (const it of linkedInboxItems) {
+    const outcome = linkedItemOutcome(it, messagesBySourceId, flaggedNs, unprocessedScanNs, processedIds);
+    if (outcome.resolved) resolvedLinkedIdx.add(it.idx);
+    else keptLinkedInbox.push(it);
+  }
   const processedRaw = snapshotRaw.filter((_, idx) => {
-    if (linkedIdx.has(idx)) return true;
+    if (resolvedLinkedIdx.has(idx)) return true;
     const it = inboxItems.find(i => i.idx === idx);
     return !!it && processedIds.has(it.id);
   });
-  const allInputProcessed = keptInbox.length === 0 && unprocessedFlags.length === 0 && unprocessedScan.length === 0;
+  const allInputProcessed = keptInbox.length === 0 && keptLinkedInbox.length === 0 && unprocessedFlags.length === 0 && unprocessedScan.length === 0;
   return { result, writtenFiles, processedRaw, nextSeen, allInputProcessed };
 }
 
@@ -355,10 +371,18 @@ function recordGroupEventStates({ bank, name, at, messages, evidenceRefs, flags,
     else if (flaggedNs.has(m.n)) { state = 'applied'; }
     updateEventGroupState(bank, sid, { evidenceRef, group: name, state, at, ...(errorCode ? { errorCode } : {}) });
   }
+  const messagesBySourceId = new Map(messages.map(m => [eventSourceId(m), m]));
   for (const it of linkedInboxItems) {
     if (!it.sourceEventId) continue;
     const sid = `inbox:${it.session ?? 'unknown'}:${it.sourceEventId}`;
-    updateEventGroupState(bank, sid, { evidenceRef: evRefFor(sid), group: name, state: 'skipped', at });
+    const outcome = linkedItemOutcome(it, messagesBySourceId, flaggedNs, unprocessedScanNs, processedIds);
+    updateEventGroupState(bank, sid, {
+      evidenceRef: evRefFor(sid),
+      group: name,
+      state: outcome.resolved ? 'skipped' : 'failed',
+      at,
+      ...(outcome.errorCode ? { errorCode: outcome.errorCode } : {}),
+    });
   }
 }
 

@@ -1302,6 +1302,78 @@ test('verified sourceLink deduplicates inbox item against chat event without fuz
   assert.equal(state.events['inbox:unknown:inbox:link-1'].groups.cds.state, 'skipped');
 });
 
+test('linked inbox entry is retained on invalid scan and unresolved sort, then cleared on retry without duplicates or touching other groups', async () => {
+  const { bank, repo, dir } = setup({ autoApply: true });
+  put(bank, 'groups/other/group.json', JSON.stringify({ repos: [join(bank, 'other-repo')], bots: [], autoApply: true }));
+  const otherInbox = JSON.stringify({ at: new Date(NOW - 400).toISOString(), text: 'keep other group inbox' });
+  put(bank, 'groups/other/inbox.jsonl', otherInbox + '\n');
+  const linkedLine = JSON.stringify({
+    at: new Date(NOW - 500).toISOString(),
+    text: 'linked summary text',
+    source: 'inbox',
+    sourceEventId: 'inbox:link-retry',
+    provenance: 'owner',
+    sourceLink: { sourceId: 'claude:ses-retry:u1' },
+  });
+  put(bank, 'groups/cds/inbox.jsonl', linkedLine + '\n');
+  seedCursor(bank, 'cds', { runs: 1 });
+  const chatMsg = {
+    n: 1, ms: NOW - 1000, d: '2026-12-23T19:59', cli: 'claude', cwd: repo,
+    before: 'reply', msg: 'chat owner words',
+    sid: 'ses-retry', session: 'ses-retry', sourceEventId: 'u1',
+    sourceId: 'claude:ses-retry:u1', provenance: 'owner', provenanceReason: 'human_origin',
+    at: new Date(NOW - 1000).toISOString(),
+  };
+
+  const scanFail = await learnGroup({
+    name: 'cds', bank, nowMs: NOW,
+    reader: () => [chatMsg],
+    ask: async () => ({ text: 'not valid scan format', cost: 0.01 }),
+  });
+  assert.equal(scanFail.error, undefined);
+  assert.ok(scanFail.unsure.some(u => u.text.includes('unprocessed scan line')));
+  assert.equal(readFileSync(join(dir, 'inbox.jsonl'), 'utf8'), linkedLine + '\n');
+  const scanFailState = JSON.parse(readFileSync(join(bank, '.cache', 'group-learn', 'events-state.json'), 'utf8'));
+  assert.equal(scanFailState.events['claude:ses-retry:u1'].groups.cds.state, 'failed');
+  assert.equal(scanFailState.events['inbox:unknown:inbox:link-retry'].groups.cds.state, 'failed');
+  assert.equal(scanFailState.events['inbox:unknown:inbox:link-retry'].groups.cds.errorCode, 'scan_unprocessed');
+  assert.equal(readFileSync(join(bank, 'groups/other/inbox.jsonl'), 'utf8'), otherInbox + '\n');
+
+  const sortFail = await learnGroup({
+    name: 'cds', bank, nowMs: NOW + 1000,
+    reader: () => [chatMsg],
+    ask: async req => {
+      if (req.model === scanModel) return { text: '1 | chat owner words | Retry lesson.', cost: 0.05 };
+      return { text: '1 | BAD_KIND | bogus', cost: 0.05 };
+    },
+  });
+  assert.equal(sortFail.error, undefined);
+  assert.ok(sortFail.unsure.some(u => u.text.includes('unprocessed flagged line')));
+  assert.equal(readFileSync(join(dir, 'inbox.jsonl'), 'utf8'), linkedLine + '\n');
+  const sortFailState = JSON.parse(readFileSync(join(bank, '.cache', 'group-learn', 'events-state.json'), 'utf8'));
+  assert.equal(sortFailState.events['claude:ses-retry:u1'].groups.cds.state, 'failed');
+  assert.equal(sortFailState.events['inbox:unknown:inbox:link-retry'].groups.cds.state, 'failed');
+  assert.equal(sortFailState.events['inbox:unknown:inbox:link-retry'].groups.cds.errorCode, 'flag_unprocessed');
+  assert.equal(readFileSync(join(bank, 'groups/other/inbox.jsonl'), 'utf8'), otherInbox + '\n');
+
+  const retryOk = await learnGroup({
+    name: 'cds', bank, nowMs: NOW + 2000,
+    reader: () => [chatMsg],
+    ask: async req => {
+      if (req.model === scanModel) return { text: '1 | chat owner words | Retry lesson.', cost: 0.05 };
+      return { text: '1 | ADD | guide | Retry lesson.', cost: 0.05 };
+    },
+  });
+  assert.equal(retryOk.error, undefined);
+  assert.equal(readFileSync(join(dir, 'inbox.jsonl'), 'utf8'), '');
+  const guide = readFileSync(join(dir, 'guide.md'), 'utf8');
+  assert.equal(guide.match(/- Retry lesson\./g)?.length, 1);
+  const okState = JSON.parse(readFileSync(join(bank, '.cache', 'group-learn', 'events-state.json'), 'utf8'));
+  assert.equal(okState.events['claude:ses-retry:u1'].groups.cds.state, 'applied');
+  assert.equal(okState.events['inbox:unknown:inbox:link-retry'].groups.cds.state, 'skipped');
+  assert.equal(readFileSync(join(bank, 'groups/other/inbox.jsonl'), 'utf8'), otherInbox + '\n');
+});
+
 test('private canary lives in local 0600 owner-evidence and never appears in events-state.json or learn cursor', async () => {
   const { bank, repo } = setup({ autoApply: true });
   seedCursor(bank, 'cds', { runs: 1 });
