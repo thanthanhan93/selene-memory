@@ -94,7 +94,11 @@
     "learn_sort_model": { "default": "claude:opus", "env": "BANK_GROUP_LEARN_SORT_MODEL" },
     "learn_scan_batch_size": { "default": 40, "env": "BANK_GROUP_LEARN_SCAN_BATCH_SIZE" },
     "learn_scan_attempts": { "default": 3, "env": "BANK_GROUP_LEARN_SCAN_ATTEMPTS" },
-    "report_reply_max_chars": { "default": 600, "env": "BANK_GROUP_REPORT_REPLY_MAX_CHARS" }
+    "report_reply_max_chars": { "default": 600, "env": "BANK_GROUP_REPORT_REPLY_MAX_CHARS" },
+    "learn_schedule_timezone": { "default": "Europe/Berlin", "env": "BANK_GROUP_LEARN_SCHEDULE_TIMEZONE" },
+    "learn_schedule_model": { "default": "", "env": "BANK_GROUP_LEARN_SCHEDULE_MODEL" },
+    "learn_schedule_agent": { "default": "", "env": "BANK_GROUP_LEARN_SCHEDULE_AGENT" },
+    "learn_schedule_report_dir": { "default": "", "env": "BANK_GROUP_LEARN_SCHEDULE_REPORT_DIR" }
   },
   "plugin": {
     "poll_ms": { "default": 3000, "env": "BANK_PLUGIN_POLL_MS" },
