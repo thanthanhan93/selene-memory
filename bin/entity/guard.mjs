@@ -27,7 +27,7 @@ export const declVersion = raw => createHash('sha256').update(String(raw).replac
 const visible = n => !n.startsWith('.');
 
 /** @param {string} root */
-export function* guardFolders(root = ROOT) {
+function* guardFolders(root = ROOT) {
   const base = guardsDir(root);
   for (const scope of dirs(base).filter(visible).sort()) {
     const sdir = join(base, scope);

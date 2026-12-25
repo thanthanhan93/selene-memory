@@ -13,46 +13,52 @@ const espree = eslintReq('espree');
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const ALLOWED_BIN_DIRS = new Set(['cmd', 'feature', 'entity', 'infra', 'testkit']);
+const ALLOWED_BIN_ROOT_FILES = new Set(['bank.mjs', 'registry.mjs']);
 const SCAN_DIRS = ['bin', 'tools', 'guards', 'adapters', 'plugin'];
 const SKIP_DIRS = new Set(['node_modules', '.cache', '.worktrees', '.git']);
 
+const ACTION_LEDGER_REASON = 'test checks CLI detection and ledger file path layout';
+const GUARD_SIGNAL_REASON = 'test checks signal constants, sid sanitizing, and dir path';
+const LEARN_PROPOSALS_REASON = 'test checks proposal/index paths, dedup key, and index rebuild';
+const ROLE_MAP_REASON = 'test stages session-handle files directly under the handle dir';
+const CHECK_REASON = 'test asserts checkData, protocolProblems, and formatCheck output directly';
+
 export const EXPORT_ALLOWLIST = [
-  { file: 'bin/entity/action-ledger.mjs', name: 'detectCli', reason: 'used by unit tests for direct assertion' },
-  { file: 'bin/entity/action-ledger.mjs', name: 'actionLedgerDir', reason: 'used by unit tests for direct assertion' },
-  { file: 'bin/entity/action-ledger.mjs', name: 'actionLedgerFile', reason: 'used by unit tests for direct assertion' },
-  { file: 'bin/entity/bot.mjs', name: 'BOT_SOUL_GENERATED_LINE', reason: 'used by unit tests for direct assertion' },
-  { file: 'bin/entity/bot.mjs', name: 'readBotConfig', reason: 'used by unit tests for direct assertion' },
-  { file: 'bin/entity/group-memory.mjs', name: 'readInbox', reason: 'used by unit tests for direct assertion' },
-  { file: 'bin/entity/guard-lint.mjs', name: 'witnessProblem', reason: 'used by unit tests for direct assertion' },
-  { file: 'bin/entity/guard-signal.mjs', name: 'SIGNAL_KINDS', reason: 'used by unit tests for direct assertion' },
-  { file: 'bin/entity/guard-signal.mjs', name: 'DETAIL_MAX', reason: 'used by unit tests for direct assertion' },
-  { file: 'bin/entity/guard-signal.mjs', name: 'sidSafe', reason: 'used by unit tests for direct assertion' },
-  { file: 'bin/entity/guard-signal.mjs', name: 'signalDir', reason: 'used by unit tests for direct assertion' },
-  { file: 'bin/entity/guard.mjs', name: 'guardsDir', reason: 'used by unit tests for direct assertion' },
-  { file: 'bin/entity/guard.mjs', name: 'declVersion', reason: 'used by unit tests for direct assertion' },
-  { file: 'bin/entity/guard.mjs', name: 'guardFolders', reason: 'used by unit tests for direct assertion' },
-  { file: 'bin/entity/learn-proposals.mjs', name: 'learnProposalsDir', reason: 'used by unit tests for direct assertion' },
-  { file: 'bin/entity/learn-proposals.mjs', name: 'proposalDayPath', reason: 'used by unit tests for direct assertion' },
-  { file: 'bin/entity/learn-proposals.mjs', name: 'learnIndexPath', reason: 'used by unit tests for direct assertion' },
-  { file: 'bin/entity/learn-proposals.mjs', name: 'ruleDedupKey', reason: 'used by unit tests for direct assertion' },
-  { file: 'bin/entity/learn-proposals.mjs', name: 'rebuildLearnIndex', reason: 'used by unit tests for direct assertion' },
-  { file: 'bin/entity/learn-proposals.mjs', name: 'readLearnIndex', reason: 'used by unit tests for direct assertion' },
-  { file: 'bin/entity/log-list.mjs', name: 'recentData', reason: 'used by unit tests via dynamic import in evalIn subprocess' },
-  { file: 'bin/entity/log.mjs', name: 'setClosedFrontmatter', reason: 'used by unit tests for direct assertion' },
-  { file: 'bin/entity/note.mjs', name: 'factSources', reason: 'used by unit tests for direct assertion' },
-  { file: 'bin/entity/note.mjs', name: 'SUMMARY_MAX', reason: 'used by unit tests for direct assertion' },
-  { file: 'bin/entity/pstack-models.mjs', name: 'modelNames', reason: 'used by unit tests for direct assertion' },
-  { file: 'bin/entity/role-map.mjs', name: 'sessionHandleDir', reason: 'used by unit tests for direct assertion' },
-  { file: 'bin/entity/role-map.mjs', name: 'sessionHandlePath', reason: 'used by unit tests for direct assertion' },
-  { file: 'bin/feature/bank/check.mjs', name: 'protocolProblems', reason: 'used by unit tests for direct assertion' },
-  { file: 'bin/feature/bank/check.mjs', name: 'checkData', reason: 'used by unit tests for direct assertion' },
-  { file: 'bin/feature/bank/check.mjs', name: 'formatCheck', reason: 'used by unit tests for direct assertion' },
-  { file: 'bin/feature/group/learn-model.mjs', name: 'askAgy', reason: 'used by unit tests for direct assertion' },
-  { file: 'bin/feature/group/learn.mjs', name: 'learnGroup', reason: 'used by unit tests for direct assertion' },
-  { file: 'bin/feature/setup/setup-pstack.mjs', name: 'orcaClaudeProfilesDir', reason: 'used by unit tests for direct assertion' },
-  { file: 'bin/feature/work/ledger.mjs', name: 'formatLedgerLines', reason: 'used by unit tests for direct assertion' },
-  { file: 'bin/infra/config.mjs', name: 'cfgDefault', reason: 'used by unit tests for direct assertion' },
-  { file: 'bin/infra/secrets.mjs', name: 'SECRET_PATTERNS', reason: 'used by unit tests for direct assertion' },
+  { file: 'bin/entity/action-ledger.mjs', name: 'detectCli', reason: ACTION_LEDGER_REASON },
+  { file: 'bin/entity/action-ledger.mjs', name: 'actionLedgerDir', reason: ACTION_LEDGER_REASON },
+  { file: 'bin/entity/action-ledger.mjs', name: 'actionLedgerFile', reason: ACTION_LEDGER_REASON },
+  { file: 'bin/entity/bot.mjs', name: 'BOT_SOUL_GENERATED_LINE', reason: 'test asserts generated SOUL header text' },
+  { file: 'bin/entity/bot.mjs', name: 'readBotConfig', reason: 'test verifies bot config parsing and defaults' },
+  { file: 'bin/entity/group-memory.mjs', name: 'readInbox', reason: 'test checks malformed inbox lines are skipped' },
+  { file: 'bin/entity/guard-lint.mjs', name: 'witnessProblem', reason: 'test checks witness validation rules directly' },
+  { file: 'bin/entity/guard-signal.mjs', name: 'SIGNAL_KINDS', reason: GUARD_SIGNAL_REASON },
+  { file: 'bin/entity/guard-signal.mjs', name: 'DETAIL_MAX', reason: GUARD_SIGNAL_REASON },
+  { file: 'bin/entity/guard-signal.mjs', name: 'sidSafe', reason: GUARD_SIGNAL_REASON },
+  { file: 'bin/entity/guard-signal.mjs', name: 'signalDir', reason: GUARD_SIGNAL_REASON },
+  { file: 'bin/entity/guard.mjs', name: 'guardsDir', reason: 'test checks guards dir path resolves to <root>/guards' },
+  { file: 'bin/entity/guard.mjs', name: 'declVersion', reason: 'test checks 8-hex declaration hash stability' },
+  { file: 'bin/entity/learn-proposals.mjs', name: 'learnProposalsDir', reason: LEARN_PROPOSALS_REASON },
+  { file: 'bin/entity/learn-proposals.mjs', name: 'proposalDayPath', reason: LEARN_PROPOSALS_REASON },
+  { file: 'bin/entity/learn-proposals.mjs', name: 'learnIndexPath', reason: LEARN_PROPOSALS_REASON },
+  { file: 'bin/entity/learn-proposals.mjs', name: 'ruleDedupKey', reason: LEARN_PROPOSALS_REASON },
+  { file: 'bin/entity/learn-proposals.mjs', name: 'rebuildLearnIndex', reason: LEARN_PROPOSALS_REASON },
+  { file: 'bin/entity/learn-proposals.mjs', name: 'readLearnIndex', reason: LEARN_PROPOSALS_REASON },
+  { file: 'bin/entity/log-list.mjs', name: 'recentData', reason: 'test imports it dynamically in evalIn subprocess' },
+  { file: 'bin/entity/log.mjs', name: 'setClosedFrontmatter', reason: 'test checks closed-stamp frontmatter round trip' },
+  { file: 'bin/entity/note.mjs', name: 'factSources', reason: 'test checks fact source extraction helper' },
+  { file: 'bin/entity/note.mjs', name: 'SUMMARY_MAX', reason: 'test checks summary warning threshold boundary' },
+  { file: 'bin/entity/pstack-models.mjs', name: 'modelNames', reason: 'test checks panel splitting and effort/variant stripping' },
+  { file: 'bin/entity/role-map.mjs', name: 'sessionHandleDir', reason: ROLE_MAP_REASON },
+  { file: 'bin/entity/role-map.mjs', name: 'sessionHandlePath', reason: ROLE_MAP_REASON },
+  { file: 'bin/feature/bank/check.mjs', name: 'protocolProblems', reason: CHECK_REASON },
+  { file: 'bin/feature/bank/check.mjs', name: 'checkData', reason: CHECK_REASON },
+  { file: 'bin/feature/bank/check.mjs', name: 'formatCheck', reason: CHECK_REASON },
+  { file: 'bin/feature/group/learn-model.mjs', name: 'askAgy', reason: 'test checks agy stream-json stdin handling' },
+  { file: 'bin/feature/group/learn.mjs', name: 'learnGroup', reason: 'test drives single-group learn flow directly' },
+  { file: 'bin/feature/setup/setup-pstack.mjs', name: 'orcaClaudeProfilesDir', reason: 'test checks ORCA_USER_DATA_PATH override' },
+  { file: 'bin/feature/work/ledger.mjs', name: 'formatLedgerLines', reason: 'test checks ledger column and empty-state formatting' },
+  { file: 'bin/infra/config.mjs', name: 'cfgDefault', reason: 'not used in its own file; kept next to config.mjs entry() so tests read defaults.json through one owner' },
+  { file: 'bin/infra/secrets.mjs', name: 'SECRET_PATTERNS', reason: 'test looks up individual regex patterns by label' },
 ];
 
 const toPosix = p => p.split(sep).join('/');
@@ -241,6 +247,8 @@ export function checkLayers(rootDir, { allowlist = EXPORT_ALLOWLIST } = {}) {
     for (const e of readdirSync(binDir, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name))) {
       if (e.isDirectory() && !ALLOWED_BIN_DIRS.has(e.name)) {
         violations.push(`folder outside allowed layers: bin/${e.name}/`);
+      } else if (e.isFile() && !isTestHelper(`bin/${e.name}`) && !ALLOWED_BIN_ROOT_FILES.has(e.name)) {
+        violations.push(`production file directly in bin/: bin/${e.name}`);
       }
     }
   }
@@ -323,6 +331,25 @@ export function checkLayers(rootDir, { allowlist = EXPORT_ALLOWLIST } = {}) {
       } else {
         violations.push(`${rel}: export '${name}' is not used by any file`);
       }
+    }
+  }
+
+  for (const [key] of allowedExports) {
+    const sepIdx = key.indexOf('::');
+    const file = key.slice(0, sepIdx);
+    const name = key.slice(sepIdx + 2);
+    if (!parsed.has(file) || !file.startsWith('bin/') || isTestHelper(file) || isExportCheckExcluded(file)) {
+      violations.push(`stale allowlist entry (missing or non-checked file): ${key}`);
+      continue;
+    }
+    const info = parsed.get(file);
+    if (!info.exports.includes(name)) {
+      violations.push(`stale allowlist entry (missing export): ${key}`);
+      continue;
+    }
+    const pSet = prodUsed.get(file) ?? new Set();
+    if (pSet.has('*') || pSet.has(name)) {
+      violations.push(`stale allowlist entry (used by production code): ${key}`);
     }
   }
 
@@ -426,6 +453,37 @@ test('layers: flags test-only and unused exports unless allowlisted with non-emp
   });
   assert.ok(v2.some(s => s.includes('allowlist entry missing non-empty reason: bin/entity/m.mjs::dead')), v2.join('\n'));
   assert.ok(!v2.some(s => s.includes("export 'testOnly'")), v2.join('\n'));
+});
+
+test('layers: rejects loose production files directly in bin/ while allowing bank.mjs, registry.mjs, and testkit.mjs', t => {
+  const dir = makeFixture(t, {
+    'bin/bank.mjs': "import { x } from './extra.mjs';\nexport const b = () => x;\n",
+    'bin/registry.mjs': 'export const r = 1;\n',
+    'bin/testkit.mjs': 'export const tk = 1;\n',
+    'bin/extra.mjs': 'export const x = 1;\n',
+  });
+  assert.deepEqual(checkLayers(dir, { allowlist: [] }), [
+    'production file directly in bin/: bin/extra.mjs',
+  ]);
+});
+
+test('layers: rejects stale allowlist entries for missing file, missing export, or production-used export', t => {
+  const dir = makeFixture(t, {
+    'bin/cmd/run.mjs': "import { used } from '../entity/m.mjs';\nexport const r = () => used();\n",
+    'bin/entity/m.mjs': 'export const used = () => 1;\n',
+  });
+  const v = checkLayers(dir, {
+    allowlist: [
+      { file: 'bin/entity/gone.mjs', name: 'nothing', reason: 'missing file' },
+      { file: 'bin/entity/m.mjs', name: 'absent', reason: 'missing export' },
+      { file: 'bin/entity/m.mjs', name: 'used', reason: 'now used by prod' },
+    ],
+  });
+  assert.deepEqual(v, [
+    'stale allowlist entry (missing or non-checked file): bin/entity/gone.mjs::nothing',
+    'stale allowlist entry (missing export): bin/entity/m.mjs::absent',
+    'stale allowlist entry (used by production code): bin/entity/m.mjs::used',
+  ]);
 });
 
 test('layers: current repository satisfies all layer and export rules', () => {
