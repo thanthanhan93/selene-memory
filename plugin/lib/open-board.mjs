@@ -16,7 +16,7 @@ async function keepOutOfGit(dir) {
   await appendFile(exclude, `${current && !current.endsWith('\n') ? '\n' : ''}${BOARD_FILE}\n`);
 }
 
-/** Orca opens only a file that lives in a workspace, so put one there and keep it out of git on this machine. */
+/** Orca opens only a file that lives in a workspace. */
 export async function boardFileIn(dir) {
   await keepOutOfGit(dir);
   const file = resolve(dir, BOARD_FILE);

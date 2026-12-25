@@ -12,7 +12,6 @@ import { backlogProjects, readTickets } from './tickets.mjs';
 
 export const LANES = ['triage', 'todo', 'ready', 'running', 'review', 'blocked'];
 export const SCHEMA = 2;
-/** Scope of the projects that belong to no group. */
 export const UNGROUPED = 'g:-';
 const SCOPE = /^(g|r):[\w.-]+$/;
 const MAX_QUERY = 200;
@@ -53,7 +52,6 @@ const has = (text, q) => !q || text.includes(q.toLowerCase());
 /** @param {string[]} projects @param {{ project: string }[]} cards */
 const countBy = (projects, cards) => projects.map(name => ({ name, count: cards.filter(c => c.project === name).length }));
 
-/** Groups of the picker with the open tickets each repo holds under the current search and parent filter. */
 function pickerOf(/** @type {{ name: string }[]} */ groups, /** @type {string[]} */ known, /** @type {{ project: string }[]} */ cards, /** @type {(p: string) => string} */ groupName) {
   const entry = (/** @type {string} */ name) => {
     const projects = countBy(known.filter(p => groupName(p) === name), cards)

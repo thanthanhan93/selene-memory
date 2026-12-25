@@ -28,7 +28,6 @@
   const kFiles = r => B.bank.files.filter((/** @type {any} */ f) => f.kind === 'knowledge' && f.repo === r)
     .sort((/** @type {any} */ a, /** @type {any} */ b) => Number(b.name === 'overview') - Number(a.name === 'overview') || fname(a).localeCompare(fname(b)));
 
-  /** Shared notes gather by the first word of the file name once there are many. */
   /** @param {any[]} list @returns {[string, any[]][]} */
   function clusters(list) {
     if (list.length < 25) return [['', list]];
@@ -40,7 +39,6 @@
     return [...big, ...(rest.length ? /** @type {[string, any[]][]} */ ([['Khác', rest]]) : [])];
   }
 
-  /** The group the picker's scope belongs to, or null for "no group". */
   function scopeGroup() {
     if (S.r === '' || S.r === B.scopeOf(B.NOG)) return null;
     if (S.r.startsWith('g:')) return S.r.slice(2);
@@ -75,7 +73,6 @@
     return `<p class="none num">${head}</p>${list.map(f => `<button class="fi2" data-f="${esc(f.path)}"${curF(f)}><b>${esc(fname(f))}</b><span>${esc(f.kind === 'knowledge' ? (f.repo === GLOBAL ? 'Dùng chung' : f.repo) : f.group || 'mọi nhóm')}</span><span>${esc(f.before)}${f.hit ? `<mark>${esc(f.hit)}</mark>` : ''}${esc(f.after)}</span></button>`).join('')}`;
   }
 
-  /** The Bank view: guides and howtos of the group on the left, knowledge by repo on the right. */
   B.bankHtml = () => {
     if (S.q.trim() && B.bank.results) return `<div class="grp"><div class="one res">${results(B.bank.results.results, B.bank.results.total)}</div></div>`;
     const g = scopeGroup(), how = g === null ? [] : gFiles(g), kn = knowledgeSections();
@@ -91,7 +88,6 @@
 
   B.bankView = { name: 'Bank', placeholder: 'Tìm file trong Bank', html: () => B.bankHtml(), scrollers: () => ['.grp'] };
 
-  /** Asks for the file list and, in the Bank view with a search, for its results; true when something to draw changed. */
   B.refreshBank = async (/** @type {boolean} */ force) => {
     const list = await B.request('files', { rev: bankRev });
     let changed = false;
@@ -108,7 +104,6 @@
     return changed;
   };
 
-  /** Finds a file a text mentions by name, or by path from the bank root; a bare howto name means the howto of the same group. */
   B.refs.file = (/** @type {string} */ name, /** @type {string} */ ctx) => {
     const n = name.replace(/^~\/bank\//, '');
     const hit = B.bank.files.find((/** @type {any} */ f) => f.path === n || f.path.endsWith(`/${n}`));
@@ -141,7 +136,7 @@
     } catch { return `<pre tabindex="0"><code>${esc(text)}</code></pre>`; }
   }
 
-  /** The file pane beside the list. @param {any} f */
+  /** @param {any} f */
   B.fileHtml = f => {
     const body = f.format === 'md' ? B.md(f.body, f.path) : dataBody(f.body, f.format);
     const title = f.kind === 'knowledge' && f.title ? B.inline(f.title, f.path) : esc(f.kind === 'guide' ? `Hướng dẫn chung của ${f.group}` : fname(f));

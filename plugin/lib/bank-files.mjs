@@ -6,7 +6,6 @@ import { dayOf, listBankFiles, readBankFile } from './bank-list.mjs';
 
 const GUIDE_WHEN = /^- (When .*?),? read `([\w-]+\.md)` first/gm;
 
-/** The "when to read" line the group guide gives each howto, by howto path. */
 function howtoWhen(/** @type {string[]} */ groups) {
   /** @type {Map<string, string>} */
   const when = new Map();

@@ -88,7 +88,6 @@
     return parent + none;
   }
 
-  /** The kanban view: one column per status, cards gathered by group inside each. */
   B.kanbanHtml = () => banner() + `<div class="cols">${B.COLS.map((/** @type {string} */ st) => {
     const r = isRail(st);
     const body = r ? '' : `<div class="in">${st === 'done' ? doneBody() : openBody(st)}</div>`;

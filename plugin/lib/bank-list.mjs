@@ -7,7 +7,6 @@ import { groupsRoot } from '../../bin/entity/group-memory.mjs';
 import { knowledgeFiles, notesRoot } from '../../bin/entity/note.mjs';
 import { groupOfProject } from './groups.mjs';
 
-/** The only folders of the bank the plugin shows. */
 export const SERVED = ['groups', 'knowledge'];
 const DATA = /\.(md|json|jsonl)$/;
 const GLOBAL = 'global';
