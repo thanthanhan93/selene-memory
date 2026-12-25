@@ -374,6 +374,16 @@ test('git-guard: text that no command runs is not a git command', () => {
   ]) assert.equal(judge(command, main).denied, false, command);
 });
 
+test('git-guard: a redirect to /dev/null writes no file that could run', () => {
+  const { main } = checkouts();
+  for (const command of [
+    'npm test 2>/dev/null; git commit -m "git switch other"',
+    'npm test >/dev/null; git commit -m "git switch other"',
+    'npm test >> /dev/null; git commit -m "git switch other"',
+    'npm test &>/dev/null; git commit -m "git switch other"',
+  ]) assert.equal(judge(command, main).denied, false, command);
+});
+
 test('git-guard: the heredoc of a script the line writes and then runs is not judged', () => {
   const { main } = checkouts();
   for (const command of [

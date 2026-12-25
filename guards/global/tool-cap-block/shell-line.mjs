@@ -401,7 +401,7 @@ export function commandsIn(line, cwd) {
   /** Records what a node does and returns the directory after it. @param {Node} node @param {At} at @returns {string | null} */
   const visit = (node, at) => {
     substitutions([...node.assigns, ...node.words, ...node.redirs.map(r => r.target), ...node.redirs], node, at);
-    for (const { op, target } of node.redirs) if (op.includes('>') && !(op === '>&' && /^(?:\d+|-)$/.test(target.text))) writes(target.text);
+    for (const { op, target } of node.redirs) if (op.includes('>') && target.text !== '/dev/null' && !(op === '>&' && /^(?:\d+|-)$/.test(target.text))) writes(target.text);
     const inner = { ...at, stdin: stdinOf(node, at) };
     if (node.kind === 'simple') {
       for (const a of node.assigns) emit({ raw: a.raw, dir: at.dir, inert: !node.words.length });
