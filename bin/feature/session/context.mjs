@@ -17,7 +17,7 @@ export const groupProtocol = () => resolve(load2(GROUP_PROTOCOL));
 export const PROTOCOL_PART_LIMIT = 10000;
 
 const CLIS = ['claude', 'opencode', 'agy'];
-const WORKER_SUBS = ['rules', 'skills', 'protocol'];
+const WORKER_SUBS = ['rules', 'protocol'];
 
 const SUBAGENT_WRAP = text => JSON.stringify({ hookSpecificOutput: { hookEventName: 'SubagentStart', additionalContext: text } });
 const SUBAGENT_TRUNC = '\n[truncated to fit hook output limit]';
@@ -159,8 +159,8 @@ export async function contextMain([sub, ...rest]) {
   if (sub === 'role') return roleMain(rest);
   if (sub === 'subagent') return subagentMain(rest);
   if (sub === 'group') return groupNotebookMain(rest);
-  if (!['rules', 'skills', 'glossary', 'protocol'].includes(sub)) {
-    console.error(usageError('context', 'usage: bank context <rules [--global] | skills | glossary [--inbox] [--group] | protocol [--part 1|2] [--group] | lead | group <name> | role [--session <id>] | subagent --cli <claude|opencode|agy> [--worker]>'));
+  if (!['rules', 'glossary', 'protocol'].includes(sub)) {
+    console.error(usageError('context', 'usage: bank context <rules | glossary [--inbox] | protocol [--part 1|2] | lead | group <name> | role [--session <id>] | subagent --cli <claude|opencode|agy> [--worker]>'));
     return 0;
   }
   const partArg = sub === 'protocol' && rest.includes('--part') ? rest[rest.indexOf('--part') + 1] : '';

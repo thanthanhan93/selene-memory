@@ -223,11 +223,11 @@ test('context: some failed commands still return the working parts this turn and
     assert.match(first, /BEFORE_ACTING_WORD/);
     assert.match(first, /INBOX_WORD/);
     assert.doesNotMatch(first, /GUIDE_WORD/);
-    assert.equal(contextLoadCalls(log).length, 5);
+    assert.equal(contextLoadCalls(log).length, 4);
     const second = await contextText(p, sid);
     assert.match(second, /BEFORE_ACTING_WORD/);
     assert.match(second, /GUIDE_WORD/);
-    assert.equal(contextLoadCalls(log).length, 10);
+    assert.equal(contextLoadCalls(log).length, 8);
     await p.dispose();
   });
 });
@@ -242,12 +242,12 @@ test('context: a healthy session keeps its text and loads once over three turns'
     const sid = 'ses_demo_empty_success';
     const first = await contextText(p, sid);
     assert.match(first, /BEFORE_ACTING_WORD/);
-    assert.equal(contextLoadCalls(log).length, 5);
+    assert.equal(contextLoadCalls(log).length, 4);
     const second = await contextText(p, sid);
     const third = await contextText(p, sid);
     assert.equal(second, first);
     assert.equal(third, first);
-    assert.equal(contextLoadCalls(log).length, 5);
+    assert.equal(contextLoadCalls(log).length, 4);
     await p.dispose();
   });
 });

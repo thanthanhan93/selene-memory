@@ -24,7 +24,7 @@ const ACCEPTED_FLAGS = {
   sync: ['--msg', '--bg'],
   setup: ['--dry'],
   uninstall: ['--dry'],
-  context: ['--global', '--inbox', '--group', '--part', '--session', '--cli', '--worker'],
+  context: ['--inbox', '--part', '--session', '--cli', '--worker'],
   group: ['--group', '--dry', '--since', '--now'],
   guard: ['--cli', '--scope', '--json'],
   ledger: ['--action', '--item', '--detail', '--branch', '--cli', '--session', '--project', '--actor', '--role', '--since'],
@@ -375,8 +375,10 @@ test('hook exit codes stay 0 and context usage errors stay exit 0', () => {
 test('context, search and log-close --help document their flags, positional args and output columns', () => {
   const ctx = spawnBank(['context', '--help'], { cwd: ROOT, env: missingBankEnv() });
   assert.equal(ctx.status, 0, ctx.stderr);
-  assert.ok(ctx.stdout.includes('--group'), ctx.stdout);
-  assert.ok(ctx.stdout.includes('--global'), ctx.stdout);
+  assert.ok(ctx.stdout.includes('--inbox'), ctx.stdout);
+  assert.ok(ctx.stdout.includes('--part'), ctx.stdout);
+  assert.ok(!ctx.stdout.includes('--group'), ctx.stdout);
+  assert.ok(!ctx.stdout.includes('--global'), ctx.stdout);
 
   const search = spawnBank(['search', '--help'], { cwd: ROOT, env: missingBankEnv() });
   assert.equal(search.status, 0, search.stderr);
