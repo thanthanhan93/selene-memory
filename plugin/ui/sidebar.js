@@ -5,7 +5,7 @@
   const MAX_SHOWN = 60;
   const DAY_PAGE = 30;
   const RETRY_MS = 5000;
-  const DAY_STATE = { waiting: 'chờ', partly: 'một phần', done: 'xong', empty: 'trống', failed: 'lỗi' };
+  const DAY_STATE = { waiting: 'chờ', partly: 'một phần', done: 'xong', empty: 'trống', failed: 'lỗi', unapproved: 'chưa duyệt' };
   const DEFAULTS = {
     tab: 'bank',
     learnMode: 'days',
@@ -162,9 +162,11 @@
     const remain = allDays.length - shown.length;
     const rows = shown.map((/** @type {any} */ d) => {
       const stateLabel = DAY_STATE[/** @type {'waiting'} */ (d.state)] || d.state || '';
-      const hot = d.state === 'waiting' || d.state === 'partly' || d.state === 'failed';
-      return `<button class="nv lr-day${hot ? ' hot' : ''}" data-learn-day="${esc(d.day)}"${curLearnAttr('day', d.day)}>`
-        + `<b><span class="el num">${esc(dmy(d.day))}</span><span class="num">${esc(d.waiting)}/${esc(d.count)}</span></b>`
+      const hot = d.state === 'waiting' || d.state === 'partly' || d.state === 'unapproved';
+      const err = d.state === 'failed';
+      const rightLabel = d.count === 0 && d.unapprovedCount > 0 ? `${d.unapprovedCount} chưa duyệt` : `${d.waiting}/${d.count}`;
+      return `<button class="nv lr-day${hot ? ' hot' : ''}${err ? ' err' : ''}" data-learn-day="${esc(d.day)}"${curLearnAttr('day', d.day)}>`
+        + `<b><span class="el num">${esc(dmy(d.day))}</span><span class="num">${esc(rightLabel)}</span></b>`
         + `<div class="lr-meta"><span class="st">${esc(stateLabel)}</span></div>`
         + `</button>`;
     }).join('');
@@ -201,12 +203,15 @@
     const sel = $('#sg');
     if (!sel) return;
     if (tab === 'learn') {
+      const hideInDays = learnMode === 'days' && !q.trim();
+      sel.hidden = hideInDays;
       const allFiles = Array.isArray(learnData && learnData.files) ? learnData.files : [];
       const names = [...new Set(allFiles.map((/** @type {any} */ f) => groupOfTarget(f.target)).filter(Boolean))].sort();
       const opts = [['', 'Tất cả nhóm'], ...names.map(g => [g, gLabel(g)])];
       sel.innerHTML = opts.map(([v, label]) => `<option value="${esc(v)}"${v === group ? ' selected' : ''}>${esc(label)}</option>`).join('');
       return;
     }
+    sel.hidden = false;
     const { groups, globals } = buildTree(files);
     const names = [...groups.keys()].sort();
     const opts = [['', 'Tất cả nhóm'], ...names.map(g => [g, gLabel(g)]), ...(globals.length ? [[GLOBAL, gLabel(GLOBAL)]] : [])];

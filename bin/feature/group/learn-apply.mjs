@@ -1,28 +1,10 @@
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { guidePath, howtoDir, isDroppedLine } from '../../entity/group-memory.mjs';
+import { appendLine, findLineIndex, hasLine, replaceLine, stripDash } from '../../entity/rule-text.mjs';
 import { clipText } from './learn-model.mjs';
 
 const HOWTO_RE = /^[a-z0-9]+(-[a-z0-9]+)*\.md$/;
-
-const stripDash = s => String(s ?? '').trim().replace(/^-\s+/, '').trim();
-const sameLine = (a, b) => { const x = stripDash(a), y = stripDash(b); return x !== '' && x === y; };
-const hasLine = (text, line) => String(text).split('\n').some(l => sameLine(l, line));
-const appendLine = (text, line) => {
-  const body = String(text).replace(/\n+$/, '');
-  const entry = `- ${stripDash(line)}`;
-  return body ? `${body}\n${entry}\n` : `${entry}\n`;
-};
-const replaceLine = (oldLine, newLine) => {
-  const lead = (oldLine.match(/^\s*/) || [''])[0];
-  const dash = /^\s*-\s+/.test(oldLine) ? '- ' : '';
-  return `${lead}${dash}${newLine}`;
-};
-const findLineIndex = (lines, target) => {
-  const want = stripDash(target);
-  if (!want) return -1;
-  return lines.findIndex(l => stripDash(l) === want);
-};
 
 export function loadFiles(name, bank) {
   const files = new Map();

@@ -198,11 +198,12 @@
   /** @param {string} day @param {number} number @param {'accepted'|'rejected'} status */
   async function handleDecide(day, number, status) {
     if (learnBusy) return;
+    const keepScroll = ($('#rmain') && $('#rmain').scrollTop) || 0;
     learnBusy = true;
     B.render();
     try {
       const res = await B.request('learnDecide', { day, number, status });
-      await loadLearn('day', day, { push: false, keepExpanded: true });
+      await loadLearn('day', day, { push: false, keepExpanded: true, scroll: keepScroll });
       if (res && res.ok) B.toast(status === 'accepted' ? `Đã nhận #${number}` : `Đã bỏ #${number}`);
       else B.fail(new Error((res && res.message) || 'Không thể lưu quyết định'));
     } catch (e) {
@@ -210,17 +211,19 @@
     } finally {
       learnBusy = false;
       B.render();
+      if ($('#rmain')) $('#rmain').scrollTop = keepScroll;
     }
   }
 
   /** @param {string} day */
   async function handleApplyRecs(day) {
     if (learnBusy) return;
+    const keepScroll = ($('#rmain') && $('#rmain').scrollTop) || 0;
     learnBusy = true;
     B.render();
     try {
       const res = await B.request('learnApplyRecs', { day });
-      await loadLearn('day', day, { push: false, keepExpanded: true });
+      await loadLearn('day', day, { push: false, keepExpanded: true, scroll: keepScroll });
       const applied = Array.isArray(res && res.applied) ? res.applied.length : 0;
       const errs = Array.isArray(res && res.errors) ? res.errors : [];
       if (errs.length) B.fail(new Error(`${errs.length} dòng lỗi: ${errs.map((/** @type {any} */ x) => `#${x.number}`).join(', ')}`));
@@ -230,6 +233,7 @@
     } finally {
       learnBusy = false;
       B.render();
+      if ($('#rmain')) $('#rmain').scrollTop = keepScroll;
     }
   }
 
@@ -266,7 +270,8 @@
       const num = Number(b.dataset.learnToggle);
       if (expandedSet.has(num)) expandedSet.delete(num); else expandedSet.add(num);
       B.render();
-    } else if (b.dataset.learnMore) handleMoreLines(b.dataset.learnMore);
+    } else if (b.dataset.learnOpenDay) B.openLearn('day', b.dataset.learnOpenDay);
+    else if (b.dataset.learnMore) handleMoreLines(b.dataset.learnMore);
     else if (b.dataset.f) B.openFile(b.dataset.f);
     else if (b.matches('a[href^="http"]')) {
       if (B.bridge && B.bridge.shell) { e.preventDefault(); B.bridge.shell.openExternal(b.href).catch(() => {}); }

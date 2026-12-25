@@ -4,7 +4,7 @@ import { cfg } from '../../bin/infra/config.mjs';
 import { BANK } from '../../bin/infra/roots.mjs';
 import { DATE_RE } from '../../bin/infra/time.mjs';
 import {
-  applyDecision,
+  applyDecisionsBatch,
   totalWaitingProposals,
   validateWriteTarget,
 } from '../../bin/entity/learn-decisions.mjs';
@@ -53,9 +53,18 @@ function assertValidDay(day) {
   }
 }
 
-/** @param {number} count @param {number} waiting @param {number} failed */
-function dayState(count, waiting, failed) {
-  if (count === 0) return 'empty';
+/** @param {Record<string, any>} idx */
+function firstProposalDayFromIndex(idx) {
+  const keys = Object.keys(idx?.days ?? {}).sort();
+  return keys.length > 0 ? keys[0] : '';
+}
+
+/** @param {Record<string, any>} p */
+const isFailedLine = p => p.decision?.status === 'failed' || (p.decision?.status === 'waiting' && Boolean(p.decision?.reason));
+
+/** @param {number} count @param {number} waiting @param {number} failed @param {number} [unapprovedCount] */
+function dayState(count, waiting, failed, unapprovedCount = 0) {
+  if (count === 0) return unapprovedCount > 0 ? 'unapproved' : 'empty';
   if (failed > 0) return 'failed';
   if (waiting === count) return 'waiting';
   if (waiting === 0) return 'done';
@@ -108,31 +117,43 @@ export function learnDays(input, { bank = BANK } = {}) {
   const idx = readLearnIndex({ bank });
   const nextRev = learnRev(bank);
   const group = typeof a.group === 'string' ? a.group.trim() : '';
+  const firstDay = firstProposalDayFromIndex(idx);
+  const unapproved = listUnapprovedFiles({ bank, firstDay });
 
-  const days = Object.entries(idx.days)
-    .map(([day, info]) => {
-      const count = Number(info?.count) || 0;
-      const waiting = Number(info?.waiting) || 0;
-      return { day, count, waiting, state: dayState(count, waiting, 0) };
-    })
-    .sort((x, y) => y.day.localeCompare(x.day));
+  /** @type {Map<string, { day: string, count: number, waiting: number, failed: number, unapprovedCount: number, state: string }>} */
+  const dayMap = new Map();
+  for (const [day, info] of Object.entries(idx.days)) {
+    const count = Number(info?.count) || 0;
+    const waiting = Number(info?.waiting) || 0;
+    const failed = Number(info?.failed) || 0;
+    const unapprovedCount = (unapproved.byDay[day] ?? []).length;
+    dayMap.set(day, { day, count, waiting, failed, unapprovedCount, state: dayState(count, waiting, failed, unapprovedCount) });
+  }
+  for (const [day, items] of Object.entries(unapproved.byDay)) {
+    if (!dayMap.has(day) && items.length > 0) {
+      dayMap.set(day, { day, count: 0, waiting: 0, failed: 0, unapprovedCount: items.length, state: 'unapproved' });
+    }
+  }
+  const days = [...dayMap.values()].sort((x, y) => y.day.localeCompare(x.day));
 
   const totalWaiting = days.reduce((sum, d) => sum + d.waiting, 0);
-  const unapprovedMap = new Map(
-    listUnapprovedFiles({ bank }).files.map(f => [f.target, f.unapprovedCount])
-  );
 
-  let files = Object.entries(idx.byFile)
-    .map(([target, refs]) => ({
-      target,
-      count: Array.isArray(refs) ? refs.length : 0,
-      unapproved: unapprovedMap.get(target) ?? 0,
-    }))
-    .sort((x, y) => {
-      if (x.target === 'me.md') return 1;
-      if (y.target === 'me.md') return -1;
-      return x.target.localeCompare(y.target);
-    });
+  /** @type {Map<string, { target: string, count: number, unapproved: number }>} */
+  const fileMap = new Map();
+  for (const [target, refs] of Object.entries(idx.byFile)) {
+    fileMap.set(target, { target, count: Array.isArray(refs) ? refs.length : 0, unapproved: 0 });
+  }
+  for (const f of unapproved.files) {
+    const cur = fileMap.get(f.target);
+    if (cur) cur.unapproved = f.unapprovedCount;
+    else fileMap.set(f.target, { target: f.target, count: 0, unapproved: f.unapprovedCount });
+  }
+
+  let files = [...fileMap.values()].sort((x, y) => {
+    if (x.target === 'me.md') return 1;
+    if (y.target === 'me.md') return -1;
+    return x.target.localeCompare(y.target);
+  });
 
   if (group) {
     files = files.filter(f => f.target.startsWith(`groups/${group}/`));
@@ -143,7 +164,7 @@ export function learnDays(input, { bank = BANK } = {}) {
     rev: nextRev,
     pollMs,
     totalWaiting,
-    neverRun: days.length === 0,
+    neverRun: Object.keys(idx.days).length === 0 && days.length === 0,
     days,
     files,
   };
@@ -154,29 +175,31 @@ export function learnDay(input, { bank = BANK } = {}) {
   const a = asObj(input);
   const day = a.day;
   assertValidDay(day);
+  const idx = readLearnIndex({ bank });
+  const firstDay = firstProposalDayFromIndex(idx);
+  const unapproved = listUnapprovedFiles({ bank, firstDay }).byDay[day] ?? [];
   if (!existsSync(proposalDayPath(day, bank))) {
     return {
       day,
-      state: 'empty',
+      state: dayState(0, 0, 0, unapproved.length),
       count: 0,
       waiting: 0,
       failed: 0,
       recommendedCount: 0,
       lines: [],
-      unapproved: [],
+      unapproved,
     };
   }
   const lines = readDayProposals(day, { bank }).map(mapProposal);
   const count = lines.length;
   const waiting = lines.filter(p => p.decision?.status === 'waiting').length;
-  const failed = lines.filter(p => p.decision?.status === 'failed').length;
+  const failed = lines.filter(isFailedLine).length;
   const recommendedCount = lines.filter(
     p => p.decision?.status === 'waiting' && (p.recommendation === 'accept' || p.recommendation === 'reject')
   ).length;
-  const unapproved = listUnapprovedFiles({ bank }).byDay[day] ?? [];
   return {
     day,
-    state: dayState(count, waiting, failed),
+    state: dayState(count, waiting, failed, unapproved.length),
     count,
     waiting,
     failed,
@@ -195,11 +218,13 @@ export function learnFile(input, { bank = BANK } = {}) {
   } catch (e) {
     throw invalid(/** @type {Error} */ (e).message);
   }
+  const idx = readLearnIndex({ bank });
+  const firstDay = firstProposalDayFromIndex(idx);
   const offset = Math.max(0, Number(a.offset) || 0);
   const limit = Math.min(100, Math.max(1, Number(a.limit) || 20));
   const allProposals = listProposalsByFile(target, { bank }).map(mapProposal);
   const lines = allProposals.slice(offset, offset + limit);
-  const history = fileGitHistory(target, { bank, proposals: allProposals, limit: 20 });
+  const history = fileGitHistory(target, { bank, proposals: allProposals, limit: 20, firstDay });
   return {
     target,
     total: allProposals.length,
@@ -283,7 +308,17 @@ export function learnDecide(input, { bank = BANK } = {}) {
     throw invalid("learnDecide: status must be 'accepted' or 'rejected'");
   }
   try {
-    applyDecision(day, { numbers: [number], status }, { bank });
+    const batch = applyDecisionsBatch(day, { numbers: [number], status }, { bank, onlyIfWaiting: true });
+    const res = batch.results[0];
+    if (!res?.ok) {
+      return {
+        ok: false,
+        day,
+        number,
+        ...(res?.stale ? { stale: true } : {}),
+        message: res?.message || `Đề xuất #${number} thất bại.`,
+      };
+    }
     return { ok: true, day, number, status };
   } catch (e) {
     return { ok: false, day, number, message: /** @type {Error} */ (e).message };
@@ -314,8 +349,10 @@ export function learnApplyRecs(input, { bank = BANK } = {}) {
     }
     const status = rec === 'accept' ? 'accepted' : 'rejected';
     try {
-      applyDecision(day, { numbers: [p.number], status }, { bank });
-      applied.push(p.number);
+      const batch = applyDecisionsBatch(day, { numbers: [p.number], status }, { bank, onlyIfWaiting: true });
+      const res = batch.results[0];
+      if (res?.ok) applied.push(p.number);
+      else errors.push({ number: p.number, message: res?.message || `Đề xuất #${p.number} thất bại.` });
     } catch (e) {
       errors.push({ number: p.number, message: /** @type {Error} */ (e).message });
     }

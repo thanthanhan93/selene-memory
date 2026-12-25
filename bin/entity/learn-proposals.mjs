@@ -14,7 +14,7 @@ export const PROPOSAL_STATUSES = ['waiting', 'accepted', 'rejected', 'failed'];
 export const PROPOSAL_OPS = ['add', 'edit', 'delete'];
 
 const RECORD_STATUSES = ['waiting', 'accepted'];
-const INDEX_VERSION = 1;
+const INDEX_VERSION = 2;
 const DAY_FILE_RE = /^(\d{4}-\d{2}-\d{2})\.jsonl$/;
 const EXPLAIN_FIELDS = ['title', 'situation', 'rule', 'reason', 'recommendation'];
 
@@ -69,12 +69,16 @@ function statDay(day, bank) {
   return { size: s.size, mtimeMs: s.mtimeMs };
 }
 
+/** @param {Record<string, any>} p */
+const isFailedProposal = p => p.decision?.status === 'failed' || (p.decision?.status === 'waiting' && Boolean(p.decision?.reason));
+
 /** @param {string} day @param {Array<Record<string, any>>} proposals @param {string} bank */
 function indexDayEntry(day, proposals, bank) {
   const { size, mtimeMs } = statDay(day, bank);
   return {
     count: proposals.length,
     waiting: proposals.filter(p => p.decision?.status === 'waiting').length,
+    failed: proposals.filter(isFailedProposal).length,
     size,
     mtimeMs,
   };
@@ -101,7 +105,7 @@ function addProposalsToByFile(byFile, day, proposals) {
 }
 
 /** @param {string} bank @param {() => any} fn */
-function withProposalsLock(bank, fn) {
+export function withProposalsLock(bank, fn) {
   initCacheDir(bank);
   return withLock(join(cacheRoot(bank), 'learn-proposals'), fn, {
     waitMs: cfg('group_memory.inbox_lock_wait_ms'),
@@ -112,7 +116,7 @@ function withProposalsLock(bank, fn) {
 }
 
 /** @param {string} file @param {string} day @returns {Array<Record<string, any>>} */
-function readDayFile(file, day) {
+export function readDayFile(file, day) {
   const raw = readFileSync(file, 'utf8');
   const out = [];
   const lines = raw.split('\n');
@@ -131,7 +135,7 @@ function readDayFile(file, day) {
 }
 
 /** @param {string} file @param {Array<Record<string, any>>} proposals */
-function writeDayFile(file, proposals) {
+export function writeDayFile(file, proposals) {
   const content = proposals.length ? proposals.map(p => JSON.stringify(p)).join('\n') + '\n' : '';
   writeAtomic(file, content);
 }
@@ -167,7 +171,7 @@ function tryReadRawIndex(bank) {
 }
 
 /** @param {string} day @param {Array<Record<string, any>>} proposals @param {string} bank */
-function updateIndexForDay(day, proposals, bank) {
+export function updateIndexForDay(day, proposals, bank) {
   const idx = tryReadRawIndex(bank);
   if (!idx) return rebuildLearnIndex({ bank });
   const expectedDays = listDayFiles(bank);
@@ -228,6 +232,7 @@ export function readLearnIndex({ bank = BANK } = {}) {
     idx.days[day] = {
       count: proposals.length,
       waiting: proposals.filter(p => p.decision?.status === 'waiting').length,
+      failed: proposals.filter(isFailedProposal).length,
       size: st.size,
       mtimeMs: st.mtimeMs,
     };

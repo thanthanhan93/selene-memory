@@ -1,6 +1,8 @@
 (() => {
   const B = /** @type {any} */ (window).Bank;
   const { esc } = B;
+  const ME_GROUP_KEY = '__me__';
+  const ME_GROUP_LABEL = 'Chung cho mọi repo';
 
   const DAY_TAG = {
     waiting: ['wait', 'Chờ duyệt'],
@@ -8,6 +10,7 @@
     done: ['ok', 'Đã xong'],
     empty: ['', 'Trống'],
     failed: ['bad-t', 'Lỗi'],
+    unapproved: ['wait', 'Chưa duyệt'],
   };
 
   const DEC_TAG = {
@@ -19,6 +22,12 @@
 
   /** @param {string} d */
   const dmy = d => (d && d.length >= 10 ? `${d.slice(8, 10)}/${d.slice(5, 7)}/${d.slice(0, 4)}` : d || '');
+  /** @param {string} n */
+  const prettyGroup = n => (n === ME_GROUP_KEY ? ME_GROUP_LABEL : n ? n.replace(/[-_]+/g, ' ').replace(/^./, c => c.toUpperCase()) : 'Khác');
+  /** @param {any} p */
+  const isMeOnly = p => Array.isArray(p.targets) && p.targets.length > 0 && p.targets.every((/** @type {any} */ t) => t && t.target === 'me.md');
+  /** @param {any} p */
+  const groupKeyOf = p => (isMeOnly(p) ? ME_GROUP_KEY : ((p.targets && p.targets[0] && p.targets[0].group) || ''));
 
   /** @param {Array<{ sign: string, text: string }>} lines */
   function diffLinesHtml(lines) {
@@ -87,17 +96,50 @@
       + `</article>`;
   }
 
-  /** @param {any} p @param {Set<number>} expanded */
-  function decidedRowHtml(p, expanded) {
+  /** @param {any[]} waiting @param {string} day @param {boolean} busy */
+  function groupedWaitingHtml(waiting, day, busy) {
+    /** @type {Map<string, any[]>} */
+    const byGroup = new Map();
+    for (const p of waiting) {
+      const k = groupKeyOf(p);
+      let arr = byGroup.get(k);
+      if (!arr) { arr = []; byGroup.set(k, arr); }
+      arr.push(p);
+    }
+    const keys = [...byGroup.keys()].sort((a, b) => {
+      if (a === ME_GROUP_KEY) return 1;
+      if (b === ME_GROUP_KEY) return -1;
+      return a.localeCompare(b);
+    });
+    return keys.map(k => {
+      const cards = (byGroup.get(k) || []).map(p => waitingCardHtml(p, day, busy)).join('');
+      const cls = k === ME_GROUP_KEY ? 'lgrp me' : 'lgrp';
+      return `<h3 class="${cls}">${esc(prettyGroup(k))}</h3>${cards}`;
+    }).join('');
+  }
+
+  /** @param {any} p @param {Set<number>} expanded @param {boolean} [showDay] */
+  function decidedRowHtml(p, expanded, showDay = false) {
     const status = (p.decision && p.decision.status) || 'waiting';
-    const isOpen = expanded && expanded.has(p.number);
+    const dayPrefix = showDay && p.day ? `<span class="num soft">${esc(dmy(p.day))}</span>` : '';
     const tCount = Array.isArray(p.targets) ? p.targets.length : 0;
+    if (showDay && status === 'waiting' && p.day) {
+      return `<div class="lr-wrap">`
+        + `<button class="lr" data-learn-open-day="${esc(p.day)}" title="Mở ngày ${esc(dmy(p.day))}">`
+        + `${dayPrefix}<span class="num soft">#${esc(p.number)}</span>`
+        + `<span class="el">${esc(proposalTitle(p))}</span>`
+        + tagHtml(status, DEC_TAG)
+        + `<span class="num soft">${esc(tCount)} file</span>`
+        + `</button>`
+        + `</div>`;
+    }
+    const isOpen = expanded && expanded.has(p.number);
     const reasonHtml = p.decision && p.decision.reason
       ? `<div class="${status === 'failed' ? 'bad' : 'soft'}">${esc(p.decision.reason)}</div>`
       : '';
     return `<div class="lr-wrap">`
       + `<button class="lr" data-learn-toggle="${esc(p.number)}" aria-expanded="${isOpen ? 'true' : 'false'}">`
-      + `<span class="num soft">#${esc(p.number)}</span>`
+      + `${dayPrefix}<span class="num soft">#${esc(p.number)}</span>`
       + `<span class="el">${esc(proposalTitle(p))}</span>`
       + tagHtml(status, DEC_TAG)
       + `<span class="num soft">${esc(tCount)} file</span>`
@@ -137,16 +179,19 @@
     const recBtn = data.recommendedCount > 0
       ? `<button class="go p" data-learn-recs="${esc(data.day)}"${busy ? ' disabled' : ''}>Làm theo gợi ý (${esc(data.recommendedCount)})</button>`
       : '';
+    const countText = data.count === 0 && data.state === 'unapproved'
+      ? `${(data.unapproved || []).length} thay đổi chưa duyệt`
+      : `${data.waiting} / ${data.count} chờ`;
 
     return `<div class="lin">`
       + `<header class="lh">`
       + `<h1 class="num">Ngày ${esc(dmy(data.day))}</h1>`
       + tagHtml(data.state, DAY_TAG)
-      + `<span class="soft num">${esc(data.waiting)} / ${esc(data.count)} chờ</span>`
+      + `<span class="soft num">${esc(countText)}</span>`
       + `<span class="sp"></span>`
       + recBtn
       + `</header>`
-      + (waiting.length ? `<section class="lsec">${waiting.map(p => waitingCardHtml(p, data.day, busy)).join('')}</section>` : '')
+      + (waiting.length ? `<section class="lsec">${groupedWaitingHtml(waiting, data.day, busy)}</section>` : '')
       + (decided.length ? `<section class="lsec"><h2>Đã xử lý</h2>${decided.map(p => decidedRowHtml(p, expanded)).join('')}</section>` : '')
       + unapprovedHtml(data.unapproved || [])
       + `</div>`;
@@ -169,17 +214,22 @@
       ? `<button class="go" data-learn-more="${esc(data.target)}"${busy ? ' disabled' : ''}>Xem thêm</button>`
       : '';
     const histHtml = history.length
-      ? `<section class="hist"><h2>Lịch sử git</h2>${history.map(c => `<div class="hist-item">`
-        + `<div class="hist-h"><code class="num">${esc(c.shortSha || '')}</code><span class="soft num">${esc(dmy(String(c.at || '').slice(0, 10)))}</span><span class="el">${esc(c.subject || '')}</span>${c.unapproved ? '<span class="tag wait">Chưa duyệt</span>' : ''}</div>`
-        + diffLinesHtml(c.lines || [])
-        + `</div>`).join('')}</section>`
+      ? `<section class="hist"><h2>Lịch sử git</h2>${history.map(c => {
+        const body = c.countsOnly
+          ? `<p class="soft num">+${esc(c.added || 0)} / -${esc(c.removed || 0)} dòng (trước ngày học đầu tiên)</p>`
+          : diffLinesHtml(c.lines || []);
+        return `<div class="hist-item">`
+          + `<div class="hist-h"><code class="num">${esc(c.shortSha || '')}</code><span class="soft num">${esc(dmy(String(c.at || '').slice(0, 10)))}</span><span class="el">${esc(c.subject || '')}</span>${c.unapproved ? '<span class="tag wait">Chưa duyệt</span>' : ''}</div>`
+          + body
+          + `</div>`;
+      }).join('')}</section>`
       : '<section class="hist"><h2>Lịch sử git</h2><p class="soft">Chưa có commit nào.</p></section>';
 
     return `<div class="lin">`
       + `<header class="lh"><h1>${esc(data.target || '')}</h1><span class="soft num">${esc(data.total || 0)} đề xuất</span></header>`
       + meNote
       + `<section class="lsec"><h2>Đề xuất</h2>`
-      + (lines.length ? lines.map(p => decidedRowHtml(p, expanded)).join('') : '<p class="soft">Chưa có đề xuất nào cho file này.</p>')
+      + (lines.length ? lines.map(p => decidedRowHtml(p, expanded, true)).join('') : '<p class="soft">Chưa có đề xuất nào cho file này.</p>')
       + (moreBtn ? `<div class="act">${moreBtn}</div>` : '')
       + `</section>`
       + histHtml
