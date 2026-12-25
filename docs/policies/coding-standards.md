@@ -43,7 +43,13 @@ A tool is a script a developer, CI or an agent runs from the checkout; the bank 
 - Fix everything else by rename, extract or type, never by a comment; review rejects trailing comments, narration and commented-out code.
 
 ## Tests
-- Assert observable behaviour (see `principle-test-behavior-not-implementation`); never test constants or export lists.
+- Test what code does: output for an input, files written, exit codes, errors, and what stays unchanged after a failure (see `principle-test-behavior-not-implementation`).
+- Test the structure of the prompt, guard and config files that code reads: paths exist, tables parse, names resolve, required fields are present.
+- Never assert the wording of a prompt, guard message, help text or doc.
+- Never copy a chosen value into a test (a model, a limit, a default, an export list). To test that code uses it, set a fixture value and check the result.
+- A format that another program reads is behaviour: assert hook JSON, exit codes, and the reply format a parser accepts.
+- When a prompt changes, judge its quality by a run on recorded input with the real model, outside the test suite. It costs money, so the owner decides when it runs.
+- A test that compares with an older version names, in its first comment, when it can be deleted.
 - No literal dependency versions or dates, and no network.
 - Dynamic dates: compare dates using `today()` from `bin/infra/time.mjs`, never a UTC `toISOString()` slice (production writes local dates, so UTC-sliced expectations fail between UTC and local midnight).
 - Timeouts: no bare sleeps or wall-clock asserts; give timeout, sleep and poll values an env override and use it in tests (`BANK_GIT_TIMEOUT_MS`, `BANK_LOCK_STALE_MS`, ...).

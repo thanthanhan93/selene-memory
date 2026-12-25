@@ -175,38 +175,22 @@ test('quoted text containing --help reaches the command', () => {
   assert.match(show.stdout, /fix --help/);
 });
 
-test('main help shows everyday commands first with the approved layout', () => {
+test('main help shows everyday commands first with aligned columns', () => {
   const r = spawnBank(['--help'], { cwd: ROOT, env: missingBankEnv() });
   assert.equal(r.status, 0, r.stderr);
   assert.equal(r.stderr, '');
-  const approved = [
-    'bank - memory and kanban for agents',
-    '',
-    'Everyday',
-    '  search      find notes',
-    '  backlog     view and update tickets',
-    '  recent      recent sessions',
-    '',
-    'Maintenance',
-    '  check       check the bank',
-    '  sync        commit and push the bank',
-    '  setup       install into Claude, opencode and agy',
-    '  uninstall   remove the install',
-    '',
-    'Examples',
-    '  bank search "opencode quota"',
-    '  bank backlog list',
-    '',
-    'Details: bank <command> --help',
-    'Agent and hook commands: bank --help --all',
-  ];
-  assert.equal(r.stdout, `${approved.join('\n')}\n`);
-  const rows = r.stdout.split('\n').filter(l => l.startsWith('  ') && !l.trim().startsWith('bank '));
-  for (const row of rows) assert.equal(row.indexOf(row.trim().split(/ {2,}/)[1]), 14, row);
-  for (const name of DEFAULT_COMMANDS) assert.ok(r.stdout.split('\n').some(l => l.startsWith(`  ${name} `)), name);
-  for (const name of AGENT_HOOK_COMMANDS) assert.ok(!r.stdout.split('\n').some(l => l.startsWith(`  ${name} `)), name);
-  assert.ok(!r.stdout.includes('Agent\n'));
-  assert.ok(!r.stdout.includes('Hooks\n'));
+  const lines = r.stdout.split('\n');
+  const everyday = lines.indexOf('Everyday');
+  const maintenance = lines.indexOf('Maintenance');
+  const examples = lines.indexOf('Examples');
+  assert.ok(everyday > 0 && maintenance > everyday && examples > maintenance, r.stdout);
+  const rows = lines.filter(l => l.startsWith('  ') && !l.trim().startsWith('bank '));
+  const cols = new Set(rows.map(row => row.indexOf(row.trim().split(/ {2,}/)[1])));
+  assert.equal(cols.size, 1, rows.join('\n'));
+  for (const name of DEFAULT_COMMANDS) assert.ok(lines.some(l => l.startsWith(`  ${name} `)), name);
+  for (const name of AGENT_HOOK_COMMANDS) assert.ok(!lines.some(l => l.startsWith(`  ${name} `)), name);
+  assert.ok(!lines.includes('Agent'));
+  assert.ok(!lines.includes('Hooks'));
 });
 
 test('main help --all includes every command with aligned columns', () => {

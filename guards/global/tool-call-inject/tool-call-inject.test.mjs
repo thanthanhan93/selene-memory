@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { homedir } from 'node:os';
@@ -28,13 +28,6 @@ test('reviewer, thinker, pstack:poteto-agent, self and research are told their r
   for (const [type, cap] of [['reviewer', 50], ['thinker', 50], ['pstack:poteto-agent', 80], ['self', 60], ['research', 50]]) {
     assert.equal((await run(ev('a', String(type)))).detail, `Budget: ${cap} read calls (Read, Grep, Bash cat/grep/rg) for subagent type ${String(type)}; other tools do not count.`, String(type));
   }
-});
-
-test('GUARD.md body promises a block on reads only, as tool-cap-block does', () => {
-  const body = readFileSync(join(HERE, 'GUARD.md'), 'utf8').split(/^---\n/m)[2];
-  assert.match(body, /read-call budget/);
-  assert.match(body, /every further read is blocked/);
-  assert.doesNotMatch(body, /every further tool call is blocked/);
 });
 
 test('unknown type: default 120; env table overrides', async () => {
