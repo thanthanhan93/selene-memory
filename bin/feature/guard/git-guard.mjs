@@ -1,23 +1,84 @@
-import { commandsIn, stripHeredocs } from '../../../guards/global/tool-cap-block/shell-line.mjs';
+import { commandsIn } from '../../../guards/global/tool-cap-block/shell-line.mjs';
 import { prsByHead } from '../../infra/gh.mjs';
 import { git, project } from '../../infra/git.mjs';
 import { say } from '../../infra/hook.mjs';
 import { claimedBy, KINDS } from '../../entity/backlog.mjs';
 
-/** @typedef {{ verb: string, args: string[], dir: string, text?: boolean }} GitCall one git command and the directory it runs in; `text` when it was only found by matching text */
+/** @typedef {{ verb: string, args: string[], dir: string, source?: string }} GitCall one git command and the directory it runs in; `source`: its arguments as written, when it was found by matching text */
 
 const ARG = String.raw`(?:"[^"]*"|'[^']*'|\S+)`;
-const GIT_TEXT = ['checkout|switch', 'push', 'worktree'].map(verbs => new RegExp(String.raw`\bgit(?:\s+(?:-[Cc]\s+${ARG}|--(?:git-dir|work-tree|namespace|config-env)(?:=\S+|\s+${ARG})|--?[A-Za-z][\w-]*(?:=\S+)?))*\s+(${verbs})\b(?=([^;&\n\r|]*))`));
-const JUDGED = /push|checkout|switch|worktree/;
+const GIT_TEXT = new RegExp(String.raw`\bgit(?:\s+(?:-[Cc]\s+${ARG}|--(?:git-dir|work-tree|namespace|config-env)(?:=\S+|\s+${ARG})|--?[A-Za-z][\w-]*(?:=\S+)?))*\s+(checkout|switch|push|worktree(?=\s+add\b))\b(?=([^;&\n\r|]*))`, 'g');
+const SHELLS = new Set(['bash', 'sh', 'zsh', 'dash', 'ksh']);
 
-/** The git commands a line runs; text that may run but cannot be split is searched for them.
+/** Replaces quoted characters with `_`; `$(...)` and backticks inside double quotes stay unquoted.
+ * @param {string} line @param {string[]} open contexts open at line start (`'`, `"`, `$(`, `(`, backtick) */
+function maskQuotes(line, open) {
+  const stack = [...open];
+  let masked = '';
+  for (let i = 0; i < line.length; i++) {
+    const c = line[i], top = stack[stack.length - 1];
+    if (top === "'") {
+      if (c === "'") stack.pop();
+      masked += '_';
+    } else if (c === '\\') {
+      masked += '__'; i++;
+    } else if (c === '$' && line[i + 1] === '(') {
+      stack.push('$('); masked += '$('; i++;
+    } else if (c === '`') {
+      if (top === '`') stack.pop(); else stack.push('`');
+      masked += c;
+    } else if (top === '"') {
+      if (c === '"') stack.pop();
+      masked += '_';
+    } else if (c === '"' || c === "'") {
+      stack.push(c); masked += '_';
+    } else {
+      if (c === '(' && (top === '$(' || top === '(')) stack.push('(');
+      else if (c === ')' && (top === '$(' || top === '(')) stack.pop();
+      masked += c;
+    }
+  }
+  return { masked: masked.slice(0, line.length), open: stack };
+}
+
+/** True when the pipeline stage holding the heredoc, or a later stage, runs a shell.
+ * @param {string} masked @param {number} at index of `<<` */
+function feedsShell(masked, at) {
+  const head = masked.slice(0, at).split(/;|&&|\|\||&/).pop() || '';
+  const tail = masked.slice(at).split(/;|&&|\|\||&/)[0];
+  return (head + tail).split('|').some(stage => {
+    const word = stage.trim().split(/\s+/).find(w => !/^\w+=/.test(w)) || '';
+    return SHELLS.has(word.slice(word.lastIndexOf('/') + 1));
+  });
+}
+
+/** Drops heredoc bodies so text inside them is never matched as a command; a body fed to a shell is kept.
+ * @param {string} cmd */
+function stripHeredocs(cmd) {
+  const out = []; let end = '', dash = false, open = /** @type {string[]} */ ([]);
+  for (const line of cmd.split('\n')) {
+    if (end) {
+      if ((dash ? line.replace(/^\t+/, '') : line).trimEnd() === end) end = '';
+      continue;
+    }
+    out.push(line);
+    const m = maskQuotes(line, open);
+    open = m.open;
+    const at = m.masked.search(/(?<!<)<<(?!<)/);
+    if (at < 0 || feedsShell(m.masked, at)) continue;
+    const hm = line.slice(at).match(/^<<(-?)\s*(?:"([^"]+)"|'([^']+)'|\\?([\w.-]+))/);
+    if (hm) { dash = hm[1] === '-'; end = hm[2] || hm[3] || hm[4]; }
+  }
+  return out.join('\n');
+}
+
+/** The git commands a line runs; text that may run is matched as text.
  * @param {string} line @param {string} cwd @returns {GitCall[]} */
-const gitCalls = (line, cwd) => commandsIn(line, cwd).flatMap(command => {
-  const dir = command.dir ?? cwd;
-  const calls = command.head === 'git' ? [{ verb: command.verb, args: command.args, dir }] : [];
-  if (command.inert) return calls;
-  const text = stripHeredocs(command.raw);
-  return [...calls, ...GIT_TEXT.flatMap(re => { const m = text.match(re); return m ? [m] : []; }).map(m => ({ text: true, verb: m[1], args: m[2].trim().split(/\s+/).filter(Boolean).map(a => a.replace(/^["']|["']$/g, '')), dir }))];
+const gitCalls = (line, cwd) => commandsIn(line, cwd).flatMap(({ words, text, dir, inert }) => {
+  if (words[0] === 'git' && /^(?:checkout|switch|push|worktree)$/.test(words[1])) return [{ verb: words[1], args: words.slice(2), dir }];
+  if (inert) return [];
+  const switches = m => /checkout|switch/.test(m[1]);
+  return [...stripHeredocs(text).matchAll(GIT_TEXT)].filter((m, _, all) => !switches(m) || m === all.find(switches)).map(m => ({ source: m[2], verb: m[1], args: m[2].trim().split(/\s+/).filter(Boolean).map(a => a.replace(/^["']|["']$/g, '')), dir }));
 });
 
 /** The repo's default branch, from local refs only. @param {string} cwd */
@@ -54,8 +115,8 @@ function deletesOnly(args) {
 }
 
 /** @param {GitCall} call @param {Set<string>} allowed directory and branch pairs already allowed in this line @returns {string} why the push is denied, '' when it is allowed */
-function pushDenial({ args, dir, text }, allowed) {
-  if (!text && deletesOnly(args)) return '';
+function pushDenial({ args, dir, source = '' }, allowed) {
+  if (!/["'`#(\\]/.test(source) && deletesOnly(args)) return '';
   const branch = git('rev-parse', '--abbrev-ref', 'HEAD', { cwd: dir });
   if (!branch || ['main', 'master', 'HEAD'].includes(branch)) return '';
   const def = defaultBranch(dir);
@@ -81,7 +142,6 @@ function gitGuard(input) {
   let h; try { h = JSON.parse(input); } catch { return; }
   if (!h || h.tool_name !== 'Bash' || !h.tool_input?.command) return;
   const line = String(h.tool_input.command);
-  if (!JUDGED.test(line)) return;
   const calls = gitCalls(line, h.cwd || process.cwd());
   const allowed = new Set();
   for (const call of calls) {

@@ -1,4 +1,4 @@
-// Fires when a Bash command starts synthetic CPU load: a busy loop inline, a stress tool, or a script file it runs.
+// Fires when a Bash command starts synthetic CPU load: a busy loop inline, a stress tool, or a script file
 // Imports node: builtins only.
 import { readFileSync, statSync } from 'node:fs';
 import { isAbsolute, resolve } from 'node:path';
@@ -14,6 +14,7 @@ const BURNERS = [
   /(?:^|[\s;&|(])yes\s*>\s*\/dev\/null/,
 ];
 const SCRIPT = /(?:^|[\s'"=])((?:~|\.{0,2}\/|[\w.-]+\/)[\w./~-]*\.(?:mjs|cjs|js|sh|py))(?=$|[\s'";&|)])/g;
+const RUNS_SCRIPT = /^(?:node|python3?|(?:ba|z)?sh|source|\.)$/;
 const PARSES_ONLY = /^(?:node (?:--check|-c)|(?:ba|z)?sh -n|python3? -m json\.tool) [\w./~][\w./~-]*$/;
 const MAX_BYTES = 512 * 1024;
 
@@ -26,22 +27,20 @@ const read = (p, cwd) => {
   } catch { return ''; }
 };
 const paths = text => [...text.matchAll(SCRIPT)].map(m => m[1]);
+/** The scripts a command may run: those its text names by path, and the first operand of an interpreter. */
+const scripts = ({ words: [head, ...args], text }) => [...paths(text), ...(RUNS_SCRIPT.test(head) ? args.filter(a => !a.startsWith('-')).slice(0, 1) : [])];
 
 export default event => {
   try {
     const cmd = String(event?.tool_input?.command || '');
     if (!cmd) return { fire: false };
-    const cwd = String(event.cwd || process.cwd());
-    const running = commandsIn(cmd, cwd).filter(c => !c.inert && !PARSES_ONLY.test([c.head, ...c.args].join(' ')));
-    if (running.some(c => c.head === 'while' || burns(c.raw) || burns(c.here))) return { fire: true, detail: 'busy loop in the command' };
-    for (const c of running) {
-      const dir = c.dir ?? cwd;
-      for (const p of [...c.scripts, ...paths(c.raw), ...paths(c.here)]) {
-        const body = read(p, dir);
-        if (!body) continue;
-        if (burns(body)) return { fire: true, detail: 'busy loop in a script the command runs' };
-        for (const q of paths(body)) if (burns(read(q, dir))) return { fire: true, detail: 'busy loop in a script the command runs' };
-      }
+    const running = commandsIn(cmd, String(event.cwd || process.cwd())).filter(c => !c.inert && !PARSES_ONLY.test(c.words.join(' ')));
+    if (running.some(c => burns(c.text))) return { fire: true, detail: 'busy loop in the command' };
+    for (const c of running) for (const p of scripts(c)) {
+      const body = read(p, c.dir);
+      if (!body) continue;
+      if (burns(body)) return { fire: true, detail: 'busy loop in a script the command runs' };
+      for (const q of paths(body)) if (burns(read(q, c.dir))) return { fire: true, detail: 'busy loop in a script the command runs' };
     }
     return { fire: false };
   } catch {

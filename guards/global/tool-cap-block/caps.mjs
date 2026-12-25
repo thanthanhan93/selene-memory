@@ -24,32 +24,18 @@ export const DEFAULT_CAP = 120;
 const valid = n => Number.isInteger(n) && n > 0;
 
 const READ_TEXT = /(?:^|[\s;&|()])(?:cat|grep|rg)(?=[\s;|&()]|$)/;
-const PATTERN_OPTION = /^(?:-\w*[ef]|--regexp(?:=.*)?|--file(?:=.*)?|--files)$/;
-const VALUE_OPTION = {
-  cat: /^$/,
-  grep: /^(?:-\w*[ABCDdefm]|--(?:regexp|file|context|after-context|before-context|max-count|include|exclude|exclude-dir|label))$/,
-  rg: /^(?:-\w*[ABCEMTdefgjmrt]|--(?:regexp|file|context|after-context|before-context|max-count|max-columns|max-depth|glob|iglob|type|type-not|replace|threads|encoding|sort|sortr|pre))$/,
-};
 
-/** True when a cat, grep or rg command reads files rather than its piped or inline input.
- * @param {import('./shell-line.mjs').Command} command */
-function readsFiles({ head, args, stdin }) {
-  if (stdin === 'args' || stdin === 'file') return true;
-  const end = args.indexOf('--');
-  const operands = args.filter((a, k) => end >= 0 && k > end ? true : (a === '-' || !a.startsWith('-')) && !VALUE_OPTION[head].test(args[k - 1] ?? '-'));
-  const files = operands.slice(head === 'cat' || args.some(a => PATTERN_OPTION.test(a)) ? 0 : 1).filter(a => a !== '-');
-  if (files.length) return true;
-  return head === 'rg' ? !stdin : head === 'grep' && args.some(a => /^(?:-\w*[rR]\w*|--(?:dereference-)?recursive)$/.test(a));
-}
-
-/** @param {import('./shell-line.mjs').Command} command */
-const countsAsRead = command => {
-  if (Object.hasOwn(VALUE_OPTION, command.head)) return readsFiles(command);
-  return (command.head === 'git' && command.verb === 'grep') || (!command.inert && READ_TEXT.test(command.raw + '\n' + command.here));
+/** True when a command reads a file, not only its piped or inline input. @param {import('./shell-line.mjs').Command} command */
+const readsFile = ({ words: [head, ...args], text, inert, stdin }) => {
+  if (!inert || (head === 'git' && args[0] === 'grep')) return READ_TEXT.test(text);
+  if (head === 'cat') return stdin === 'file' || args.some(a => !a.startsWith('-'));
+  if (head !== 'grep' && head !== 'rg') return false;
+  const operands = args.filter((a, k) => !a.startsWith('-') && !/^-\w*[ABCgmt]$/.test(args[k - 1]));
+  return stdin !== 'data' || operands.length > 1 || args.some(a => /^-\w*(?:[frR]|e.)|^--(?:$|file|regexp|recursive)/.test(a));
 };
 
 export const isRead = event => ['Read', 'Grep'].includes(event.tool_name)
-  || (event.tool_name === 'Bash' && /\b(?:cat|grep|rg)\b/.test(event.tool_input?.command || '') && commandsIn(event.tool_input.command, event.cwd || process.cwd()).some(countsAsRead));
+  || (event.tool_name === 'Bash' && commandsIn(event.tool_input?.command || '', event.cwd || process.cwd()).some(readsFile));
 
 export const capFor = type => {
   const keys = type ? [type, type.slice(type.lastIndexOf(':') + 1)] : [];
