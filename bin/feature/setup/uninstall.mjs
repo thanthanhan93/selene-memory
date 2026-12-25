@@ -6,6 +6,8 @@ import { cfg } from '../../infra/config.mjs';
 import { tryJson } from '../../infra/util.mjs';
 import { AGY_HOOK_KEY, agyHooksFile } from '../../entity/agy-hooks.mjs';
 import { GENERATED_LINE } from '../../entity/pstack-models.mjs';
+import { discoverManagedBots, orcaBotsDir } from '../../entity/bot.mjs';
+import { soulStateFile } from './setup-bots.mjs';
 import { pluginSourceDir } from './setup-plugin.mjs';
 import { claudeRulesSheet, opencodeJson, opencodeSheet, pstackSheets, orcaClaudeProfileHomes, ORCA_PROFILE_SHEET_TARGET, PSTACK_RULES_LINK_TARGET } from './setup-pstack.mjs';
 import { commandLinkName, frameworkSkills, opencodeAgentLinks, opencodeCommandLinks, setupLockDir, skillsHome } from './setup.mjs';
@@ -189,6 +191,18 @@ function reportKeptPstack() {
   }
 }
 
+function reportKeptBots() {
+  const state = soulStateFile();
+  if (existsSync(state)) {
+    say('kept', `bot soul hashes: ${state}`);
+  }
+  for (const entry of discoverManagedBots(orcaBotsDir())) {
+    if (entry.kind !== 'template') continue;
+    const soul = join(entry.dir, 'SOUL.md');
+    if (existsSync(soul)) say('kept', `bot SOUL.md: ${soul}`);
+  }
+}
+
 function removeEmptyConfigDir() {
   if (dryMode || !existsSync(CFG)) return;
   try {
@@ -254,5 +268,6 @@ export function uninstall(args = []) {
   if (confirmed) removePluginSource();
   removeEmptyConfigDir();
   reportKeptPstack();
+  reportKeptBots();
   return failures ? 1 : 0;
 }

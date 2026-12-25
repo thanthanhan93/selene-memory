@@ -374,3 +374,23 @@ test('uninstall prints one line for each pstack part that stays installed', () =
   assert.equal(emptyRun.status, 0, emptyRun.stdout + emptyRun.stderr);
   assert.doesNotMatch(emptyRun.stdout, /^kept pstack /m);
 });
+
+test('uninstall prints kept lines for bot-souls.json and managed bots SOUL.md', () => {
+  const home = tmp('setup-kept-bots-'), bank = join(home, 'bank');
+  seedPinnedPstack(home);
+  const botDir = join(home, '.orca/bots/demo-bot');
+  mkdirSync(botDir, { recursive: true });
+  writeFileSync(join(botDir, 'bank-bot.json'), JSON.stringify({ name: 'Demo Bot', repos: ['/repos/demo'], preset: 'cheap' }) + '\n');
+  const env = claudeEnv(home, { bank });
+  assert.equal(run(env, 'setup').status, 0);
+
+  const r = run(env, 'uninstall');
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  assert.match(r.stdout, /^kept bot soul hashes: .*\.config\/luna-bank\/bot-souls\.json$/m);
+  assert.match(r.stdout, /^kept bot SOUL\.md: .*\.orca\/bots\/demo-bot\/SOUL\.md$/m);
+
+  const emptyHome = tmp('setup-no-bots-');
+  const emptyRun = run(claudeEnv(emptyHome, { bank: join(emptyHome, 'bank') }), 'uninstall');
+  assert.equal(emptyRun.status, 0, emptyRun.stdout + emptyRun.stderr);
+  assert.doesNotMatch(emptyRun.stdout, /^kept bot /m);
+});

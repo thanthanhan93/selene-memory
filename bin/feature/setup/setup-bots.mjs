@@ -14,7 +14,7 @@ import { discoverManagedBots, orcaBotsDir, renderBotSoul } from '../../entity/bo
  * }} BotSetupCtx
  */
 
-const soulStateFile = () => join(CFG, 'bot-souls.json');
+export const soulStateFile = () => join(CFG, 'bot-souls.json');
 
 /** @param {string} text */
 const sha256 = text => createHash('sha256').update(text, 'utf8').digest('hex');
