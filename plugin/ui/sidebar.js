@@ -10,7 +10,7 @@
   const openSet = new Set();
   let files = /** @type {any[]} */ ([]);
   let results = /** @type {any} */ (null);
-  let rev = '', lastQ = '', group = '', q = '', current = '', pollMs = 0, timer = 0, busy = false, loaded = false;
+  let rev = '', lastQ = '', group = '', q = '', current = '', pollMs = 0, timer = 0, busy = false, restoredScroll = false;
 
   /** @param {string} n */
   const pretty = n => n.replace(/[-_]+/g, ' ').replace(/^./, c => c.toUpperCase());
@@ -157,7 +157,6 @@
         rev = out.rev;
         pollMs = out.pollMs || 0;
         files = out.files || [];
-        loaded = true;
         changed = true;
         if (group && group !== GLOBAL && !files.some(f => f.group === group)) {
           group = '';
@@ -175,8 +174,11 @@
       }
       if (changed) {
         B.render();
-        const savedScroll = store.get().scroll;
-        if (!loaded && savedScroll && $('#slist')) $('#slist').scrollTop = savedScroll;
+        if (!restoredScroll) {
+          const savedScroll = store.get().scroll;
+          if (savedScroll && $('#slist')) $('#slist').scrollTop = savedScroll;
+          restoredScroll = true;
+        }
       }
       B.clearFail();
     } catch (e) { B.fail(e); } finally { busy = false; }
