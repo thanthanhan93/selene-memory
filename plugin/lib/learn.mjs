@@ -62,9 +62,9 @@ function firstProposalDayFromIndex(idx) {
 /** @param {Record<string, any>} p */
 const isFailedLine = p => p.decision?.status === 'failed' || (p.decision?.status === 'waiting' && Boolean(p.decision?.reason));
 
-/** @param {number} count @param {number} waiting @param {number} failed @param {number} [unapprovedCount] */
-function dayState(count, waiting, failed, unapprovedCount = 0) {
-  if (count === 0) return unapprovedCount > 0 ? 'unapproved' : 'empty';
+/** @param {number} count @param {number} waiting @param {number} failed */
+function dayState(count, waiting, failed) {
+  if (count === 0) return 'empty';
   if (failed > 0) return 'failed';
   if (waiting === count) return 'waiting';
   if (waiting === 0) return 'done';
@@ -120,19 +120,13 @@ export function learnDays(input, { bank = BANK } = {}) {
   const firstDay = firstProposalDayFromIndex(idx);
   const unapproved = listUnapprovedFiles({ bank, firstDay });
 
-  /** @type {Map<string, { day: string, count: number, waiting: number, failed: number, unapprovedCount: number, state: string }>} */
+  /** @type {Map<string, { day: string, count: number, waiting: number, failed: number, state: string }>} */
   const dayMap = new Map();
   for (const [day, info] of Object.entries(idx.days)) {
     const count = Number(info?.count) || 0;
     const waiting = Number(info?.waiting) || 0;
     const failed = Number(info?.failed) || 0;
-    const unapprovedCount = (unapproved.byDay[day] ?? []).length;
-    dayMap.set(day, { day, count, waiting, failed, unapprovedCount, state: dayState(count, waiting, failed, unapprovedCount) });
-  }
-  for (const [day, items] of Object.entries(unapproved.byDay)) {
-    if (!dayMap.has(day) && items.length > 0) {
-      dayMap.set(day, { day, count: 0, waiting: 0, failed: 0, unapprovedCount: items.length, state: 'unapproved' });
-    }
+    dayMap.set(day, { day, count, waiting, failed, state: dayState(count, waiting, failed) });
   }
   const days = [...dayMap.values()].sort((x, y) => y.day.localeCompare(x.day));
 
@@ -181,7 +175,7 @@ export function learnDay(input, { bank = BANK } = {}) {
   if (!existsSync(proposalDayPath(day, bank))) {
     return {
       day,
-      state: dayState(0, 0, 0, unapproved.length),
+      state: dayState(0, 0, 0),
       count: 0,
       waiting: 0,
       failed: 0,
@@ -199,7 +193,7 @@ export function learnDay(input, { bank = BANK } = {}) {
   ).length;
   return {
     day,
-    state: dayState(count, waiting, failed, unapproved.length),
+    state: dayState(count, waiting, failed),
     count,
     waiting,
     failed,

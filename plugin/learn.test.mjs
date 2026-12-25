@@ -358,7 +358,7 @@ test('commits before firstDay show countsOnly for me.md and are never marked una
   assert.equal(guideHist[0].unapproved, false);
 });
 
-test('learnDays lists unapproved changes by day and by file even without proposal file for that day/file', async () => {
+test('learnDays omits days that only have outside edits and drops unapprovedCount from days', async () => {
   initGit(bank);
   const firstDay = '2026-04-01';
   recordProposals(firstDay, [
@@ -376,10 +376,11 @@ test('learnDays lists unapproved changes by day and by file even without proposa
 
   const f = start();
   const res = await f.handlers.learnDays({});
-  const unapprovedDay = res.days.find(d => d.day === '2026-04-20');
-  assert.ok(unapprovedDay);
-  assert.equal(unapprovedDay.state, 'unapproved');
-  assert.equal(unapprovedDay.unapprovedCount, 1);
+  assert.equal(res.days.find(d => d.day === '2026-04-20'), undefined);
+  const proposalDay = res.days.find(d => d.day === firstDay);
+  assert.ok(proposalDay);
+  assert.equal(proposalDay.state, 'waiting');
+  assert.equal('unapprovedCount' in proposalDay, false);
 
   const unapprovedFile = res.files.find(x => x.target === 'groups/beta/guide.md');
   assert.ok(unapprovedFile);
