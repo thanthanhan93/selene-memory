@@ -116,7 +116,9 @@ test('git-guard: git global options before the verb do not bypass the deny', () 
     return r.stdout;
   };
   const deny = /main checkout stays on main/;
-  const forms = [`git -C ${repo} checkout x`, 'git --no-pager checkout x', 'git -c k=v switch x', 'git --git-dir=.git --work-tree=. checkout x', 'git -C "a b" -p checkout x'];
+  assert.match(hook(`git -C ${repo} checkout x`, wt), deny, 'judged in the checkout -C names');
+  assert.match(hook(`git -C ${repo} checkout x`, repo), deny);
+  const forms = ['git --no-pager checkout x', 'git -c k=v switch x', 'git --git-dir=.git --work-tree=. checkout x', 'git -C "a b" -p checkout x'];
   for (const c of forms) {
     const o = JSON.parse(hook(c, repo) || '{}');
     assert.equal(o.hookSpecificOutput?.permissionDecision, 'deny', c);
@@ -292,7 +294,7 @@ test('git-guard: every git command in the line is judged in the checkout it runs
     [`cd ${main} && git switch other`, wt],
     [`cd "${sub}" && cd .. && git switch other`, wt],
     [`git -C ${main} switch other`, wt],
-    [`cd ${sub} && git -C .. switch other`, wt],
+    [`cd "${sub}" && git -C .. switch other`, wt],
     [`(cd ${main} && git switch other)`, wt],
     [`(cd ${wt} && git status); git switch other`, main],
     [`x=$(cd ${wt} && git status)\ngit switch other`, main],
@@ -323,6 +325,7 @@ test('git-guard: every git command in the line is judged in the checkout it runs
     ['git push origin -d feat', wt],
     ['git push origin :feat :old', wt],
     ['git switch main 2>&1 | tail -3', main],
+    ['git push origin --delete feat; "$TOOL" done', wt],
   ]) assert.equal(judge(command, cwd).denied, false, command);
 });
 
@@ -365,6 +368,8 @@ test('git-guard: text that may run stays denied, whatever runs it', () => {
     "git -c alias.x='!git switch other' x", "git rebase -x 'git switch other' main", "git submodule foreach 'git switch other'",
     "cat <<EOF\n$(git switch other)\nEOF", "cat <<'EOF' | sudo bash\ngit switch other\nEOF",
     'case x in x) git switch other;; esac', 'f() { git switch other; }; f', "echo 'unclosed; git switch other", 'alias s="git switch other"; s',
-    "find . -exec git switch other \\;", '[[ -f a && ( -f b || -f c ) ]] && git switch other', 'echo $((1 + 2)) && git switch other',
+    "find . -exec git switch other \\;", '[[ -f a && ( -f b || -f c ) ]] && git switch other', 'echo $((1 + 2)) && git switch other', 'echo "git switch other" > .git/hooks/post-commit; git commit -m x',
+    "nohup bash -c \"cat <(cat <<'EOF' > w.sh && bash w.sh\ngit switch other\nEOF)\"",
+    "command bash -c \"cat <<'EOF' > w.sh && bash w.sh\ncat <<'EOF' > w.sh && bash w.sh\ngit switch other\nEOF\nEOF\"", "if true; then bash; fi <<'EOF'\ncat <<'EOF' > w.sh && bash w.sh\ngit switch other\nEOF\nEOF",
   ]) assert.ok(judge(command, main).denied, command);
 });
