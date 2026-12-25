@@ -9,7 +9,7 @@ const OWNER_WAIT = /^(owner|user)\b(?! moved)/i;
 
 export const backlogProjects = () => projectList(BANK).filter(p => existsSync(bdir(p)));
 
-/** Every open ticket of the bank as a masked card; `intent` stays for search and is dropped before sending. */
+/** Every open ticket of the bank as a masked card; `haystack` stays for search and is dropped before sending. */
 export function readTickets() {
   const cache = /** @type {Record<string, { pr?: number | null, prState?: string | null }>} */ (readSyncCache(BANK));
   return backlogProjects().flatMap(project => {
@@ -31,11 +31,12 @@ export function readTickets() {
         tags: it.tags.map(mask),
         todoDone: it.todoDone,
         todoTotal: it.todoTotal,
+        changedMs: it.changedMs,
         idle: it.idle,
         idleTier: it.idleTier,
         pr: sync?.pr ?? null,
         prState: sync?.prState ?? null,
-        intent: mask(it.intent),
+        haystack: [it.key, it.id, it.title, it.waitsOn, it.assignee, it.kind, project, it.intent, it.body].join('\n').toLowerCase(),
       };
     });
   });

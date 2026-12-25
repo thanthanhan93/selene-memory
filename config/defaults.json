@@ -95,7 +95,10 @@
   },
   "plugin": {
     "poll_ms": { "default": 3000, "env": "BANK_PLUGIN_POLL_MS" },
-    "done_slice_count": { "default": 5, "env": "BANK_PLUGIN_DONE_SLICE_COUNT" }
+    "done_slice_count": { "default": 5, "env": "BANK_PLUGIN_DONE_SLICE_COUNT" },
+    "text_max_bytes": { "default": 262144, "env": "BANK_PLUGIN_TEXT_MAX_BYTES" },
+    "search_results_max": { "default": 60, "env": "BANK_PLUGIN_SEARCH_RESULTS_MAX" },
+    "move_timeout_ms": { "default": 20000, "env": "BANK_PLUGIN_MOVE_TIMEOUT_MS" }
   },
   "serve": {
     "signal_settle_ms": { "default": 2000, "env": "BANK_SERVE_SIGNAL_SETTLE_MS" }
