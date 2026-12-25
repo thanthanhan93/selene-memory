@@ -335,7 +335,9 @@ function syncSheet(dest, content, ctx) {
   try { st = lstatSync(dest); } catch {}
   if (st) {
     if (st.isSymbolicLink() || !st.isFile()) { ctx.addConflict(); return ctx.say('conflict', dest); }
-    if (readFileSync(dest, 'utf8') === content) return ctx.say('ok', dest);
+    const current = readFileSync(dest, 'utf8');
+    if (current === content) return ctx.say('ok', dest);
+    if (!current.includes(GENERATED_LINE)) { ctx.addConflict(); return ctx.say('conflict', dest); }
     if (ctx.dry) return ctx.say('would update', dest);
     writeFileSync(dest, content);
     return ctx.say('updated', dest);

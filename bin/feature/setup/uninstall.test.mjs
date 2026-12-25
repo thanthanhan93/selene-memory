@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync, lstatSync, mkdirSync, readFileSync, readlinkSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, readlinkSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { snapshotTree } from '../../testkit.mjs';
 import { ROOT_DIR, claudeEnv, run, seedAgyPstack, seedPinnedPstack, tmp } from './setup-helpers.mjs';
@@ -289,20 +289,108 @@ test('uninstall removes plugin-source whole, and --dry only lists it', () => {
   assert.equal(existsSync(stage), false);
 });
 
-test('uninstall keeps a user-edited model sheet and its opencode instruction', () => {
-  const home = tmp('setup-edited-sheet-'), bank = join(home, 'bank');
+test('uninstall keeps a foreign model sheet without GENERATED_LINE and its opencode instruction', () => {
+  const home = tmp('setup-foreign-sheet-'), bank = join(home, 'bank');
+  seedPinnedPstack(home);
+  const oc = join(home, '.config/opencode');
+  mkdirSync(join(home, '.claude'), { recursive: true });
+  mkdirSync(oc, { recursive: true });
+  const claudeSheet = join(home, '.claude/pstack-models.md');
+  const ocSheet = join(oc, 'pstack-models.md');
+  writeFileSync(claudeSheet, '# hand-written claude sheet\n');
+  writeFileSync(ocSheet, '# hand-written opencode sheet\n');
+  writeFileSync(join(oc, 'opencode.json'), JSON.stringify({ instructions: ['~/mine.md', ocSheet] }, null, 2) + '\n');
+  const env = claudeEnv(home, { bank });
+  const r = run(env, 'uninstall');
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  assert.match(r.stdout, /^skip .*\.claude\/pstack-models\.md$/m);
+  assert.match(r.stdout, /^skip .*opencode\/pstack-models\.md$/m);
+  assert.equal(readFileSync(claudeSheet, 'utf8'), '# hand-written claude sheet\n');
+  assert.equal(readFileSync(ocSheet, 'utf8'), '# hand-written opencode sheet\n');
+  const instructions = JSON.parse(readFileSync(join(oc, 'opencode.json'), 'utf8')).instructions;
+  assert.ok(instructions.includes(ocSheet));
+});
+
+test('uninstall removes generated model sheets even after models.md changed', () => {
+  const home = tmp('setup-stale-sheet-'), bank = join(home, 'bank');
   seedPinnedPstack(home);
   const oc = join(home, '.config/opencode');
   mkdirSync(oc, { recursive: true });
   writeFileSync(join(oc, 'opencode.json'), JSON.stringify({ instructions: ['~/mine.md'] }, null, 2) + '\n');
   const env = claudeEnv(home, { bank });
   assert.equal(run(env, 'setup').status, 0);
+  const claudeSheet = join(home, '.claude/pstack-models.md');
   const ocSheet = join(oc, 'pstack-models.md');
-  writeFileSync(ocSheet, readFileSync(ocSheet, 'utf8') + 'my edit\n');
+  writeFileSync(claudeSheet, readFileSync(claudeSheet, 'utf8').replace('sonnet', 'older-model'));
+  writeFileSync(ocSheet, readFileSync(ocSheet, 'utf8').replace('default effort: high', 'default effort: low'));
+
   const r = run(env, 'uninstall');
   assert.equal(r.status, 0, r.stdout + r.stderr);
-  assert.match(r.stdout, /^skip .*opencode\/pstack-models\.md$/m);
-  assert.match(readFileSync(ocSheet, 'utf8'), /my edit/);
+  assert.equal(existsSync(claudeSheet), false);
+  assert.equal(existsSync(ocSheet), false);
   const instructions = JSON.parse(readFileSync(join(oc, 'opencode.json'), 'utf8')).instructions;
-  assert.ok(instructions.includes(ocSheet));
+  assert.deepEqual(instructions, ['~/mine.md']);
+});
+
+test('uninstall exits 1 and lists failing path on stderr when removing from a read-only directory', () => {
+  const home = tmp('setup-ro-uninstall-'), bank = join(home, 'bank');
+  seedPinnedPstack(home);
+  const env = claudeEnv(home, { bank });
+  assert.equal(run(env, 'setup').status, 0);
+  const binDir = join(home, '.local/bin');
+  const bankLink = join(binDir, 'bank');
+  chmodSync(binDir, 0o555);
+  try {
+    const r = run(env, 'uninstall');
+    assert.equal(r.status, 1, r.stdout + r.stderr);
+    assert.match(r.stderr, new RegExp(`failed to remove ${bankLink.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}`));
+  } finally {
+    chmodSync(binDir, 0o755);
+  }
+});
+
+test('uninstall prints one line for each pstack part that stays installed', () => {
+  const home = tmp('setup-kept-pstack-'), bank = join(home, 'bank');
+  seedPinnedPstack(home);
+  seedAgyPstack(home);
+  writeFileSync(join(home, '.claude/plugins/known_marketplaces.json'), JSON.stringify({
+    'pstack-claude': { source: { source: 'git', url: 'https://github.com/michael-denyer/pstack-claude.git', ref: 'v1.0.1' } },
+  }, null, 2) + '\n');
+  const oc = join(home, '.config/opencode');
+  mkdirSync(oc, { recursive: true });
+  writeFileSync(join(oc, 'opencode.json'), JSON.stringify({ plugins: ['github:michael-denyer/pstack-claude#v1.0.1'] }, null, 2) + '\n');
+  const env = claudeEnv(home, { bank });
+  assert.equal(run(env, 'setup').status, 0);
+
+  const r = run(env, 'uninstall');
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  assert.match(r.stdout, /^kept pstack plugin \(claude\): pstack@pstack-claude /m);
+  assert.match(r.stdout, /^kept pstack marketplace \(claude\): pstack-claude$/m);
+  assert.match(r.stdout, /^kept pstack plugin \(agy\): .*\.gemini\/config\/plugins\/pstack$/m);
+  assert.match(r.stdout, /^kept pstack plugin \(opencode\): .*opencode\.json github:michael-denyer\/pstack-claude#v/m);
+
+  const emptyHome = tmp('setup-no-pstack-');
+  const emptyRun = run(claudeEnv(emptyHome, { bank: join(emptyHome, 'bank') }), 'uninstall');
+  assert.equal(emptyRun.status, 0, emptyRun.stdout + emptyRun.stderr);
+  assert.doesNotMatch(emptyRun.stdout, /^kept pstack /m);
+});
+
+test('uninstall prints kept lines for bot-souls.json and managed bots SOUL.md', () => {
+  const home = tmp('setup-kept-bots-'), bank = join(home, 'bank');
+  seedPinnedPstack(home);
+  const botDir = join(home, '.orca/bots/demo-bot');
+  mkdirSync(botDir, { recursive: true });
+  writeFileSync(join(botDir, 'bank-bot.json'), JSON.stringify({ name: 'Demo Bot', repos: ['/repos/demo'], preset: 'cheap' }) + '\n');
+  const env = claudeEnv(home, { bank });
+  assert.equal(run(env, 'setup').status, 0);
+
+  const r = run(env, 'uninstall');
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  assert.match(r.stdout, /^kept bot soul hashes: .*\.config\/luna-bank\/bot-souls\.json$/m);
+  assert.match(r.stdout, /^kept bot SOUL\.md: .*\.orca\/bots\/demo-bot\/SOUL\.md$/m);
+
+  const emptyHome = tmp('setup-no-bots-');
+  const emptyRun = run(claudeEnv(emptyHome, { bank: join(emptyHome, 'bank') }), 'uninstall');
+  assert.equal(emptyRun.status, 0, emptyRun.stdout + emptyRun.stderr);
+  assert.doesNotMatch(emptyRun.stdout, /^kept bot /m);
 });

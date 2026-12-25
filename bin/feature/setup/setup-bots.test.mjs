@@ -4,24 +4,26 @@ import { existsSync, linkSync, lstatSync, mkdirSync, readFileSync, readlinkSync,
 import { join } from 'node:path';
 import { snapshotTree } from '../../testkit.mjs';
 import { bodyOf } from '../../infra/frontmatter.mjs';
+import { BOT_SOUL_GENERATED_LINE } from '../../entity/bot.mjs';
 import { BASE, ROOT_DIR, claudeBin, run, seedPinnedPstack, tmp } from './setup-helpers.mjs';
 
 const TEMPLATE = bodyOf(readFileSync(join(ROOT_DIR, 'prompts', 'bots', 'bot.md'), 'utf8')).trim();
 const PRESET_REFS = '(Read `prompts/protocol/dispatch.md` and `prompts/pstack/models.md` for CLI and model choices).';
 
-/** @param {{ name: string, repos: string[], preset?: string | null }} config */
-function expectedSoul({ name, repos, preset = null }) {
+/** @param {{ name: string, repos: string[], preset?: string | null }} config @param {{ legacy?: boolean }} [opts] */
+function expectedSoul({ name, repos, preset = null }, { legacy = false } = {}) {
   const reposBlock = repos.length === 1
     ? `Repo: \`${repos[0]}\`.`
     : `Repos:\n${repos.map(r => `- \`${r}\``).join('\n')}`;
   const presetLine = preset
     ? `Preset: \`${preset}\` is the standing choice; any other preset needs the owner before each lead ${PRESET_REFS}`
     : `Preset: none yet. Propose a preset with a reason and wait for the owner before each lead ${PRESET_REFS}`;
-  return `${TEMPLATE
+  const body = `${TEMPLATE
     .replaceAll('{{NAME}}', name)
     .replaceAll('{{REPOS}}', reposBlock)
     .replaceAll('{{PRESET_LINE}}', presetLine)
     .replaceAll('{{PRESET}}', preset ?? '<preset settled with the owner>')}\n`;
+  return legacy ? body : `${BOT_SOUL_GENERATED_LINE}\n\n${body}`;
 }
 
 function prepareHome() {
@@ -92,7 +94,8 @@ test('bank setup --dry lists created and updated SOUL.md files and writes nothin
   const home = prepareHome();
   const fresh = seedBot(home, 'fresh', { repos: ['/repos/one'] });
   const stale = seedBot(home, 'stale', { repos: ['/repos/two'] });
-  writeFileSync(join(stale, 'SOUL.md'), 'old soul\n');
+  const legacySoul = expectedSoul({ name: 'stale', repos: ['/repos/two'] }, { legacy: true });
+  writeFileSync(join(stale, 'SOUL.md'), legacySoul);
   const before = snapshotTree(home);
   const r = run(setupEnv(home), 'setup', '--dry');
   assert.equal(r.status, 0, r.stdout + r.stderr);
@@ -100,7 +103,7 @@ test('bank setup --dry lists created and updated SOUL.md files and writes nothin
   assert.match(r.stdout, /^would update ~\/\.orca\/bots\/stale\/SOUL\.md$/m);
   assert.deepEqual(snapshotTree(home), before);
   assert.equal(existsSync(join(fresh, 'SOUL.md')), false);
-  assert.equal(readFileSync(join(stale, 'SOUL.md'), 'utf8'), 'old soul\n');
+  assert.equal(readFileSync(join(stale, 'SOUL.md'), 'utf8'), legacySoul);
 });
 
 test('bank setup rerun changes nothing and keeps each SOUL.md ok', () => {
@@ -202,4 +205,40 @@ test('bank setup reads bots and Claude profiles from ORCA_USER_DATA_PATH, reruns
   const un = run(env, 'uninstall');
   assert.equal(un.status, 0, un.stdout + un.stderr);
   assert.throws(() => lstatSync(sheetLink), { code: 'ENOENT' });
+});
+
+test('bank setup keeps a hand-edited SOUL.md and reports conflict naming the file', () => {
+  const home = prepareHome();
+  const dir = seedBot(home, 'edited', { repos: ['/repos/one'], preset: 'cheap' });
+  const env = setupEnv(home);
+  assert.equal(run(env, 'setup').status, 0);
+  const soulPath = join(dir, 'SOUL.md');
+  const edited = readFileSync(soulPath, 'utf8') + '\nMy hand edit\n';
+  writeFileSync(soulPath, edited);
+
+  const r = run(env, 'setup');
+  assert.equal(r.status, 1, r.stdout + r.stderr);
+  assert.match(r.stdout, /^conflict ~\/\.orca\/bots\/edited\/SOUL\.md$/m);
+  assert.equal(readFileSync(soulPath, 'utf8'), edited);
+});
+
+test('bank setup updates an unchanged SOUL.md after config/template changes and updates a pre-SM-22 legacy SOUL.md', () => {
+  const home = prepareHome();
+  const tracked = seedBot(home, 'tracked', { repos: ['/repos/one'], preset: 'cheap' });
+  const legacyDir = seedBot(home, 'legacy', { name: 'Legacy Bot', repos: ['/repos/two'] });
+  writeFileSync(join(legacyDir, 'SOUL.md'), expectedSoul({ name: 'Legacy Bot', repos: ['/repos/two'] }, { legacy: true }));
+  const env = setupEnv(home);
+
+  const first = run(env, 'setup');
+  assert.equal(first.status, 0, first.stdout + first.stderr);
+  assert.match(first.stdout, /^created ~\/\.orca\/bots\/tracked\/SOUL\.md$/m);
+  assert.match(first.stdout, /^updated ~\/\.orca\/bots\/legacy\/SOUL\.md$/m);
+  assert.equal(readFileSync(join(legacyDir, 'SOUL.md'), 'utf8'), expectedSoul({ name: 'Legacy Bot', repos: ['/repos/two'] }));
+  assert.equal(existsSync(join(tracked, 'bot-souls.json')), false);
+
+  writeFileSync(join(tracked, 'bank-bot.json'), JSON.stringify({ repos: ['/repos/one'], preset: 'fast' }));
+  const second = run(env, 'setup');
+  assert.equal(second.status, 0, second.stdout + second.stderr);
+  assert.match(second.stdout, /^updated ~\/\.orca\/bots\/tracked\/SOUL\.md$/m);
+  assert.equal(readFileSync(join(tracked, 'SOUL.md'), 'utf8'), expectedSoul({ name: 'tracked', repos: ['/repos/one'], preset: 'fast' }));
 });

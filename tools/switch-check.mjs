@@ -175,8 +175,26 @@ function main() {
   const pluginSource = join(home, '.config/luna-bank/plugin-source');
   const stagedCurate = () => Object.keys(snapshot(pluginSource)).filter(rel => rel.includes('curate'));
 
-  const step = (label, root, argv, cwd = base) => {
+  const EXPECTED_NEW_SETUP_CONFLICTS = ['conflict ~/.orca/bots/demo-bot/SOUL.md'];
+
+  const step = (label, root, argv, cwd = base, allowedConflicts = []) => {
     const r = spawnSync(process.execPath, [join(root, 'bin/bank.mjs'), ...argv], { cwd, env, encoding: 'utf8' });
+    const lines = (r.stdout || '').split('\n').map(l => l.trimEnd());
+    const conflicts = lines.filter(l => l.startsWith('conflict '));
+    const failures = lines.filter(l => l.startsWith('failed '));
+    const checkOk = lines.includes('bank check: ok');
+    const onlyAllowed = allowedConflicts.length > 0 &&
+      r.status === 1 &&
+      !r.error &&
+      !r.stderr.trim() &&
+      failures.length === 0 &&
+      checkOk &&
+      conflicts.length === allowedConflicts.length &&
+      conflicts.every(c => allowedConflicts.includes(c));
+    if (onlyAllowed) {
+      console.log(`${label}: exit 1 (expected conflict: ${conflicts.join(', ')})`);
+      return;
+    }
     if (r.error || r.status !== 0) {
       console.error(`${label}: exit ${r.status ?? 'error'}`);
       if (r.error) console.error(r.error.message);
@@ -198,7 +216,7 @@ function main() {
     if (!oldCurate.length) old.failures.push('old plugin-source: expected curate files');
     if (old.failures.length) throw new Error(old.failures.join('\n'));
 
-    step('new setup', NEW_ROOT, ['setup']);
+    step('new setup', NEW_ROOT, ['setup'], base, EXPECTED_NEW_SETUP_CONFLICTS);
     const mid = checkAssertions(home, NEW_ROOT, oldRoot);
     mid.absent(join(home, '.config/opencode/commands/curate.md'), 'removed old command');
     mid.absent(join(home, '.claude/skills/curate'), 'removed old skill');

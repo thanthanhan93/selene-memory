@@ -4,7 +4,7 @@ import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmp } from '../testkit.mjs';
 import { HOME } from '../infra/roots.mjs';
-import { BOT_CONFIG_FILE, discoverManagedBots, orcaBotsDir, readBotConfig } from './bot.mjs';
+import { BOT_CONFIG_FILE, BOT_SOUL_GENERATED_LINE, discoverManagedBots, orcaBotsDir, readBotConfig, renderBotSoul } from './bot.mjs';
 
 /** @param {Record<string, string | undefined>} vars @param {() => void} fn */
 function withEnv(vars, fn) {
@@ -128,4 +128,15 @@ test('orcaBotsDir: keeps ~/.orca/bots when ORCA_USER_DATA_PATH is set but has no
   withEnv({ BANK_ORCA_BOTS_DIR: undefined, ORCA_USER_DATA_PATH: data }, () => {
     assert.equal(orcaBotsDir(), join(HOME, '.orca', 'bots'));
   });
+});
+
+test('renderBotSoul: includes generated line naming sources, and legacy option omits it', () => {
+  const current = renderBotSoul({ name: 'Demo', repos: ['/repos/one'], preset: 'cheap' });
+  const legacy = renderBotSoul({ name: 'Demo', repos: ['/repos/one'], preset: 'cheap' }, { legacy: true });
+  assert.match(BOT_SOUL_GENERATED_LINE, /bank setup/);
+  assert.match(BOT_SOUL_GENERATED_LINE, /prompts\/bots\/bot\.md/);
+  assert.match(BOT_SOUL_GENERATED_LINE, /bank-bot\.json/);
+  assert.ok(current.includes(BOT_SOUL_GENERATED_LINE));
+  assert.ok(!legacy.includes(BOT_SOUL_GENERATED_LINE));
+  assert.equal(current, `${BOT_SOUL_GENERATED_LINE}\n\n${legacy}`);
 });
