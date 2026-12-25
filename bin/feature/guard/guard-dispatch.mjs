@@ -7,7 +7,8 @@ import { cacheRoot } from '../../entity/cache.mjs';
 import { appendSignal } from '../../entity/guard-signal.mjs';
 import { matchGuard, matchError } from '../../entity/guard-match.mjs';
 import { orcaTerminalHandle, resolveSessionRole, markWorkerSession } from '../../entity/role-map.mjs';
-import { mkdirSync } from 'node:fs';
+import { existsSync, mkdirSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 const LIM = () => import('./guard-limits.mjs'), CHECK = () => import('./guard-check.mjs'), REPLY = () => import('./guard-reply.mjs');
@@ -71,7 +72,7 @@ async function step(x, g, decide, timeoutMs) {
     let env = {};
     if (g.hasCheck) {
       try {
-        const stateDir = join(cacheRoot(x.bank), 'guard-state', g.scope, g.id);
+        const stateDir = join(existsSync(x.bank) ? cacheRoot(x.bank) : join(tmpdir(), 'bank-no-bank-cache'), 'guard-state', g.scope, g.id);
         mkdirSync(stateDir, { recursive: true });
         env = { BANK_GUARD_STATE_DIR: stateDir };
       } catch (e) { const err = /** @type {Error} */ (e); env = {}; dlog(g.id, `state-dir: ${err?.message ?? e}`); }
