@@ -10,6 +10,86 @@ const T0 = Date.parse('2026-12-23T10:00:00.000Z');
 const untilMs = T0 + 3600000;
 const repo = '/repo';
 
+function claudeRoot(base, records) {
+  const root = join(base, 'projects');
+  const dir = join(root, 'p');
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(join(dir, 's.jsonl'), records.map(r => JSON.stringify(r)).join('\n') + '\n');
+  return root;
+}
+
+function readClaudeRecords(base, records) {
+  return readOwnerMessages({
+    inGroup: cwd => cwd === repo,
+    sinceMs: 0,
+    untilMs,
+    claudeRoots: [claudeRoot(base, records)],
+    opencodeDb: join(base, 'none.db'),
+    agyDirPath: join(base, 'none-agy'),
+  });
+}
+
+function opencodeDbWith(base, text, ms) {
+  const dbPath = join(base, 'opencode.db');
+  const db = new DatabaseSync(dbPath);
+  db.exec('create table session_v2 (id text primary key, directory text, parent_id text, time_updated integer)');
+  db.exec('create table session_message (id text primary key, session_id text, type text, time_created integer, data text)');
+  db.prepare('insert into session_v2 values (?,?,?,?)').run('ses_1', repo, null, 1000);
+  db.prepare('insert into session_message values (?,?,?,?,?)').run('m1', 'ses_1', 'user', ms, JSON.stringify({ text }));
+  db.close();
+  return dbPath;
+}
+
+function agyDirWith(base, text, ms) {
+  const agy = join(base, 'agy');
+  mkdirSync(agy, { recursive: true });
+  const db = new DatabaseSync(join(agy, 'conversation_summaries.db'));
+  db.exec('create table conversation_summaries (conversation_id text primary key, workspace_uris text, parent_conversation_id text)');
+  db.prepare('insert into conversation_summaries values (?,?,?)').run('c1', JSON.stringify([repo]), '');
+  db.close();
+  const logs = join(agy, 'brain', 'c1', '.system_generated', 'logs');
+  mkdirSync(logs, { recursive: true });
+  writeFileSync(join(logs, 'transcript.jsonl'), JSON.stringify({
+    type: 'USER_INPUT', created_at: new Date(ms).toISOString(), content: `<USER_REQUEST>${text}</USER_REQUEST>`,
+  }) + '\n');
+  return agy;
+}
+
+function messagesOnEveryCli(text, ms = T0 - 1000) {
+  const base = tmp('owner-msg-cli-');
+  const stamp = new Date(ms).toISOString();
+  const claude = readClaudeRecords(base, [{ type: 'user', timestamp: stamp, cwd: repo, message: { content: text } }]).map(m => m.msg);
+  const opencode = readOwnerMessages({
+    inGroup: cwd => cwd === repo,
+    sinceMs: 0,
+    untilMs,
+    claudeRoots: [],
+    opencodeDb: opencodeDbWith(base, text, ms),
+    agyDirPath: join(base, 'none-agy'),
+  }).map(m => m.msg);
+  const agy = readOwnerMessages({
+    inGroup: cwd => cwd === repo,
+    sinceMs: 0,
+    untilMs,
+    claudeRoots: [],
+    opencodeDb: join(base, 'none.db'),
+    agyDirPath: agyDirWith(base, text, ms),
+  }).map(m => m.msg);
+  return { claude, opencode, agy };
+}
+
+function assertEveryCli(text, expected) {
+  assert.deepEqual(messagesOnEveryCli(text), { claude: expected, opencode: expected, agy: expected });
+}
+
+const ORCA_NOTE_BLOCK = '[Orca: synthetic note]\n<<<\nquoted synthetic block\n>>>';
+const MEMORY_CHANGE_BLOCK = '[Your MEMORY.md changed; this replaces your earlier memory. The files below were changed.]\nAdded:\n<<<\n- synthetic added line\n>>>\nRemoved:\n<<<\n- synthetic removed line\n>>>\nChanged:\n<<<\n- synthetic changed line\n>>>\nNew:\n<<<\n- synthetic new line\n>>>\nDeleted:\n<<<\n- synthetic deleted line\n>>>';
+const MEMORY_TOPIC_BLOCK = '[Your memory/ topic files changed; this replaces your earlier memory. The files below were changed.]\nChanged: notes/alpha.md, 2 lines\nAdded: notes/beta.md, 1 line\nDeleted: notes/gamma.md\nNew: notes/delta.md, 3 lines';
+const SOUL_BODY = '# Voice\nplain synthetic soul text';
+const SOUL_BLOCK = `[Your SOUL.md was updated; this replaces your earlier SOUL.md. The content below is your new SOUL.md.]\n${SOUL_BODY}`;
+const SPECIAL_NOTE_BLOCK = '[Orca: `git status` note with [tag] and <2> items]\n<<<\nquoted special block\n>>>';
+const STACKED_ORCA = [ORCA_NOTE_BLOCK, MEMORY_CHANGE_BLOCK, MEMORY_TOPIC_BLOCK, SOUL_BLOCK, SPECIAL_NOTE_BLOCK].join('\n\n');
+
 test('Claude transcript returns owner words and pasted text, strips Orca notes, drops tool output, agent mail and worker_done', () => {
   const base = tmp('owner-msg-claude-');
   const root = join(base, 'projects');
@@ -145,4 +225,176 @@ test('agy transcript returns owner words and pasted text, drops tool output, age
   assert.equal(msgs[0].before, 'assistant says before');
   assert.equal(msgs[1].before, 'assistant says before');
   assert.equal(msgs[2].before, 'assistant says before');
+});
+
+test('Orca note followed by a quoted block is cut and owner words kept on every CLI', () => {
+  assertEveryCli(`${ORCA_NOTE_BLOCK}\nowner note words`, ['owner note words']);
+});
+
+test('Orca MEMORY.md change blocks with labels are cut and owner words kept on every CLI', () => {
+  assertEveryCli(`${MEMORY_CHANGE_BLOCK}\nowner memory words`, ['owner memory words']);
+});
+
+test('Orca memory topic labels are cut and owner words kept on every CLI', () => {
+  assertEveryCli(`${MEMORY_TOPIC_BLOCK}\nowner topic words`, ['owner topic words']);
+});
+
+test('Orca notes with brackets, backticks and angle tags are cut and owner words kept on every CLI', () => {
+  const notes = [
+    '[Orca: keep [tag] inside]\n<<<\nquoted synthetic block\n>>>',
+    '[Orca: run `git status` first]\n<<<\nquoted synthetic block\n>>>',
+    '[Orca: <2> items pending]\n<<<\nquoted synthetic block\n>>>',
+    '[Orca: `git status` with [tag] and <2> items]\n<<<\nquoted synthetic block\n>>>',
+  ];
+  for (const note of notes) assertEveryCli(`${note}\nowner special words`, ['owner special words']);
+});
+
+test('Orca SOUL.md header with unfenced text is cut and the text is kept on every CLI', () => {
+  assertEveryCli(`${SOUL_BLOCK}\n\nowner soul words`, [`${SOUL_BODY}\n\nowner soul words`]);
+});
+
+test('Orca SOUL.md text with no owner words is kept for the model on every CLI', () => {
+  assertEveryCli(SOUL_BLOCK, [SOUL_BODY]);
+});
+
+test('stacked Orca blocks before owner words are cut on every CLI', () => {
+  assertEveryCli(`${STACKED_ORCA}\n\nowner stacked words`, [`${SOUL_BODY}\n\nowner stacked words`]);
+});
+
+test('a message holding only Orca blocks is dropped on every CLI', () => {
+  assertEveryCli([ORCA_NOTE_BLOCK, MEMORY_CHANGE_BLOCK, MEMORY_TOPIC_BLOCK, SPECIAL_NOTE_BLOCK].join('\n\n'), []);
+});
+
+test('a message whose rest after Orca blocks is agent mail, an item notice, an automation run or worker_done is dropped on every CLI', () => {
+  const rests = [
+    '[Request from bot]\nplease do synthetic work',
+    'You have 1 orchestration message. Run `orca orchestration inbox` to read it.',
+    '[Orca sent this automation run. No person typed this message.]\nrun synthetic check',
+    'worker_done id=1',
+  ];
+  for (const rest of rests) assertEveryCli(`${ORCA_NOTE_BLOCK}\n${MEMORY_CHANGE_BLOCK}\n\n${rest}`, []);
+});
+
+test('an Orca block whose end is uncertain is kept for the model instead of dropped', () => {
+  const base = tmp('owner-msg-uncertain-');
+  const input = '[Orca: synthetic note\n<<<\nnever closed';
+  const msgs = readClaudeRecords(base, [{
+    type: 'user', timestamp: new Date(T0 - 1000).toISOString(), cwd: repo, message: { content: input },
+  }]);
+  assert.deepEqual(msgs.map(m => m.msg), [input]);
+});
+
+test('Claude queued_command attachments with owner prompts are read once with last assistant text', () => {
+  const base = tmp('owner-msg-queued-');
+  const records = [
+    { type: 'assistant', timestamp: new Date(T0 - 5000).toISOString(), cwd: repo, message: { content: 'assistant before queued' } },
+    {
+      type: 'attachment', timestamp: new Date(T0 - 3000).toISOString(), cwd: repo,
+      attachment: { type: 'queued_command', origin: { kind: 'human' }, prompt: 'queued synthetic string' },
+    },
+    {
+      type: 'attachment', timestamp: new Date(T0 - 2000).toISOString(), cwd: repo,
+      attachment: {
+        type: 'queued_command',
+        origin: { kind: 'human' },
+        prompt: [{ type: 'text', text: 'queued synthetic block one\nqueued synthetic block two' }],
+      },
+    },
+  ];
+  const msgs = readClaudeRecords(base, records);
+  assert.deepEqual(msgs.map(m => m.msg), ['queued synthetic string', 'queued synthetic block one\nqueued synthetic block two']);
+  assert.deepEqual(msgs.map(m => m.cli), ['claude', 'claude']);
+  assert.equal(msgs[0].before, 'assistant before queued');
+  assert.equal(msgs[1].before, 'assistant before queued');
+});
+
+test('Claude queued_command task notifications, agent mail and non-owner prompts stay out', () => {
+  const base = tmp('owner-msg-queued-skip-');
+  const records = [
+    {
+      type: 'attachment', timestamp: new Date(T0 - 5000).toISOString(), cwd: repo,
+      attachment: {
+        type: 'queued_command',
+        origin: { kind: 'task-notification', producer: 'session-task' },
+        prompt: '<task-notification>\n<task-id>1</task-id>\n</task-notification>',
+      },
+    },
+    {
+      type: 'attachment', timestamp: new Date(T0 - 4000).toISOString(), cwd: repo,
+      attachment: {
+        type: 'queued_command',
+        origin: { kind: 'peer', from: 'synthetic-agent' },
+        prompt: '<agent-message from="synthetic-agent">synthetic agent mail</agent-message>',
+      },
+    },
+    {
+      type: 'attachment', timestamp: new Date(T0 - 3000).toISOString(), cwd: repo,
+      attachment: {
+        type: 'queued_command',
+        origin: { kind: 'coordinator' },
+        prompt: 'You have 1 orchestration message. Run `orca orchestration inbox` to read it.',
+      },
+    },
+    {
+      type: 'attachment', timestamp: new Date(T0 - 2000).toISOString(), cwd: repo,
+      attachment: { type: 'queued_command', prompt: 'synthetic bot local prompt without human origin' },
+    },
+  ];
+  assert.deepEqual(readClaudeRecords(base, records).map(m => m.msg), []);
+});
+
+test('Claude queued_command prompt also present as a user record is counted once', () => {
+  const base = tmp('owner-msg-queued-dedupe-');
+  const records = [
+    { type: 'assistant', timestamp: new Date(T0 - 200000).toISOString(), cwd: repo, message: { content: 'assistant before both' } },
+    {
+      type: 'attachment', timestamp: new Date(T0 - 180000).toISOString(), cwd: repo,
+      attachment: { type: 'queued_command', origin: { kind: 'human' }, prompt: 'duplicate synthetic owner words' },
+    },
+    {
+      type: 'user', timestamp: new Date(T0 - 1000).toISOString(), cwd: repo,
+      message: { content: `${ORCA_NOTE_BLOCK}\nduplicate synthetic owner words` },
+    },
+  ];
+  const msgs = readClaudeRecords(base, records);
+  assert.deepEqual(msgs.map(m => m.msg), ['duplicate synthetic owner words']);
+  assert.equal(msgs[0].ms, T0 - 1000);
+});
+
+test('Claude slash command text after the wrapper is read as owner words', () => {
+  const base = tmp('owner-msg-slash-');
+  const records = [
+    {
+      type: 'user', timestamp: new Date(T0 - 3000).toISOString(), cwd: repo,
+      message: { content: '<command-name>/grilling</command-name>\n<command-message>grilling</command-message>\n<command-args>owner slash words</command-args>' },
+    },
+    {
+      type: 'user', timestamp: new Date(T0 - 2000).toISOString(), cwd: repo,
+      message: { content: '<command-message>grilling</command-message> <command-name>/grilling</command-name> <command-args>spaced slash words</command-args>' },
+    },
+    {
+      type: 'user', timestamp: new Date(T0 - 1000).toISOString(), cwd: repo,
+      message: { content: '<command-name>/plan</command-name>\n<command-message>plan</command-message>\n<command-args>first slash line\nsecond slash line</command-args>' },
+    },
+  ];
+  assert.deepEqual(readClaudeRecords(base, records).map(m => m.msg), ['owner slash words', 'spaced slash words', 'first slash line\nsecond slash line']);
+});
+
+test('Claude slash commands with no text are dropped', () => {
+  const base = tmp('owner-msg-slash-empty-');
+  const records = [
+    {
+      type: 'user', timestamp: new Date(T0 - 3000).toISOString(), cwd: repo,
+      message: { content: '<command-name>/grilling</command-name>\n<command-message>grilling</command-message>\n<command-args></command-args>' },
+    },
+    {
+      type: 'user', timestamp: new Date(T0 - 2000).toISOString(), cwd: repo,
+      message: { content: '<command-name>/grilling</command-name>\n<command-message>grilling</command-message>\n<command-args>   \n </command-args>' },
+    },
+    {
+      type: 'user', timestamp: new Date(T0 - 1000).toISOString(), cwd: repo,
+      message: { content: '<command-message>grilling</command-message>\n<command-name>/grilling</command-name>' },
+    },
+  ];
+  assert.deepEqual(readClaudeRecords(base, records).map(m => m.msg), []);
 });

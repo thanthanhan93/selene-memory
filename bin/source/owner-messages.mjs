@@ -8,7 +8,93 @@ import { orcaClaudeProfilesDir } from '../entity/bot.mjs';
 const claudeProjectsDir = () => join(cfg('paths.claude_config_dir') || join(HOME, '.claude'), 'projects');
 const agyDir = () => cfg('paths.agy_dir') || join(HOME, '.gemini', 'antigravity-cli');
 
-const HARD_SYSTEM = /^\s*(?:<(?:task-notification|command-name|command-message|command-args|local-command-caveat|local-command-stdout|local-command-stderr|system-reminder|bash-input|bash-stdout|bash-stderr)(?:\s|>|\/)|This session is being continued from a previous conversation|Base directory for this skill:|<<<|## First run\b|\[(?:Request from bot|Orca:|Orca rules update:|Orca sent this automation run|Your SOUL\.md|Your MEMORY\.md|Your memory\/|Conversation context carried over)|You have \d+ orchestration|You are working inside Orca, a multi-agent IDE|You are the dispatcher\b|You are responding in the shared group\b|Generate a short git branch name|─+ ?From:|From: (?:ORCA_|TERM_)|TASK_ID(?:\s*[:=]|\s*$)|Dispatch ID(?:\s*[:=]|\s*$)|worker_done(?:\s+id\s*=|\s*[:=]|\s*$)|spawned by another session)/;
+const HARD_SYSTEM = /^\s*(?:<(?:task-notification|command-name|command-message|command-args|local-command-caveat|local-command-stdout|local-command-stderr|system-reminder|bash-input|bash-stdout|bash-stderr)(?:\s|>|\/)|This session is being continued from a previous conversation|Base directory for this skill:|## First run\b|\[(?:Request from bot|Orca rules update:|Orca sent this automation run|Conversation context carried over)|You have \d+ orchestration|You are working inside Orca, a multi-agent IDE|You are the dispatcher\b|You are responding in the shared group\b|Generate a short git branch name|─+ ?From:|From: (?:ORCA_|TERM_)|TASK_ID(?:\s*[:=]|\s*$)|Dispatch ID(?:\s*[:=]|\s*$)|worker_done(?:\s+id\s*=|\s*[:=]|\s*$)|spawned by another session)/;
+
+const MEMORY_LABEL = /^(?:Added|Removed|Changed|New|Deleted|Files|Notes):/;
+
+/** @param {string[]} lines @param {number} start */
+function fenceEnd(lines, start) {
+  if (lines[start].trim() !== '<<<') return -1;
+  for (let i = start + 1; i < lines.length; i++) {
+    if (lines[i].trim() === '>>>') return i;
+  }
+  return -1;
+}
+
+/** @param {string[]} lines @param {number} start */
+function orcaNoteEnd(lines, start) {
+  const t = lines[start].trim();
+  if (!t.startsWith('[Orca:')) return -1;
+  if (t.endsWith(']')) return start;
+  if (!t.endsWith(':')) return -1;
+  if ((lines[start + 1] || '').trim() !== '<<<') return -1;
+  const blockEnd = fenceEnd(lines, start + 1);
+  if (blockEnd < 0) return -1;
+  const close = lines[blockEnd + 1];
+  if (close === undefined || !close.trim().endsWith(']')) return -1;
+  return blockEnd + 1;
+}
+
+/** @param {string} text */
+function stripOrcaBlocks(text) {
+  const lines = text.split('\n');
+  const out = [];
+  let machine = true;
+  let memory = false;
+  for (let i = 0; i < lines.length; i++) {
+    const t = lines[i].trim();
+    if (!t) {
+      if (!machine) out.push(lines[i]);
+      continue;
+    }
+    const noteEnd = orcaNoteEnd(lines, i);
+    if (noteEnd >= 0) {
+      i = noteEnd;
+      machine = true;
+      memory = false;
+      continue;
+    }
+    if (t.startsWith('[Orca:') && !t.endsWith(']') && !t.endsWith(':')) {
+      const close = t.indexOf(']');
+      if (close > 0 && t.indexOf(']', close + 1) < 0) {
+        const rest = t.slice(close + 1).trim();
+        if (rest) {
+          machine = false;
+          memory = false;
+          out.push(rest);
+        } else {
+          machine = true;
+          memory = false;
+        }
+        continue;
+      }
+    }
+    if (t.endsWith(']') && (t.startsWith('[Your MEMORY.md') || t.startsWith('[Your memory/') || t.startsWith('[Your SOUL.md'))) {
+      memory = t.startsWith('[Your MEMORY.md') || t.startsWith('[Your memory/');
+      machine = true;
+      continue;
+    }
+    if (machine && t === '<<<') {
+      const end = fenceEnd(lines, i);
+      if (end >= 0) {
+        i = end;
+        continue;
+      }
+    }
+    if (memory && MEMORY_LABEL.test(t)) continue;
+    machine = false;
+    memory = false;
+    out.push(lines[i]);
+  }
+  return out.join('\n');
+}
+
+/** @param {string} text */
+function commandText(text) {
+  if (!/^\s*<command-(?:name|message|args)\b/.test(text)) return null;
+  const m = text.match(/<command-args>([\s\S]*?)<\/command-args>/);
+  return m ? m[1].trim() : '';
+}
 
 /** @param {unknown} text */
 export function ownWords(text) {
@@ -17,7 +103,9 @@ export function ownWords(text) {
   if (m) s = m[1];
   s = s.replace(/<system-reminder>[\s\S]*?<\/system-reminder>/g, '');
   s = s.replace(/<quoted_room_history>[\s\S]*?<\/quoted_room_history>/g, '');
-  s = s.replace(/\[Orca:[^\]]*\]/g, '');
+  s = stripOrcaBlocks(s);
+  const args = commandText(s);
+  if (args !== null) s = args;
   return s.trim();
 }
 
@@ -142,6 +230,15 @@ function orcaProjectsDirs(home) {
   return out;
 }
 
+/** @param {any} r */
+function claudeMeta(r) {
+  return {
+    ...(typeof r.promptSource === 'string' ? { promptSource: r.promptSource } : {}),
+    ...(typeof r.turnOrigin === 'string' ? { turnOrigin: r.turnOrigin } : {}),
+    ...(typeof r.entrypoint === 'string' ? { entrypoint: r.entrypoint } : {}),
+  };
+}
+
 /**
  * @param {string} file
  * @param {(cwd: string) => boolean} inGroup
@@ -161,20 +258,29 @@ function readClaudeFile(file, inGroup, sinceMs, retryClaude = new Set(), onIssue
   const cwd = (recs.find(r => typeof r.cwd === 'string') || {}).cwd || '';
   if (!cwd || !inGroup(cwd)) return [];
   for (const reason of lineIssues) onIssue({ cli: 'claude', sid: file, cwd, reason });
+  const userOwned = new Set();
+  for (const r of recs) {
+    if (r.type !== 'user' || r.isSidechain === true || r.isMeta === true) continue;
+    const own = ownWords(textOf(r.message?.content));
+    if (own && !HARD_SYSTEM.test(own)) userOwned.add(own);
+  }
   const out = [];
   let before = '';
   for (const r of recs) {
     if (r.isSidechain === true || r.isMeta === true) continue;
+    if (r.type === 'attachment') {
+      const a = r.attachment;
+      if (a?.type !== 'queued_command' || a.origin?.kind !== 'human') continue;
+      const text = textOf(a.prompt);
+      if (!text || userOwned.has(ownWords(text))) continue;
+      out.push({ ms: Date.parse(r.timestamp), cli: 'claude', sid: file, cwd, before, msg: text, ...claudeMeta(r) });
+      continue;
+    }
     const text = textOf(r.message?.content);
     if (!text) continue;
     if (r.type === 'assistant') { before = text; continue; }
     if (r.type !== 'user') continue;
-    out.push({
-      ms: Date.parse(r.timestamp), cli: 'claude', sid: file, cwd, before, msg: text,
-      ...(typeof r.promptSource === 'string' ? { promptSource: r.promptSource } : {}),
-      ...(typeof r.turnOrigin === 'string' ? { turnOrigin: r.turnOrigin } : {}),
-      ...(typeof r.entrypoint === 'string' ? { entrypoint: r.entrypoint } : {}),
-    });
+    out.push({ ms: Date.parse(r.timestamp), cli: 'claude', sid: file, cwd, before, msg: text, ...claudeMeta(r) });
   }
   return out;
 }
