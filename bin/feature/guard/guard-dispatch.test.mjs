@@ -708,7 +708,7 @@ T('role map: SessionStart runs subagent-start only for worker roles, marks regis
 const stageCapTable = (/** @type {string} */ bank) => {
   const dir = join(bank, 'guards', 'global', 'tool-cap-block');
   mkdirSync(dir, { recursive: true });
-  copyFileSync(new URL('../../../guards/global/tool-cap-block/caps.mjs', import.meta.url), join(dir, 'caps.mjs'));
+  for (const file of ['caps.mjs', 'shell-line.mjs']) copyFileSync(new URL(`../../../guards/global/tool-cap-block/${file}`, import.meta.url), join(dir, file));
 };
 
 T('role map: main-role sessions are uncapped while their subagents and workers remain capped', async () => {

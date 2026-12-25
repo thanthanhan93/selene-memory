@@ -101,3 +101,17 @@ test('read commands count and Edit remains allowed after cap', async () => {
   assert.equal((await run(ev('m', 'probe'), dir, t)).fire, true);
   assert.equal((await run(ev('m', 'probe', 'Edit'), dir, t)).fire, false);
 });
+
+test('a Bash command counts when it reads a file, not when it writes one, filters a pipe or mentions a reader', async () => {
+  const { isRead } = await import('./caps.mjs');
+  const counts = command => isRead({ tool_name: 'Bash', tool_input: { command } });
+  for (const c of [
+    'cat file', 'grep x file', 'rg x', 'grep -rn x', 'cd d && cat file', 'ls\ncat file', '(cat file)', 'cat a b > c', 'cat < file', 'cat file | grep x', 'ls | grep x file',
+    'ls | grep -e x file', 'ls | xargs grep x', 'ls | xargs cat', 'timeout 5 cat file', 'x=$(cat file)', 'echo "$(cat file)"', 'for f in a; do cat "$f"; done',
+    'find . -exec grep x {} +', 'git grep x', 'sudo cat file', 'ls | grep -c x -- -file', '/bin/cat file', 'if [[ -f f ]] cat f', "cat <<'EOF' | bash\nrg x\nEOF", "echo 'unclosed; cat file",
+  ]) assert.equal(counts(c), true, c);
+  for (const c of [
+    'cat > file', "cat >> file <<'EOF'\ngrep x file\nEOF", "cat <<'EOF'\ntext\nEOF", 'ls | grep x', 'ls | grep -A 3 -i x', 'ls | grep -e x', 'ls | rg -g "*.js" x', 'ls | cat', 'grep x <<< "$v"',
+    'git commit -m "cat file"', 'git commit -m "use; cat file"', "git commit -F - <<'EOF'\nuse cat file\nEOF", 'git commit -m "$(cat <<EOF\nuse cat file\nEOF\n)"', 'echo "a; cat file"', 'rm cat', 'ls # cat file',
+  ]) assert.equal(counts(c), false, c);
+});
