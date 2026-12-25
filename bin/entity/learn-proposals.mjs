@@ -1,9 +1,10 @@
-import { existsSync, readFileSync, readdirSync } from 'node:fs';
+import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { BANK } from '../infra/roots.mjs';
 import { cfg } from '../infra/config.mjs';
 import { writeAtomic } from '../infra/fs.mjs';
 import { withLock } from '../infra/lock.mjs';
+import { redact, secretHits } from '../infra/secrets.mjs';
 import { DATE_RE } from '../infra/time.mjs';
 import { cacheRoot, initCacheDir } from './cache.mjs';
 import { groupsRoot } from './group-memory.mjs';
@@ -12,6 +13,7 @@ export const LEARN_DIR_NAME = 'learn';
 export const PROPOSAL_STATUSES = ['waiting', 'accepted', 'rejected', 'failed'];
 export const PROPOSAL_OPS = ['add', 'edit', 'delete'];
 
+const RECORD_STATUSES = ['waiting', 'accepted'];
 const INDEX_VERSION = 1;
 const DAY_FILE_RE = /^(\d{4}-\d{2}-\d{2})\.jsonl$/;
 const EXPLAIN_FIELDS = ['title', 'situation', 'rule', 'reason', 'recommendation'];
@@ -32,24 +34,70 @@ function normRuleText(text) {
   return String(text ?? '').trim().replace(/^-\s+/, '').trim().replace(/\s+/g, ' ').toLowerCase();
 }
 
-/** @param {string} op @param {string} text */
-export function ruleDedupKey(op, text) {
+/** @param {string} op @param {string} text @param {string} [before] */
+export function ruleDedupKey(op, text, before = '') {
+  if (op === 'edit') return `${op}\0${normRuleText(before)}\0${normRuleText(text)}`;
+  if (op === 'delete') return `${op}\0${normRuleText(text || before)}`;
   return `${op}\0${normRuleText(text)}`;
-}
-
-/** @param {Record<string, any>} item */
-function dedupTextFor(item) {
-  return item.op === 'delete' && !String(item.text ?? '').trim() ? String(item.before ?? '') : String(item.text ?? '');
 }
 
 /** @param {Record<string, any>} proposal @returns {string[]} */
 function proposalTargets(proposal) {
   const out = new Set();
-  if (typeof proposal.target === 'string' && proposal.target) out.add(proposal.target);
   if (Array.isArray(proposal.targets)) {
-    for (const t of proposal.targets) if (typeof t === 'string' && t) out.add(t);
+    for (const entry of proposal.targets) {
+      if (entry && typeof entry.target === 'string' && entry.target) out.add(entry.target);
+    }
   }
   return [...out];
+}
+
+/** @param {Record<string, any>} proposal */
+function isPinned(proposal) {
+  if (proposal.decision?.status !== 'waiting') return true;
+  return EXPLAIN_FIELDS.some(f => proposal[f] !== null && proposal[f] !== undefined);
+}
+
+/** @param {Record<string, any>} proposal */
+function isMeOnly(proposal) {
+  return Array.isArray(proposal.targets) && proposal.targets.length > 0 && proposal.targets.every(t => t.target === 'me.md');
+}
+
+/** @param {string} day @param {string} bank */
+function statDay(day, bank) {
+  const s = statSync(proposalDayPath(day, bank));
+  return { size: s.size, mtimeMs: s.mtimeMs };
+}
+
+/** @param {string} day @param {Array<Record<string, any>>} proposals @param {string} bank */
+function indexDayEntry(day, proposals, bank) {
+  const { size, mtimeMs } = statDay(day, bank);
+  return {
+    count: proposals.length,
+    waiting: proposals.filter(p => p.decision?.status === 'waiting').length,
+    size,
+    mtimeMs,
+  };
+}
+
+/** @param {Record<string, any>} byFile @param {string} day */
+function clearDayFromByFile(byFile, day) {
+  for (const [target, refs] of Object.entries(byFile)) {
+    if (!Array.isArray(refs)) continue;
+    const kept = refs.filter(r => r && r.day !== day);
+    if (kept.length) byFile[target] = kept;
+    else delete byFile[target];
+  }
+}
+
+/** @param {Record<string, any>} byFile @param {string} day @param {Array<Record<string, any>>} proposals */
+function addProposalsToByFile(byFile, day, proposals) {
+  for (const p of proposals) {
+    for (const target of proposalTargets(p)) {
+      if (!Array.isArray(byFile[target])) byFile[target] = [];
+      byFile[target].push({ day, number: p.number });
+    }
+  }
 }
 
 /** @param {string} bank @param {() => any} fn */
@@ -127,22 +175,9 @@ function updateIndexForDay(day, proposals, bank) {
   const otherExpected = expectedDays.filter(d => d !== day);
   if (!sameStringList(idxDays, otherExpected)) return rebuildLearnIndex({ bank });
 
-  idx.days[day] = {
-    count: proposals.length,
-    waiting: proposals.filter(p => p.decision?.status === 'waiting').length,
-  };
-  for (const [target, refs] of Object.entries(idx.byFile)) {
-    if (!Array.isArray(refs)) continue;
-    const kept = refs.filter(r => r && r.day !== day);
-    if (kept.length) idx.byFile[target] = kept;
-    else delete idx.byFile[target];
-  }
-  for (const p of proposals) {
-    for (const target of proposalTargets(p)) {
-      if (!Array.isArray(idx.byFile[target])) idx.byFile[target] = [];
-      idx.byFile[target].push({ day, number: p.number });
-    }
-  }
+  idx.days[day] = indexDayEntry(day, proposals, bank);
+  clearDayFromByFile(idx.byFile, day);
+  addProposalsToByFile(idx.byFile, day, proposals);
   initCacheDir(bank);
   writeAtomic(learnIndexPath(bank), JSON.stringify(idx) + '\n');
   return idx;
@@ -158,20 +193,12 @@ export function readDayProposals(day, { bank = BANK } = {}) {
 
 /** @param {{ bank?: string }} [opts] */
 export function rebuildLearnIndex({ bank = BANK } = {}) {
-  /** @type {{ version: number, days: Record<string, { count: number, waiting: number }>, byFile: Record<string, Array<{ day: string, number: number }>> }} */
+  /** @type {{ version: number, days: Record<string, { count: number, waiting: number, size: number, mtimeMs: number }>, byFile: Record<string, Array<{ day: string, number: number }>> }} */
   const idx = { version: INDEX_VERSION, days: {}, byFile: {} };
   for (const day of listDayFiles(bank)) {
     const proposals = readDayFile(proposalDayPath(day, bank), day);
-    idx.days[day] = {
-      count: proposals.length,
-      waiting: proposals.filter(p => p.decision?.status === 'waiting').length,
-    };
-    for (const p of proposals) {
-      for (const target of proposalTargets(p)) {
-        if (!Array.isArray(idx.byFile[target])) idx.byFile[target] = [];
-        idx.byFile[target].push({ day, number: p.number });
-      }
-    }
+    idx.days[day] = indexDayEntry(day, proposals, bank);
+    addProposalsToByFile(idx.byFile, day, proposals);
   }
   initCacheDir(bank);
   writeAtomic(learnIndexPath(bank), JSON.stringify(idx) + '\n');
@@ -180,10 +207,38 @@ export function rebuildLearnIndex({ bank = BANK } = {}) {
 
 /** @param {{ bank?: string }} [opts] */
 export function readLearnIndex({ bank = BANK } = {}) {
-  const dirDays = listDayFiles(bank);
   const idx = tryReadRawIndex(bank);
-  if (idx && sameStringList(Object.keys(idx.days).sort(), dirDays)) return idx;
-  return rebuildLearnIndex({ bank });
+  if (!idx) return rebuildLearnIndex({ bank });
+  const dirDays = listDayFiles(bank);
+  const dirSet = new Set(dirDays);
+  let changed = false;
+  for (const day of Object.keys(idx.days)) {
+    if (!dirSet.has(day)) {
+      delete idx.days[day];
+      clearDayFromByFile(idx.byFile, day);
+      changed = true;
+    }
+  }
+  for (const day of dirDays) {
+    const st = statDay(day, bank);
+    const cur = idx.days[day];
+    if (cur && cur.size === st.size && cur.mtimeMs === st.mtimeMs) continue;
+    const proposals = readDayFile(proposalDayPath(day, bank), day);
+    clearDayFromByFile(idx.byFile, day);
+    idx.days[day] = {
+      count: proposals.length,
+      waiting: proposals.filter(p => p.decision?.status === 'waiting').length,
+      size: st.size,
+      mtimeMs: st.mtimeMs,
+    };
+    addProposalsToByFile(idx.byFile, day, proposals);
+    changed = true;
+  }
+  if (changed) {
+    initCacheDir(bank);
+    writeAtomic(learnIndexPath(bank), JSON.stringify(idx) + '\n');
+  }
+  return idx;
 }
 
 /** @param {{ bank?: string }} [opts] */
@@ -227,49 +282,109 @@ export function recordProposals(day, items, { bank = BANK, now = new Date().toIS
     if (!PROPOSAL_OPS.includes(item.op)) throw new Error(`invalid proposal op ${String(item.op)}`);
     if (typeof item.group !== 'string' || !item.group) throw new Error('proposal group is required');
     if (typeof item.target !== 'string' || !item.target) throw new Error('proposal target is required');
+    if (item.status !== undefined && !RECORD_STATUSES.includes(item.status)) {
+      throw new Error(`invalid proposal status ${String(item.status)} (expected ${RECORD_STATUSES.join('|')})`);
+    }
   }
   return withProposalsLock(bank, () => {
     const file = proposalDayPath(day, bank);
-    const existing = existsSync(file) ? readDayFile(file, day) : [];
+    const fileExists = existsSync(file);
+    const existing = fileExists ? readDayFile(file, day) : [];
     const byKey = new Map();
     let nextNumber = 1;
     for (const p of existing) {
-      byKey.set(ruleDedupKey(p.op, dedupTextFor(p)), p);
+      if (p.decision?.status === 'waiting') {
+        const first = p.targets?.[0] ?? {};
+        byKey.set(ruleDedupKey(p.op, first.text, first.before), p);
+      }
       if (Number.isInteger(p.number) && p.number >= nextNumber) nextNumber = p.number + 1;
     }
+    let changed = false;
     for (const item of items) {
-      const key = ruleDedupKey(item.op, dedupTextFor(item));
-      const match = byKey.get(key);
-      if (match) {
-        const groups = [...new Set([...(Array.isArray(match.groups) ? match.groups : [match.group]), item.group])];
-        if (groups.length > 1) match.groups = groups;
-        const targets = [...new Set([...(Array.isArray(match.targets) ? match.targets : [match.target]), item.target])];
-        if (targets.length > 1) match.targets = targets;
+      const before = String(item.before ?? '');
+      const text = String(item.text ?? '');
+      const hits = [...secretHits(text), ...secretHits(before)];
+      if (hits.length > 0) {
+        const names = [...new Set(hits.map(h => h.name))];
+        console.error(`learn-proposals: skipped ${item.op} for ${item.group} (${item.target}): secret pattern ${names.join(', ')}`);
         continue;
+      }
+      const status = item.status ?? 'waiting';
+      const entry = {
+        group: item.group,
+        target: item.target,
+        before,
+        text,
+        ownerWords: redact(String(item.ownerWords ?? '')),
+        agentReply: redact(String(item.agentReply ?? '')),
+      };
+      const key = ruleDedupKey(item.op, text, before);
+      if (status === 'waiting') {
+        const match = byKey.get(key);
+        if (match) {
+          const dup = match.targets.some(t => t.group === entry.group && t.target === entry.target && t.before === entry.before && t.text === entry.text);
+          if (!dup) {
+            match.targets.push(entry);
+            changed = true;
+          }
+          continue;
+        }
       }
       const record = {
         day,
         number: nextNumber++,
-        group: item.group,
         op: item.op,
-        target: item.target,
-        before: String(item.before ?? ''),
-        text: String(item.text ?? ''),
-        ownerWords: String(item.ownerWords ?? ''),
-        agentReply: String(item.agentReply ?? ''),
+        targets: [entry],
         title: null,
         situation: null,
         rule: null,
         reason: null,
         recommendation: null,
-        decision: { status: 'waiting', at: now },
+        decision: { status, at: now },
       };
       existing.push(record);
-      byKey.set(key, record);
+      if (status === 'waiting') byKey.set(key, record);
+      changed = true;
     }
+    if (!changed) return existing;
     writeDayFile(file, existing);
     updateIndexForDay(day, existing, bank);
     return existing;
+  });
+}
+
+/** @param {string} day @param {{ bank?: string }} [opts] */
+export function orderDayProposals(day, { bank = BANK } = {}) {
+  assertDay(day);
+  return withProposalsLock(bank, () => {
+    const file = proposalDayPath(day, bank);
+    if (!existsSync(file)) return [];
+    const proposals = readDayFile(file, day);
+    const pinned = [];
+    const unpinned = [];
+    for (const p of proposals) {
+      if (isPinned(p)) pinned.push(p);
+      else unpinned.push(p);
+    }
+    const nextNum = Math.max(0, ...pinned.map(p => (Number.isInteger(p.number) ? p.number : 0))) + 1;
+    unpinned.sort((a, b) => {
+      const meDiff = Number(isMeOnly(a)) - Number(isMeOnly(b));
+      if (meDiff !== 0) return meDiff;
+      return String(a.targets?.[0]?.group ?? '').localeCompare(String(b.targets?.[0]?.group ?? ''));
+    });
+    let changed = false;
+    for (let i = 0; i < unpinned.length; i++) {
+      const n = nextNum + i;
+      if (unpinned[i].number !== n) {
+        unpinned[i].number = n;
+        changed = true;
+      }
+    }
+    const ordered = [...pinned, ...unpinned];
+    if (!changed && ordered.every((p, i) => p === proposals[i])) return proposals;
+    writeDayFile(file, ordered);
+    updateIndexForDay(day, ordered, bank);
+    return ordered;
   });
 }
 

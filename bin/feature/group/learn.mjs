@@ -15,7 +15,7 @@ import {
   mergeSeen, messageFingerprint,
 } from '../../entity/learn-cursor.mjs';
 import { readOwnerMessages } from '../../entity/owner-messages.mjs';
-import { recordProposals } from '../../entity/learn-proposals.mjs';
+import { recordProposals, orderDayProposals } from '../../entity/learn-proposals.mjs';
 import {
   DEFAULT_PROMPTS_DIR, loadLearnPrompts, askModel, parseModelSpec, addTokens,
   buildInGroup, scanMessages, sortDirectives, clipText, oneLine,
@@ -47,8 +47,10 @@ function diffLines(before, after) {
   return [...removed.map(l => `- ${l}\n`), ...added.map(l => `+ ${l}\n`)].join('');
 }
 
+export const clipReply = reply => oneLine(reply).slice(-cfg('group_memory.report_reply_max_chars'));
+
 function replyLine(reply) {
-  const tail = oneLine(reply).slice(-cfg('group_memory.report_reply_max_chars'));
+  const tail = clipReply(reply);
   return `agent reply: ${tail ? JSON.stringify(tail) : 'none'}`;
 }
 
@@ -199,7 +201,7 @@ function summarizeRun({ name, untilMs, dry, proposeOnly, files, messages, flags,
   return { result, writtenFiles, processedRaw, nextSeen, allInputProcessed };
 }
 
-function buildProposals({ name, changes, meProposals }) {
+function buildProposals({ name, changes, meProposals, proposeOnly }) {
   const out = [];
   for (const ch of changes) {
     const op = ch.after === '(removed)' ? 'delete' : ch.before !== '(none)' ? 'edit' : 'add';
@@ -210,7 +212,8 @@ function buildProposals({ name, changes, meProposals }) {
       before: ch.before === '(none)' ? '' : String(ch.before ?? ''),
       text: ch.after === '(removed)' ? '' : String(ch.after ?? ''),
       ownerWords: String(ch.words ?? ''),
-      agentReply: String(ch.reply ?? ''),
+      agentReply: clipReply(ch.reply ?? ''),
+      status: proposeOnly ? 'waiting' : 'accepted',
     });
   }
   for (const p of meProposals) {
@@ -221,7 +224,8 @@ function buildProposals({ name, changes, meProposals }) {
       before: '',
       text: String(p.line ?? ''),
       ownerWords: String(p.words ?? ''),
-      agentReply: String(p.reply ?? ''),
+      agentReply: clipReply(p.reply ?? ''),
+      status: 'waiting',
     });
   }
   return out;
@@ -296,7 +300,7 @@ export async function learnGroup({ name, bank = BANK, dry = false, nowMs = Date.
     });
     if (dry) return summary.result;
     const shouldAdvance = summary.allInputProcessed && ctx.advanceLastRunAt;
-    const proposals = buildProposals({ name, changes: applied.changes, meProposals: applied.meProposals });
+    const proposals = buildProposals({ name, changes: applied.changes, meProposals: applied.meProposals, proposeOnly: ctx.proposeOnly });
     const day = today(new Date(ctx.untilMs));
     const commit = commitGroupRun({
       name, bank, files: inputs.files, casesBefore,
@@ -312,6 +316,7 @@ export async function learnGroup({ name, bank = BANK, dry = false, nowMs = Date.
       console.error(`bank: group learn: ${name}: ${commit.error}`);
       return { group: name, report: '', diff: '', cost, tokens, hasCost, changed: [], meProposals: [], unsure: [], issues: pendingIssues, handoffs: [], acceptedMsgKeys: [], error: commit.error };
     }
+    if (proposals.length) summary.result.proposalDay = day;
     return summary.result;
   } catch (e) {
     console.error(`bank: group learn: ${name}: ${/** @type {Error} */ (e).message}`);
@@ -486,6 +491,10 @@ export async function runLearn(args = [], { bank = BANK, ask, reader, out = s =>
     if (step.fatal) return 1;
     if (step.errorCode) { code = step.errorCode; continue; }
     results.push(step.result);
+  }
+  if (!resolved.dry) {
+    const proposalDays = new Set(results.map(r => r.proposalDay).filter(Boolean));
+    for (const day of proposalDays) orderDayProposals(day, { bank });
   }
   if (!reportUnacceptedHandoffs(results, tryOut)) return 1;
   return code;

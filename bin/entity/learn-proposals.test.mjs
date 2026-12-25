@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { chmodSync, existsSync, mkdirSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, readFileSync, unlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmp } from '../testkit.mjs';
 import { today } from '../infra/time.mjs';
@@ -12,6 +12,7 @@ import {
   recordProposals,
   explainProposals,
   decideProposals,
+  orderDayProposals,
   readDayProposals,
   readLearnIndex,
   rebuildLearnIndex,
@@ -82,7 +83,9 @@ test('round-trip store, explain, decide, and read back unchanged', () => {
   assert.equal(back[0].title, 'Run tests first');
   assert.equal(back[0].rule, 'Chay unit test truoc khi commit.');
   assert.deepEqual(back[0].decision, { status: 'accepted', at: AT2 });
-  assert.equal(back[0].ownerWords, 'run unit tests before commit');
+  assert.equal(back[0].targets[0].ownerWords, 'run unit tests before commit');
+  assert.equal(back[0].group, undefined);
+  assert.equal(back[0].target, undefined);
   assert.equal(back[1].title, null);
   assert.deepEqual(back[1].decision, { status: 'waiting', at: AT });
 });
@@ -217,14 +220,19 @@ test('dedup merges two groups proposing the same rule for me.md and guide.md', (
   const back = readDayProposals(DAY, { bank });
   assert.equal(back.length, 3);
   assert.equal(back[0].number, 1);
-  assert.deepEqual(back[0].groups, ['alpha', 'beta']);
-  assert.equal(back[0].targets, undefined);
+  assert.equal(back[0].group, undefined);
+  assert.equal(back[0].groups, undefined);
+  assert.equal(back[0].target, undefined);
+  assert.deepEqual(back[0].targets, [
+    { group: 'alpha', target: 'me.md', before: '', text: 'Keep replies short.', ownerWords: 'keep replies short', agentReply: '' },
+    { group: 'beta', target: 'me.md', before: '', text: '-  keep   replies short.', ownerWords: 'be brief', agentReply: '' },
+  ]);
   assert.equal(back[1].number, 2);
-  assert.deepEqual(back[1].groups, ['alpha', 'beta']);
-  assert.deepEqual(back[1].targets, ['groups/alpha/guide.md', 'groups/beta/guide.md']);
+  assert.deepEqual(back[1].targets.map(t => t.group), ['alpha', 'beta']);
+  assert.deepEqual(back[1].targets.map(t => t.target), ['groups/alpha/guide.md', 'groups/beta/guide.md']);
   assert.equal(back[2].number, 3);
-  assert.deepEqual(back[2].groups, ['alpha', 'beta']);
-  assert.deepEqual(back[2].targets, ['groups/alpha/guide.md', 'groups/beta/guide.md']);
+  assert.deepEqual(back[2].targets.map(t => t.group), ['alpha', 'beta']);
+  assert.deepEqual(back[2].targets.map(t => t.target), ['groups/alpha/guide.md', 'groups/beta/guide.md']);
 
   const betaHits = listProposalsByFile('groups/beta/guide.md', { bank });
   assert.deepEqual(betaHits.map(p => p.number), [2, 3]);
@@ -277,13 +285,15 @@ test('365 days: listProposalDays and listProposalsByFile read only indexed files
     const line = JSON.stringify({
       day,
       number: 1,
-      group: hitDays.has(day) ? 'target' : 'other',
       op: 'add',
-      target,
-      before: '',
-      text: `- Rule ${i}.`,
-      ownerWords: `words ${i}`,
-      agentReply: '',
+      targets: [{
+        group: hitDays.has(day) ? 'target' : 'other',
+        target,
+        before: '',
+        text: `- Rule ${i}.`,
+        ownerWords: `words ${i}`,
+        agentReply: '',
+      }],
       title: null,
       situation: null,
       rule: null,
@@ -294,10 +304,17 @@ test('365 days: listProposalDays and listProposalsByFile read only indexed files
     writeFileSync(proposalDayPath(day, bank), line + '\n');
   }
 
+  // Set an integer-ms mtime before indexing, then corrupt with identical size and restore that mtime
+  // so the index treats the file as unchanged and does not reread it.
+  const untouchedPath = proposalDayPath(untouchedDay, bank);
+  const stableDate = new Date('2026-06-01T00:00:00.000Z');
+  utimesSync(untouchedPath, stableDate, stableDate);
+
   rebuildLearnIndex({ bank });
 
-  // Corrupt an unrelated day file after indexing; neither listDays nor listByFile should read it.
-  writeFileSync(proposalDayPath(untouchedDay, bank), '{not json\n');
+  const origBuf = readFileSync(untouchedPath);
+  writeFileSync(untouchedPath, '{'.repeat(origBuf.length));
+  utimesSync(untouchedPath, stableDate, stableDate);
 
   const t0 = performance.now();
   const days = listProposalDays({ bank });
@@ -312,4 +329,133 @@ test('365 days: listProposalDays and listProposalsByFile read only indexed files
   assert.equal(hits.length, 2);
   assert.deepEqual(hits.map(h => h.day), ['2026-11-20', '2026-02-10']);
   console.log(`learn-proposals 365d timing: listDays=${tDaysMs.toFixed(2)}ms listByFile=${tByFileMs.toFixed(2)}ms`);
+});
+
+test('edit dedup key includes before', () => {
+  const bank = makeBank();
+  assert.notEqual(
+    ruleDedupKey('edit', '- New rule.', '- Old rule A.'),
+    ruleDedupKey('edit', '- New rule.', '- Old rule B.'),
+  );
+  recordProposals(DAY, [
+    { group: 'alpha', op: 'edit', target: 'groups/alpha/guide.md', before: '- Old A.', text: '- New rule.', ownerWords: 'w1', agentReply: '' },
+    { group: 'alpha', op: 'edit', target: 'groups/alpha/guide.md', before: '- Old B.', text: '- New rule.', ownerWords: 'w2', agentReply: '' },
+  ], { bank, now: AT });
+  const back = readDayProposals(DAY, { bank });
+  assert.equal(back.length, 2);
+  assert.equal(back[0].targets[0].before, '- Old A.');
+  assert.equal(back[1].targets[0].before, '- Old B.');
+});
+
+test('merge happens only into a waiting line', () => {
+  const bank = makeBank();
+  recordProposals(DAY, [
+    { group: 'alpha', op: 'add', target: 'groups/alpha/guide.md', before: '', text: '- Check CI.', ownerWords: 'w1', agentReply: '' },
+  ], { bank, now: AT });
+  decideProposals(DAY, { numbers: [1], status: 'accepted', at: AT2 }, { bank });
+
+  recordProposals(DAY, [
+    { group: 'beta', op: 'add', target: 'groups/beta/guide.md', before: '', text: '- Check CI.', ownerWords: 'w2', agentReply: '' },
+  ], { bank, now: AT2 });
+
+  const back = readDayProposals(DAY, { bank });
+  assert.equal(back.length, 2);
+  assert.equal(back[0].decision.status, 'accepted');
+  assert.equal(back[0].targets.length, 1);
+  assert.equal(back[1].decision.status, 'waiting');
+  assert.equal(back[1].targets[0].group, 'beta');
+});
+
+test('orderDayProposals groups unpinned by group, me.md last, and pins explained or decided lines', () => {
+  const bank = makeBank();
+  recordProposals(DAY, [
+    { group: 'alpha', op: 'add', target: 'me.md', before: '', text: '- Me rule.', ownerWords: 'w1', agentReply: '' },
+    { group: 'beta', op: 'add', target: 'groups/beta/guide.md', before: '', text: '- Beta rule.', ownerWords: 'w2', agentReply: '' },
+    { group: 'alpha', op: 'add', target: 'groups/alpha/guide.md', before: '', text: '- Alpha rule.', ownerWords: 'w3', agentReply: '' },
+  ], { bank, now: AT });
+
+  explainProposals(DAY, [{
+    number: 1, title: 'Pinned', situation: 's', rule: 'r', reason: 'why', recommendation: 'accept',
+  }], { bank });
+  decideProposals(DAY, { numbers: [2], status: 'rejected', at: AT2 }, { bank });
+
+  recordProposals(DAY, [
+    { group: 'gamma', op: 'add', target: 'me.md', before: '', text: '- Gamma me.', ownerWords: 'w4', agentReply: '' },
+    { group: 'zeta', op: 'add', target: 'groups/zeta/guide.md', before: '', text: '- Zeta rule.', ownerWords: 'w5', agentReply: '' },
+    { group: 'alpha', op: 'add', target: 'groups/alpha/guide.md', before: '', text: '- Alpha 2.', ownerWords: 'w6', agentReply: '' },
+  ], { bank, now: AT2 });
+
+  orderDayProposals(DAY, { bank });
+  const back = readDayProposals(DAY, { bank });
+  assert.equal(back.find(p => p.title === 'Pinned').number, 1);
+  assert.equal(back.find(p => p.decision.status === 'rejected').number, 2);
+  const unpinned = back.filter(p => p.number >= 3).sort((a, b) => a.number - b.number);
+  assert.deepEqual(unpinned.map(p => [p.number, p.targets[0].group, p.targets[0].target]), [
+    [3, 'alpha', 'groups/alpha/guide.md'],
+    [4, 'alpha', 'groups/alpha/guide.md'],
+    [5, 'zeta', 'groups/zeta/guide.md'],
+    [6, 'gamma', 'me.md'],
+  ]);
+});
+
+test('secrets are redacted in ownerWords/agentReply and skipped in text/before', () => {
+  const bank = makeBank();
+  const fakeKey = 'AKIA' + 'IOSFODNN7EXAMPLE';
+  const origErr = console.error;
+  const errs = [];
+  console.error = (...args) => errs.push(args.join(' '));
+  try {
+    recordProposals(DAY, [
+      {
+        group: 'alpha', op: 'add', target: 'groups/alpha/guide.md',
+        before: '', text: `Use ${fakeKey}`, ownerWords: 'w1', agentReply: 'r1',
+      },
+      {
+        group: 'alpha', op: 'edit', target: 'groups/alpha/guide.md',
+        before: `Old ${fakeKey}`, text: '- Clean rule.', ownerWords: 'w2', agentReply: 'r2',
+      },
+      {
+        group: 'alpha', op: 'add', target: 'groups/alpha/guide.md',
+        before: '', text: '- Safe rule.', ownerWords: `token ${fakeKey}`, agentReply: `saw ${fakeKey}`,
+      },
+    ], { bank, now: AT });
+  } finally {
+    console.error = origErr;
+  }
+  const back = readDayProposals(DAY, { bank });
+  assert.equal(back.length, 1);
+  assert.equal(back[0].targets[0].text, '- Safe rule.');
+  assert.equal(back[0].targets[0].ownerWords, 'token [redacted]');
+  assert.equal(back[0].targets[0].agentReply, 'saw [redacted]');
+  assert.equal(errs.length, 2);
+  for (const line of errs) {
+    assert.match(line, /aws key/);
+    assert.equal(line.includes(fakeKey), false);
+  }
+
+  const bank2 = makeBank();
+  console.error = () => {};
+  try {
+    recordProposals(DAY, [
+      { group: 'alpha', op: 'add', target: 'groups/alpha/guide.md', before: '', text: `Key ${fakeKey}`, ownerWords: 'w', agentReply: '' },
+    ], { bank: bank2, now: AT });
+  } finally {
+    console.error = origErr;
+  }
+  assert.equal(existsSync(proposalDayPath(DAY, bank2)), false);
+});
+
+test('index rereads only day files whose size or mtimeMs changed', () => {
+  const bank = makeBank();
+  recordProposals(DAY, [
+    { group: 'alpha', op: 'add', target: 'groups/alpha/guide.md', before: '', text: '- One.', ownerWords: 'w1', agentReply: '' },
+  ], { bank, now: AT });
+  assert.deepEqual(listProposalDays({ bank }), [{ day: DAY, count: 1, waiting: 1 }]);
+
+  const file = proposalDayPath(DAY, bank);
+  const rows = readDayProposals(DAY, { bank });
+  rows[0].decision = { status: 'accepted', at: AT2 };
+  writeFileSync(file, rows.map(r => JSON.stringify(r)).join('\n') + '\n');
+
+  assert.deepEqual(listProposalDays({ bank }), [{ day: DAY, count: 1, waiting: 0 }]);
 });

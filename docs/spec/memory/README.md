@@ -341,15 +341,22 @@ When `agy` is selected, it runs in a fresh temp directory outside every group wi
 ### Group learn proposals
 
 **Trigger/Input**: `bank group learn` writes proposals; `bank group explain`, `bank group decide`, and `bank group proposals` enrich, decide, and list them.
-Storage: `groups/learn/<YYYY-MM-DD>.jsonl` (one JSON object per line, synced with the bank, no `group.json`; skipped by `bank check`).
-Index: `<bank>/.cache/learn-index.json` (`{ version: 1, days: { [day]: { count, waiting } }, byFile: { [target]: [{ day, number }] } }`), rebuilt when missing, corrupt, wrong version, or when its day keys differ from the `.jsonl` files under `groups/learn/`.
+Storage: `groups/learn/<YYYY-MM-DD>.jsonl` (one JSON object per line, no `group.json`; skipped by `bank check`).
+Index: `<bank>/.cache/learn-index.json` (`{ version: 1, days: { [day]: { count, waiting, size, mtimeMs } }, byFile: { [target]: [{ day, number }] } }`); rebuilt in full when missing, corrupt, or wrong version, otherwise `stat`s each day file and rereads only days whose `size` or `mtimeMs` changed or that were added, removing deleted days.
 
 **Fields and writers**:
-- `bank group learn`: `day`, `number` (1-based within day), `group`, optional `groups` (when 2+ groups propose the same rule), `op` (`add`|`edit`|`delete`), `target` (`me.md`, `groups/<group>/guide.md`, or `groups/<group>/howto/<file>.md`), optional `targets`, `before`, `text`, `ownerWords`, `agentReply`, initial `decision: { status: 'waiting', at }`, and `null` placeholders for `title`, `situation`, `rule`, `reason`, `recommendation`.
+- `bank group learn`: `day`, `number` (1-based within day), `op` (`add`|`edit`|`delete`), `targets` (array of `{ group, target, before, text, ownerWords, agentReply }`, where `target` is `me.md`, `groups/<group>/guide.md`, or `groups/<group>/howto/<file>.md`), initial `decision: { status, at }` (`status` is `accepted` for written guide/howto changes when `autoApply: true`, otherwise `waiting`; `me.md` proposals always start as `waiting`), and `null` placeholders for `title`, `situation`, `rule`, `reason`, `recommendation`.
+  `agentReply` is collapsed to one line and clipped to the last `group_memory.report_reply_max_chars` characters, sharing the same helper as the report.
+  `ownerWords` and `agentReply` pass through secret redaction before storage; if `text` or `before` matches a secret pattern, that proposal is skipped without modifying it and stderr names the group, target, op, and pattern names (never the secret value).
+  When all items are skipped and no day file existed yet, no empty day file is created.
 - `bank group explain`: `title`, `situation`, `rule` (Vietnamese), `reason`, `recommendation`.
 - `bank group decide`: `decision` (`{ status: 'waiting'|'accepted'|'rejected'|'failed', at, reason? }`).
 
-**Deduplication**: two groups proposing the same rule (`op` + normalized rule text: trimmed, leading `- ` stripped, whitespace collapsed, lowercased; using `before` when `op === 'delete'` and `text` is empty) on the same day produce one line with `groups` and `targets` merged, preserving `number`.
+**Deduplication and ordering**:
+- Two incoming proposals with `status: 'waiting'` merge into an existing `waiting` line on the same day when they share `op` and normalized rule text (trimmed, leading `- ` stripped, whitespace collapsed, lowercased): `add` keys on `text`, `edit` keys on both `before` and `text`, and `delete` keys on `text || before`.
+- Merging appends `{ group, target, before, text, ownerWords, agentReply }` to `targets` (keeping exact per-target values and skipping only an exact duplicate `(group, target, before, text)` entry).
+- Lines whose `decision.status` is not `'waiting'` are never merged into.
+- At the end of a non-dry `bank group learn` run that recorded proposals, unpinned lines (all explanation fields `null` and `decision.status === 'waiting'`) are sorted stably with group rules first and `me.md`-only proposals last, then by primary group `targets[0].group`, and numbered sequentially starting after the highest number among pinned lines (lines with any non-null explanation field or a non-`waiting` decision keep their numbers).
 
 | Input | Condition | Observable result | On failure |
 |---|---|---|---|

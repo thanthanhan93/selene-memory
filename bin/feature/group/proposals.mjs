@@ -158,6 +158,14 @@ export function runDecide(args = [], { bank = BANK } = {}) {
   }
 }
 
+function formatProposalLine(p, includeDay) {
+  const head = p.targets?.[0] ?? {};
+  const targetNames = [...new Set((p.targets ?? []).map(t => t.target).filter(Boolean))].join(',');
+  const prefix = includeDay ? `${p.day} ` : '';
+  const targetPart = includeDay ? '' : `${targetNames} `;
+  return `${prefix}#${p.number} [${p.decision?.status ?? 'waiting'}] ${p.op} ${targetPart}${p.title || head.text || head.before || ''}`;
+}
+
 /** @param {string[]} args @param {{ bank?: string }} [opts] */
 export function runProposals(args = [], { bank = BANK } = {}) {
   const parsed = parseProposalsArgs(args);
@@ -173,13 +181,13 @@ export function runProposals(args = [], { bank = BANK } = {}) {
     if (parsed.mode === 'day') {
       const proposals = readDayProposals(parsed.day, { bank });
       if (parsed.json) console.log(JSON.stringify(proposals));
-      else for (const p of proposals) console.log(`#${p.number} [${p.decision?.status ?? 'waiting'}] ${p.op} ${p.target} ${p.title || p.text || p.before}`);
+      else for (const p of proposals) console.log(formatProposalLine(p, false));
       return 0;
     }
     const proposals = listProposalsByFile(parsed.file, { bank });
     if (parsed.json) console.log(JSON.stringify(proposals));
     else if (!proposals.length) console.log('no proposals');
-    else for (const p of proposals) console.log(`${p.day} #${p.number} [${p.decision?.status ?? 'waiting'}] ${p.op} ${p.title || p.text || p.before}`);
+    else for (const p of proposals) console.log(formatProposalLine(p, true));
     return 0;
   } catch (e) {
     console.error(usageError('group', `bank: group proposals: ${/** @type {Error} */ (e).message}`));

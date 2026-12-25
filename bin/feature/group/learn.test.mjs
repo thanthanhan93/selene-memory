@@ -959,9 +959,9 @@ test('learn writes proposals to groups/learn/<day>.jsonl and --dry writes none',
   assert.equal(realRes.error, undefined);
   const proposals = readDayProposals(day, { bank });
   assert.equal(proposals.length, 3);
-  assert.deepEqual(proposals.map(p => p.target), ['groups/cds/guide.md', 'groups/cds/howto/ops.md', 'me.md']);
+  assert.deepEqual(proposals.map(p => p.targets[0].target), ['groups/cds/guide.md', 'groups/cds/howto/ops.md', 'me.md']);
   assert.ok(proposals.every(p => p.op === 'add' && p.decision.status === 'waiting'));
-  assert.equal(proposals[0].ownerWords, 'always run the smoke test');
+  assert.equal(proposals[0].targets[0].ownerWords, 'always run the smoke test');
 
   assert.deepEqual(readGroups(bank).map(g => g.name), ['cds']);
   const origBank = process.env.MEMORY_BANK;
@@ -972,4 +972,102 @@ test('learn writes proposals to groups/learn/<day>.jsonl and --dry writes none',
   } finally {
     process.env.MEMORY_BANK = origBank;
   }
+});
+
+test('runLearn orders proposals by group with me.md last in one sequence', async () => {
+  const base = tmp('group-learn-order-');
+  const bank = join(base, 'bank');
+  const repoA = join(base, 'repo-a');
+  const repoB = join(base, 'repo-b');
+  mkdirSync(repoA, { recursive: true });
+  mkdirSync(repoB, { recursive: true });
+  for (const [name, repo] of [['beta', repoB], ['alpha', repoA]]) {
+    const dir = join(bank, 'groups', name);
+    mkdirSync(join(dir, 'howto'), { recursive: true });
+    writeFileSync(join(dir, 'group.json'), JSON.stringify({ repos: [repo], bots: [] }));
+    writeFileSync(join(dir, 'guide.md'), '# Guide\n');
+    writeFileSync(join(dir, 'cases.jsonl'), '');
+    writeFileSync(join(dir, 'inbox.jsonl'), JSON.stringify({ at: '2026-12-23T19:00:00.000Z', text: `${name} me words` }) + '\n');
+    seedCursor(bank, name, { runs: 3 });
+  }
+  writeFileSync(join(bank, 'me.md'), '# Me\n');
+
+  const askFor = name => async req => {
+    if (req.model === scanModel) return { text: `1 | ${name} words | ${name} rule`, cost: 0.1 };
+    return {
+      text: [
+        `i1 | ME | ${name} me rule.`,
+        `1 | ADD | guide | ${name} guide rule.`,
+      ].join('\n'),
+      cost: 0.1,
+    };
+  };
+  const code = await runLearn(['--now', new Date(NOW).toISOString(), '--since', '0'], {
+    bank,
+    out: () => {},
+    ask: async req => {
+      if (req.input.includes('alpha')) return askFor('alpha')(req);
+      return askFor('beta')(req);
+    },
+    reader: ({ inGroup }) => {
+      if (inGroup(repoA)) return [msg(repoA, 'alpha words')];
+      if (inGroup(repoB)) return [msg(repoB, 'beta words')];
+      return [];
+    },
+  });
+  assert.equal(code, 0);
+  const proposals = readDayProposals(today(new Date(NOW)), { bank });
+  assert.deepEqual(
+    proposals.map(p => [p.number, p.targets[0].group, p.targets[0].target]),
+    [
+      [1, 'alpha', 'groups/alpha/guide.md'],
+      [2, 'beta', 'groups/beta/guide.md'],
+      [3, 'alpha', 'me.md'],
+      [4, 'beta', 'me.md'],
+    ],
+  );
+});
+
+test('autoApply true stores guide/howto proposals as accepted and me.md as waiting', async () => {
+  const { bank, repo, dir } = setup({ autoApply: true });
+  writeFileSync(join(dir, 'inbox.jsonl'), twoLineInbox());
+  seedCursor(bank, 'cds', { runs: 3 });
+  const day = today(new Date(NOW));
+
+  const res = await learnGroup({
+    name: 'cds', bank, dry: false, nowMs: NOW, sinceMs: 0, ask: askAll,
+    reader: () => [msg(repo, 'always run the smoke test')],
+  });
+  assert.equal(res.error, undefined);
+  const proposals = readDayProposals(day, { bank });
+  assert.deepEqual(
+    proposals.map(p => [p.targets[0].target, p.decision.status]),
+    [
+      ['groups/cds/guide.md', 'accepted'],
+      ['groups/cds/howto/ops.md', 'accepted'],
+      ['me.md', 'waiting'],
+    ],
+  );
+});
+
+test('agentReply in proposals is clipped to one line and last report_reply_max_chars chars matching report', async () => {
+  const { bank, repo } = setup();
+  seedCursor(bank, 'cds', { runs: 3 });
+  const maxChars = cfg('group_memory.report_reply_max_chars');
+  const longReply = 'line one\n' + 'x'.repeat(maxChars + 50) + 'TAIL_END';
+  const res = await learnGroup({
+    name: 'cds', bank, dry: false, nowMs: NOW, sinceMs: 0,
+    ask: async req => {
+      if (req.model === scanModel) return { text: '1 | always run smoke | Run smoke.', cost: 0.1 };
+      return { text: '1 | ADD | guide | Run smoke.', cost: 0.1 };
+    },
+    reader: () => [{ ...msg(repo, 'always run smoke'), before: longReply }],
+  });
+  assert.equal(res.error, undefined);
+  const proposals = readDayProposals(today(new Date(NOW)), { bank });
+  const storedReply = proposals[0].targets[0].agentReply;
+  assert.equal(storedReply.includes('\n'), false);
+  assert.equal(storedReply.length, maxChars);
+  assert.ok(storedReply.endsWith('TAIL_END'));
+  assert.ok(res.report.includes(`agent reply: ${JSON.stringify(storedReply)}`));
 });
