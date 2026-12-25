@@ -62,15 +62,16 @@ function put(root, rel, s) {
   writeFileSync(f, s);
 }
 
-/** @param {string} work @param {string} label @returns {Side} */
-function buildSide(work, label) {
+/** @param {string} work @param {string} label @param {boolean} [applies] @returns {Side} */
+function buildSide(work, label, applies = false) {
   const base = join(work, label);
   const home = join(base, 'home');
   const bank = join(base, 'bank');
   const repo = join(base, 'repo');
   const stubs = join(base, 'stubs');
   for (const d of [home, bank, repo, stubs]) mkdirSync(d, { recursive: true });
-  put(bank, 'groups/g/group.json', JSON.stringify({ repos: [repo], bots: [] }) + '\n');
+  const group = applies ? { repos: [repo], bots: [], autoApply: true } : { repos: [repo], bots: [] };
+  put(bank, 'groups/g/group.json', JSON.stringify(group) + '\n');
   put(bank, 'groups/g/guide.md', GUIDE);
   put(bank, 'groups/g/howto/ops.md', HOWTO);
   put(bank, 'groups/g/cases.jsonl', JSON.stringify({
@@ -273,8 +274,8 @@ function main() {
   const tally = { passed: 0, total: 0 };
   try {
     for (const s of SCENARIOS) {
-      const newSide = buildSide(work, `${s.name}-new`);
-      const pocSide = buildSide(work, `${s.name}-poc`);
+      const newSide = buildSide(work, `${s.name}-new`, s.applies);
+      const pocSide = buildSide(work, `${s.name}-poc`, s.applies);
       seedCursor(newSide.bank, s.runs);
       seedCursor(pocSide.bank, s.runs);
       if (!compareScenario(pocRoot, newSide, pocSide, s, tally)) return 1;

@@ -28,12 +28,12 @@ const under = (p, dir) => p === dir || p.startsWith(dir + sep);
 /** @param {unknown} v @returns {v is string} */
 const isString = v => typeof v === 'string';
 
-/** @param {unknown} value @returns {{ repos: string[], bots: string[] } | null} */
+/** @param {unknown} value @returns {{ repos: string[], bots: string[], autoApply: boolean } | null} */
 export function groupShape(value) {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
   const g = /** @type {Record<string, unknown>} */ (value);
   if (!Array.isArray(g.repos) || !Array.isArray(g.bots)) return null;
-  return { repos: g.repos.filter(isString), bots: g.bots.filter(isString) };
+  return { repos: g.repos.filter(isString), bots: g.bots.filter(isString), autoApply: g.autoApply === true };
 }
 
 /** @param {unknown} value @returns {boolean} */
@@ -60,7 +60,10 @@ export function readGroups(bank = BANK) {
       console.error(`bank: group memory: ${f}: invalid group.json`);
       continue;
     }
-    out.push({ name: e.name, repos: shape.repos, bots: shape.bots });
+    if (g.autoApply !== undefined && typeof g.autoApply !== 'boolean') {
+      console.error(`bank: group memory: ${f}: invalid autoApply (expected boolean); treating as false`);
+    }
+    out.push({ name: e.name, repos: shape.repos, bots: shape.bots, autoApply: shape.autoApply });
   }
   return out;
 }
