@@ -561,7 +561,7 @@ export function readOwnerMessages({ inGroup, sinceMs = 0, untilMs = Date.now() +
   const inWindow = rows.filter(r => {
     const key = `${r.cli}\0${r.sid}`;
     if (!Number.isFinite(r.ms)) {
-      return sinceMs === 0 || retryKeys.has(key);
+      return true;
     }
     if (r.ms > untilMs) return false;
     if (r.ms >= sinceMs) return true;

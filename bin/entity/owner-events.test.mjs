@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync, readFileSync, statSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmp } from '../testkit.mjs';
 import {
@@ -108,4 +108,28 @@ test('events-state.json tracks per-group state transitions without storing priva
   assert.equal(state.events[sourceId].groups.beta.errorCode, 'run_failed');
   writeEventsState(bank, { version: OWNER_EVENT_VERSION, events: {} });
   assert.deepEqual(readEventsState(bank), { version: OWNER_EVENT_VERSION, events: {} });
+});
+
+test('readEvidence and readEventsState log corrupt JSON errors without throwing', () => {
+  const bank = tmp('owner-events-corrupt-');
+  const ref = evRefFor('claude:ses-1:bad');
+  const evDir = join(bank, '.cache', 'owner-evidence');
+  const stateDir = join(bank, '.cache', 'group-learn');
+  mkdirSync(evDir, { recursive: true });
+  mkdirSync(stateDir, { recursive: true });
+  writeFileSync(join(evDir, `${ref.slice(3)}.json`), '{corrupt');
+  writeFileSync(join(stateDir, 'events-state.json'), '{corrupt');
+
+  const errors = [];
+  const orig = console.error;
+  console.error = (...args) => errors.push(args.join(' '));
+  try {
+    assert.equal(readEvidence(bank, ref), null);
+    assert.deepEqual(readEventsState(bank), { version: OWNER_EVENT_VERSION, events: {} });
+  } finally {
+    console.error = orig;
+  }
+  assert.equal(errors.length, 2);
+  assert.match(errors[0], new RegExp(`^bank: owner evidence: ${ref}: `));
+  assert.match(errors[1], /^bank: group learn: events-state .*events-state\.json: /);
 });

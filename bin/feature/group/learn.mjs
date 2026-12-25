@@ -347,6 +347,7 @@ function recordGroupEventStates({ bank, name, at, messages, evidenceRefs, flags,
   for (const m of messages) {
     const sid = eventSourceId(m);
     const evidenceRef = evidenceRefs.get(sid) ?? evRefFor(sid);
+    /** @type {'pending' | 'scanned' | 'applied' | 'failed' | 'skipped'} */
     let state = 'scanned';
     let errorCode;
     if (unprocessedScanNs.has(m.n)) { state = 'failed'; errorCode = 'scan_unprocessed'; }
@@ -366,7 +367,7 @@ function markGroupEventsFailed(bank, name, at, messages, evidenceRefs, errorCode
     const sid = eventSourceId(m);
     const evidenceRef = evidenceRefs.get(sid) ?? evRefFor(sid);
     try { updateEventGroupState(bank, sid, { evidenceRef, group: name, state: 'failed', at, errorCode }); }
-    catch { }
+    catch (e) { console.error(`bank: group learn: ${name}: event state ${evidenceRef}: ${/** @type {Error} */ (e).message}`); }
   }
 }
 

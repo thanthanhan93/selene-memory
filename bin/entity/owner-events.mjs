@@ -121,7 +121,8 @@ export function readEvidence(bank, evidenceRef) {
       return null;
     }
     return data;
-  } catch {
+  } catch (e) {
+    console.error(`bank: owner evidence: ${evidenceRef}: ${/** @type {Error} */ (e).message}`);
     return null;
   }
 }
@@ -137,7 +138,8 @@ export function readEventsState(bank) {
     }
     const events = data.events && typeof data.events === 'object' && !Array.isArray(data.events) ? data.events : {};
     return { version: OWNER_EVENT_VERSION, events };
-  } catch {
+  } catch (e) {
+    console.error(`bank: group learn: events-state ${target}: ${/** @type {Error} */ (e).message}`);
     return { version: OWNER_EVENT_VERSION, events: {} };
   }
 }

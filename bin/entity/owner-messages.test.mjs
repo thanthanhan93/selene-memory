@@ -604,3 +604,22 @@ test('machine dispatches are excluded per event while short owner follow-ups in 
   assert.deepEqual(msgs.map(m => m.msg), ['no']);
   assert.equal(msgs[0].provenance, 'owner');
 });
+
+test('untimed event in a recent file survives when sinceMs > 0 with at: null', () => {
+  const base = tmp('owner-msg-untimed-since-');
+  const root = claudeRoot(base, [
+    { type: 'user', uuid: 'c-untimed', sessionId: 'c-ses', cwd: repo, message: { content: 'untimed recent message' } },
+  ]);
+  const msgs = readOwnerMessages({
+    inGroup: cwd => cwd === repo,
+    sinceMs: T0 - 60000,
+    untilMs,
+    claudeRoots: [root],
+    opencodeDb: join(base, 'none.db'),
+    agyDirPath: join(base, 'none-agy'),
+  });
+  assert.equal(msgs.length, 1);
+  assert.equal(msgs[0].sourceEventId, 'c-untimed');
+  assert.equal(msgs[0].at, null);
+  assert.equal(msgs[0].msg, 'untimed recent message');
+});

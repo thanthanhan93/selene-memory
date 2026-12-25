@@ -11,6 +11,7 @@ import { proposalDayPath, readDayProposals } from '../../entity/learn-proposals.
 import { today } from '../../infra/time.mjs';
 import { checkData } from '../bank/check.mjs';
 import { readOwnerMessages } from '../../entity/owner-messages.mjs';
+import { messageFingerprint } from '../../entity/learn-cursor.mjs';
 import { learnGroup, runLearn } from './learn.mjs';
 import { parseModelSpec } from './learn-model.mjs';
 
@@ -1330,4 +1331,16 @@ test('private canary lives in local 0600 owner-evidence and never appears in eve
   const evFile = join(bank, '.cache', 'owner-evidence', `${ref.slice(3)}.json`);
   assert.equal(statSync(evFile).mode & 0o777, 0o600);
   assert.equal(readFileSync(evFile, 'utf8').includes(canary), true);
+});
+
+test('messageFingerprint distinguishes events with identical text and equal/null timestamps via sourceEventId', () => {
+  const a = { cli: 'claude', sid: 's1', ms: 0, msg: 'same text', sourceEventId: 'e1' };
+  const b = { cli: 'claude', sid: 's1', ms: 0, msg: 'same text', sourceEventId: 'e2' };
+  const c = { cli: 'claude', sid: 's1', ms: 1234, msg: 'same text', sourceId: 'claude:s1:sid-1' };
+  const d = { cli: 'claude', sid: 's1', ms: 1234, msg: 'same text', sourceId: 'claude:s1:sid-2' };
+  assert.notEqual(messageFingerprint(a), messageFingerprint(b));
+  assert.notEqual(messageFingerprint(c), messageFingerprint(d));
+  const legacy1 = { cli: 'claude', sid: 's1', ms: 1234, msg: 'same text' };
+  const legacy2 = { cli: 'claude', sid: 's1', ms: 1234, msg: 'same text' };
+  assert.equal(messageFingerprint(legacy1), messageFingerprint(legacy2));
 });
