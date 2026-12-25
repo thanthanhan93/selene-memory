@@ -62,7 +62,8 @@ Every PR, small ones included, gets one check by an agent that did not write it 
 2. Run changed code as its user would, on a temp `HOME` when it writes outside the repo.
    Follow changed text as its reader would.
    For deleted files, search the repo for what still needs them.
-3. Send the findings to the author, who fixes once for this check and reruns tests and CI.
+3. Findings on a lead's PR: write them on the ticket, then tell the lead to read them there.
+   The author fixes once for this check and reruns tests and CI.
    Start a second check only when the owner asks for one.
 4. Report to the owner: the PR, the result, each finding still open, and whether commits were added after the check.
 
