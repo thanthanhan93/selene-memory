@@ -1,11 +1,11 @@
-import { existsSync, readdirSync, mkdirSync, writeFileSync, renameSync, rmSync, linkSync, unlinkSync, readFileSync } from 'node:fs';
+import { existsSync, readdirSync, mkdirSync, writeFileSync, rmSync, linkSync, unlinkSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { BANK } from '../infra/roots.mjs';
 import { branch, worktrees } from '../infra/git.mjs';
 import { cacheRoot, initCacheDir, readSyncCache, syncKey } from './cache.mjs';
 import { overviewPath } from './note.mjs';
-import { isDir, load2, load, clip } from '../infra/fs.mjs';
+import { isDir, load2, load, clip, writeAtomic } from '../infra/fs.mjs';
 import { FM_RE, parse, setFm } from '../infra/frontmatter.mjs';
 import { withLock } from '../infra/lock.mjs';
 import { ageText, today, clock } from '../infra/time.mjs';
@@ -349,15 +349,6 @@ export function formatShow(content, id, { maxComments = cfg('backlog.show_commen
     for (const c of comments.slice(-maxComments)) out.push(clipBytes(c, maxCommentBytes));
   }
   return out.join('\n') + '\n';
-}
-/** @param {string} file @param {string} content */
-export function writeAtomic(file, content) {
-  const dir = dirname(file);
-  mkdirSync(dir, { recursive: true });
-  const tmp = join(dir, `.tmp-${process.pid}-${randomUUID()}`);
-  writeFileSync(tmp, content);
-  try { renameSync(tmp, file); }
-  catch (e) { try { unlinkSync(tmp); } catch {} throw e; }
 }
 /** @template T @param {string} dir @param {string} label @param {() => T} fn @param {{ failOpenSetup?: boolean, bank?: string }} [opts] @returns {T} */
 function withBacklogLock(dir, label, fn, { failOpenSetup = false, bank = BANK } = {}) {

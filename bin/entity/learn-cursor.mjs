@@ -1,0 +1,83 @@
+import { existsSync, readFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { join } from 'node:path';
+import { writeAtomic } from '../infra/fs.mjs';
+import { cacheRoot, initCacheDir } from './cache.mjs';
+
+const MAX_SEEN = 5000;
+
+export const cursorPath = (name, bank) => join(cacheRoot(bank), 'group-learn', `${name}.json`);
+
+export const messageFingerprint = r =>
+  createHash('sha256').update(`${r.cli}\0${r.sid}\0${r.ms}\0${r.msg}`).digest('hex').slice(0, 16);
+
+export function mergeSeen(existing, added) {
+  const set = new Set();
+  for (const h of existing) if (typeof h === 'string' && h) { set.delete(h); set.add(h); }
+  for (const h of added) if (typeof h === 'string' && h) { set.delete(h); set.add(h); }
+  const out = [...set];
+  return out.length > MAX_SEEN ? out.slice(-MAX_SEEN) : out;
+}
+
+export function dedupeIssues(list, fallbackSince) {
+  const seen = new Set();
+  const out = [];
+  for (const i of Array.isArray(list) ? list : []) {
+    if (!i || typeof i.cli !== 'string' || typeof i.sid !== 'string') continue;
+    const key = `${i.cli}\0${i.sid}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    const entry = { cli: i.cli, sid: i.sid, cwd: typeof i.cwd === 'string' ? i.cwd : '', reason: String(i.reason ?? '') };
+    const since = typeof i.since === 'string' && Number.isFinite(Date.parse(i.since)) ? i.since : fallbackSince;
+    if (since) entry.since = since;
+    out.push(entry);
+  }
+  return out;
+}
+
+export function attachPendingSince(issues, prevPending, resolvedSinceIso) {
+  const prevMap = new Map();
+  for (const p of prevPending) {
+    if (!p || typeof p.cli !== 'string' || typeof p.sid !== 'string') continue;
+    prevMap.set(`${p.cli}\0${p.sid}`, p.since);
+  }
+  const resolvedMs = Date.parse(resolvedSinceIso);
+  return issues.map(i => {
+    const key = `${i.cli}\0${i.sid}`;
+    const prevSince = prevMap.get(key);
+    const prevMs = prevSince ? Date.parse(prevSince) : NaN;
+    const since = Number.isFinite(prevMs) && (!Number.isFinite(resolvedMs) || prevMs < resolvedMs)
+      ? prevSince
+      : resolvedSinceIso;
+    return { cli: i.cli, sid: i.sid, cwd: i.cwd, reason: i.reason, since };
+  });
+}
+
+export function readCursor(name, bank) {
+  const f = cursorPath(name, bank);
+  if (!existsSync(f)) return null;
+  try {
+    const j = JSON.parse(readFileSync(f, 'utf8'));
+    const t = Date.parse(j?.lastRunAt);
+    if (!Number.isFinite(t)) {
+      console.error(`bank: group learn: cursor ${f}: invalid lastRunAt`);
+      return null;
+    }
+    const iso = new Date(t).toISOString();
+    return {
+      lastRunAtMs: t,
+      cost: Number(j.cost) || 0,
+      runs: Number.isInteger(j.runs) && j.runs >= 0 ? j.runs : 0,
+      pending: dedupeIssues(j?.pending, iso),
+      seen: Array.isArray(j?.seen) ? j.seen.filter(h => typeof h === 'string' && h) : [],
+    };
+  } catch (e) {
+    console.error(`bank: group learn: cursor ${f}: ${/** @type {Error} */ (e).message}`);
+    return null;
+  }
+}
+
+export function writeCursor(name, bank, data) {
+  initCacheDir(bank);
+  writeAtomic(cursorPath(name, bank), JSON.stringify(data) + '\n');
+}

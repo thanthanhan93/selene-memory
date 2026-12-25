@@ -423,3 +423,67 @@ export function groupNotebook(name, bank = BANK) {
   if (!existsSync(groupDir(name, bank))) return '';
   return [guideBlock(name, bank), inboxBlock(name, bank)].filter(Boolean).join('\n\n');
 }
+
+const absentCode = code => code === 'ENOENT' || code === 'ENOTDIR';
+
+export function groupDirStat(name, bank) {
+  try { return { stat: lstatSync(groupDir(name, bank)) }; }
+  catch (e) {
+    if (absentCode(/** @type {NodeJS.ErrnoException} */ (e)?.code)) return { missing: true };
+    return { error: /** @type {Error} */ (e).message };
+  }
+}
+
+export function missingGroupError(name, bank) {
+  const st = groupDirStat(name, bank);
+  if (st.error) return `group ${name}: ${st.error}`;
+  if (st.missing || !st.stat.isDirectory()) return `group ${name} not found`;
+  const groupFile = join(groupDir(name, bank), 'group.json');
+  try { readFileSync(groupFile, 'utf8'); }
+  catch (e) {
+    if (absentCode(/** @type {NodeJS.ErrnoException} */ (e)?.code)) return `group ${name} not found`;
+    return `group ${name}: ${/** @type {Error} */ (e).message}`;
+  }
+  return `group ${name}: invalid group.json`;
+}
+
+export function isGroupEntry(root, entry) {
+  if (!entry.isDirectory()) return false;
+  const groupFile = join(root, entry.name, 'group.json');
+  try { lstatSync(groupFile); return true; }
+  catch (e) {
+    const code = /** @type {NodeJS.ErrnoException} */ (e)?.code;
+    return !absentCode(code);
+  }
+}
+
+export function groupNames(bank) {
+  const root = groupsRoot(bank);
+  let entries;
+  try { entries = readdirSync(root, { withFileTypes: true }); }
+  catch (e) {
+    return { names: [], error: `${root}: ${/** @type {Error} */ (e).message}` };
+  }
+  return { names: entries.filter(e => isGroupEntry(root, e)).map(e => e.name).sort(), error: '' };
+}
+
+export function snapshotInboxItems(name, raw) {
+  const items = [];
+  const malformed = [];
+  raw.forEach((line, idx) => {
+    let o;
+    try { o = JSON.parse(line); }
+    catch (e) {
+      console.error(`bank: group learn: inbox ${name} line ${idx + 1}: ${/** @type {Error} */ (e).message}`);
+      malformed.push({ line, idx });
+      return;
+    }
+    if (o && typeof o === 'object' && typeof o.text === 'string') {
+      items.push({ id: `i${items.length + 1}`, at: typeof o.at === 'string' ? o.at : '', text: o.text, line, idx });
+    } else {
+      console.error(`bank: group learn: inbox ${name} line ${idx + 1}: malformed entry`);
+      malformed.push({ line, idx });
+    }
+  });
+  return { items, malformed };
+}
