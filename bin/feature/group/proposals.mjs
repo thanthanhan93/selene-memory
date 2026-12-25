@@ -4,11 +4,11 @@ import { usageError } from '../../infra/help.mjs';
 import {
   PROPOSAL_STATUSES,
   explainProposals,
-  decideProposals,
   readDayProposals,
   listProposalDays,
   listProposalsByFile,
 } from '../../entity/learn-proposals.mjs';
+import { applyDecision } from '../../entity/learn-decisions.mjs';
 
 const EXPLAIN_USAGE = 'usage: bank group explain --day <YYYY-MM-DD> [--file <path>]';
 const DECIDE_USAGE = `usage: bank group decide --day <YYYY-MM-DD> --status <${PROPOSAL_STATUSES.join('|')}> --numbers <n,...> [--reason <text>] [--at <iso>]`;
@@ -144,7 +144,7 @@ export function runDecide(args = [], { bank = BANK } = {}) {
   const parsed = parseDecideArgs(args);
   if (parsed.error) { console.error(usageError('group', parsed.error)); return 2; }
   try {
-    decideProposals(parsed.day, {
+    applyDecision(parsed.day, {
       numbers: parsed.numbers,
       status: parsed.status,
       ...(parsed.reason !== undefined ? { reason: parsed.reason } : {}),
