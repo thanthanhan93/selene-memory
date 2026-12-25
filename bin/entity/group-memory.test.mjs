@@ -5,7 +5,7 @@ import { syncBuiltinESMExports } from 'node:module';
 import { join } from 'node:path';
 import { g, mkrepo, put, snapshotTree, tmp } from '../testkit.mjs';
 import {
-  appendInbox, resolveGroup, readCases, readInbox, snapshotInboxItems, dropLesson, meDroppedSectionsText,
+  appendInbox, resolveGroup, readCases, readInbox, snapshotInboxItems, dropLesson, meDroppedSectionsText, recordCase,
 } from './group-memory.mjs';
 
 test('resolveGroup: repo, git worktree, multi-group, none, bot dir, and repo outside every group', () => {
@@ -137,4 +137,30 @@ test('appendInbox with meta stores optional fields and snapshotInboxItems handle
   assert.equal(items[1].session, 'ses-42');
   assert.equal(items[1].repo, '/repo/a');
   assert.deepEqual(items[1].sourceLink, { sourceId: 'claude:ses-42:u1' });
+});
+
+test('recordCase with empty text deduplicates only matching non-empty lessons', () => {
+  const bank = tmp('grp-record-empty-');
+  const dir = join(bank, 'groups', 'cds');
+  mkdirSync(dir, { recursive: true });
+  recordCase('cds', { text: '', lesson: 'Keep diffs small', at: 't1' }, bank);
+  recordCase('cds', { text: '', lesson: 'Verify before commit', at: 't2' }, bank);
+  recordCase('cds', { text: '', lesson: '  keep   diffs small ', at: 't3' }, bank);
+  recordCase('cds', { text: '', lesson: '', at: 't4' }, bank);
+  recordCase('cds', { text: '', lesson: '   ', at: 't5' }, bank);
+  recordCase('cds', { text: 'Quote A', lesson: 'First lesson', at: 't6' }, bank);
+  recordCase('cds', { text: ' quote  a ', lesson: 'Updated lesson', at: 't7' }, bank);
+  const cases = readCases('cds', bank);
+  assert.equal(cases.length, 5);
+  assert.equal(cases[0].lesson, '  keep   diffs small ');
+  assert.equal(cases[0].count, 2);
+  assert.equal(cases[0].at, 't3');
+  assert.equal(cases[1].lesson, 'Verify before commit');
+  assert.equal(cases[1].count, 1);
+  assert.equal(cases[2].lesson, '');
+  assert.equal(cases[2].count, 1);
+  assert.equal(cases[3].lesson, '   ');
+  assert.equal(cases[3].count, 1);
+  assert.equal(cases[4].lesson, 'Updated lesson');
+  assert.equal(cases[4].count, 2);
 });

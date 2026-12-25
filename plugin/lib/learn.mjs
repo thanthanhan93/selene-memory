@@ -9,6 +9,7 @@ import {
   validateWriteTarget,
 } from '../../bin/entity/learn-decisions.mjs';
 import {
+  hydrateProposal,
   learnIndexPath,
   learnProposalsDir,
   listProposalDays,
@@ -71,8 +72,9 @@ function dayState(count, waiting, failed) {
   return 'partly';
 }
 
-/** @param {Record<string, any>} p */
-function mapProposal(p) {
+/** @param {Record<string, any>} raw @param {string} [bank] */
+function mapProposal(raw, bank = BANK) {
+  const p = hydrateProposal(raw, bank);
   return {
     day: p.day,
     number: p.number,
@@ -82,6 +84,14 @@ function mapProposal(p) {
     rule: p.rule ?? null,
     reason: p.reason ?? null,
     recommendation: normRec(p.recommendation),
+    ...(Array.isArray(p.answers) ? { answers: p.answers } : {}),
+    ...(Array.isArray(p.evidenceIds) ? { evidenceIds: p.evidenceIds } : {}),
+    ...(Array.isArray(p.sources) ? { sources: p.sources } : {}),
+    ...(Array.isArray(p.notChecked) ? { notChecked: p.notChecked } : {}),
+    ...(p.missingEvidence ? { missingEvidence: true } : {}),
+    ...(Array.isArray(p.missingEvidenceRefs) && p.missingEvidenceRefs.length ? { missingEvidenceRefs: p.missingEvidenceRefs } : {}),
+    ...(p.priorDecision && typeof p.priorDecision === 'object' ? { priorDecision: p.priorDecision } : {}),
+    ...(typeof p.guidePointer === 'string' && p.guidePointer ? { guidePointer: p.guidePointer } : {}),
     decision: p.decision ?? { status: 'waiting' },
     targets: Array.isArray(p.targets) ? p.targets : [],
   };
@@ -184,7 +194,7 @@ export function learnDay(input, { bank = BANK } = {}) {
       unapproved,
     };
   }
-  const lines = readDayProposals(day, { bank }).map(mapProposal);
+  const lines = readDayProposals(day, { bank }).map(p => mapProposal(p, bank));
   const count = lines.length;
   const waiting = lines.filter(p => p.decision?.status === 'waiting').length;
   const failed = lines.filter(isFailedLine).length;
@@ -216,7 +226,7 @@ export function learnFile(input, { bank = BANK } = {}) {
   const firstDay = firstProposalDayFromIndex(idx);
   const offset = Math.max(0, Number(a.offset) || 0);
   const limit = Math.min(100, Math.max(1, Number(a.limit) || 20));
-  const allProposals = listProposalsByFile(target, { bank }).map(mapProposal);
+  const allProposals = listProposalsByFile(target, { bank }).map(p => mapProposal(p, bank));
   const lines = allProposals.slice(offset, offset + limit);
   const history = fileGitHistory(target, { bank, proposals: allProposals, limit: 20, firstDay });
   return {

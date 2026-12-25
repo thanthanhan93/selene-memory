@@ -65,6 +65,22 @@
     if (words) rows.push(`<dt>Bạn nói</dt><dd>${esc(words)}</dd>`);
     if (p.rule) rows.push(`<dt>Sẽ ghi</dt><dd>${esc(p.rule)}</dd>`);
     if (p.reason) rows.push(`<dt>Vì sao</dt><dd>${esc(p.reason)}</dd>`);
+    if (Array.isArray(p.answers) && p.answers.length === 4) {
+      rows.push(`<dt>4 câu hỏi</dt><dd class="num">${esc(p.answers.join(' / '))}</dd>`);
+    }
+    if (Array.isArray(p.notChecked) && p.notChecked.length) {
+      rows.push(`<dt>Chưa kiểm</dt><dd>${esc(p.notChecked.join(', '))}</dd>`);
+    }
+    if (p.priorDecision && p.priorDecision.day && p.priorDecision.number) {
+      rows.push(`<dt>Quyết định cũ</dt><dd class="num">${esc(p.priorDecision.day)} #${esc(p.priorDecision.number)} (${esc(p.priorDecision.status || '')})</dd>`);
+    }
+    if (Array.isArray(p.evidenceIds) && p.evidenceIds.length) {
+      rows.push(`<dt>Bằng chứng</dt><dd class="num">${esc(p.evidenceIds.join(', '))}</dd>`);
+    }
+    if (p.missingEvidence) {
+      const refs = Array.isArray(p.missingEvidenceRefs) && p.missingEvidenceRefs.length ? ` (${esc(p.missingEvidenceRefs.join(', '))})` : '';
+      rows.push(`<dt>Dữ liệu gốc</dt><dd class="soft">Thiếu dữ liệu gốc cục bộ${refs}</dd>`);
+    }
     if (targets.length) rows.push(`<dt>Ghi vào</dt><dd>${targets.map(targetDiffHtml).join('')}</dd>`);
     return rows.length ? `<dl class="kv">${rows.join('')}</dl>` : '';
   }
