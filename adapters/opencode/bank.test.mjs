@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { chmodSync, mkdirSync, realpathSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { mkrepo, put, tmp } from '../../bin/testkit.mjs';
@@ -19,6 +19,19 @@ const fakeBin = (workers = []) => {
   chmodSync(join(dir, 'gh'), 0o755);
   return dir;
 };
+
+const watchingBin = () => {
+  const bin = fakeBin();
+  writeFileSync(join(bin, 'node'), `#!/bin/sh
+[ -n "$OC_TEST_NODE_LOG" ] && printf '%s\\n' "$2 $3 $4 $5 $6 $7" >> "$OC_TEST_NODE_LOG"
+if [ "$2" = "context" ] && [ -n "$OC_TEST_FAIL_SUB" ] && [ "$3" = "$OC_TEST_FAIL_SUB" ]; then exit 1; fi
+exec "${process.execPath}" "$@"
+`);
+  chmodSync(join(bin, 'node'), 0o755);
+  return bin;
+};
+
+const contextLoadCalls = log => readFileSync(log, 'utf8').trim().split('\n').filter(s => /^context (?!role(?: |$))/.test(s));
 
 const opencodeBinary = () => {
   const dir = tmp('oc-opencode-bin-');
@@ -165,6 +178,159 @@ test('Stop: plugin records a review with node when opencode runs it with its own
       assert.equal(rows[0].session, sid);
       assert.equal(rows[0].role, 'reviewer');
     });
+    await p.dispose();
+  });
+});
+
+const plainEnv = (prefix, bank, bin, log) => ({
+  HOME: join(tmp(`${prefix}home-`), 'home'),
+  MEMORY_BANK: bank,
+  PATH: `${bin}:${process.env.PATH}`,
+  ORCA_TERMINAL_HANDLE: '',
+  ORCA_AGENT_LAUNCH: '',
+  ORCA_AGENT_SESSION_ID: '',
+  ORCA_STRUCTURED_SESSION: '',
+  BANK_DISPATCH: '',
+  OC_TEST_NODE_LOG: log,
+});
+
+test('context: a load that times out reloads on the next turn', async () => {
+  const repo = mkrepo('oc-timeout');
+  const bank = groupBank(repo, 'oc-timeout-');
+  const bin = watchingBin();
+  const log = join(tmp('oc-timeout-log-'), 'calls.log');
+  await withEnv(plainEnv('oc-timeout-', bank, bin, log), async () => {
+    const p = await loadPlugin({ directory: repo });
+    const sid = 'ses_demo_timeout_retry';
+    const first = await withEnv({ BANK_ADAPTER_TIMEOUT_MS: '1' }, () => contextText(p, sid));
+    assert.equal(first, '');
+    const second = await contextText(p, sid);
+    assert.match(second, /BEFORE_ACTING_WORD/);
+    assert.match(second, /GUIDE_WORD/);
+    await p.dispose();
+  });
+});
+
+test('context: some failed commands still return the working parts this turn and reload on the next', async () => {
+  const repo = mkrepo('oc-partial');
+  const bank = groupBank(repo, 'oc-partial-');
+  const bin = watchingBin();
+  const log = join(tmp('oc-partial-log-'), 'calls.log');
+  await withEnv(plainEnv('oc-partial-', bank, bin, log), async () => {
+    const p = await loadPlugin({ directory: repo });
+    const sid = 'ses_demo_partial_failure';
+    const first = await withEnv({ OC_TEST_FAIL_SUB: 'protocol' }, () => contextText(p, sid));
+    assert.match(first, /BEFORE_ACTING_WORD/);
+    assert.match(first, /INBOX_WORD/);
+    assert.doesNotMatch(first, /GUIDE_WORD/);
+    assert.equal(contextLoadCalls(log).length, 5);
+    const second = await contextText(p, sid);
+    assert.match(second, /BEFORE_ACTING_WORD/);
+    assert.match(second, /GUIDE_WORD/);
+    assert.equal(contextLoadCalls(log).length, 10);
+    await p.dispose();
+  });
+});
+
+test('context: a healthy session keeps its text and loads once over three turns', async () => {
+  const repo = mkrepo('oc-empty-ok');
+  const bank = groupBank(repo, 'oc-empty-ok-');
+  const bin = watchingBin();
+  const log = join(tmp('oc-empty-ok-log-'), 'calls.log');
+  await withEnv(plainEnv('oc-empty-ok-', bank, bin, log), async () => {
+    const p = await loadPlugin({ directory: repo });
+    const sid = 'ses_demo_empty_success';
+    const first = await contextText(p, sid);
+    assert.match(first, /BEFORE_ACTING_WORD/);
+    assert.equal(contextLoadCalls(log).length, 5);
+    const second = await contextText(p, sid);
+    const third = await contextText(p, sid);
+    assert.equal(second, first);
+    assert.equal(third, first);
+    assert.equal(contextLoadCalls(log).length, 5);
+    await p.dispose();
+  });
+});
+
+test('worker: a failed compact load retries next turn and an empty successful compact load is kept', async () => {
+  const repo = mkrepo('oc-worker');
+  const bank = groupBank(repo, 'oc-worker-');
+  const handle = 'term_oc_worker_retry';
+  writeRoleEntry(handle, 'implementer', { bank });
+  const bin = watchingBin();
+  const log = join(tmp('oc-worker-log-'), 'calls.log');
+  const compactCalls = target => contextLoadCalls(target).filter(s => s.startsWith('context subagent'));
+  await withEnv({ ...plainEnv('oc-worker-', bank, bin, log), ORCA_TERMINAL_HANDLE: handle }, async () => {
+    const p = await loadPlugin({ directory: repo });
+    const sid = 'ses_demo_worker_retry';
+    const first = await withEnv({ OC_TEST_FAIL_SUB: 'subagent' }, () => contextText(p, sid));
+    assert.doesNotMatch(first, /BEFORE_ACTING_WORD|GUIDE_WORD/);
+    assert.equal(compactCalls(log).length, 1);
+    const second = await contextText(p, sid);
+    assert.match(second, /BEFORE_ACTING_WORD/);
+    assert.match(second, /GUIDE_WORD/);
+    assert.equal(compactCalls(log).length, 2);
+    const third = await contextText(p, sid);
+    assert.equal(third, second);
+    assert.equal(compactCalls(log).length, 2);
+    await p.dispose();
+  });
+
+  const emptyBank = join(tmp('oc-worker-empty-bank-'), 'bank');
+  mkdirSync(emptyBank, { recursive: true });
+  const emptyHandle = 'term_oc_worker_empty';
+  writeRoleEntry(emptyHandle, 'implementer', { bank: emptyBank });
+  const emptyLog = join(tmp('oc-worker-empty-log-'), 'calls.log');
+  await withEnv({ ...plainEnv('oc-worker-empty-', emptyBank, bin, emptyLog), ORCA_TERMINAL_HANDLE: emptyHandle }, async () => {
+    const p = await loadPlugin({ directory: repo });
+    const sid = 'ses_demo_worker_empty';
+    const first = await contextText(p, sid);
+    const second = await contextText(p, sid);
+    const third = await contextText(p, sid);
+    assert.doesNotMatch(first, /BEFORE_ACTING_WORD|GUIDE_WORD/);
+    assert.doesNotMatch(second, /BEFORE_ACTING_WORD|GUIDE_WORD/);
+    assert.doesNotMatch(third, /BEFORE_ACTING_WORD|GUIDE_WORD/);
+    assert.equal(compactCalls(emptyLog).length, 1);
+    await p.dispose();
+  });
+});
+
+test('subagent: a failed compact load retries next turn and an empty successful compact load is kept', async () => {
+  const repo = mkrepo('oc-subagent');
+  const bank = groupBank(repo, 'oc-subagent-');
+  const bin = watchingBin();
+  const log = join(tmp('oc-subagent-log-'), 'calls.log');
+  const get = async () => ({ ...fx('session.get'), location: { directory: repo }, parentID: 'ses_parent_demo', agent: 'explore' });
+  const compactCalls = target => contextLoadCalls(target).filter(s => s.startsWith('context subagent'));
+  await withEnv(plainEnv('oc-subagent-', bank, bin, log), async () => {
+    const p = await loadPlugin({ directory: repo, get });
+    const sid = 'ses_demo_subagent_retry';
+    const first = await withEnv({ OC_TEST_FAIL_SUB: 'subagent' }, () => contextText(p, sid));
+    assert.doesNotMatch(first, /BEFORE_ACTING_WORD|GUIDE_WORD/);
+    assert.equal(compactCalls(log).length, 1);
+    const second = await contextText(p, sid);
+    assert.match(second, /BEFORE_ACTING_WORD/);
+    assert.match(second, /GUIDE_WORD/);
+    assert.equal(compactCalls(log).length, 2);
+    const third = await contextText(p, sid);
+    assert.equal(third, second);
+    assert.equal(compactCalls(log).length, 2);
+    await p.dispose();
+  });
+
+  const emptyBank = join(tmp('oc-subagent-empty-bank-'), 'bank');
+  mkdirSync(emptyBank, { recursive: true });
+  const emptyLog = join(tmp('oc-subagent-empty-log-'), 'calls.log');
+  await withEnv({ ...plainEnv('oc-subagent-empty-', emptyBank, bin, emptyLog) }, async () => {
+    const p = await loadPlugin({ directory: repo, get });
+    const sid = 'ses_demo_subagent_empty';
+    const first = await contextText(p, sid);
+    const second = await contextText(p, sid);
+    const third = await contextText(p, sid);
+    assert.doesNotMatch(first, /BEFORE_ACTING_WORD|GUIDE_WORD/);
+    assert.doesNotMatch(second, /BEFORE_ACTING_WORD|GUIDE_WORD/);
+    assert.doesNotMatch(third, /BEFORE_ACTING_WORD|GUIDE_WORD/);
+    assert.equal(compactCalls(emptyLog).length, 1);
     await p.dispose();
   });
 });
