@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { tmp, snapshotTree } from '../../testkit.mjs';
 import { cfg } from '../../infra/config.mjs';
 import { learnGroup } from './learn.mjs';
-import { parseModelSpec, askAgy, addTokens, sortDirectives, loadLearnPrompts } from './learn-model.mjs';
+import { parseModelSpec, askAgy, addTokens, scanMessages, sortDirectives, loadLearnPrompts, DEFAULT_PROMPTS_DIR } from './learn-model.mjs';
 
 const scanModel = parseModelSpec(cfg('group_memory.learn_scan_model'), 'group_memory.learn_scan_model').model;
 const NOW = Date.parse('2026-12-23T20:00:00.000Z');
@@ -326,16 +326,20 @@ test('bot files are never written by a non-dry run with autoApply true', async (
   assert.equal(readFileSync(join(a, 'MEMORY.md'), 'utf8'), 'memory bytes\n');
 });
 
-/** @param {string} base @param {{ scan?: string | null, sort?: string | null }} [opts] */
-function makePromptsDir(base, { scan = 'scan body\n', sort = 'sort body for {group} max {guide_max_chars}\n' } = {}) {
+/** @param {string} base @param {{ lesson?: string | null, scan?: string | null, sort?: string | null }} [opts] */
+function makePromptsDir(base, { lesson = 'lesson body\n', scan = 'scan body\n', sort = 'sort body for {group} max {guide_max_chars}\n' } = {}) {
   const promptsDir = join(base, 'prompts');
   mkdirSync(promptsDir, { recursive: true });
+  if (lesson !== null) writeFileSync(join(promptsDir, 'lesson.md'), lesson);
   if (scan !== null) writeFileSync(join(promptsDir, 'scan.md'), scan);
   if (sort !== null) writeFileSync(join(promptsDir, 'sort.md'), sort);
   return promptsDir;
 }
 
 const promptValidationCases = [
+  { name: 'missing lesson.md', files: { lesson: null }, target: 'lesson.md' },
+  { name: 'empty lesson.md', files: { lesson: '  \n' }, target: 'lesson.md' },
+  { name: 'unknown placeholder in lesson.md', files: { lesson: 'rule {oops}\n' }, target: 'lesson.md', placeholder: '{oops}' },
   { name: 'missing scan.md', files: { scan: null }, target: 'scan.md' },
   { name: 'missing sort.md', files: { sort: null }, target: 'sort.md' },
   { name: 'empty scan.md', files: { scan: '  \n\t\n' }, target: 'scan.md' },
@@ -367,6 +371,59 @@ for (const tc of promptValidationCases) {
     assert.deepEqual(snapshotTree(env.bank), before);
   });
 }
+
+test('loadLearnPrompts embeds lesson.md in scan and sort and sortDirectives adds OTHER_GROUP only with shared bots', async () => {
+  const env = setup();
+  const lessonText = readFileSync(join(DEFAULT_PROMPTS_DIR, 'lesson.md'), 'utf8').replace(/\r?\n$/, '').trimEnd();
+  const { scan, sort } = loadLearnPrompts();
+  assert.ok(scan.includes(lessonText));
+  assert.ok(sort.includes(lessonText));
+  assert.equal(scan.includes('{lesson}'), false);
+  assert.equal(sort.includes('{lesson}'), false);
+
+  const group = { repos: [env.repo], bots: [] };
+  const messages = [msg(env.repo, 'always run the smoke test')];
+  let scanSystemSeen = '';
+  await scanMessages({
+    messages,
+    group,
+    scanProse: scan,
+    ask: async req => {
+      scanSystemSeen = req.system;
+      return { text: 'NONE', cost: 0 };
+    },
+  });
+  assert.ok(scanSystemSeen.includes(lessonText));
+  assert.equal(scanSystemSeen.includes('{lesson}'), false);
+
+  const files = new Map([['guide', { target: 'guide', label: 'guide.md', text: '# Guide\n' }]]);
+  const flags = [{ n: 1, words: 'always run the smoke test', lesson: 'Run the smoke test.' }];
+  const sortSystems = [];
+  for (const otherGroups of [[], ['beta']]) {
+    await sortDirectives({
+      name: 'cds',
+      bank: env.bank,
+      group,
+      messages,
+      flags,
+      inboxItems: [],
+      files,
+      cases: [],
+      otherGroups,
+      sortProse: sort,
+      ask: async req => {
+        sortSystems.push(req.system);
+        return { text: '1 | DROP', cost: 0 };
+      },
+    });
+  }
+  assert.ok(sortSystems[0].includes(lessonText));
+  assert.equal(sortSystems[0].includes('{lesson}'), false);
+  assert.equal(sortSystems[0].includes('OTHER_GROUP'), false);
+  assert.ok(sortSystems[1].includes(lessonText));
+  assert.ok(sortSystems[1].includes('OTHER_GROUP'));
+  assert.ok(sortSystems[1].includes('beta'));
+});
 
 test('parseModelSpec parses claude, agy, bare model names, and rejects invalid specs', () => {
   assert.deepEqual(parseModelSpec('claude:sonnet', 'group_memory.learn_scan_model'), { cli: 'claude', model: 'sonnet' });
