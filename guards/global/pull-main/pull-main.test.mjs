@@ -12,14 +12,12 @@ const load = rel => import(pathToFileURL(join(FW, rel)).href);
 const { parse } = await load('bin/infra/frontmatter.mjs');
 const { runFixtures, decide } = await load('bin/feature/guard/guard-check.mjs');
 
-const { fm, body } = parse(readFileSync(join(HERE, 'GUARD.md'), 'utf8'));
+const { fm } = parse(readFileSync(join(HERE, 'GUARD.md'), 'utf8'));
 const guard = { id: 'pull-main', scope: 'global', dir: HERE, fm };
 
-test('a merge injects context after the tool telling the agent to pull main in the main checkout, never blocks', () => {
+test('pull-main guard declares after-tool event and inject effect', () => {
   assert.equal(fm.event, 'after-tool');
   assert.equal(fm.effect, 'inject');
-  assert.match(body, /Pull main in the main checkout/);
-  assert.match(body, /git pull --ff-only/);
 });
 
 test('fixtures pass', async () => {

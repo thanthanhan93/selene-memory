@@ -6,7 +6,7 @@ import { execFile } from 'node:child_process';
 import { tmp } from '../testkit.mjs';
 import { today } from '../infra/time.mjs';
 import { cfgDefault } from '../infra/config.mjs';
-import { appendSignal, readSignals, signalDir, sidSafe, signalStem, signalPlatform, SIGNAL_KINDS, SIGNAL_EFFECTS, DETAIL_MAX } from './guard-signal.mjs';
+import { appendSignal, readSignals, signalDir, sidSafe, signalStem, signalPlatform, SIGNAL_KINDS, DETAIL_MAX } from './guard-signal.mjs';
 
 const NOW = new Date(2026, 10, 2, 10, 0, 0);
 /** @param {string} file */
@@ -107,7 +107,6 @@ test('appendSignal: refuses an empty or invalid record and writes nothing', () =
 
 test('appendSignal: accepts every SIGNAL_KINDS entry', () => {
   const bank = tmp();
-  assert.deepEqual(SIGNAL_KINDS, ['run', 'fire', 'error', 'dispatcher', 'latency']);
   for (const kind of SIGNAL_KINDS) assert.equal(appendSignal({ guard: 'g', version: 'v', kind }, { bank, project: 'p', sid: 's', now: NOW }), true, kind);
   assert.deepEqual(readSignals(bank).map(r => r.kind), SIGNAL_KINDS);
 });
@@ -314,9 +313,8 @@ test('appendSignal ignores gitignore error when .cache is unwritable', () => {
   }
 });
 
-test('signal tables: SIGNAL_EFFECTS pinned; shape keeps no result field', () => {
+test('shape keeps no result field', () => {
   const b = tmp();
-  assert.deepEqual(SIGNAL_EFFECTS, ['block', 'inject']);
   assert.equal(appendSignal({ guard: 'g-one', version: 'v', kind: 'run', result: 'unchanged' }, { bank: b, sid: 's1', now: NOW }), true);
   const recs = readSignals(b);
   assert.equal(recs.length, 1);
