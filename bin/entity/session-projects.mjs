@@ -55,17 +55,6 @@ export function addSessionProject(key, { name, path }, bank = BANK, { now = Date
   return next;
 }
 
-/** @param {{ bank?: string, env?: NodeJS.ProcessEnv, fallback?: () => string }} [opts] @returns {string[]} */
-export function sessionProjects({ bank = BANK, env = process.env, fallback = project } = {}) {
-  const key = sessionKey(env);
-  if (key) {
-    const data = readSessionProjects(key, bank);
-    if (data && data.projects.length) return [...new Set(data.projects.map(p => p.name))];
-  }
-  const p = fallback();
-  return p ? [p] : [];
-}
-
 /** @param {string} [cwd] @param {{ bank?: string, env?: NodeJS.ProcessEnv, fallback?: (cwd?: string) => string }} [opts] @returns {{ name: string, path: string, fromSession: boolean }} */
 export function defaultProjectTarget(cwd = process.cwd(), { bank = BANK, env = process.env, fallback = project } = {}) {
   const p = fallback(cwd);
