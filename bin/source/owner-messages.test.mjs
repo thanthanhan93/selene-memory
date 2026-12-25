@@ -97,6 +97,7 @@ test('Claude transcript returns owner words and pasted text, strips Orca notes, 
   mkdirSync(dir, { recursive: true });
   const records = [
     { type: 'assistant', timestamp: new Date(T0 - 5000).toISOString(), cwd: repo, message: { content: 'assistant says before' } },
+    { type: 'assistant', timestamp: new Date(T0 - 4500).toISOString(), cwd: repo, message: { content: ' \nNO_REPLY  ' } },
     { type: 'user', timestamp: new Date(T0 - 4000).toISOString(), cwd: repo, message: { content: [{ type: 'tool_result', content: 'tool output' }] } },
     { type: 'user', timestamp: new Date(T0 - 3000).toISOString(), cwd: repo, message: { content: '[Request from bot]\nplease do x' } },
     { type: 'user', timestamp: new Date(T0 - 2500).toISOString(), cwd: repo, message: { content: 'worker_done id=1' } },
@@ -166,6 +167,7 @@ test('opencode database returns owner words and pasted text, drops tool output, 
   const insertMsg = db.prepare('insert into session_message values (?,?,?,?,?)');
   insertSession.run('ses_1', repo, null, 1000);
   insertMsg.run('m1', 'ses_1', 'assistant', T0 - 5000, JSON.stringify({ text: 'assistant says before' }));
+  insertMsg.run('no-reply', 'ses_1', 'assistant', T0 - 4500, JSON.stringify({ text: ' \nNO_REPLY  ' }));
   insertMsg.run('m2', 'ses_1', 'user', T0 - 4000, JSON.stringify({ content: [{ type: 'tool_result', content: 'tool output' }] }));
   insertMsg.run('m3', 'ses_1', 'user', T0 - 3000, JSON.stringify({ text: '[Request from bot]\nplease do x' }));
   insertMsg.run('m4', 'ses_1', 'user', T0 - 2500, JSON.stringify({ text: 'worker_done id=1' }));
@@ -202,6 +204,7 @@ test('agy transcript returns owner words and pasted text, drops tool output, age
   mkdirSync(logs, { recursive: true });
   const records = [
     { type: 'PLANNER_RESPONSE', created_at: new Date(T0 - 5000).toISOString(), content: 'assistant says before' },
+    { type: 'PLANNER_RESPONSE', created_at: new Date(T0 - 4500).toISOString(), content: ' \nNO_REPLY  ' },
     { type: 'TOOL_RESPONSE', created_at: new Date(T0 - 4000).toISOString(), content: 'tool output' },
     { type: 'USER_INPUT', created_at: new Date(T0 - 3000).toISOString(), content: '<USER_REQUEST>[Request from bot]\nplease do x</USER_REQUEST>' },
     { type: 'USER_INPUT', created_at: new Date(T0 - 2500).toISOString(), content: '<USER_REQUEST>worker_done id=1</USER_REQUEST>' },

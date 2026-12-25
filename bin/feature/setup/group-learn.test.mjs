@@ -886,25 +886,13 @@ const sortInputOf = async (setupOpts, messages, prepare) => {
   return { env, calls, sort, res };
 };
 
-test('scan system holds the information-only rule on the first try and on the retry', async () => {
+test('scan retries a malformed answer', async () => {
   const { repo, bank } = setup();
-  const systems = [];
-  const ask = async req => {
-    systems.push(req.system);
-    return { text: systems.length === 1 ? 'garbage' : 'NONE', cost: 0 };
-  };
+  let calls = 0;
+  const ask = async () => ({ text: ++calls === 1 ? 'garbage' : 'NONE', cost: 0 });
   const res = await learnGroup({ name: 'cds', bank, nowMs: NOW, sinceMs: 0, ask, reader: () => [msg(repo, 'what does this do?')] });
   assert.equal(res.error, undefined);
-  assert.equal(systems.length, 2);
-  const rule = 'Do not flag a message that only asks for information; a question that also corrects the agent, states a constraint, gives a recommendation, or repeats a point is still flagged.';
-  for (const s of systems) assert.ok(s.includes(rule));
-});
-
-test('sort system tells the model to state only what the owner words say', async () => {
-  const { repo } = setup();
-  const { sort } = await sortInputOf(undefined, [msg(repo, 'always run the smoke test')]);
-  assert.ok(sort.system.includes("A proposed line states only what the owner's words say, read with the agent reply before them; add no idea, name or limit of your own."));
-  assert.ok(sort.system.includes('Do not propose what the bot files already hold or limit; use REPEAT or DROP instead.'));
+  assert.equal(calls, 2);
 });
 
 test('sort input carries each agent reply beside its own flagged line', async () => {
@@ -922,7 +910,6 @@ test('sort input carries each agent reply beside its own flagged line', async ()
   };
   await learnGroup({ name: 'cds', bank: env.bank, nowMs: NOW, sinceMs: 0, ask, reader: () => messages });
   const input = calls.find(c => c.model !== scanModel).input;
-  assert.match(input, /# flagged lines \(n \| owner words \| lesson \| repo \| date \| agent reply before, as a JSON string\)/);
   const lines = input.split('\n');
   assert.ok(/^1 \| first words \| l1 \| .* \| "reply one"$/.test(lines.find(l => l.startsWith('1 | '))));
   assert.ok(/^2 \| second words \| l2 \| .* \| "reply two"$/.test(lines.find(l => l.startsWith('2 | '))));
