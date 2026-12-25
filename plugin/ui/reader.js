@@ -54,8 +54,8 @@
   B.historyState = () => ({ history: [...history], index, canBack: index > 0, canForward: index >= 0 && index < history.length - 1 });
 
   B.render = () => {
-    const back = document.querySelector('[data-nav="back"]');
-    const fwd = document.querySelector('[data-nav="forward"]');
+    const back = /** @type {HTMLButtonElement | null} */ (document.querySelector('[data-nav="back"]'));
+    const fwd = /** @type {HTMLButtonElement | null} */ (document.querySelector('[data-nav="forward"]'));
     if (back) back.disabled = !(index > 0);
     if (fwd) fwd.disabled = !(index >= 0 && index < history.length - 1);
     const label = $('#rlabel');
