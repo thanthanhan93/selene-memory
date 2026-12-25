@@ -1,0 +1,44 @@
+# Owner Events Contract (v1)
+
+SM-43 defines the versioned contract for identifying one real owner event once across sources (`claude`, `opencode`, `agy`, `inbox`) while keeping per-group processing state independent.
+
+## Event Shape (`OWNER_EVENT_VERSION = 1`)
+
+Built by `buildOwnerEvent()` in `bin/entity/owner-events.mjs`:
+
+- `version`: `1`
+- `sourceId`: `${source}:${session ?? 'unknown'}:${sourceEventId}`
+- `source`: `'claude' | 'opencode' | 'agy' | 'inbox'`
+- `sourceEventId`: original source event ID (Claude `uuid`/`id`, OpenCode `session_message.id`, agy `id`/`event_id`/`step:<n>`, inbox `inbox:<uuid>`, or `line:<n>` fallback)
+- `batchId`: batch-local identifier (`1`, `2`, ... or `i1`, `i2`, ...)
+- `provenance`: `'owner' | 'machine' | 'unknown'`
+- `provenanceReason`: short classification reason (for example `human_origin`, `dispatch_header`, `transcript_user`, `turn_origin_human`, `turn_origin_machine`, `origin_non_human`, `unknown`)
+- `at`: ISO timestamp string or `null` when unknown
+- `session`: session/conversation identifier string or `null`
+- `repo`: repository or working directory path or `null`
+- `groups`: sorted unique array of group names entitled to process the event
+- `evidenceRef`: deterministic opaque reference `ev:<16-hex>` derived from SHA-256 of `sourceId`
+- `hasReply`: boolean indicating whether a preceding assistant reply is available
+- `groupState`: map of `{ [groupName]: 'pending' | 'scanned' | 'applied' | 'failed' | 'skipped' }`
+
+## Invariants
+
+- Distinct events with identical message text in the same minute both survive; deduplication keys on `sourceId`, not text+minute.
+- Provenance is classified per event, not by banning an entire session or enforcing a minimum message length.
+- Inbox items deduplicate against chat events only when `sourceLink` matches a verified `sourceId` or (`session` + `sourceEventId`).
+- When multiple groups run together in `runLearn`, a mirrored event sharing the same `sourceId` is scanned once and its scan result is routed to every eligible group.
+- On partial group failure, successful groups commit their cursor/seen set/`events-state.json` entry (`applied`) and clear their processed inbox items; failed groups keep their cursor, mark `events-state.json` as `failed`, and keep unprocessed inbox items.
+
+## Local Unsynced Storage
+
+All private event payloads and event-level state live under `<bank>/.cache/` (protected by `.cache/.gitignore` = `*\n`):
+
+- `<bank>/.cache/owner-evidence/<16-hex>.json`: local evidence payload written atomically with mode `0o600` (`version`, `sourceId`, `evidenceRef`, `msg`, `before`, `repo`, `session`, `at`, `sourceEventId`, `meta`).
+- `<bank>/.cache/group-learn/events-state.json`: per-group event processing state keyed by `sourceId`. Contains only `evidenceRef` and per-group `{ state, at, errorCode? }` — never raw message text or reply text.
+
+## Known Synced-Storage Boundary (SM-44)
+
+Existing synced files still retain owner/reply text for compatibility with `plugin/` (Học UI) and existing tests until SM-44 migrates those readers:
+
+- `groups/learn/<day>.jsonl`: `ownerWords` and `agentReply`
+- `groups/<group>/cases.jsonl`: `text`
