@@ -279,24 +279,40 @@ test('guide changed during the run aborts with error and keeps inbox and cursor 
 
 test('failed model call leaves inbox, guide, cases and cursor bytes unchanged', async () => {
   const casesRaw = JSON.stringify({ at: '2026-12-20T00:00:00.000Z', text: 'old words', lesson: 'Old lesson.', count: 1, status: 'active' }) + '\n';
-  const badAsks = [
-    { prefix: 'throw', ask: async () => { throw new Error('model down'); }, error: /model down/ },
-    { prefix: 'garbage', ask: async req => (req.model === scanModel ? { text: 'looks fine', cost: 0.1 } : { text: '', cost: 0.1 }), error: /scan/i },
-  ];
-  for (const { prefix, ask, error } of badAsks) {
-    const { bank, repo, dir } = setup();
-    writeFileSync(join(dir, 'inbox.jsonl'), JSON.stringify({ at: '2026-12-23T19:00:00.000Z', text: 'check the smoke test first' }) + '\n');
-    writeFileSync(join(dir, 'cases.jsonl'), casesRaw);
-    seedCursor(bank, 'cds', { lastRunAt: '2026-12-23T19:59:00.000Z', runs: 3 });
-    const files = [join(dir, 'inbox.jsonl'), join(dir, 'guide.md'), join(dir, 'cases.jsonl'), join(bank, '.cache', 'group-learn', 'cds.json')];
-    const before = files.map(f => readFileSync(f, 'utf8'));
-    const res = await learnGroup({
-      name: 'cds', bank, dry: false, nowMs: NOW, sinceMs: 0, ask,
-      reader: () => [msg(repo, 'always run the smoke test')],
-    });
-    assert.match(res.error ?? '', error, prefix);
-    assert.deepEqual(files.map(f => readFileSync(f, 'utf8')), before, prefix);
-  }
+  const { bank, repo, dir } = setup();
+  writeFileSync(join(dir, 'inbox.jsonl'), JSON.stringify({ at: '2026-12-23T19:00:00.000Z', text: 'check the smoke test first' }) + '\n');
+  writeFileSync(join(dir, 'cases.jsonl'), casesRaw);
+  seedCursor(bank, 'cds', { lastRunAt: '2026-12-23T19:59:00.000Z', runs: 3 });
+  const files = [join(dir, 'inbox.jsonl'), join(dir, 'guide.md'), join(dir, 'cases.jsonl'), join(bank, '.cache', 'group-learn', 'cds.json')];
+  const before = files.map(f => readFileSync(f, 'utf8'));
+  const res = await learnGroup({
+    name: 'cds', bank, dry: false, nowMs: NOW, sinceMs: 0,
+    ask: async () => { throw new Error('model down'); },
+    reader: () => [msg(repo, 'always run the smoke test')],
+  });
+  assert.match(res.error ?? '', /model down/);
+  assert.deepEqual(files.map(f => readFileSync(f, 'utf8')), before);
+});
+
+test('garbage scan output leaves unprocessed message for next run without advancing cursor', async () => {
+  const casesRaw = JSON.stringify({ at: '2026-12-20T00:00:00.000Z', text: 'old words', lesson: 'Old lesson.', count: 1, status: 'active' }) + '\n';
+  const { bank, repo, dir } = setup();
+  writeFileSync(join(dir, 'inbox.jsonl'), JSON.stringify({ at: '2026-12-23T19:00:00.000Z', text: 'check the smoke test first' }) + '\n');
+  writeFileSync(join(dir, 'cases.jsonl'), casesRaw);
+  seedCursor(bank, 'cds', { lastRunAt: '2026-12-23T19:59:00.000Z', runs: 3 });
+  const res = await learnGroup({
+    name: 'cds', bank, dry: false, nowMs: NOW, sinceMs: 0,
+    ask: async req => (req.model === scanModel ? { text: 'looks fine', cost: 0.1 } : { text: '', cost: 0.1 }),
+    reader: () => [msg(repo, 'always run the smoke test')],
+  });
+  assert.equal(res.error, undefined);
+  assert.match(res.report, /unprocessed scan line; cursor not advanced/);
+  assert.match(res.report, /unprocessed inbox line kept/);
+  assert.equal(readFileSync(join(dir, 'guide.md'), 'utf8'), '# Guide\n\n- Run the smoke test before opening a PR.\n');
+  assert.equal(readFileSync(join(dir, 'cases.jsonl'), 'utf8'), casesRaw);
+  const cursor = JSON.parse(readFileSync(join(bank, '.cache', 'group-learn', 'cds.json'), 'utf8'));
+  assert.equal(cursor.lastRunAt, '2026-12-23T19:59:00.000Z');
+  assert.deepEqual(cursor.seen, []);
 });
 
 test('report write failure leaves inbox, guide, howto, cases and cursor bytes unchanged', async () => {
@@ -1092,4 +1108,49 @@ test('agentReply in proposals is clipped to one line and last report_reply_max_c
   assert.equal(storedReply.length, maxChars);
   assert.ok(storedReply.endsWith('TAIL_END'));
   assert.ok(res.report.includes(`agent reply: ${JSON.stringify(storedReply)}`));
+});
+
+test('message still invalid after final scan attempt is reported unprocessed and stays for next run while rest finishes', async () => {
+  const { bank, repo, dir } = setup({ autoApply: true });
+  seedCursor(bank, 'cds', { lastRunAt: '2026-12-23T00:00:00.000Z', runs: 3 });
+  const m1 = { n: 1, ms: NOW - 2000, d: '2026-12-23T19:59', cli: 'claude', cwd: repo, before: 'reply 1', msg: 'valid rule' };
+  const m2 = { n: 2, ms: NOW - 1000, d: '2026-12-23T19:59', cli: 'claude', cwd: repo, before: 'reply 2', msg: 'bad rule' };
+  const r1 = await learnGroup({
+    name: 'cds', bank, nowMs: NOW,
+    reader: () => [m1, m2],
+    ask: async req => {
+      if (req.model === scanModel) {
+        if (req.input.includes('"n":1')) return { text: '1 | valid rule | Valid lesson.\n2 | bad rule | ', cost: 0.1 };
+        return { text: '2 | bad rule | ', cost: 0.1 };
+      }
+      return { text: '1 | ADD | guide | Valid lesson.', cost: 0.1 };
+    },
+  });
+  assert.equal(r1.error, undefined);
+  assert.match(readFileSync(join(dir, 'guide.md'), 'utf8'), /- Valid lesson\./);
+  assert.match(r1.report, /unprocessed scan line; cursor not advanced/);
+  assert.match(r1.report, /owner words: "bad rule"/);
+  const c1 = JSON.parse(readFileSync(join(bank, '.cache', 'group-learn', 'cds.json'), 'utf8'));
+  assert.equal(c1.lastRunAt, '2026-12-23T00:00:00.000Z');
+  assert.equal(c1.seen.length, 1);
+
+  const scanInputs = [];
+  const r2 = await learnGroup({
+    name: 'cds', bank, nowMs: NOW + 1000,
+    reader: () => [m1, m2],
+    ask: async req => {
+      if (req.model === scanModel) {
+        scanInputs.push(req.input);
+        return { text: '2 | bad rule | Fixed lesson.', cost: 0.1 };
+      }
+      return { text: '2 | ADD | guide | Fixed lesson.', cost: 0.1 };
+    },
+  });
+  assert.equal(r2.error, undefined);
+  assert.ok(!scanInputs.join('\n').includes('valid rule'));
+  assert.ok(scanInputs.join('\n').includes('bad rule'));
+  assert.match(readFileSync(join(dir, 'guide.md'), 'utf8'), /- Fixed lesson\./);
+  const c2 = JSON.parse(readFileSync(join(bank, '.cache', 'group-learn', 'cds.json'), 'utf8'));
+  assert.equal(c2.lastRunAt, new Date(NOW + 1000).toISOString());
+  assert.equal(c2.seen.length, 2);
 });

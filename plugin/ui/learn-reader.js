@@ -10,7 +10,6 @@
     done: ['ok', 'Đã xong'],
     empty: ['', 'Trống'],
     failed: ['bad-t', 'Lỗi'],
-    unapproved: ['wait', 'Chưa duyệt'],
   };
 
   const DEC_TAG = {
@@ -151,7 +150,7 @@
   /** @param {any[]} items */
   function unapprovedHtml(items) {
     if (!Array.isArray(items) || !items.length) return '';
-    return `<section class="unapp"><h2>Thay đổi chưa duyệt</h2>`
+    return `<section class="unapp"><h2>Sửa ngoài tab Học</h2>`
       + items.map(u => `<div class="hist-item">`
         + `<div class="hist-h"><code class="num">${esc(u.target || '')}</code><span class="tag wait num">${esc(u.shortSha || '')}</span></div>`
         + diffLinesHtml(u.lines || [])
@@ -170,8 +169,10 @@
       return '<div class="lin"><div class="big"><b>Chưa có lần học nào</b>Khi có đề xuất học mới, danh sách sẽ hiện ở đây.</div></div>';
     }
     if (data.state === 'empty') {
+      const outside = unapprovedHtml(data.unapproved || []);
       return `<div class="lin"><div class="lh"><h1>Ngày ${esc(dmy(data.day))}</h1>${tagHtml('empty', DAY_TAG)}</div>`
-        + '<div class="big"><b>Ngày này trống</b>Không có đề xuất nào.</div></div>';
+        + (outside || '<div class="big"><b>Ngày này trống</b>Không có đề xuất nào.</div>')
+        + `</div>`;
     }
     const lines = Array.isArray(data.lines) ? data.lines : [];
     const waiting = lines.filter(p => p.decision && p.decision.status === 'waiting');
@@ -179,9 +180,7 @@
     const recBtn = data.recommendedCount > 0
       ? `<button class="go p" data-learn-recs="${esc(data.day)}"${busy ? ' disabled' : ''}>Làm theo gợi ý (${esc(data.recommendedCount)})</button>`
       : '';
-    const countText = data.count === 0 && data.state === 'unapproved'
-      ? `${(data.unapproved || []).length} thay đổi chưa duyệt`
-      : `${data.waiting} / ${data.count} chờ`;
+    const countText = `${data.waiting} / ${data.count} chờ`;
 
     return `<div class="lin">`
       + `<header class="lh">`
@@ -219,7 +218,7 @@
           ? `<p class="soft num">+${esc(c.added || 0)} / -${esc(c.removed || 0)} dòng (trước ngày học đầu tiên)</p>`
           : diffLinesHtml(c.lines || []);
         return `<div class="hist-item">`
-          + `<div class="hist-h"><code class="num">${esc(c.shortSha || '')}</code><span class="soft num">${esc(dmy(String(c.at || '').slice(0, 10)))}</span><span class="el">${esc(c.subject || '')}</span>${c.unapproved ? '<span class="tag wait">Chưa duyệt</span>' : ''}</div>`
+          + `<div class="hist-h"><code class="num">${esc(c.shortSha || '')}</code><span class="soft num">${esc(dmy(String(c.at || '').slice(0, 10)))}</span><span class="el">${esc(c.subject || '')}</span>${c.unapproved ? '<span class="tag wait">Sửa ngoài tab Học</span>' : ''}</div>`
           + body
           + `</div>`;
       }).join('')}</section>`
