@@ -115,6 +115,26 @@ test('bank sync: holds back a secret file while committing and pushing the rest'
   assert.match(g(env.bank, 'status', '--porcelain', '-uall'), /\?\? work\/myproj\/secret\.md/);
 });
 
+test('bank sync: holds back a secret in an .html file under docs/ and work/<p>/docs/', () => {
+  const env = mkSyncRepos();
+  const token = 'ghp_' + 'a'.repeat(36);
+  const docs = ['docs/p/page.html', 'work/p/docs/page.html'];
+  for (const rel of docs) put(env.bank, rel, `<p>token ${token}</p>\n`);
+  g(env.bank, 'add', 'docs/p/page.html');
+  put(env.bank, 'knowledge/clean.md', '# Clean\n');
+  const r = run(env.bank, env.bank, 'sync');
+  assert.equal(r.status, 0, r.stderr);
+  assert.deepEqual(r.stderr.trim().split('\n').sort(), docs.map(p => `bank sync: held back ${p} (possible secret github token)`).sort());
+  const snaps = snapshots(env.bank);
+  assert.equal(snaps.length, 1);
+  assert.deepEqual(filesOf(env.bank, snaps[0]), ['knowledge/clean.md']);
+  for (const rel of docs) {
+    assert.equal(readFileSync(join(env.bank, rel), 'utf8'), `<p>token ${token}</p>\n`);
+    assert.ok(g(env.bank, 'status', '--porcelain', '-uall').includes(`?? ${rel}`), rel);
+  }
+  assert.ok(!g(env.bank, 'log', '-p', '--all', '--format=%s').includes(token));
+});
+
 test('bank sync: held-back secret keeps a staged clean version committed while the worktree secret stays local', () => {
   const env = mkSyncRepos();
   const token = 'ghp_' + 'a'.repeat(36);

@@ -416,20 +416,37 @@ test('incremental: unchanged not re-embedded, changed re-indexed, deleted remove
   rmSync(b, { recursive: true });
 });
 
-test('bank docs are searchable and removed from results when deleted', async () => {
+test('bank docs are not indexed: Markdown under bank docs/ is not searchable', async () => {
   const b = mk();
   put(b, 'docs/p/x.md', '# Distinctive manual\n\nquokka reference\n');
   put(b, 'docs/p/no-heading.md', 'quokka fallback\n');
-  put(b, 'docs/p/invalid.md', '---\ninvalid_at: retired\n---\n# Hidden\n\nquokka\n');
-  let hits = (await searchFull(b, 'quokka', { mode: 'fts' })).hits;
-  assert.deepEqual(hits.map(h => [h.path, h.summary]).sort(), [
-    ['docs/p/no-heading.md', 'no-heading.md'],
-    ['docs/p/x.md', 'Distinctive manual'],
-  ]);
-  assert.equal((await searchFull(b, 'backoff', { mode: 'fts' })).hits[0].path, 'knowledge/p/retry.md');
-  rmSync(join(b, 'docs/p/x.md'));
-  hits = (await searchFull(b, 'quokka', { mode: 'fts' })).hits;
-  assert.deepEqual(hits.map(h => h.path), ['docs/p/no-heading.md']);
+  assert.deepEqual(await search(b, 'quokka', { mode: 'fts' }), []);
+  const hybrid = await search(b, 'quokka', { embed: async ts => ts.map(() => [1, 0, 0]), k: 10 });
+  assert.ok(hybrid.every(h => !h.path.startsWith('docs/')));
+  assert.equal((await search(b, 'backoff', { mode: 'fts' }))[0].path, 'knowledge/p/retry.md');
+  rmSync(b, { recursive: true });
+});
+
+test('legacy bank docs rows are dropped from notes, fts and vecs on the next search', async () => {
+  const b = mk();
+  const docsPath = 'docs/p/x.md';
+  put(b, docsPath, '# Distinctive manual\n\nquokka reference\n');
+  mkdirSync(join(b, '.cache'), { recursive: true });
+  const db = new DatabaseSync(join(b, '.cache', 'bank.db'));
+  db.exec(`CREATE TABLE notes(path TEXT PRIMARY KEY, hash TEXT, summary TEXT);
+    CREATE VIRTUAL TABLE fts USING fts5(path UNINDEXED, summary, body, tokenize="porter unicode61 remove_diacritics 2");
+    CREATE TABLE vecs(path TEXT, chunk INTEGER, model TEXT, dim INTEGER, vec BLOB, head TEXT, PRIMARY KEY(path, chunk))`);
+  db.prepare('INSERT INTO notes(path, hash, summary) VALUES(?,?,?)').run(docsPath, 'legacy-hash', 'Distinctive manual');
+  db.prepare('INSERT INTO fts(path, summary, body) VALUES(?,?,?)').run(docsPath, 'Distinctive manual', '# Distinctive manual\n\nquokka reference');
+  db.prepare('INSERT INTO vecs(path, chunk, model, dim, vec, head) VALUES(?,?,?,?,?,?)').run(docsPath, 0, 'bge-m3', 3, new Uint8Array(Float32Array.from([1, 0, 0]).buffer), 'quokka');
+  db.close();
+  assert.deepEqual((await search(b, 'quokka', { mode: 'fts' })).map(h => h.path), []);
+  const check = new DatabaseSync(join(b, '.cache', 'bank.db'));
+  try {
+    for (const t of ['notes', 'fts', 'vecs']) {
+      assert.equal(/** @type {{ n: number }} */ (check.prepare(`SELECT count(*) n FROM ${t} WHERE path=?`).get(docsPath)).n, 0, t);
+    }
+  } finally { check.close(); }
   rmSync(b, { recursive: true });
 });
 

@@ -9,7 +9,7 @@ import { takeLock, lockToken, releaseLock } from '../../infra/lock.mjs';
 import { cacheRoot, initCacheDir } from '../../entity/cache.mjs';
 import { spawnBankBg } from '../../infra/bg.mjs';
 import { isDir } from '../../infra/fs.mjs';
-import { secretHits, scanExempt } from '../../infra/secrets.mjs';
+import { secretHits } from '../../infra/secrets.mjs';
 import { today } from '../../infra/time.mjs';
 import { spawnDetached } from '../../infra/detach.mjs';
 import { usageError } from '../../infra/help.mjs';
@@ -17,7 +17,7 @@ import { usageError } from '../../infra/help.mjs';
 /** @param {string} text */
 const secretIn = text => secretHits(text)[0]?.name;
 /** @param {string} rel */
-export const secretOf = rel => { if (scanExempt(rel)) return; try { return secretIn(readFileSync(join(BANK, rel), 'utf8')); } catch {} };
+export const secretOf = rel => { try { return secretIn(readFileSync(join(BANK, rel), 'utf8')); } catch {} };
 /** @param {{ stdout: string, stderr: string }} r */
 const firstLine = r => (r.stderr || r.stdout || '').split(/\r?\n/).map(s => s.trim()).filter(Boolean)[0] || 'failed';
 /** @param {number} ms @returns {Promise<void>} */
@@ -66,7 +66,6 @@ const runGit = async (args, timeout = gitLongMs()) => {
 
 /** @param {string} rel */
 const stagedSecretOf = async rel => {
-  if (scanExempt(rel)) return undefined;
   const res = await runGit(['show', `:0:${rel}`]);
   if (res.status !== 0) throw new Error(`cannot read staged ${rel}: ${firstLine(res)}`);
   return secretIn(res.stdout);

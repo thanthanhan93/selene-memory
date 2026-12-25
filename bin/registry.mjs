@@ -10,7 +10,7 @@ export const COMMANDS = [
     name: 'search',
     section: 'everyday',
     summary: 'find notes',
-    description: 'Search knowledge notes and bank docs.',
+    description: 'Search knowledge notes.',
     flags: [
       { flag: '--k N', description: 'return at most N hits (default 5)' },
       { flag: '--fts-only', description: 'use keyword search only' },
