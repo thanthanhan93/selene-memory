@@ -8,6 +8,7 @@ import { redact, secretHits } from '../infra/secrets.mjs';
 import { DATE_RE } from '../infra/time.mjs';
 import { cacheRoot, initCacheDir } from './cache.mjs';
 import { groupsRoot } from './group-memory.mjs';
+import { readEvidence } from './owner-events.mjs';
 
 export const LEARN_DIR_NAME = 'learn';
 export const PROPOSAL_STATUSES = ['waiting', 'accepted', 'rejected', 'failed'];
@@ -276,6 +277,80 @@ export function listProposalsByFile(target, { bank = BANK } = {}) {
     }
   }
   return out.sort((a, b) => b.day.localeCompare(a.day) || (Number(a.number) || 0) - (Number(b.number) || 0));
+}
+
+const EV_REF_RE = /^ev:[0-9a-f]{16}$/;
+
+/** @param {Record<string, any>} proposal @param {string} [bank] */
+export function hydrateProposal(proposal, bank = BANK) {
+  if (!proposal || typeof proposal !== 'object') return proposal;
+  const sources = Array.isArray(proposal.sources) ? proposal.sources : [];
+  const rawEvRefs = [];
+  const seenRefs = new Set();
+  for (const s of sources) {
+    if (typeof s?.evidenceRef === 'string' && EV_REF_RE.test(s.evidenceRef) && !seenRefs.has(s.evidenceRef)) {
+      seenRefs.add(s.evidenceRef);
+      rawEvRefs.push(s.evidenceRef);
+    }
+  }
+  if (!rawEvRefs.length) {
+    for (const id of proposal.evidenceIds ?? []) {
+      if (typeof id === 'string' && EV_REF_RE.test(id) && !seenRefs.has(id)) {
+        seenRefs.add(id);
+        rawEvRefs.push(id);
+      }
+    }
+  }
+  if (!rawEvRefs.length) return proposal;
+
+  /** @type {Map<string, Record<string, any>>} */
+  const loaded = new Map();
+  const missingEvidenceRefs = [];
+  for (const ref of rawEvRefs) {
+    const rec = readEvidence(bank, ref);
+    if (rec) loaded.set(ref, rec);
+    else missingEvidenceRefs.push(ref);
+  }
+
+  const hydratedSources = sources.map(s => {
+    const ref = typeof s?.evidenceRef === 'string' ? s.evidenceRef : '';
+    const rec = ref ? loaded.get(ref) : null;
+    if (!rec) {
+      if (ref && EV_REF_RE.test(ref)) return { ...s, missingEvidence: true };
+      return s;
+    }
+    return {
+      ...s,
+      ownerWords: typeof s.ownerWords === 'string' && s.ownerWords ? s.ownerWords : String(rec.msg ?? ''),
+      agentReply: typeof s.agentReply === 'string' && s.agentReply ? s.agentReply : String(rec.before ?? ''),
+      ...(s.at ? {} : (rec.at ? { at: rec.at } : {})),
+      ...(s.repo ? {} : (rec.repo ? { repo: rec.repo } : {})),
+      ...(s.session ? {} : (rec.session ? { session: rec.session } : {})),
+    };
+  });
+
+  const firstLoadedRef = rawEvRefs.find(ref => loaded.has(ref));
+  const firstLoaded = firstLoadedRef ? loaded.get(firstLoadedRef) : null;
+  const targets = Array.isArray(proposal.targets)
+    ? proposal.targets.map(t => {
+      const hasWords = typeof t.ownerWords === 'string' && t.ownerWords !== '';
+      const hasReply = typeof t.agentReply === 'string' && t.agentReply !== '';
+      if (hasWords && hasReply) return t;
+      if (!firstLoaded) return t;
+      return {
+        ...t,
+        ownerWords: hasWords ? t.ownerWords : String(firstLoaded.msg ?? ''),
+        agentReply: hasReply ? t.agentReply : String(firstLoaded.before ?? ''),
+      };
+    })
+    : proposal.targets;
+
+  return {
+    ...proposal,
+    targets,
+    ...(sources.length ? { sources: hydratedSources } : {}),
+    ...(missingEvidenceRefs.length ? { missingEvidence: true, missingEvidenceRefs } : {}),
+  };
 }
 
 /** @param {string} target */

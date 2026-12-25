@@ -62,8 +62,8 @@ function put(root, rel, s) {
   writeFileSync(f, s);
 }
 
-/** @param {string} work @param {string} label @param {boolean} [applies] @returns {Side} */
-function buildSide(work, label, applies = false) {
+/** @param {string} work @param {string} label @param {boolean} [applies] @param {'new' | 'poc'} [mode] @returns {Side} */
+function buildSide(work, label, applies = false, mode = 'poc') {
   const base = join(work, label);
   const home = join(base, 'home');
   const bank = join(base, 'bank');
@@ -87,14 +87,68 @@ function buildSide(work, label, applies = false) {
     { type: 'user', timestamp: OWNER_MS, cwd: repo, promptSource: 'typed', turnOrigin: 'human', entrypoint: 'cli', message: { content: OWNER_WORDS } },
   ].map(r => JSON.stringify(r)).join('\n') + '\n');
   const claude = join(stubs, 'claude');
-  writeFileSync(claude, [
-    '#!/bin/sh',
-    'cat >/dev/null',
-    'case "$*" in',
-    '  *"--model opus"*) printf \'%s\' \'{"result":"1 | ADD | guide | Run the smoke test first.\\ni1 | ADD | howto:ops.md | Do the smoke test before opening a PR.\\ni2 | ME | Keep replies short.","total_cost_usd":0.25}\' ;;',
-    '  *) printf \'%s\' \'{"result":"1 | always run the smoke test | Run the smoke test first.","total_cost_usd":0.25}\' ;;',
-    'esac',
-  ].join('\n'));
+  if (mode === 'new') {
+    writeFileSync(claude, `#!/usr/bin/env node
+const fs = require('node:fs');
+const input = fs.readFileSync(0, 'utf8');
+const args = process.argv.slice(2);
+const isSort = args.includes('opus');
+if (!isSort) {
+  const rows = input.split('\\n').filter(Boolean).map(l => JSON.parse(l));
+  const out = rows.map(r => JSON.stringify({ id: r.id, result: 'keep', reason: ${JSON.stringify(GUIDE_LESSON)} })).join('\\n');
+  process.stdout.write(JSON.stringify({ result: out, total_cost_usd: 0.25 }));
+  process.exit(0);
+}
+const marker = '# events\\n';
+const start = input.indexOf(marker);
+const events = start >= 0
+  ? input.slice(start + marker.length).split('\\n').filter(Boolean).map(l => JSON.parse(l))
+  : [];
+const byId = new Map(events.map(e => [e.id, e]));
+const ref = id => byId.get(id)?.evidenceId;
+const resp = {
+  events: [
+    { id: '1', pointIds: ['p1'] },
+    { id: 'i1', pointIds: ['p2'] },
+    { id: 'i2', pointIds: ['p3'] },
+  ],
+  points: [
+    {
+      id: 'p1', kind: 'proposal', evidenceIds: [ref('1')],
+      reason: 'Them quy tac vao guide.', op: 'add', target: 'guide', before: '',
+      text: ${JSON.stringify(GUIDE_LESSON)},
+      answers: ['yes', 'yes', 'yes', 'yes'],
+      title: 'Smoke test', situation: 'Mo PR', rule: 'Chay smoke test', recommendation: 'accept',
+    },
+    {
+      id: 'p2', kind: 'proposal', evidenceIds: [ref('i1')],
+      reason: 'Them quy tac vao howto.', op: 'add', target: 'howto:ops.md', before: '',
+      text: ${JSON.stringify(HOWTO_LESSON)},
+      answers: ['yes', 'yes', 'yes', 'yes'],
+      title: 'Ops smoke test', situation: 'Mo PR', rule: 'Chay smoke test', recommendation: 'accept',
+    },
+    {
+      id: 'p3', kind: 'proposal', evidenceIds: [ref('i2')],
+      reason: 'Them quy tac vao me.md.', op: 'add', target: 'me', before: '',
+      text: 'Keep replies short.',
+      answers: ['yes', 'yes', 'yes', 'yes'],
+      title: 'Tra loi ngan', situation: 'Moi repo', rule: 'Tra loi ngan gon', recommendation: 'accept',
+    },
+  ],
+  requests: [],
+};
+process.stdout.write(JSON.stringify({ result: JSON.stringify(resp), total_cost_usd: 0.25 }));
+`);
+  } else {
+    writeFileSync(claude, [
+      '#!/bin/sh',
+      'cat >/dev/null',
+      'case "$*" in',
+      '  *"--model opus"*) printf \'%s\' \'{"result":"1 | ADD | guide | Run the smoke test first.\\ni1 | ADD | howto:ops.md | Do the smoke test before opening a PR.\\ni2 | ME | Keep replies short.","total_cost_usd":0.25}\' ;;',
+      '  *) printf \'%s\' \'{"result":"1 | always run the smoke test | Run the smoke test first.","total_cost_usd":0.25}\' ;;',
+      'esac',
+    ].join('\n'));
+  }
   chmodSync(claude, 0o755);
   return { base, home, bank, repo, stubs };
 }
@@ -243,21 +297,55 @@ function compareScenario(pocRoot, newSide, pocSide, scenario, tally) {
     '  - agent reply: none',
   ];
   if (JSON.stringify(replyLines) !== JSON.stringify(expectedReplies)) return fail('agent replies', replyLines.join('\n'));
-  const comparableOut = newRun.out.split('\n').filter(line => !line.includes('agent reply:')).join('\n');
-  if (comparableOut !== pocRun.out) {
+  const hasReceipt = newRun.out.split('\n').some(line => line.startsWith('Receipt: '));
+  if (!hasReceipt) return fail('receipt line missing', newRun.out);
+  tally.total++; tally.passed++;
+  const newProposeOnly = { ...scenario, applies: false };
+  const newOutLines = newRun.out.split('\n').filter(line => !line.includes('agent reply:') && !line.startsWith('Receipt: '));
+  const pocOutLines = pocRun.out.split('\n');
+  if (scenario.applies) {
+    const newFiles = collectFiles(newSide);
+    for (const check of [...stdoutChecks(newRun.out, newProposeOnly), ...fileChecks(newFiles, newProposeOnly)]) {
+      if (!check.ok) return fail(check.name, check.detail);
+      tally.total++; tally.passed++;
+    }
+    const pocFiles = collectFiles(pocSide);
+    for (const check of [...stdoutChecks(pocRun.out, scenario), ...fileChecks(pocFiles, scenario)]) {
+      if (!check.ok) return fail(`poc ${check.name}`, check.detail);
+      tally.total++; tally.passed++;
+    }
+    const newCases = parseJsonl(newFiles['cases.jsonl']);
+    const hasDropped = newCases.some(c => c.lesson === DROPPED_LESSON && c.status === 'dropped');
+    const leakedInboxQuote = newCases.some(c => typeof c.text === 'string' && c.text.includes('Check the queue before a deploy.'));
+    if (!hasDropped) return fail('dropped case kept', newFiles['cases.jsonl']);
+    if (leakedInboxQuote) return fail('raw inbox quote leaked into cases.jsonl', newFiles['cases.jsonl']);
+    tally.total++; tally.passed++;
+    return true;
+  }
+  const comparableOut = newOutLines.join('\n');
+  if (comparableOut !== pocOutLines.join('\n')) {
     return fail('stdout', `--- new stdout ---\n${newRun.out}--- poc stdout ---\n${pocRun.out}--- new stderr ---\n${newRun.err}--- poc stderr ---\n${pocRun.err}`);
   }
   tally.total++; tally.passed++;
   const newFiles = collectFiles(newSide);
   const pocFiles = collectFiles(pocSide);
   for (const key of Object.keys(newFiles)) {
-    const ok = key === 'cursor' ? sameCursor(newFiles[key], pocFiles[key]) : newFiles[key] === pocFiles[key];
+    const ok = key === 'cursor'
+      ? sameCursor(newFiles[key], pocFiles[key])
+      : key === 'cases.jsonl'
+        ? (() => {
+          const nc = parseJsonl(newFiles[key]);
+          const pc = parseJsonl(pocFiles[key]);
+          return nc.length === pc.length
+            && nc.every((c, i) => c.lesson === pc[i].lesson && c.status === pc[i].status);
+        })()
+        : newFiles[key] === pocFiles[key];
     if (!ok) {
       return fail(key, `--- new ${key} ---\n${newFiles[key]}\n--- poc ${key} ---\n${pocFiles[key]}`);
     }
     tally.total++; tally.passed++;
   }
-  for (const check of [...stdoutChecks(newRun.out, scenario), ...fileChecks(newFiles, scenario)]) {
+  for (const check of [...stdoutChecks(newRun.out, newProposeOnly), ...fileChecks(newFiles, newProposeOnly)]) {
     if (!check.ok) return fail(check.name, check.detail);
     tally.total++; tally.passed++;
   }
@@ -284,8 +372,8 @@ function main() {
   const tally = { passed: 0, total: 0 };
   try {
     for (const s of SCENARIOS) {
-      const newSide = buildSide(work, `${s.name}-new`, s.applies);
-      const pocSide = buildSide(work, `${s.name}-poc`, s.applies);
+      const newSide = buildSide(work, `${s.name}-new`, s.applies, 'new');
+      const pocSide = buildSide(work, `${s.name}-poc`, s.applies, 'poc');
       seedCursor(newSide.bank, s.runs);
       seedCursor(pocSide.bank, s.runs);
       if (!compareScenario(pocRoot, newSide, pocSide, s, tally)) return 1;

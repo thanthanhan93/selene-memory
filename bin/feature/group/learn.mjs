@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { BANK } from '../../infra/roots.mjs';
@@ -296,6 +296,15 @@ function summarizeRun({ name, untilMs, dry, proposeOnly, files, messages, flags,
     return !!it && processedIds.has(it.id) && !unprocessedSortIds.has(it.id);
   });
   const allInputProcessed = keptInbox.length === 0 && keptLinkedInbox.length === 0 && unprocessedFlags.length === 0 && unprocessedScan.length === 0 && unprocessedSort.length === 0;
+  const incompleteReasons = [];
+  if (unprocessedScan.length) incompleteReasons.push(`${unprocessedScan.length} unprocessed scan event(s)`);
+  if (unprocessedSort.length) incompleteReasons.push(`${unprocessedSort.length} unprocessed sort event(s)`);
+  if (unprocessedFlags.length) incompleteReasons.push(`${unprocessedFlags.length} unprocessed flagged event(s)`);
+  if (keptInbox.length) incompleteReasons.push(`${keptInbox.length} retained inbox item(s)`);
+  if (keptLinkedInbox.length) incompleteReasons.push(`${keptLinkedInbox.length} retained linked inbox item(s)`);
+  result.incomplete = !allInputProcessed;
+  result.incompleteReasons = incompleteReasons;
+  result.hadInput = messages.length > 0 || inboxItems.length > 0 || linkedInboxItems.length > 0;
   return { result, writtenFiles, processedRaw, nextSeen, allInputProcessed };
 }
 
@@ -356,6 +365,39 @@ function recordEvidenceForMessages(bank, name, messages, dry) {
     evidenceRefs.set(sid, ref);
   }
   return evidenceRefs;
+}
+
+const inboxSourceId = (name, it) => {
+  if (it.sourceId && typeof it.sourceId === 'string') return it.sourceId;
+  const stableId = it.sourceEventId
+    ? String(it.sourceEventId)
+    : `hash:${createHash('sha256').update(`${it.at ?? ''}\0${it.text ?? ''}`).digest('hex').slice(0, 16)}`;
+  return `inbox:${it.session ?? name}:${stableId}`;
+};
+
+function recordEvidenceForInbox(bank, name, inboxItems, dry) {
+  return inboxItems.map(it => {
+    const sid = inboxSourceId(name, it);
+    const ref = dry
+      ? evRefFor(sid)
+      : storeEvidence(bank, sid, {
+        msg: String(it.text ?? ''),
+        before: '',
+        repo: name,
+        session: it.session ?? null,
+        at: it.at ?? null,
+        sourceEventId: it.sourceEventId ?? null,
+        meta: { cli: 'inbox', provenance: 'owner', provenanceReason: 'inbox_entry' },
+      });
+    return { ...it, sourceId: sid, evidenceRef: ref };
+  });
+}
+
+function isDecisionRelevantToGroup(p, name) {
+  const prefix = `groups/${name}/`;
+  return Array.isArray(p?.targets) && p.targets.some(t => (
+    t?.group === name || t?.target === 'me.md' || String(t?.target ?? '').startsWith(prefix)
+  ));
 }
 
 function recordGroupEventStates({ bank, name, at, messages, evidenceRefs, flags, unprocessedScan, unprocessedSort = [], processedIds, linkedInboxItems }) {
@@ -420,9 +462,10 @@ export async function learnGroup({ name, bank = BANK, dry = false, nowMs = Date.
     });
     pendingIssues = inputs.pendingIssues;
     loadedMessages = inputs.messages;
-    const priorDecisions = listAllProposals({ bank });
+    const allProposals = listAllProposals({ bank });
+    const priorDecisions = allProposals.filter(p => isDecisionRelevantToGroup(p, name));
     previouslyCommitted = priorDecisions
-      .filter(p => p.decision?.status === 'waiting' && Array.isArray(p.targets) && p.targets.some(t => t.group === name))
+      .filter(p => p.decision?.status === 'waiting')
       .map(p => ({ day: p.day, number: p.number }));
     if (!inputs.messages.length && !inputs.inboxItems.length && !inputs.linkedInboxItems.length) {
       return runNoInputOutcome({
@@ -433,6 +476,7 @@ export async function learnGroup({ name, bank = BANK, dry = false, nowMs = Date.
       });
     }
     evidenceRefs = recordEvidenceForMessages(bank, name, inputs.messages, dry);
+    const inboxWithRefs = recordEvidenceForInbox(bank, name, inputs.inboxItems, dry);
     const messagesWithRefs = inputs.messages.map(m => {
       const sid = eventSourceId(m);
       return { ...m, sourceId: sid, evidenceRef: evidenceRefs.get(sid) ?? evRefFor(sid) };
@@ -440,7 +484,7 @@ export async function learnGroup({ name, bank = BANK, dry = false, nowMs = Date.
     const casesBefore = existsSync(casesPath(name, bank)) ? readFileSync(casesPath(name, bank), 'utf8') : '';
     const model = await runModelPasses({
       name, bank, group: ctx.group,
-      messages: messagesWithRefs, inboxItems: inputs.inboxItems,
+      messages: messagesWithRefs, inboxItems: inboxWithRefs,
       files: inputs.files, ask, otherGroups, priorDecisions, prompts, scanSpec, sortSpec,
       sharedScanCache,
     });
@@ -449,7 +493,7 @@ export async function learnGroup({ name, bank = BANK, dry = false, nowMs = Date.
     hasCost = model.hasCost;
     const applied = applyPoints({
       points: model.points, events: model.events,
-      messages: messagesWithRefs, inboxItems: inputs.inboxItems,
+      messages: messagesWithRefs, inboxItems: inboxWithRefs,
       files: inputs.files, cases: model.cases,
       name, bank, at: ctx.at, otherGroups, priorDecisions, clipReply,
     });
@@ -458,7 +502,7 @@ export async function learnGroup({ name, bank = BANK, dry = false, nowMs = Date.
       files: inputs.files, messages: messagesWithRefs, flags: model.flags,
       unprocessedScan: model.unprocessedScan,
       unprocessedSort: model.unprocessedSort,
-      inboxItems: inputs.inboxItems, linkedInboxItems: inputs.linkedInboxItems, malformed: inputs.malformed,
+      inboxItems: inboxWithRefs, linkedInboxItems: inputs.linkedInboxItems, malformed: inputs.malformed,
       snapshotRaw: inputs.snapshotRaw, applied, pendingIssues,
       prevSeen: ctx.prevSeen, cost, tokens, hasCost,
     });
@@ -473,7 +517,7 @@ export async function learnGroup({ name, bank = BANK, dry = false, nowMs = Date.
       proposals, day,
       processedRaw: summary.processedRaw, shouldAdvance, at: ctx.at,
       prevCursor: ctx.prevCursor, resolvedSince: ctx.resolvedSince, cost, tokens,
-      flags: model.flags, inboxItems: inputs.inboxItems,
+      flags: model.flags, inboxItems: inboxWithRefs,
       runNumber: ctx.runNumber, prevRuns: ctx.prevRuns,
       pendingIssues, nextSeen: summary.nextSeen, result: summary.result, writeReport,
     });
@@ -619,12 +663,15 @@ async function runOneGroup({ name, bank, dry, nowMs, sinceMs, ask, reader, other
   }
   if (res.error) {
     tryOut(`${name}: error: ${res.error}\n`);
-    return { errorCode: 1, error: res.error };
+    return { errorCode: 1, error: res.error, previouslyCommitted: res.previouslyCommitted ?? [] };
   }
   if (dry) {
     const diff = !res.diff || res.diff.endsWith('\n') ? res.diff : `${res.diff}\n`;
     const report = res.report.endsWith('\n') ? res.report : `${res.report}\n`;
     if (!tryOut(`${diff}${report}${formatUsage(res)}`)) return { fatal: true };
+  }
+  if (res.incomplete) {
+    return { errorCode: 1, error: (res.incompleteReasons ?? []).join('; ') || 'incomplete run', result: res };
   }
   return { result: res };
 }
@@ -679,16 +726,39 @@ export async function runLearn(args = [], { bank = BANK, ask, reader, out = s =>
     if (step.fatal) return 1;
     if (step.errorCode) {
       code = step.errorCode;
-      receiptGroups.push({ group: name, status: 'error', created: [], updated: [], previouslyCommitted: [], errors: [step.error || 'group learn failed'] });
+      if (step.result) {
+        const r = step.result;
+        results.push(r);
+        receiptGroups.push({
+          group: name,
+          status: 'partial',
+          created: r.createdRefs ?? [],
+          updated: r.updatedRefs ?? [],
+          previouslyCommitted: r.previouslyCommitted ?? [],
+          errors: r.incompleteReasons ?? [step.error || 'incomplete run'],
+        });
+      } else {
+        receiptGroups.push({
+          group: name,
+          status: 'error',
+          created: [],
+          updated: [],
+          previouslyCommitted: step.previouslyCommitted ?? [],
+          errors: [step.error || 'group learn failed'],
+        });
+      }
       continue;
     }
     const r = step.result;
     results.push(r);
+    const created = r.createdRefs ?? [];
+    const updated = r.updatedRefs ?? [];
+    const isEmpty = !r.hadInput && created.length === 0 && updated.length === 0;
     receiptGroups.push({
       group: name,
-      status: 'ok',
-      created: r.createdRefs ?? [],
-      updated: r.updatedRefs ?? [],
+      status: isEmpty ? 'empty' : 'ok',
+      created,
+      updated,
       previouslyCommitted: r.previouslyCommitted ?? [],
       errors: [],
     });

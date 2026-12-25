@@ -55,8 +55,8 @@ function resolveSourcesForPoint(eventIds, byN, byI) {
       if (!it) continue;
       sources.push({
         eventId: id,
-        sourceId: it.sourceEventId ? `inbox:${it.session ?? 'unknown'}:${it.sourceEventId}` : id,
-        evidenceRef: id,
+        sourceId: it.sourceId ?? (it.sourceEventId ? `inbox:${it.session ?? 'unknown'}:${it.sourceEventId}` : null),
+        evidenceRef: it.evidenceRef ?? null,
         ownerWords: String(it.text ?? ''),
         agentReply: '',
         at: it.at ?? null,
@@ -70,7 +70,7 @@ function resolveSourcesForPoint(eventIds, byN, byI) {
     sources.push({
       eventId: id,
       sourceId: m.sourceId ?? null,
-      evidenceRef: m.evidenceRef ?? id,
+      evidenceRef: m.evidenceRef ?? null,
       ownerWords: String(m.msg ?? ''),
       agentReply: String(m.before ?? ''),
       at: m.at ?? m.d ?? null,
@@ -106,14 +106,14 @@ function enforceRecommendation(answers, notChecked, modelRec) {
   return 'reject';
 }
 
-function buildProposalTargets({ name, op, info, beforeLine, afterLine, guidePointer, ownerWords, agentReply }) {
+function buildProposalTargets({ name, op, info, beforeLine, afterLine, guidePointer }) {
   const primary = {
     group: name,
     target: info.targetPath,
     before: beforeLine,
     text: afterLine,
-    ownerWords,
-    agentReply,
+    ownerWords: '',
+    agentReply: '',
   };
   if (info.isNew && op === 'add' && typeof guidePointer === 'string' && guidePointer.trim()) {
     return [
@@ -123,8 +123,8 @@ function buildProposalTargets({ name, op, info, beforeLine, afterLine, guidePoin
         target: `groups/${name}/guide.md`,
         before: '',
         text: guidePointer.trim(),
-        ownerWords,
-        agentReply,
+        ownerWords: '',
+        agentReply: '',
       },
     ];
   }
@@ -206,7 +206,7 @@ export function applyPoints({
       continue;
     }
     if (p.kind === 'repeat') {
-      plannedCases.push({ text: primarySource.ownerWords, lesson: p.reason, at });
+      plannedCases.push({ text: '', lesson: p.reason, at, ...(primarySource.evidenceRef ? { evidenceRef: primarySource.evidenceRef } : {}) });
       continue;
     }
     if (p.kind === 'proposal') {
@@ -231,7 +231,7 @@ export function applyPoints({
           continue;
         }
         if (info.target !== 'me' && !info.isNew && hasLine(info.before, line)) {
-          plannedCases.push({ text: primarySource.ownerWords, lesson: stripDash(line), at });
+          plannedCases.push({ text: '', lesson: stripDash(line), at, ...(primarySource.evidenceRef ? { evidenceRef: primarySource.evidenceRef } : {}) });
           continue;
         }
         beforeLine = '';
@@ -292,15 +292,11 @@ export function applyPoints({
       beforeLine,
       afterLine,
       guidePointer: p.guidePointer,
-      ownerWords: ownerWordsClip,
-      agentReply: agentReplyClip,
     });
 
     const formattedSources = survivingSources.map(s => ({
       ...(s.sourceId ? { sourceId: s.sourceId } : {}),
       ...(s.evidenceRef ? { evidenceRef: s.evidenceRef } : {}),
-      ownerWords: s.ownerWords,
-      agentReply: clipReply(s.agentReply),
       ...(s.at ? { at: s.at } : {}),
       ...(s.repo ? { repo: s.repo } : {}),
       ...(s.session ? { session: s.session } : {}),
@@ -350,7 +346,7 @@ export function applyPoints({
         ...(info.isNew && p.guidePointer ? { guidePointer: p.guidePointer } : {}),
       });
     }
-    plannedCases.push({ text: primarySource.ownerWords, lesson: stripDash(afterLine || beforeLine), at });
+    plannedCases.push({ text: '', lesson: stripDash(afterLine || beforeLine), at, ...(primarySource.evidenceRef ? { evidenceRef: primarySource.evidenceRef } : {}) });
   }
 
   for (const ev of events ?? []) {

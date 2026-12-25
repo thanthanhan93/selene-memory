@@ -1,4 +1,5 @@
-import { mkdtempSync, existsSync, readFileSync, rmSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { existsSync, lstatSync, mkdtempSync, readFileSync, realpathSync, rmSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import { basename, join, resolve } from 'node:path';
 import { tmpdir } from 'node:os';
@@ -407,8 +408,11 @@ function validateProposalPoint(p, { targetIds, group, errors }) {
 /**
  * @param {string} text
  * @param {{
+ * @param {{
  *   eventIds: string[],
  *   evidenceIds: Set<string>,
+ *   eventRefByEventId?: Map<string, string>,
+ *   nonEventEvidenceIds?: Set<string>,
  *   catalogIds?: Set<string>,
  *   ruleIds: Set<string>,
  *   targetIds: Set<string>,
@@ -437,6 +441,21 @@ export function parseSortResponse(text, ctx) {
   const catalogIds = ctx.catalogIds ?? ctx.evidenceIds;
   const expectedEventSet = new Set(ctx.eventIds);
 
+  /** @type {Map<string, Set<string>>} */
+  const pointToEventIds = new Map();
+  for (const ev of obj.events) {
+    if (!isPlainObject(ev) || typeof ev.id !== 'string' || !expectedEventSet.has(ev.id) || !Array.isArray(ev.pointIds)) continue;
+    for (const pid of ev.pointIds) {
+      if (typeof pid !== 'string' || !pid) continue;
+      let set = pointToEventIds.get(pid);
+      if (!set) { set = new Set(); pointToEventIds.set(pid, set); }
+      set.add(ev.id);
+    }
+  }
+
+  const eventRefByEventId = ctx.eventRefByEventId;
+  const nonEventEvidenceIds = ctx.nonEventEvidenceIds;
+
   const pointsById = new Map();
   for (let i = 0; i < obj.points.length; i++) {
     const p = obj.points[i];
@@ -451,8 +470,20 @@ export function parseSortResponse(text, ctx) {
     if (!Array.isArray(p.evidenceIds) || !p.evidenceIds.every(id => typeof id === 'string')) {
       errors.push(`point ${p.id}: evidenceIds must be an array of strings`);
     } else {
+      const linkedEventIds = pointToEventIds.get(p.id) ?? new Set();
+      const linkedEventRefs = new Set();
+      if (eventRefByEventId) {
+        for (const eid of linkedEventIds) {
+          const ref = eventRefByEventId.get(eid);
+          if (ref) linkedEventRefs.add(ref);
+        }
+      }
       for (const evId of p.evidenceIds) {
-        if (!ctx.evidenceIds.has(evId)) errors.push(`point ${p.id}: unknown evidenceId ${evId}`);
+        if (!ctx.evidenceIds.has(evId)) {
+          errors.push(`point ${p.id}: unknown evidenceId ${evId}`);
+        } else if (eventRefByEventId && nonEventEvidenceIds && !nonEventEvidenceIds.has(evId) && !linkedEventRefs.has(evId)) {
+          errors.push(`point ${p.id}: evidenceId ${evId} is not linked to this point's events`);
+        }
       }
     }
     if (typeof p.reason !== 'string' || !p.reason.trim()) {
@@ -580,7 +611,45 @@ function buildRuleIds(files, meText) {
   return { ruleIds, rulesList };
 }
 
-function buildEvidenceCatalog({ meText, files, botFiles }) {
+const ALLOWED_REPO_DOCS = ['AGENTS.md', 'CLAUDE.md'];
+
+function readRepoDocFiles(group) {
+  const out = [];
+  const seenRepos = new Set();
+  const seenHashes = new Set();
+  for (const rawRepo of group.repos ?? []) {
+    if (typeof rawRepo !== 'string' || !rawRepo.trim()) continue;
+    let repoReal;
+    try { repoReal = realpathSync(resolve(rawRepo)); }
+    catch { continue; }
+    if (seenRepos.has(repoReal)) continue;
+    seenRepos.add(repoReal);
+    for (const file of ALLOWED_REPO_DOCS) {
+      const candidate = join(repoReal, file);
+      const st = lstatSync(candidate, { throwIfNoEntry: false });
+      if (!st || st.isSymbolicLink() || !st.isFile()) continue;
+      let real;
+      try { real = realpathSync(candidate); }
+      catch { continue; }
+      if (!underDir(real, repoReal)) continue;
+      let text;
+      try { text = readFileSync(real, 'utf8'); }
+      catch (e) {
+        console.error(`bank: group learn: ${candidate}: ${/** @type {Error} */ (e).message}`);
+        continue;
+      }
+      const trimmed = text.trim();
+      if (!trimmed) continue;
+      const hash = createHash('sha256').update(trimmed).digest('hex');
+      if (seenHashes.has(hash)) continue;
+      seenHashes.add(hash);
+      out.push({ repo: basename(repoReal) || 'repo', path: candidate, file, text: trimmed });
+    }
+  }
+  return out;
+}
+
+function buildEvidenceCatalog({ meText, files, botFiles, repoDocs = [] }) {
   /** @type {Map<string, { id: string, label: string, text: string }>} */
   const catalog = new Map();
   catalog.set('cat:me', { id: 'cat:me', label: 'me.md', text: meText });
@@ -592,6 +661,11 @@ function buildEvidenceCatalog({ meText, files, botFiles }) {
     const bf = botFiles[i];
     const id = `cat:bot:${i}:${bf.file}`;
     catalog.set(id, { id, label: `${bf.file} (${bf.path})`, text: bf.text });
+  }
+  for (let i = 0; i < repoDocs.length; i++) {
+    const rd = repoDocs[i];
+    const id = `cat:repo:${i}:${rd.file}`;
+    catalog.set(id, { id, label: `repo ${rd.repo}/${rd.file}`, text: rd.text });
   }
   return catalog;
 }
@@ -616,8 +690,8 @@ function buildInboxEventRecord(it, name) {
   return {
     id: it.id,
     source: 'inbox',
-    sourceId: it.sourceEventId ? `inbox:${it.session ?? 'unknown'}:${it.sourceEventId}` : it.id,
-    evidenceRef: it.id,
+    sourceId: it.sourceId ?? (it.sourceEventId ? `inbox:${it.session ?? 'unknown'}:${it.sourceEventId}` : it.id),
+    evidenceRef: it.evidenceRef ?? it.id,
     repo: name,
     at: it.at ?? '',
     ownerMessage: oneLine(it.text),
@@ -735,20 +809,26 @@ export async function sortDirectives({
   const mp = mePath(bank);
   const meText = existsSync(mp) ? readFileSync(mp, 'utf8').trim() : '';
   const botFiles = readBotFiles(group);
-  const catalog = buildEvidenceCatalog({ meText, files, botFiles });
+  const repoDocs = readRepoDocFiles(group);
+  const catalog = buildEvidenceCatalog({ meText, files, botFiles, repoDocs });
   const catalogEntries = [...catalog.values()].map(({ id, label }) => ({ id, label }));
   const catalogIds = new Set(catalog.keys());
   const { ruleIds } = buildRuleIds(files, meText);
   const targetIds = new Set(['me', ...files.keys()]);
 
+  const groupPrefix = `groups/${name}/`;
   const decisionIds = new Set();
   const decisionLines = [];
   for (const d of priorDecisions) {
     if (!d || typeof d.day !== 'string' || !Number.isInteger(d.number)) continue;
+    const targets = Array.isArray(d.targets) ? d.targets : [];
+    const relevant = targets.some(t => t?.group === name || t?.target === 'me.md' || String(t?.target ?? '').startsWith(groupPrefix));
+    if (!relevant) continue;
     const id = `dec:${d.day}#${d.number}`;
     decisionIds.add(id);
-    const first = d.targets?.[0] ?? {};
-    decisionLines.push(`- ${id} [${d.decision?.status ?? 'waiting'}] ${d.op} ${first.target ?? ''}: ${oneLine(first.text || first.before)}`);
+    const first = targets[0] ?? {};
+    const atSuffix = typeof d.decision?.at === 'string' && d.decision.at ? ` at=${d.decision.at}` : '';
+    decisionLines.push(`- ${id} [${d.decision?.status ?? 'waiting'}${atSuffix}] ${d.op} ${first.target ?? ''}: ${oneLine(first.text || first.before)}`);
   }
 
   const droppedLines = [];
@@ -775,6 +855,17 @@ export async function sortDirectives({
   for (const b of botFiles) {
     fixedSections.push(`# bot file ${b.path} (read only)\n${b.text.trim() || '(empty)'}`);
   }
+  const maxEvidenceBytes = cfg('group_memory.learn_evidence_max_bytes');
+  let includedRepoBytes = 0;
+  for (let i = 0; i < repoDocs.length; i++) {
+    const rd = repoDocs[i];
+    const section = `# repo doc ${rd.repo}/${rd.file} (read only)\n${rd.text}`;
+    const bytes = Buffer.byteLength(section, 'utf8');
+    if (includedRepoBytes + bytes <= maxEvidenceBytes) {
+      fixedSections.push(section);
+      includedRepoBytes += bytes;
+    }
+  }
 
   const allEvents = [
     ...flags.map(f => buildSortEventRecord(byN.get(f.n) || { n: f.n, msg: f.words, cli: 'claude', cwd: '', before: '' }, f, repoLabel)),
@@ -784,7 +875,6 @@ export async function sortDirectives({
   const max = cfg('group_memory.guide_max_chars');
   const maxRetries = cfg('group_memory.learn_validation_retries');
   const maxFollowupRounds = cfg('group_memory.learn_followup_max_rounds');
-  const maxEvidenceBytes = cfg('group_memory.learn_evidence_max_bytes');
   const system = sortSystem(sortProse, name, max, otherGroups);
   const limit = requestByteLimit(sortSpec.cli);
 
@@ -834,13 +924,17 @@ export async function sortDirectives({
     const chunk = chunks[cIdx];
     const eventIds = chunk.map(ev => ev.id);
     const inboxEventIds = new Set(chunk.filter(ev => ev.isInbox).map(ev => ev.id));
-    const evidenceIds = new Set([...catalogIds, ...decisionIds]);
+    const nonEventEvidenceIds = new Set([...catalogIds, ...decisionIds]);
+    const eventRefByEventId = new Map(chunk.map(ev => [ev.id, ev.evidenceRef]));
+    const evidenceIds = new Set(nonEventEvidenceIds);
     for (const ev of chunk) evidenceIds.add(ev.evidenceRef);
 
     const baseInput = makeChunkInput(chunk);
     const first = await runValidatedCall(baseInput, {
       eventIds,
       evidenceIds,
+      eventRefByEventId,
+      nonEventEvidenceIds,
       catalogIds,
       ruleIds,
       targetIds,
@@ -926,6 +1020,8 @@ export async function sortDirectives({
         const followup = await runValidatedCall(followupInput, {
           eventIds: followupEventIds,
           evidenceIds,
+          eventRefByEventId,
+          nonEventEvidenceIds,
           catalogIds,
           ruleIds,
           targetIds,

@@ -4,6 +4,7 @@ import { usageError } from '../../infra/help.mjs';
 import {
   PROPOSAL_STATUSES,
   explainProposals,
+  hydrateProposal,
   readDayProposals,
   listProposalDays,
   listProposalsByFile,
@@ -183,12 +184,12 @@ export function runProposals(args = [], { bank = BANK } = {}) {
       return 0;
     }
     if (parsed.mode === 'day') {
-      const proposals = readDayProposals(parsed.day, { bank });
+      const proposals = readDayProposals(parsed.day, { bank }).map(p => hydrateProposal(p, bank));
       if (parsed.json) console.log(JSON.stringify(proposals));
       else for (const p of proposals) console.log(formatProposalLine(p, false));
       return 0;
     }
-    const proposals = listProposalsByFile(parsed.file, { bank });
+    const proposals = listProposalsByFile(parsed.file, { bank }).map(p => hydrateProposal(p, bank));
     if (parsed.json) console.log(JSON.stringify(proposals));
     else if (!proposals.length) console.log('no proposals');
     else for (const p of proposals) console.log(formatProposalLine(p, true));

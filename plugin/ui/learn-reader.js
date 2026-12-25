@@ -77,6 +77,10 @@
     if (Array.isArray(p.evidenceIds) && p.evidenceIds.length) {
       rows.push(`<dt>Bằng chứng</dt><dd class="num">${esc(p.evidenceIds.join(', '))}</dd>`);
     }
+    if (p.missingEvidence) {
+      const refs = Array.isArray(p.missingEvidenceRefs) && p.missingEvidenceRefs.length ? ` (${esc(p.missingEvidenceRefs.join(', '))})` : '';
+      rows.push(`<dt>Dữ liệu gốc</dt><dd class="soft">Thiếu dữ liệu gốc cục bộ${refs}</dd>`);
+    }
     if (targets.length) rows.push(`<dt>Ghi vào</dt><dd>${targets.map(targetDiffHtml).join('')}</dd>`);
     return rows.length ? `<dl class="kv">${rows.join('')}</dl>` : '';
   }
