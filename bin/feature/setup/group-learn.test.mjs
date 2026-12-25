@@ -13,6 +13,7 @@ import { learnGroup, runLearn } from './group-learn.mjs';
 const scanModel = cfg('group_memory.learn_scan_model');
 const NOW = Date.parse('2026-12-23T20:00:00.000Z');
 
+/** @param {{ autoApply?: unknown }} [opts] */
 function setup({ autoApply } = {}) {
   const base = tmp('group-learn-');
   const bank = join(base, 'bank');
@@ -363,6 +364,7 @@ test('first run with no cursor and failing ask leaves no cursor file', async () 
   assert.equal(existsSync(join(bank, '.cache', 'group-learn', 'cds.json')), false);
 });
 
+/** @param {string} prefix @param {string[]} names @param {{ autoApply?: unknown }} [opts] */
 function cliSetup(prefix, names, { autoApply } = {}) {
   const base = tmp(prefix);
   const home = join(base, 'home');
