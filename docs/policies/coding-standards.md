@@ -19,7 +19,10 @@ Scope: `bin/`, `tools/`, `plugin/`. Reviewers and implementers check code agains
 ### Imports & layering
 - Imports go one way, no cycles, never upward: `bin/bank.mjs`/`bin/cmd/` (entry) -> `feature/` -> `entity/` -> `infra/`.
 - A `bin/cmd/` file is a thin descriptor that imports only `feature/`; `bin/registry.mjs` owns command names, help lines and the descriptor shape; a new command is one descriptor + one domain module.
-- `bin/feature/` is one folder per domain; a domain imports lower layers and the domains its DAG allows, never the `bin/feature/` root. Code two domains share moves down to `entity/`.
+- `bin/feature/` is one folder per domain; a domain imports lower layers, never the `bin/feature/` root. The only cross-domain edges are `bank/check` -> `guard`, `bank/check` -> `session` and `setup` -> `bank/check`. Code two domains share moves down to `entity/`.
+- `bin/` never imports `plugin/`.
+- `plugin/` (`plugin/lib/`, `plugin/ui/`): its worker reads files only under `groups/` and `knowledge/` for the Bank view, changes tickets only through `bank backlog status`, and imports `bin/entity/` and `bin/infra/` with no second parser.
+- `bin/layers.test.mjs` enforces the layer direction, the cross-domain edges, the allowed `bin/` folders and the unused and test-only export checks.
 
 ### Tools
 A tool is a script a developer, CI or an agent runs from the checkout; the bank never loads it.
@@ -61,15 +64,3 @@ A tool is a script a developer, CI or an agent runs from the checkout; the bank 
 - Redesign from first principles: when a new requirement makes a foundational assumption false, do not bolt it on. Redesign as if the requirement had been there from the start, propagate through every reference (types, docs, examples, rationale), and deliver as small incremental diffs.
 - Boundary: an assumption is false when the requirement forces edits across several modules, or when one invariant ends up with more than one owner (see "Ownership & invariants"). Then redesign; otherwise small change.
 - Review: reject a diff that adds a dependency edge or a private copy of an invariant only to avoid touching the existing design.
-
-## Architecture (as built)
-Layers are folders under `bin/`: `bin/cmd/`, `bin/feature/`, `bin/entity/`, `bin/infra/`, and `bin/testkit/` (test helpers).
-Imports go one way: `cmd/` -> `feature/` -> `entity/` -> `infra/`, with no cycles, no imports from `tools/` or `plugin/`, and only three cross-domain `feature/` edges (`bank/check` -> `guard`, `bank/check` -> `session`, `setup` -> `bank/check`).
-`bin/layers.test.mjs` enforces those rules along with allowed `bin/` folders and unused/test-only export checks.
-- `bin/cmd/`: thin command descriptors that delegate to `bin/feature/`.
-- `bin/feature/`: one folder per domain (`bank/`, `group/`, `guard/`, `session/`, `setup/`, `work/`).
-- `bin/entity/`: bank file formats, domain models, and stored-data ownership.
-- `bin/infra/`: filesystem, git, config, process spawning, hooks, locking, and other low-level utilities.
-- `bin/testkit/`: shared test helpers for temporary environments and child processes.
-- `tools/`: dev-only scripts run from the checkout; never imported by `bin/`.
-- `plugin/`: the Orca plugin (`plugin/lib/` and `plugin/ui/`). Its worker reads files only under `groups/` and `knowledge/` for the Bank view, changes tickets only through `bank backlog status`, and imports `bin/entity/` and `bin/infra/` with no second parser; nothing in `bin/` imports `plugin/`.
