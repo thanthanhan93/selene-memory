@@ -212,3 +212,38 @@ test('expected-content checks still see the protocol heading before stripping', 
   assert.equal(r.same, false);
   assert.ok(r.expectProblems.some(m => m.includes('Group memory protocol')));
 });
+
+test('context role allows PoC listing skills while new does not, and rejects any other diff', () => {
+  const meta = { kind: { name: 'one-group bot' }, cmdKey: 'role' };
+  const ok = compareRun(
+    { status: 0, stdout: JSON.stringify({ hit: true, role: 'bot', mode: 'main', context: ['rules', 'skills', 'protocol', 'glossary'] }) + '\n', stderr: '' },
+    { status: 0, stdout: JSON.stringify({ hit: true, role: 'bot', mode: 'main', context: ['rules', 'protocol', 'glossary'] }) + '\n', stderr: '' },
+    meta,
+    CTX,
+  );
+  assert.equal(ok.same, true);
+
+  const otherField = compareRun(
+    { status: 0, stdout: JSON.stringify({ hit: true, role: 'bot', mode: 'main', context: ['rules', 'skills', 'protocol', 'glossary'] }) + '\n', stderr: '' },
+    { status: 0, stdout: JSON.stringify({ hit: false, role: 'bot', mode: 'main', context: ['rules', 'protocol', 'glossary'] }) + '\n', stderr: '' },
+    meta,
+    CTX,
+  );
+  assert.equal(otherField.same, false);
+
+  const missingOther = compareRun(
+    { status: 0, stdout: JSON.stringify({ hit: true, role: 'bot', mode: 'main', context: ['rules', 'skills', 'protocol', 'glossary'] }) + '\n', stderr: '' },
+    { status: 0, stdout: JSON.stringify({ hit: true, role: 'bot', mode: 'main', context: ['rules', 'protocol'] }) + '\n', stderr: '' },
+    meta,
+    CTX,
+  );
+  assert.equal(missingOther.same, false);
+
+  const stillHasSkills = compareRun(
+    { status: 0, stdout: JSON.stringify({ hit: true, role: 'bot', mode: 'main', context: ['rules', 'skills', 'protocol', 'glossary'] }) + '\n', stderr: '' },
+    { status: 0, stdout: JSON.stringify({ hit: true, role: 'bot', mode: 'main', context: ['rules', 'skills', 'protocol', 'glossary'] }) + '\n', stderr: '' },
+    meta,
+    CTX,
+  );
+  assert.equal(stillHasSkills.same, true);
+});
