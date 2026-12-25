@@ -180,7 +180,7 @@ test('bot files are never written by a non-dry run with autoApply true', async (
   assert.equal(readFileSync(join(a, 'MEMORY.md'), 'utf8'), 'memory bytes\n');
 });
 
-/** @param {{ scan?: string | null, sort?: string | null }} files */
+/** @param {string} base @param {{ scan?: string | null, sort?: string | null }} [opts] */
 function makePromptsDir(base, { scan = 'scan body\n', sort = 'sort body for {group} max {guide_max_chars}\n' } = {}) {
   const promptsDir = join(base, 'prompts');
   mkdirSync(promptsDir, { recursive: true });
