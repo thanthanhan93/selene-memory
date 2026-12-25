@@ -281,9 +281,14 @@ const droppedMatch = (c, text, lesson) => {
 export function recordCase(name, { text = '', lesson = '', at, status = 'active' } = {}, bank = BANK) {
   const cases = readCases(name, bank);
   const nt = normText(text);
+  const nl = normText(lesson);
   const dropped = cases.find(c => c && c.status === 'dropped' && droppedMatch(c, text, lesson));
   if (dropped) return dropped;
-  const active = cases.find(c => c && c.status !== 'dropped' && normText(c.text) === nt);
+  const active = cases.find(c => c && c.status !== 'dropped' && (
+    nt !== ''
+      ? normText(c.text) === nt
+      : normText(c.text) === '' && nl !== '' && normText(c.lesson) === nl
+  ));
   if (active) {
     active.count = (Number(active.count) || 1) + 1;
     active.at = at;

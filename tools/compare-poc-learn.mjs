@@ -264,8 +264,11 @@ function sameCursor(newRaw, pocRaw) {
   const pocCur = parseJsonl(pocRaw)[0];
   if (!newCur || !pocCur) return false;
   const { seen, ...newRest } = newCur;
-  if (!Array.isArray(seen) || !seen.every(h => typeof h === 'string' && /^[0-9a-f]{16}$/.test(h))) return false;
-  return JSON.stringify(newRest) === JSON.stringify(pocCur);
+  const { seen: pocSeen, ...pocRest } = pocCur;
+  const isSeenHashes = (/** @type {unknown} */ v) => Array.isArray(v) && v.every(h => typeof h === 'string' && /^[0-9a-f]{16}$/.test(h));
+  if (!isSeenHashes(seen)) return false;
+  if (pocSeen !== undefined && !isSeenHashes(pocSeen)) return false;
+  return JSON.stringify(newRest) === JSON.stringify(pocRest);
 }
 
 /**
@@ -301,7 +304,7 @@ function compareScenario(pocRoot, newSide, pocSide, scenario, tally) {
   if (!hasReceipt) return fail('receipt line missing', newRun.out);
   tally.total++; tally.passed++;
   const newProposeOnly = { ...scenario, applies: false };
-  const newOutLines = newRun.out.split('\n').filter(line => !line.includes('agent reply:') && !line.startsWith('Receipt: '));
+  const newOutLines = newRun.out.split('\n').filter(line => !line.startsWith('Receipt: '));
   const pocOutLines = pocRun.out.split('\n');
   if (scenario.applies) {
     const newFiles = collectFiles(newSide);
