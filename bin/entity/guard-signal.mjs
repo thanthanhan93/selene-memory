@@ -11,14 +11,9 @@ import { cacheRoot, initCacheDir } from './cache.mjs';
 
 const GUARD_KINDS = ['run', 'fire', 'error', 'dispatcher'];
 export const SIGNAL_KINDS = [...GUARD_KINDS, 'latency'];
-const PLATFORM_OF_CLI = /** @type {Readonly<Record<string, string>>} */ (Object.freeze({ claude: 'claude-code', opencode: 'opencode', agy: 'agy' }));
-/** The audit platform of a signal, from the record's own `cli`; null for a record without a known `cli` (written before 2026-12-07, when writers began to pass it). @param {{ cli?: unknown }} rec */
-export const signalPlatform = rec => (typeof rec.cli === 'string' && Object.hasOwn(PLATFORM_OF_CLI, rec.cli) ? PLATFORM_OF_CLI[rec.cli] : null);
 export const DETAIL_MAX = 200;
 /** @param {unknown} sid */
 export const sidSafe = sid => String(sid ?? '').replace(/\W/g, '');
-/** @param {string} stem */
-export const signalStem = stem => ({ date: stem.slice(0, 10), sid: stem.slice(11) });
 /** @param {string} bank @param {unknown} [project] */
 export const signalDir = (bank, project) => join(cacheRoot(bank), 'guards', typeof project === 'string' && isProjectName(project) ? project : 'global');
 

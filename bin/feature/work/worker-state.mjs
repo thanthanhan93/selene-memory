@@ -7,21 +7,13 @@ import { DATE_RE } from '../../infra/time.mjs';
 import { cacheRoot, initCacheDir } from '../../entity/cache.mjs';
 import { items as readBacklogItems, claimedBy, worktreeBranch } from '../../entity/backlog.mjs';
 import { readActions } from '../../entity/action-ledger.mjs';
-import { isRefinableRole, roleFromSpec } from './ledger-hook.mjs';
 
 const TERMINAL_STATES = new Set(['succeeded', 'failed', 'stopped']);
 const SHOW_CACHE_FILE = 'orca-worker-show.json';
 
-/** @typedef {{ depth: number, creatorDispatchId: string | null, retryOfDispatchId: string | null, followUpOf?: string | null, dispatchedAt: string | null, completedAt: string | null, cli: string, model: string, role: string, lastProgressAt?: number | null }} ShowInfo */
-/** Role by Orca task id: a task spec never changes, so a resolved role is kept for the process.
- * @type {Map<string, string>} */
-const roleByTask = new Map();
+/** @typedef {{ depth: number, creatorDispatchId: string | null, followUpOf?: string | null, dispatchedAt: string | null }} ShowInfo */
 /** @type {Map<string, ShowInfo>} */
 const showMemCache = new Map();
-
-/** A ledger value counts only when set: the ledger writes `?` for an unknown role or cli.
- * @param {string | undefined} v */
-const known = v => (v && v !== '?' ? v : '');
 
 /** @param {string} bank @returns {Record<string, ShowInfo>} */
 function readShowDiskCache(bank) {
@@ -63,37 +55,14 @@ function parseTimestampMs(ts) {
   return Number.isNaN(ms) ? null : ms;
 }
 
-/** @param {string} [model] */
-export function shortenModel(model = '') {
-  if (!model) return '';
-  return String(model)
-    .replace(/^gemini-[\d.]+-/, '')
-    .replace(/^claude-/, '')
-    .replace(/-medium$/, '-med');
-}
-
 /**
  * @typedef {{
  *   dispatchId: string,
- *   cli: string,
- *   role: string,
  *   state: string,
  *   liveness: string,
- *   worktree: string,
- *   model: string,
- *   modelShort: string,
- *   startedAt: string,
- *   completedAt: string | null,
- *   lastProgressAt: number | null,
- *   runMs: number | null,
- *   retryOfDispatchId: string | null,
- *   followUpOf: string | null,
- *   followUps: number,
- *   _startMs: number | null,
  *   _depth: number,
  *   _itemId: string,
  *   _creatorRootId: string | null,
- *   _retryOfRootId: string | null,
  * }} SessionNode
  */
 
@@ -131,11 +100,10 @@ async function listAllWorkers(orca, isOpenWorker, stopPages) {
 
 /**
  * @param {Array<{ w: any, show: ShowInfo }>} records
- * @param {Map<string, { role: string, cli: string, model: string, t: string }>} metaByDispatch
- * @param {number} nowMs
+ * @param {Map<string, { t: string, terminal: string }>} metaByDispatch
  * @returns {{ sessions: Map<string, SessionNode>, rootByMember: Map<string, string> }}
  */
-function foldFollowUpChains(records, metaByDispatch, nowMs) {
+function foldFollowUpChains(records, metaByDispatch) {
   const byId = new Map(records.map(r => [r.w.dispatchId, r]));
   /** @param {string} id */
   const chainRootOf = id => {
@@ -173,137 +141,21 @@ function foldFollowUpChains(records, metaByDispatch, nowMs) {
     });
     const root = members[0];
     const latest = members[members.length - 1];
-    const meta = metaByDispatch.get(rootId) ?? members.map(m => metaByDispatch.get(m.w.dispatchId)).find(Boolean);
-    const firstStartMs = parseTimestampMs(root.show.dispatchedAt) ?? parseTimestampMs(meta?.t);
-    const latestCompletedMs = parseTimestampMs(latest.show.completedAt);
-    const startedAt = firstStartMs !== null ? new Date(firstStartMs).toISOString() : '';
-    const completedAt = latestCompletedMs !== null ? new Date(latestCompletedMs).toISOString() : null;
-    const runMs = firstStartMs === null
-      ? null
-      : latestCompletedMs !== null
-        ? Math.max(0, latestCompletedMs - firstStartMs)
-        : (!TERMINAL_STATES.has(latest.w.state) ? Math.max(0, nowMs - firstStartMs) : null);
-    const model = meta?.model || root.show.model;
     const creatorRaw = root.show.creatorDispatchId ?? null;
-    const retryRaw = root.show.retryOfDispatchId ?? null;
     sessions.set(rootId, {
       dispatchId: rootId,
-      cli: known(meta?.cli) || root.show.cli || '?',
-      role: known(meta?.role) || root.show.role,
       state: latest.w.state,
       liveness: latest.w.liveness,
-      worktree: root.w.worktree,
-      model,
-      modelShort: shortenModel(model),
-      startedAt,
-      completedAt,
-      lastProgressAt: TERMINAL_STATES.has(latest.w.state) ? null : (latest.show.lastProgressAt ?? null),
-      runMs,
-      retryOfDispatchId: retryRaw,
-      followUpOf: null,
-      followUps: members.length - 1,
-      _startMs: firstStartMs,
       _depth: root.show.depth,
       _itemId: root.w.itemId,
       _creatorRootId: creatorRaw ? (rootByMember.get(creatorRaw) || creatorRaw) : null,
-      _retryOfRootId: retryRaw ? (rootByMember.get(retryRaw) || retryRaw) : null,
     });
   }
   return { sessions, rootByMember };
 }
 
-/** @param {SessionNode} n */
-function stripInternal(n) {
-  const copy = /** @type {Record<string, any>} */ ({ ...n });
-  delete copy._startMs;
-  delete copy._depth;
-  delete copy._itemId;
-  delete copy._creatorRootId;
-  delete copy._retryOfRootId;
-  delete copy._children;
-  return copy;
-}
-
-/** @param {SessionNode} lead @param {SessionNode[]} childNodes */
-function orderLeadRows(lead, childNodes) {
-  const all = [lead, ...childNodes];
-  const byId = new Map(all.map(n => [n.dispatchId, n]));
-
-  /** @param {string} id */
-  const retryRootOf = id => {
-    let cur = byId.get(id);
-    const seen = new Set([id]);
-    while (cur && cur._retryOfRootId && byId.has(cur._retryOfRootId) && !seen.has(cur._retryOfRootId)) {
-      seen.add(cur._retryOfRootId);
-      cur = byId.get(cur._retryOfRootId);
-    }
-    return cur && cur.dispatchId !== id ? cur.dispatchId : null;
-  };
-
-  /** @param {SessionNode} a @param {SessionNode} b */
-  const byStart = (a, b) => {
-    const am = a._startMs ?? Number.MAX_SAFE_INTEGER;
-    const bm = b._startMs ?? Number.MAX_SAFE_INTEGER;
-    return am - bm || a.dispatchId.localeCompare(b.dispatchId);
-  };
-
-  /** @type {Map<string, SessionNode[]>} */
-  const retriesByRoot = new Map();
-  /** @type {Map<string, SessionNode[]>} */
-  const childrenByParent = new Map();
-  for (const node of all) {
-    if (node.dispatchId === lead.dispatchId) continue;
-    const retryRoot = node._retryOfRootId ? retryRootOf(node.dispatchId) : null;
-    if (retryRoot) {
-      let list = retriesByRoot.get(retryRoot);
-      if (!list) retriesByRoot.set(retryRoot, list = []);
-      list.push(node);
-      continue;
-    }
-    const parentId = node._creatorRootId && byId.has(node._creatorRootId) ? node._creatorRootId : lead.dispatchId;
-    let list = childrenByParent.get(parentId);
-    if (!list) childrenByParent.set(parentId, list = []);
-    list.push(node);
-  }
-
-  /** @type {any[]} */
-  const rows = [];
-  /** @param {SessionNode} node @param {string} prefix @param {string} num @param {boolean} isRetry @param {boolean} isBoxRoot */
-  const visit = (node, prefix, num, isRetry, isBoxRoot) => {
-    rows.push({ ...stripInternal(node), num, isRetry });
-    const retries = (retriesByRoot.get(node.dispatchId) || []).sort(byStart);
-    for (let j = 0; j < retries.length; j++) {
-      const retryPrefix = `${prefix}${String.fromCharCode(98 + j)}`;
-      visit(retries[j], retryPrefix, retryPrefix, true, false);
-    }
-    const kids = (childrenByParent.get(node.dispatchId) || []).sort(byStart);
-    for (let k = 0; k < kids.length; k++) {
-      if (isBoxRoot) {
-        const childPrefix = String(k + 2);
-        visit(kids[k], childPrefix, `${childPrefix}.`, false, false);
-      } else {
-        const childPrefix = `${prefix}.${k + 1}`;
-        visit(kids[k], childPrefix, childPrefix, false, false);
-      }
-    }
-  };
-
-  visit(lead, '1', '1.', false, true);
-  return rows;
-}
-
-/** Last time an Orca worker made progress, from its `worker-show` projection: a turn held by its own background task counts from `backgroundWait.since`; a working turn from `modelWait.since` or `now`; an idle one from `evidence.lastObservedAt`.
- * @param {any} projection @param {number} now @returns {number | null} */
-export function lastProgressAt(projection, now) {
-  const stage = projection?.stage;
-  if (typeof stage?.backgroundWait?.since === 'number') return stage.backgroundWait.since;
-  if (stage?.activity === 'working') return typeof stage.modelWait?.since === 'number' ? stage.modelWait.since : now;
-  const observed = projection?.evidence?.lastObservedAt;
-  return typeof observed === 'number' ? observed : null;
-}
-
-/** @param {string} proj @param {{ bank?: string, orca?: (args: string[]) => any, items?: any[], now?: number }} [opts] */
-export async function workerStates(proj, { bank = BANK, orca = orcaJsonAsync, items, now = Date.now() } = {}) {
+/** @param {string} proj @param {{ bank?: string, orca?: (args: string[]) => any, items?: any[] }} [opts] */
+export async function workerStates(proj, { bank = BANK, orca = orcaJsonAsync, items } = {}) {
   const itemList = items ?? readBacklogItems(proj, { states: false });
   const byCheckout = new Map();
   const byOwner = new Map();
@@ -346,20 +198,6 @@ export async function workerStates(proj, { bank = BANK, orca = orcaJsonAsync, it
   /** @type {Record<string, ShowInfo> | null} */
   let diskCache = null;
   let diskDirty = false;
-  /** Role named by the worker's task spec in Orca, so a worker started outside `worker-start` (wrapper script) still has one.
-   * @param {unknown} runId @param {unknown} taskId @returns {Promise<string>} */
-  const taskRole = async (runId, taskId) => {
-    if (typeof runId !== 'string' || typeof taskId !== 'string' || !runId || !taskId) return '?';
-    const cached = roleByTask.get(taskId);
-    if (cached !== undefined) return cached;
-    const list = await orca(['orchestration', 'task-list', '--run', runId, '--full']);
-    for (const t of Array.isArray(list?.tasks) ? list.tasks : []) {
-      if (typeof t?.id !== 'string' || typeof t.spec !== 'string') continue;
-      const role = roleFromSpec(t.spec);
-      roleByTask.set(t.id, role);
-    }
-    return roleByTask.get(taskId) ?? '?';
-  };
 
   /** @param {any} w */
   const fetchShow = async w => {
@@ -369,7 +207,7 @@ export async function workerStates(proj, { bank = BANK, orca = orcaJsonAsync, it
       if (showMemCache.has(memKey)) return showMemCache.get(memKey);
       if (!diskCache) diskCache = readShowDiskCache(bank);
       const cached = diskCache[w.dispatchId];
-      if (cached && Object.hasOwn(cached, 'dispatchedAt') && Object.hasOwn(cached, 'followUpOf') && Object.hasOwn(cached, 'role')) {
+      if (cached && Object.hasOwn(cached, 'depth') && Object.hasOwn(cached, 'creatorDispatchId') && Object.hasOwn(cached, 'followUpOf') && Object.hasOwn(cached, 'dispatchedAt')) {
         showMemCache.set(memKey, cached);
         return cached;
       }
@@ -377,21 +215,14 @@ export async function workerStates(proj, { bank = BANK, orca = orcaJsonAsync, it
     const res = await orca(['orchestration', 'worker-show', '--dispatch', w.dispatchId, '--full']);
     const d = res?.dispatch;
     if (!d) return null;
-    const effective = res?.worker?.startOptions?.launch?.effective;
     /** @type {ShowInfo} */
     const info = {
       depth: d.depth,
       creatorDispatchId: d.creatorDispatchId ?? null,
-      retryOfDispatchId: d.retryOfDispatchId ?? null,
       followUpOf: d.followUpOf ?? null,
       dispatchedAt: d.dispatchedAt ?? null,
-      completedAt: d.completedAt ?? null,
-      cli: String(effective?.agent || ''),
-      model: String(effective?.model || ''),
-      role: await taskRole(d.runId, d.taskId),
     };
-    if (!terminal) info.lastProgressAt = lastProgressAt(res?.projection, now);
-    if (terminal && info.cli && roleByTask.has(d.taskId)) {
+    if (terminal) {
       showMemCache.set(memKey, info);
       if (!diskCache) diskCache = readShowDiskCache(bank);
       diskCache[w.dispatchId] = info;
@@ -400,16 +231,13 @@ export async function workerStates(proj, { bank = BANK, orca = orcaJsonAsync, it
     return info;
   };
 
-  /** @type {Map<string, { role: string, cli: string, model: string, t: string, terminal: string }>} */
+  /** @type {Map<string, { t: string, terminal: string }>} */
   const metaByDispatch = new Map();
   const subagentDispatches = [];
   const subagentDones = [];
   for (const row of readActions({ project: proj, bank })) {
     if (row.action === 'dispatch' && row.meta?.dispatch_id) {
       metaByDispatch.set(row.meta.dispatch_id, {
-        role: row.role || '?',
-        cli: String(row.meta.target_cli || row.cli || '?'),
-        model: String(row.meta.model || ''),
         t: String(row.t || ''),
         terminal: String(row.meta.terminal || ''),
       });
@@ -428,14 +256,14 @@ export async function workerStates(proj, { bank = BANK, orca = orcaJsonAsync, it
   }
   if (diskDirty && diskCache) writeShowDiskCache(bank, diskCache);
 
-  const { sessions, rootByMember } = foldFollowUpChains(records, metaByDispatch, now);
+  const { sessions, rootByMember } = foldFollowUpChains(records, metaByDispatch);
   const out = new Map();
-  /** @type {Map<string, SessionNode & { _children: SessionNode[] }>} */
+  /** @type {Map<string, { state: string, liveness: string, children: Array<{ state: string, liveness: string }> }>} */
   const leadsById = new Map();
 
   for (const session of sessions.values()) {
     if (session._depth === 1 && session._itemId) {
-      const lead = { ...session, _children: /** @type {SessionNode[]} */ ([]) };
+      const lead = { state: session.state, liveness: session.liveness, children: /** @type {Array<{ state: string, liveness: string }>} */ ([]) };
       leadsById.set(session.dispatchId, lead);
       let entry = out.get(session._itemId);
       if (!entry) out.set(session._itemId, entry = { leads: [] });
@@ -458,10 +286,10 @@ export async function workerStates(proj, { bank = BANK, orca = orcaJsonAsync, it
   for (const session of sessions.values()) {
     if (session._depth <= 1) continue;
     const lead = boxLeadOf(session);
-    if (lead) lead._children.push(session);
+    if (lead) lead.children.push({ state: session.state, liveness: session.liveness });
   }
 
-  /** @type {Map<string, any>} */
+  /** @type {Map<string, { state: string, liveness: string, children: Array<{ state: string, liveness: string }> }>} */
   const leadByTerminal = new Map();
   for (const { w } of records) {
     const rootId = rootByMember.get(w.dispatchId) || w.dispatchId;
@@ -472,26 +300,21 @@ export async function workerStates(proj, { bank = BANK, orca = orcaJsonAsync, it
     if (term && !leadByTerminal.has(term)) leadByTerminal.set(term, lead);
   }
 
-  /** @type {Array<{ disp: any, idx: number, done: any }>} */
+  /** @type {Array<{ disp: any, done: any }>} */
   const subagentRuns = [];
   /** @type {Map<string, number>} */
   const runIdxByChild = new Map();
-  for (let idx = 0; idx < subagentDispatches.length; idx++) {
-    const disp = subagentDispatches[idx];
+  for (const disp of subagentDispatches) {
     const cs = disp.meta?.child_session;
     if (cs) {
       const existingIdx = runIdxByChild.get(cs);
       if (existingIdx !== undefined) {
-        const prev = subagentRuns[existingIdx].disp;
-        const meta = { ...disp.meta };
-        if (!meta.model && prev.meta?.model) meta.model = prev.meta.model;
-        const role = isRefinableRole(disp.role) && !isRefinableRole(prev.role) ? prev.role : disp.role;
-        subagentRuns[existingIdx].disp = { ...disp, role, t: prev.t || disp.t, meta };
+        subagentRuns[existingIdx].disp = disp;
         continue;
       }
       runIdxByChild.set(cs, subagentRuns.length);
     }
-    subagentRuns.push({ disp, idx, done: null });
+    subagentRuns.push({ disp, done: null });
   }
   for (const done of subagentDones) {
     const cs = done.meta?.child_session;
@@ -511,69 +334,19 @@ export async function workerStates(proj, { bank = BANK, orca = orcaJsonAsync, it
     if (match) match.done = done;
   }
 
-  for (const { disp, idx, done } of subagentRuns) {
+  for (const { disp, done } of subagentRuns) {
     const actor = disp.actor && disp.actor !== '?' ? String(disp.actor) : '';
     const lead = actor ? (leadByTerminal.get(actor) || null) : null;
     if (!lead) continue;
-    const startMs = parseTimestampMs(disp.t);
-    const completedMs = done ? parseTimestampMs(done.t) : null;
     const leadLive = !TERMINAL_STATES.has(lead.state) && lead.liveness === 'live';
-    let state;
-    let liveness;
     if (done) {
       const doneStatus = String(done.meta?.status || 'stopped');
-      state = doneStatus === 'failed' ? 'failed' : 'succeeded';
-      liveness = 'dead';
+      lead.children.push({ state: doneStatus === 'failed' ? 'failed' : 'succeeded', liveness: 'dead' });
     } else if (leadLive) {
-      state = 'running';
-      liveness = 'live';
+      lead.children.push({ state: 'running', liveness: 'live' });
     } else {
-      state = 'stopped';
-      liveness = 'dead';
+      lead.children.push({ state: 'stopped', liveness: 'dead' });
     }
-    const model = String(disp.meta?.model || '');
-    const role = String(done?.role && done.role !== '?' ? done.role : (disp.role || '?'));
-    const runMs = startMs === null
-      ? null
-      : completedMs !== null
-        ? Math.max(0, completedMs - startMs)
-        : (liveness === 'live' ? Math.max(0, now - startMs) : null);
-    lead._children.push({
-      dispatchId: `sub:${disp.meta?.child_session || idx}:${disp.t || ''}`,
-      cli: String(disp.cli || '?'),
-      role,
-      state,
-      liveness,
-      worktree: lead.worktree,
-      model,
-      modelShort: shortenModel(model),
-      startedAt: startMs !== null ? new Date(startMs).toISOString() : '',
-      completedAt: completedMs !== null ? new Date(completedMs).toISOString() : null,
-      lastProgressAt: null,
-      runMs,
-      retryOfDispatchId: null,
-      followUpOf: null,
-      isSubagent: true,
-      _startMs: startMs,
-    });
-  }
-
-  for (const entry of out.values()) {
-    entry.leads = entry.leads.map((/** @type {any} */ lead) => {
-      const rows = orderLeadRows(lead, lead._children);
-      const leadBase = stripInternal(lead);
-      const orderedChildren = rows.filter(r => r.dispatchId !== lead.dispatchId);
-      const n = rows.filter(r => r.state !== 'failed' && r.state !== 'stopped').length;
-      const m = rows.length;
-      const anyLive = rows.some(r => r.liveness === 'live');
-      const liveChild = orderedChildren.filter(c => c.liveness === 'live').at(-1);
-      const liveMs = leadBase.liveness === 'live' ? leadBase.runMs : (liveChild?.runMs ?? null);
-      const red = leadBase.state === 'stopped'
-        || leadBase.state === 'failed'
-        || orderedChildren.some(c => c.state === 'failed' || c.state === 'stopped')
-        || (!anyLive && leadBase.state !== 'succeeded');
-      return { ...leadBase, n, m, liveMs, red, rows, children: orderedChildren };
-    });
   }
 
   return out;

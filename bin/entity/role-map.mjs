@@ -266,21 +266,3 @@ export function markWorkerSession(sid, bank = BANK, role = '') {
     appendFileSync(workerSessionsPath(bank), `${validRole ? `${sid}\t${validRole}` : sid}\n`);
   } catch (e) { const err = /** @type {Error} */ (e); console.error(`bank: role-map: markWorkerSession: ${err.message}`); }
 }
-
-/** @param {string} [bank] */
-export const rolesDir = (bank = BANK) => join(cacheRoot(bank), 'roles');
-
-/** @param {string} proj @param {string} [bank] */
-export const dispatcherSessionPath = (proj, bank = BANK) => join(rolesDir(bank), proj, 'dispatcher-session.json');
-
-/** @param {string} proj @param {string} [bank] */
-export function readDispatcherSession(proj, bank = BANK) {
-  if (!proj) return null;
-  const v = tryJson(dispatcherSessionPath(proj, bank));
-  if (!v || typeof v !== 'object' || Array.isArray(v)) return null;
-  return {
-    sessionId: typeof v.sessionId === 'string' ? v.sessionId.trim() : '',
-    address: typeof v.address === 'string' ? v.address.trim() : '',
-    registeredAt: typeof v.registeredAt === 'string' ? v.registeredAt : '',
-  };
-}

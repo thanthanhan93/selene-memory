@@ -11,7 +11,6 @@ import { isProjectName } from './project.mjs';
 import {
   botRoleFromCwd,
   orcaTerminalHandle,
-  readDispatcherSession,
   readRoleEntry,
   readSessionHandle,
   readSessionRoles,
@@ -95,7 +94,6 @@ export function appendAction(event = {}, { bank = BANK, cwd = process.cwd(), env
     const role = ledgerRole(explicitRole
       || roleEntry?.role
       || (sessionRole && roleMode(sessionRole) ? sessionRole : '')
-      || (session && readDispatcherSession(proj, bank)?.sessionId === session ? 'dispatcher' : '')
       || botRoleFromCwd(cwd));
     const claimed = () => (br !== '?' && br !== 'HEAD' ? claimedBy(proj, br, bank) : '');
     const item = event.item !== undefined ? cleanToken(event.item) : (claimed() || roleEntry?.item || '');

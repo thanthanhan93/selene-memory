@@ -190,8 +190,6 @@ export function todoItems(body = '') {
   }
   return out;
 }
-/** @param {string} line */
-export const commentText = line => String(line || '').replace(/^-\s+\S+\s+\d{2}:\d{2}\s+[^:]+:\s*/, '').trim();
 /** @param {string} author @param {string} text @param {Date} [d] */
 export const formatComment = (author, text, d = new Date()) => `- ${today(d)} ${clock(d)} ${author}: ${String(text).replace(/[\r\n]+/g, ' ').trim()}`;
 /** @param {string} content @param {string} line */
@@ -549,14 +547,6 @@ export function assignParentColors(proj, target = null, bank = BANK) {
 
 /** @param {string} proj @param {string} id @returns {string[]} ids of open items whose Parent: names id */
 export const openChildren = (proj, id) => items(proj, { states: false }).filter(it => it.id !== id && it.parent === id).map(it => it.id).sort();
-/** @param {string} proj @param {string} b */
-export const claimedItem = (proj, b) => {
-  if (!b || b === '?' || b === 'HEAD') return null;
-  const id = claimedBy(proj, b);
-  if (!id) return null;
-  const body = load(itemPath(proj, id))?.body || '';
-  return { id, title: body.split('\n').find(l => /^#\s+/.test(l))?.replace(/^#\s+/, '').trim() || id, intent: intentOf(body) };
-};
 export const ID_MAX = 60;
 /** @param {string} t @param {number} [max] */
 export const slug = (t, max = ID_MAX) => t.normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[đĐ]/g, 'd').toLowerCase().replace(/[^a-z0-9]+/g, '-').slice(0, max).replace(/^-|-$/g, '');

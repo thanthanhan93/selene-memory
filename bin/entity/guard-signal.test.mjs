@@ -6,7 +6,7 @@ import { execFile } from 'node:child_process';
 import { tmp } from '../testkit.mjs';
 import { today } from '../infra/time.mjs';
 import { cfgDefault } from '../infra/config.mjs';
-import { appendSignal, readSignals, signalDir, sidSafe, signalStem, signalPlatform, SIGNAL_KINDS, DETAIL_MAX } from './guard-signal.mjs';
+import { appendSignal, readSignals, signalDir, sidSafe, SIGNAL_KINDS, DETAIL_MAX } from './guard-signal.mjs';
 
 const NOW = new Date(2026, 10, 2, 10, 0, 0);
 /** @param {string} file */
@@ -254,10 +254,7 @@ test('appendSignal: appends local per-project per-session records and routes unr
   ]);
 });
 
-test('signalStem, signalPlatform, clip surrogate, shape, prune boundary, withFile, and sort ties', () => {
-  assert.deepEqual(signalStem('2026-11-02-ses_123'), { date: '2026-11-02', sid: 'ses_123' });
-  assert.deepEqual(['claude', 'opencode', 'agy', undefined, 'bogus'].map(cli => signalPlatform({ cli })), ['claude-code', 'opencode', 'agy', null, null]);
-
+test('clip surrogate, shape, prune boundary, withFile, and sort ties', () => {
   const b = tmp();
   assert.equal(appendSignal(null, { bank: b }), false);
   assert.equal(appendSignal(/** @type {Record<string, unknown>} */ (/** @type {unknown} */ ([])), { bank: b }), false);
