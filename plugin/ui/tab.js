@@ -125,15 +125,19 @@
       }
       await refreshFileRefs();
       if (changed) {
+        let panelErr = null;
         if (S.t) {
           await B.loadPanel().catch((/** @type {any} */ e) => {
             if (e && e.code === 'invalid_params') {
               B.closePanel();
               persist();
-            } else throw e;
+            } else {
+              panelErr = e;
+            }
           });
         }
         B.render();
+        if (panelErr) throw panelErr;
       }
       B.clearFail();
     } catch (e) { B.fail(e); } finally { busy = false; }

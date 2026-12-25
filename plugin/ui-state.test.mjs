@@ -378,3 +378,32 @@ test('kanban opens a saved ticket panel before applying sideways scroll so the b
   assert.equal(cols.scrollLeft, 120);
   assert.equal(readyIn.scrollTop, 300);
 });
+
+test('kanban still draws board cards and shows the error when reading the saved ticket fails', async () => {
+  const st = makeStorage({
+    'state:kanban': {
+      scope: '',
+      parent: '',
+      q: '',
+      rail: {},
+      shut: [],
+      kidOpen: [],
+      pinned: false,
+      ticket: { project: 'alpha', id: 'a-1' },
+      log: null,
+      full: false,
+      scroll: { '.cols': [0, 0], '.col.ready .in': [0, 0] },
+    },
+  });
+  const req = async name => {
+    if (name === 'board') return { rev: '1', pollMs: 60000, cards: [{ project: 'alpha', id: 'a-1', key: 'A-1', title: 'Visible Card', kind: 'feat', lane: 'ready', group: '', changedMs: Date.now() }], done: [], groups: [{ name: '', count: 1, projects: [{ name: 'alpha', count: 1 }] }], total: 1, lanes: ['ready'], keys: {}, parentLabel: '' };
+    if (name === 'files') return { rev: '1', files: [] };
+    if (name === 'ticket') throw new Error('made-up read error');
+    return {};
+  };
+
+  const { B, el } = boot(['base.js', 'state.js', 'theme.js', 'markdown.js', 'kanban.js', 'drag.js', 'panel.js', 'picker.js', 'tab.js'], st.api, req);
+  await B.ready;
+  assert.ok(el('#main').innerHTML.includes('Visible Card'));
+  assert.ok(el('#err').textContent.includes('made-up read error'));
+});
