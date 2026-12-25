@@ -18,6 +18,11 @@ const ME = '# How I work (me.md)\n\n- Keep replies short.\n';
 const GUIDE_LESSON = 'Run the smoke test first.';
 const HOWTO_LESSON = 'Do the smoke test before opening a PR.';
 const DROPPED_LESSON = 'Old dropped lesson.';
+const SEEDED_CASES = [
+  JSON.stringify({
+    at: '2026-12-20T00:00:00.000Z', text: 'Old words.', lesson: DROPPED_LESSON, count: 1, status: 'dropped', droppedAt: '2026-12-20T00:00:00.000Z',
+  }),
+].join('\n') + '\n';
 const TAIL_CHARS = 2000;
 /** @type {Scenario[]} */
 const SCENARIOS = [
@@ -74,9 +79,7 @@ function buildSide(work, label, applies = false, mode = 'poc') {
   put(bank, 'groups/g/group.json', JSON.stringify(group) + '\n');
   put(bank, 'groups/g/guide.md', GUIDE);
   put(bank, 'groups/g/howto/ops.md', HOWTO);
-  put(bank, 'groups/g/cases.jsonl', JSON.stringify({
-    at: '2026-12-20T00:00:00.000Z', text: 'Old words.', lesson: DROPPED_LESSON, count: 1, status: 'dropped', droppedAt: '2026-12-20T00:00:00.000Z',
-  }) + '\n');
+  put(bank, 'groups/g/cases.jsonl', SEEDED_CASES);
   put(bank, 'groups/g/inbox.jsonl', [
     JSON.stringify({ at: '2026-12-23T19:05:00.000Z', text: 'Check the queue before a deploy.' }),
     JSON.stringify({ at: '2026-12-23T19:10:00.000Z', text: 'Keep replies short.' }),
@@ -258,6 +261,46 @@ function fileChecks(files, scenario, requireSeen = true) {
   ];
 }
 
+/** @param {string} newRaw @param {string} seededRaw @returns {{ ok: boolean, reason: string }} */
+export function checkCasesPreservation(newRaw, seededRaw) {
+  const parseStrict = (/** @type {string} */ raw) => {
+    const lines = String(raw ?? '').split('\n').filter(Boolean);
+    const rows = [];
+    for (const line of lines) {
+      const parsed = JSON.parse(line);
+      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+        throw new Error('non-object JSONL entry');
+      }
+      rows.push(parsed);
+    }
+    return rows;
+  };
+  let newRows;
+  let seededRows;
+  try {
+    newRows = parseStrict(newRaw);
+    seededRows = parseStrict(seededRaw);
+  } catch (e) {
+    return { ok: false, reason: `invalid cases.jsonl: ${/** @type {Error} */ (e).message}` };
+  }
+  if (newRows.length < seededRows.length) {
+    return { ok: false, reason: 'historical cases.jsonl row lost' };
+  }
+  for (let i = 0; i < seededRows.length; i++) {
+    if (JSON.stringify(newRows[i]) !== JSON.stringify(seededRows[i])) {
+      return { ok: false, reason: `historical cases.jsonl row ${i + 1} changed or lost` };
+    }
+  }
+  const extra = newRows.slice(seededRows.length);
+  if (extra.some(r => r.status === 'active')) {
+    return { ok: false, reason: 'new raw active row leaked into cases.jsonl' };
+  }
+  if (extra.length > 0) {
+    return { ok: false, reason: 'unexpected new row leaked into cases.jsonl' };
+  }
+  return { ok: true, reason: '' };
+}
+
 /** @param {string} newRaw @param {string} pocRaw @returns {boolean} */
 function sameCursor(newRaw, pocRaw) {
   const newCur = parseJsonl(newRaw)[0];
@@ -333,16 +376,17 @@ function compareScenario(pocRoot, newSide, pocSide, scenario, tally) {
   const newFiles = collectFiles(newSide);
   const pocFiles = collectFiles(pocSide);
   for (const key of Object.keys(newFiles)) {
+    if (key === 'cases.jsonl') {
+      const check = checkCasesPreservation(newFiles[key], SEEDED_CASES);
+      if (!check.ok) {
+        return fail(`${key} (${check.reason})`, `--- new ${key} ---\n${newFiles[key]}\n--- seeded ${key} ---\n${SEEDED_CASES}\n--- poc ${key} ---\n${pocFiles[key]}`);
+      }
+      tally.total++; tally.passed++;
+      continue;
+    }
     const ok = key === 'cursor'
       ? sameCursor(newFiles[key], pocFiles[key])
-      : key === 'cases.jsonl'
-        ? (() => {
-          const nc = parseJsonl(newFiles[key]);
-          const pc = parseJsonl(pocFiles[key]);
-          return nc.length === pc.length
-            && nc.every((c, i) => c.lesson === pc[i].lesson && c.status === pc[i].status);
-        })()
-        : newFiles[key] === pocFiles[key];
+      : newFiles[key] === pocFiles[key];
     if (!ok) {
       return fail(key, `--- new ${key} ---\n${newFiles[key]}\n--- poc ${key} ---\n${pocFiles[key]}`);
     }
