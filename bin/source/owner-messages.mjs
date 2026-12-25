@@ -371,7 +371,8 @@ function readOpencodeRows(dbPath, inGroup, sinceMs, retryOpencode = new Set(), o
 }
 
 function parseAgyCwd(workspaceUris) {
-  const raw = String(workspaceUris ?? '');
+  const raw = String(workspaceUris ?? '').trim();
+  if (!raw) return '';
   let uris = null;
   try { uris = JSON.parse(raw); }
   catch (e) { console.error(`bank: owner messages: agy workspace_uris: ${/** @type {Error} */ (e).message}`); }
@@ -461,18 +462,28 @@ function readAgyRows(agyPath, inGroup, sinceMs, retrySids = new Set(), onIssue =
   return out;
 }
 
-/** @param {{ inGroup: (cwd: string) => boolean, sinceMs?: number, untilMs?: number, claudeRoots?: string[], opencodeDb?: string, agyDirPath?: string, home?: string, retry?: Array<{ cli: string, sid: string, cwd?: string }>, onIssue?: (issue: { cli: string, sid: string, cwd: string, reason: string }) => void }} opts */
+/** @param {{ inGroup: (cwd: string) => boolean, sinceMs?: number, untilMs?: number, claudeRoots?: string[], opencodeDb?: string, agyDirPath?: string, home?: string, retry?: Array<{ cli: string, sid: string, cwd?: string, since?: string | number }>, onIssue?: (issue: { cli: string, sid: string, cwd: string, reason: string }) => void }} opts */
 export function readOwnerMessages({ inGroup, sinceMs = 0, untilMs = Date.now() + 1, claudeRoots, opencodeDb, agyDirPath, home = HOME, retry = [], onIssue = () => {} } = /** @type {any} */ ({})) {
   const roots = claudeRoots ?? [claudeProjectsDir(), ...orcaProjectsDirs(home)];
   const db = opencodeDb ?? opencodeDbPath();
   const agy = agyDirPath ?? agyDir();
   const retryKeys = new Set();
+  const retrySince = new Map();
   const retryClaude = new Set();
   const retryOpencode = new Set();
   const retryAgy = new Set();
   for (const r of Array.isArray(retry) ? retry : []) {
     if (!r || typeof r.cli !== 'string' || typeof r.sid !== 'string') continue;
-    retryKeys.add(`${r.cli}\0${r.sid}`);
+    const key = `${r.cli}\0${r.sid}`;
+    retryKeys.add(key);
+    const parsedSince = typeof r.since === 'number' ? r.since : (typeof r.since === 'string' ? Date.parse(r.since) : NaN);
+    const floor = Number.isFinite(parsedSince) ? parsedSince : null;
+    if (!retrySince.has(key)) retrySince.set(key, floor);
+    else {
+      const prev = retrySince.get(key);
+      if (prev === null || floor === null) retrySince.set(key, null);
+      else retrySince.set(key, Math.min(prev, floor));
+    }
     if (r.cli === 'claude') retryClaude.add(r.sid);
     else if (r.cli === 'opencode') retryOpencode.add(r.sid);
     else if (r.cli === 'agy') retryAgy.add(r.sid);
@@ -482,6 +493,13 @@ export function readOwnerMessages({ inGroup, sinceMs = 0, untilMs = Date.now() +
     ...readOpencodeRows(db, inGroup, sinceMs, retryOpencode, onIssue),
     ...readAgyRows(agy, inGroup, sinceMs, retryAgy, onIssue),
   ];
-  const inWindow = rows.filter(r => Number.isFinite(r.ms) && r.ms <= untilMs && (r.ms >= sinceMs || retryKeys.has(`${r.cli}\0${r.sid}`)));
+  const inWindow = rows.filter(r => {
+    if (!Number.isFinite(r.ms) || r.ms > untilMs) return false;
+    if (r.ms >= sinceMs) return true;
+    const key = `${r.cli}\0${r.sid}`;
+    if (!retryKeys.has(key)) return false;
+    const floor = retrySince.get(key);
+    return floor === null || floor === undefined ? true : r.ms >= floor;
+  });
   return filterOwnerMessages(inWindow);
 }
