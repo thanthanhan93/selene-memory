@@ -905,8 +905,8 @@ export async function runLearn(args = [], { bank = BANK, ask, reader, out = s =>
     }
   }
   for (const entry of byKey.values()) {
-    if (entry.handoffs.size < 2 || entry.accepted.size > 0) continue;
-    const text = `all shared-bot groups (${[...entry.handoffs].sort().join(', ')}) handed off message`;
+    if (entry.handoffs.size === 0 || entry.accepted.size > 0) continue;
+    const text = `handed off by ${[...entry.handoffs].sort().join(', ')} and accepted by no group`;
     for (const res of results) {
       if (entry.handoffs.has(res.group)) res.unsure.push({ text, words: entry.words });
     }

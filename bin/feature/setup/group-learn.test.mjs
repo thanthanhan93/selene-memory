@@ -716,3 +716,73 @@ test('OTHER_GROUP on an inbox item keeps the inbox line and emits a warning', as
   assert.match(report, /unsure:.*unprocessed inbox line kept.*belongs to beta only/);
   assert.match(sortSystemSeen, /flagged transcript line \(not an inbox line\).*OTHER_GROUP/);
 });
+
+test('shared-bot handoff warns as unsure when target group does not flag the message', async () => {
+  const base = tmp('group-learn-handoff-none-');
+  const bank = join(base, 'bank');
+  const bot = join(base, 'bot');
+  mkdirSync(bot, { recursive: true });
+  for (const name of ['alpha', 'beta']) {
+    const dir = join(bank, 'groups', name);
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, 'group.json'), JSON.stringify({ repos: [], bots: [bot] }));
+    writeFileSync(join(dir, 'guide.md'), `# ${name}\n`);
+    writeFileSync(join(dir, 'cases.jsonl'), '');
+    writeFileSync(join(dir, 'inbox.jsonl'), '');
+    seedCursor(bank, name, { runs: 3 });
+  }
+  const msgs = [
+    { n: 1, ms: NOW - 1000, d: '2026-12-23T19:59', cli: 'claude', cwd: bot, before: '', msg: 'unflagged by target' },
+  ];
+  const printed = [];
+  let scanCalls = 0;
+  const code = await runLearn(['--now', new Date(NOW).toISOString(), '--since', new Date(NOW - 60_000).toISOString()], {
+    bank,
+    out: s => printed.push(s),
+    reader: () => msgs,
+    ask: async req => {
+      if (req.model === scanModel) {
+        scanCalls += 1;
+        return scanCalls === 1
+          ? { text: '1 | unflagged by target | Beta rule.', cost: 0.1 }
+          : { text: 'NONE', cost: 0.1 };
+      }
+      return { text: '1 | OTHER_GROUP | beta | belongs to beta', cost: 0.1 };
+    },
+  });
+  assert.equal(code, 0);
+  assert.match(printed.join(''), /unsure:.*unflagged by target/);
+});
+
+test('shared-bot handoff warns as unsure when running only --group alpha', async () => {
+  const base = tmp('group-learn-handoff-single-');
+  const bank = join(base, 'bank');
+  const bot = join(base, 'bot');
+  mkdirSync(bot, { recursive: true });
+  for (const name of ['alpha', 'beta']) {
+    const dir = join(bank, 'groups', name);
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, 'group.json'), JSON.stringify({ repos: [], bots: [bot] }));
+    writeFileSync(join(dir, 'guide.md'), `# ${name}\n`);
+    writeFileSync(join(dir, 'cases.jsonl'), '');
+    writeFileSync(join(dir, 'inbox.jsonl'), '');
+    seedCursor(bank, name, { runs: 3 });
+  }
+  const msgs = [
+    { n: 1, ms: NOW - 1000, d: '2026-12-23T19:59', cli: 'claude', cwd: bot, before: '', msg: 'only alpha ran' },
+  ];
+  const printed = [];
+  const code = await runLearn(['--group', 'alpha', '--now', new Date(NOW).toISOString(), '--since', new Date(NOW - 60_000).toISOString()], {
+    bank,
+    out: s => printed.push(s),
+    reader: () => msgs,
+    ask: async req => {
+      if (req.model === scanModel) {
+        return { text: '1 | only alpha ran | Beta rule.', cost: 0.1 };
+      }
+      return { text: '1 | OTHER_GROUP | beta | belongs to beta', cost: 0.1 };
+    },
+  });
+  assert.equal(code, 0);
+  assert.match(printed.join(''), /unsure:.*only alpha ran/);
+});
