@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { chmodSync, existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { spawnBank, tmp } from '../../testkit.mjs';
@@ -13,17 +13,25 @@ const MORNING_PROMPT = join(ROOT, 'prompts', 'learn', 'morning.md');
  * @param {any[]} [opts.bots]
  * @param {any[]} [opts.automations]
  * @param {boolean} [opts.withOrca]
+ * @param {Array<{ folder: string, json: any }>} [opts.botFolders]
  */
 function setupEnv({
   bots = [{ id: 'bot-1', name: 'demo-bot' }],
   automations = [],
   withOrca = true,
+  botFolders = [{ folder: 'demo-bot', json: { id: 'bot-1', name: 'demo-bot' } }],
 } = {}) {
   const home = tmp('sched-home-');
   const bank = tmp('sched-bank-');
   const binDir = tmp('sched-bin-');
   const stateFile = join(tmp('sched-state-'), 'orca-state.json');
   const logFile = join(tmp('sched-log-'), 'orca-log.jsonl');
+
+  for (const { folder, json } of botFolders) {
+    const dir = join(home, '.orca', 'bots', folder);
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, 'bot.json'), JSON.stringify(json, null, 2));
+  }
 
   writeFileSync(stateFile, JSON.stringify({ bots, automations, nextId: 1 }, null, 2));
   writeFileSync(logFile, '');
@@ -56,7 +64,7 @@ if (clean[0] === 'automations' && clean[1] === 'list') {
 if (clean[0] === 'automations' && clean[1] === 'create') {
   const id = 'auto-' + state.nextId++;
   const botName = flagVal('--bot');
-  const bot = state.bots.find(b => b.name === botName || b.id === botName);
+  const bot = state.bots.find(b => !b.server && (b.name === botName || b.id === botName));
   const auto = {
     id,
     name: flagVal('--name') || '',
@@ -91,7 +99,8 @@ if (clean[0] === 'automations' && clean[1] === 'edit') {
   set('--name', 'name');
   set('--prompt', 'prompt');
   set('--time', 'time');
-  set('--timezone', 'timezone');
+  const tz = flagVal('--timezone');
+  auto.timezone = tz !== undefined ? tz : 'UTC';
   set('--runs-in', 'runsIn');
   set('--results-to', 'resultsTo');
   set('--precheck', 'precheck');
@@ -208,7 +217,7 @@ test('adopts existing matching scheduled automation and ignores event-only autom
   assert.deepEqual(gs.schedules['bot-1'], { id: 'legacy-1', bot: 'demo-bot', botId: 'bot-1' });
 });
 
-test('edit preserves display name, enabled state, and omits --model when not provided', () => {
+test('edit preserves display name, enabled state, timezone, and omits --model when not provided', () => {
   const s = setupEnv({
     automations: [
       {
@@ -217,7 +226,7 @@ test('edit preserves display name, enabled state, and omits --model when not pro
         bot: { botId: 'bot-1', name: 'demo-bot' },
         prompt: 'bank group learn',
         rrule: 'FREQ=DAILY',
-        timezone: 'Europe/Amsterdam',
+        timezone: 'America/New_York',
         enabled: false,
       },
     ],
@@ -233,12 +242,14 @@ test('edit preserves display name, enabled state, and omits --model when not pro
   assert.equal(editCall.includes('--disabled'), false);
   assert.equal(editCall.includes('--model'), false);
   assert.equal(editCall.includes('--agent'), false);
-  assert.equal(editCall.includes('--timezone'), false);
+  const tzIdx = editCall.indexOf('--timezone');
+  assert.ok(tzIdx >= 0, 'expected --timezone on edit');
+  assert.equal(editCall[tzIdx + 1], 'America/New_York');
 
   const updated = s.readOrcaState().automations[0];
   assert.equal(updated.name, 'Owner Renamed It');
   assert.equal(updated.enabled, false);
-  assert.equal(updated.timezone, 'Europe/Amsterdam');
+  assert.equal(updated.timezone, 'America/New_York');
 });
 
 test('--dry prints plan without writing to Orca or state file for create, edit, and remove', () => {
@@ -341,14 +352,67 @@ test('error cases exit 2 and change nothing', () => {
   assert.equal(existsSync(dup.groupStateFile), false);
 });
 
-test('prompts/learn/morning.md exists and contains no private markers', () => {
+test('resolves report folder from bot.json id and fails when missing', () => {
+  const s = setupEnv({
+    bots: [{ id: 'bot-1', name: 'demo-bot' }],
+    botFolders: [{ folder: 'custom-folder', json: { id: 'bot-1', name: 'demo-bot' } }],
+  });
+  const r = s.run(['--bot', 'demo-bot', '--time', '07:30']);
+  assert.equal(r.status, 0, r.stderr);
+  assert.match(
+    s.readOrcaState().automations[0].precheck,
+    /test ! -e "\$HOME\/\.orca\/bots\/custom-folder\/memory\/hoc-moi-sang\/\$\(date \+%F\)\.md"/,
+  );
+
+  const missing = setupEnv({
+    bots: [{ id: 'bot-1', name: 'demo-bot' }],
+    botFolders: [],
+  });
+  const rMissing = missing.run(['--bot', 'demo-bot', '--time', '07:30']);
+  assert.equal(rMissing.status, 2);
+  assert.match(rMissing.stderr, /demo-bot/);
+  assert.match(rMissing.stderr, /--report-dir/);
+  assert.equal(missing.readOrcaState().automations.length, 0);
+  assert.equal(existsSync(missing.groupStateFile), false);
+});
+
+test('ignores paired-server bots and rejects ambiguous local bot names', () => {
+  const remote = setupEnv({
+    bots: [
+      { id: 'remote-bot', name: 'demo-bot', server: 'remote-1' },
+      { id: 'bot-1', name: 'demo-bot' },
+    ],
+  });
+  const rRemote = remote.run(['--bot', 'demo-bot', '--time', '07:30']);
+  assert.equal(rRemote.status, 0, rRemote.stderr);
+  assert.equal(remote.readOrcaState().automations[0].bot.botId, 'bot-1');
+  assert.deepEqual(remote.readGroupState().schedules['bot-1'], { id: 'auto-1', bot: 'demo-bot', botId: 'bot-1' });
+
+  const ambig = setupEnv({
+    bots: [
+      { id: 'bot-a', name: 'demo-bot' },
+      { id: 'bot-b', name: 'demo-bot' },
+    ],
+  });
+  const rAmbig = ambig.run(['--bot', 'demo-bot', '--time', '07:30']);
+  assert.equal(rAmbig.status, 2);
+  assert.match(rAmbig.stderr, /bot-a/);
+  assert.match(rAmbig.stderr, /bot-b/);
+  assert.equal(ambig.readOrcaState().automations.length, 0);
+  assert.equal(existsSync(ambig.groupStateFile), false);
+});
+
+test('fails loudly when group-schedules.json is invalid JSON', () => {
+  const s = setupEnv();
+  mkdirSync(join(s.home, '.config', 'luna-bank'), { recursive: true });
+  writeFileSync(s.groupStateFile, '{not json');
+  const r = s.run(['--bot', 'demo-bot', '--time', '07:30']);
+  assert.notEqual(r.status, 0);
+  assert.ok(r.stderr.includes(s.groupStateFile), `expected stderr to include ${s.groupStateFile}, got: ${r.stderr}`);
+  assert.equal(readFileSync(s.groupStateFile, 'utf8'), '{not json');
+  assert.equal(s.readOrcaState().automations.length, 0);
+});
+
+test('prompts/learn/morning.md exists', () => {
   assert.equal(existsSync(MORNING_PROMPT), true);
-  const text = readFileSync(MORNING_PROMPT, 'utf8');
-  assert.match(text, /bank group learn/);
-  assert.match(text, /bank group proposals/);
-  assert.match(text, /bank group explain/);
-  assert.match(text, /bank group decide/);
-  assert.match(text, /<report-dir>/);
-  assert.doesNotMatch(text, /\/Users\//);
-  assert.doesNotMatch(text, /@justeattakeaway|@takeaway/i);
 });

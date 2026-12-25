@@ -25,11 +25,11 @@ For each proposed line:
 
 Write a JSON array to a temp file, one object per line, with `number` and five required text fields:
 
-- `title` (Vietnamese)
-- `situation` (Vietnamese)
-- `rule` (Vietnamese)
-- `reason` (Vietnamese)
-- `recommendation` (exact value `accept` or `reject`)
+- `title`: short name (Vietnamese)
+- `situation`: what the agent said or did (Vietnamese)
+- `rule`: the rule in Vietnamese
+- `reason`: why you recommend it (Vietnamese)
+- `recommendation`: exact value `accept` or `reject`
 
 Run `bank group explain --day <YYYY-MM-DD> --file <temp file>`.
 
@@ -40,14 +40,14 @@ Run `bank group explain --day <YYYY-MM-DD> --file <temp file>`.
 - Keep stored numbers and order.
 - When a line has several `targets`, show it once under the group of its first target and name every file it goes to.
 - For an `accept` line, write `**<n>. <short name>** · nên nhận`, then five bullets:
-  - `**Lúc đó:**`
-  - `**Bạn nói:**`
-  - `**Sẽ ghi:**` (for an edit or removal, include the old rule)
-  - `**Vì sao:**`
-  - `**Ghi vào:**`
+  - `**Lúc đó:**` what the agent said or did
+  - `**Bạn nói:**` the owner's exact words
+  - `**Sẽ ghi:**` the rule, in Vietnamese (for an edit or removal, also include the old rule)
+  - `**Vì sao:**` why you recommend it
+  - `**Ghi vào:**` the file
 - For a `reject` line, write `**<n>. <short name>** · nên bỏ`, then two bullets:
-  - `**Bạn nói:**`
-  - `**Vì sao bỏ:**`
+  - `**Bạn nói:**` the owner's exact words
+  - `**Vì sao bỏ:**` why you recommend rejecting it
 - After the groups, include only when present: lines the run wrote itself, facts to verify, unsure lines, and errors.
 - End with one line telling the owner to reply `ok` to follow every recommendation, or name the numbers to change (for example `bỏ 2`).
 

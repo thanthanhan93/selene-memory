@@ -1,4 +1,4 @@
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { cfg } from '../../infra/config.mjs';
 import { writeAtomic } from '../../infra/fs.mjs';
@@ -18,7 +18,6 @@ function parseArgs(args) {
   let bot = '';
   let time = '';
   let timezone = '';
-  let explicitTimezone = false;
   let model = '';
   let agent = '';
   let reportDir = '';
@@ -28,7 +27,7 @@ function parseArgs(args) {
   const valueFlags = new Map([
     ['--bot', (/** @type {string} */ v) => { bot = v; }],
     ['--time', (/** @type {string} */ v) => { time = v; }],
-    ['--timezone', (/** @type {string} */ v) => { timezone = v; explicitTimezone = true; }],
+    ['--timezone', (/** @type {string} */ v) => { timezone = v; }],
     ['--model', (/** @type {string} */ v) => { model = v; }],
     ['--agent', (/** @type {string} */ v) => { agent = v; }],
     ['--report-dir', (/** @type {string} */ v) => { reportDir = v; }],
@@ -52,18 +51,60 @@ function parseArgs(args) {
     return { error: `bank: group schedule: invalid --time ${time} (expected HH:MM)` };
   }
 
-  return { bot, time, timezone, explicitTimezone, model, agent, reportDir, dry, remove };
+  return { bot, time, timezone, model, agent, reportDir, dry, remove };
 }
 
+/** @returns {{ ok: true, state: { version: number, schedules: Record<string, { id: string, bot: string, botId: string }> } } | { ok: false, error: string }} */
 function readState() {
-  if (!existsSync(STATE_FILE)) return { version: 1, schedules: /** @type {Record<string, { id: string, bot: string, botId: string }>} */ ({}) };
+  if (!existsSync(STATE_FILE)) return { ok: true, state: { version: 1, schedules: {} } };
+  let raw;
   try {
-    const parsed = JSON.parse(readFileSync(STATE_FILE, 'utf8'));
-    if (parsed && typeof parsed === 'object' && parsed.schedules && typeof parsed.schedules === 'object' && !Array.isArray(parsed.schedules)) {
-      return { version: 1, schedules: /** @type {Record<string, { id: string, bot: string, botId: string }>} */ ({ ...parsed.schedules }) };
+    raw = readFileSync(STATE_FILE, 'utf8');
+  } catch (e) {
+    return { ok: false, error: `bank: group schedule: cannot read state file ${STATE_FILE}: ${e instanceof Error ? e.message : String(e)}` };
+  }
+  let parsed;
+  try {
+    parsed = JSON.parse(raw);
+  } catch (e) {
+    return { ok: false, error: `bank: group schedule: invalid JSON in state file ${STATE_FILE}: ${e instanceof Error ? e.message : String(e)}` };
+  }
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed) || !parsed.schedules || typeof parsed.schedules !== 'object' || Array.isArray(parsed.schedules)) {
+    return { ok: false, error: `bank: group schedule: invalid state file ${STATE_FILE}` };
+  }
+  return { ok: true, state: { version: 1, schedules: { ...parsed.schedules } } };
+}
+
+/** @param {{ id?: string, name: string }} bot @returns {{ ok: true, reportDir: string } | { ok: false, error: string }} */
+function resolveReportDir(bot) {
+  if (!bot.id) {
+    return { ok: false, error: `bank: group schedule: bot ${bot.name} has no id; pass --report-dir` };
+  }
+  const botsRoot = orcaBotsDir(HOME);
+  /** @type {string[]} */
+  const matches = [];
+  if (existsSync(botsRoot)) {
+    for (const entry of readdirSync(botsRoot, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name))) {
+      const dir = join(botsRoot, entry.name);
+      let isDir = entry.isDirectory();
+      if (!isDir && entry.isSymbolicLink()) {
+        try { isDir = statSync(dir).isDirectory(); } catch {}
+      }
+      if (!isDir) continue;
+      let parsed;
+      try {
+        parsed = JSON.parse(readFileSync(join(dir, 'bot.json'), 'utf8'));
+      } catch {
+        continue;
+      }
+      if (parsed && typeof parsed === 'object' && parsed.id === bot.id) matches.push(dir);
     }
-  } catch {}
-  return { version: 1, schedules: /** @type {Record<string, { id: string, bot: string, botId: string }>} */ ({}) };
+  }
+  if (matches.length === 1) return { ok: true, reportDir: join(matches[0], 'memory', 'hoc-moi-sang') };
+  if (matches.length === 0) {
+    return { ok: false, error: `bank: group schedule: no bot folder matches ${bot.name} (id ${bot.id}) in ${botsRoot}; pass --report-dir` };
+  }
+  return { ok: false, error: `bank: group schedule: multiple bot folders match ${bot.name} (id ${bot.id}): ${matches.join(', ')}` };
 }
 
 /** @param {{ version: number, schedules: Record<string, { id: string, bot: string, botId: string }> }} state */
@@ -113,15 +154,23 @@ export function runSchedule(args = []) {
   const botsRes = orcaCall(['bot', 'list']);
   if (!botsRes.ok) return failUsage(`bank: group schedule: ${errMsg(botsRes)}`);
   const bots = Array.isArray(botsRes.result?.bots) ? botsRes.result.bots : [];
-  const bot = bots.find((/** @type {any} */ b) => b?.name === parsed.bot || b?.id === parsed.bot);
-  if (!bot) return failUsage(`bank: group schedule: unknown bot ${parsed.bot}`);
+  const localBots = bots.filter((/** @type {any} */ b) => b && !b.server);
+  const matchingBots = localBots.filter((/** @type {any} */ b) => b.name === parsed.bot || b.id === parsed.bot);
+  if (matchingBots.length === 0) return failUsage(`bank: group schedule: unknown bot ${parsed.bot}`);
+  if (matchingBots.length > 1) {
+    const ids = matchingBots.map((/** @type {any} */ b) => b.id || '(no-id)').join(', ');
+    return failUsage(`bank: group schedule: ambiguous bot ${parsed.bot}: ${ids}`);
+  }
+  const bot = matchingBots[0];
 
   const autosRes = orcaCall(['automations', 'list']);
   if (!autosRes.ok) return failUsage(`bank: group schedule: ${errMsg(autosRes)}`);
   const automations = Array.isArray(autosRes.result?.automations) ? autosRes.result.automations : [];
 
   const stateKey = String(bot.id || bot.name);
-  const state = readState();
+  const stateRes = readState();
+  if (!stateRes.ok) return failUsage(/** @type {{ ok: false, error: string }} */ (stateRes).error);
+  const state = /** @type {{ ok: true, state: { version: number, schedules: Record<string, { id: string, bot: string, botId: string }> } }} */ (stateRes).state;
   const stored = state.schedules[stateKey];
 
   /** @type {{ automation: any, source: 'state' | 'match' } | null} */
@@ -163,7 +212,12 @@ export function runSchedule(args = []) {
     return 0;
   }
 
-  const reportDir = parsed.reportDir || cfg('group_memory.learn_schedule_report_dir') || join(orcaBotsDir(HOME), bot.name, 'memory', 'hoc-moi-sang');
+  let reportDir = parsed.reportDir || cfg('group_memory.learn_schedule_report_dir');
+  if (!reportDir) {
+    const resolved = resolveReportDir(bot);
+    if (!resolved.ok) return failUsage(/** @type {{ ok: false, error: string }} */ (resolved).error);
+    reportDir = /** @type {{ ok: true, reportDir: string }} */ (resolved).reportDir;
+  }
   const precheck = buildPrecheck(reportDir);
   const prompt = `Read ~/.config/luna-bank/framework/prompts/learn/morning.md and follow every step. Report folder: ${reportDir}.`;
   const timezone = parsed.timezone || cfg('group_memory.learn_schedule_timezone');
@@ -210,16 +264,16 @@ export function runSchedule(args = []) {
   }
 
   const existingId = existing.automation.id;
-  const includeTimezone = parsed.explicitTimezone || !existing.automation.timezone;
+  const editTimezone = parsed.timezone || existing.automation.timezone || cfg('group_memory.learn_schedule_timezone');
   const editArgs = [
     'automations', 'edit', existingId,
     '--prompt', prompt,
     '--trigger', 'daily',
     '--time', parsed.time,
+    '--timezone', editTimezone,
     '--runs-in', 'new',
     '--results-to', 'chat',
     '--precheck', precheck,
-    ...(includeTimezone ? ['--timezone', timezone] : []),
     ...(agent ? ['--agent', agent] : []),
     ...(model ? ['--model', model] : []),
   ];
@@ -228,7 +282,7 @@ export function runSchedule(args = []) {
     console.log(`dry-run: would edit schedule ${existingId} for ${bot.name} at ${parsed.time}${tag}`);
     console.log(`  prompt: ${prompt}`);
     console.log(`  precheck: ${precheck}`);
-    if (includeTimezone) console.log(`  timezone: ${timezone}`);
+    console.log(`  timezone: ${editTimezone}`);
     if (agent) console.log(`  agent: ${agent}`);
     if (model) console.log(`  model: ${model}`);
     return 0;
