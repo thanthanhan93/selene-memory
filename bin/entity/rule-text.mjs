@@ -1,10 +1,10 @@
-export const ME_LEARNED_HEADING = '## Newly learned';
+const ME_LEARNED_HEADING = '## Newly learned';
 
 /** @param {unknown} s */
 export const stripDash = s => String(s ?? '').trim().replace(/^-\s+/, '').trim();
 
 /** @param {unknown} a @param {unknown} b */
-export const sameLine = (a, b) => {
+const sameLine = (a, b) => {
   const x = stripDash(a);
   const y = stripDash(b);
   return x !== '' && x === y;

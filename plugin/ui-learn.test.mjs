@@ -376,3 +376,117 @@ test('reader navigates back/forward mixing Bank files and Học views', async ()
   assert.ok(el('#rlabel').textContent.includes('25/12/2026'));
   assert.ok(calls.some(c => c.name === 'learnDay' && c.input.day === '2026-12-25'));
 });
+
+test('reader preserves scrollTop after Nhận, Bỏ, and Làm theo gợi ý', async () => {
+  const { B, el, listeners } = loadReader(async (name, input) => {
+    if (name === 'files') return { files: [] };
+    if (name === 'currentView') return null;
+    if (name === 'currentFile') return { path: '' };
+    if (name === 'learnDay') return makeDay({ day: input.day });
+    if (name === 'learnDecide') return { ok: true, ...input };
+    if (name === 'learnApplyRecs') return { ok: true, applied: [1], skipped: 1, errors: [] };
+    return {};
+  });
+  await B.ready;
+  await B.openLearn('day', '2026-12-25');
+
+  const click = listeners.get('click')[0];
+  const fireBtn = async (dataset) => {
+    el('#rmain').scrollTop = 345;
+    click({ target: { closest: () => ({ dataset, matches: () => false }) } });
+    await new Promise(r => setImmediate(r));
+    await new Promise(r => setImmediate(r));
+    assert.equal(el('#rmain').scrollTop, 345);
+  };
+
+  await fireBtn({ learnDecide: 'accepted', day: '2026-12-25', num: '1' });
+  await fireBtn({ learnDecide: 'rejected', day: '2026-12-25', num: '2' });
+  await fireBtn({ learnRecs: '2026-12-25' });
+});
+
+test('day view groups headings with Chung cho mọi repo last and keeps stored numbers', async () => {
+  const { B } = loadReader();
+  await B.ready;
+  const html = B.learnDayHtml(makeDay({
+    lines: [
+      { ...makeDay().lines[1], number: 1 },
+      { ...makeDay().lines[0], number: 2, targets: [{ target: 'groups/beta/guide.md', group: 'beta', before: '', text: '- B' }] },
+      { ...makeDay().lines[0], number: 3 },
+    ],
+  }), { expanded: new Set(), busy: false });
+
+  const idxAlpha = html.indexOf('>Alpha<');
+  const idxBeta = html.indexOf('>Beta<');
+  const idxMe = html.indexOf('Chung cho mọi repo');
+  assert.ok(idxAlpha > 0 && idxBeta > idxAlpha && idxMe > idxBeta);
+  assert.ok(html.includes('#1'));
+  assert.ok(html.includes('#2'));
+  assert.ok(html.includes('#3'));
+});
+
+test('sidebar and reader CSS keep day label left-aligned and header status tag vertically centered', () => {
+  const sidebarCss = readFileSync(new URL('./ui/sidebar.css', import.meta.url), 'utf8');
+  const readerCss = readFileSync(new URL('./ui/reader.css', import.meta.url), 'utf8');
+  assert.doesNotMatch(sidebarCss, /\.nv\.lr-day \.num,\.nv\.lr-file \.num\{[^}]*margin-left:auto/);
+  assert.match(sidebarCss, /\.nv\.lr-day b>\.num:last-child,\.nv\.lr-file b>\.num:last-child\{margin-left:auto\}/);
+  assert.match(sidebarCss, /\.nv\.lr-day\.err \.st\{/);
+  assert.match(readerCss, /\.lh\{[^}]*align-items:center/);
+  assert.match(readerCss, /\.lh h1\{[^}]*line-height:1\.25/);
+  assert.match(readerCss, /\.lh \.tag\{[^}]*line-height:1\.25/);
+});
+
+test('file view shows day per row and clicking a waiting line opens its day', async () => {
+  const { B, el, listeners } = loadReader(async (name, input) => {
+    if (name === 'files') return { files: [] };
+    if (name === 'currentView') return null;
+    if (name === 'currentFile') return { path: '' };
+    if (name === 'learnDay') return makeDay({ day: input.day });
+    if (name === 'learnFile') {
+      return {
+        target: 'groups/alpha/howto/deploy.md',
+        total: 1,
+        offset: 0,
+        limit: 20,
+        hasMore: false,
+        lines: [makeDay().lines[0]],
+        history: [],
+      };
+    }
+    return {};
+  });
+  await B.ready;
+  await B.openLearn('file', 'groups/alpha/howto/deploy.md');
+  const html = el('#rmain').innerHTML;
+  assert.ok(html.includes('25/12/2026'));
+  assert.ok(html.includes('data-learn-open-day="2026-12-25"'));
+
+  listeners.get('click')[0]({ target: { closest: () => ({ dataset: { learnOpenDay: '2026-12-25' }, matches: () => false }) } });
+  await new Promise(r => setImmediate(r));
+  await new Promise(r => setImmediate(r));
+  assert.ok(el('#rlabel').textContent.includes('25/12/2026'));
+});
+
+test('sidebar hides group filter #sg in Theo ngày unless search is active, and shows failed days as lỗi', async () => {
+  const { B, el, listeners } = loadSidebar();
+  await B.ready;
+  B.setLearnData({
+    totalWaiting: 1,
+    neverRun: false,
+    days: [{ day: '2026-12-25', count: 1, waiting: 1, failed: 1, state: 'failed' }],
+    files: [{ target: 'groups/alpha/guide.md', count: 1, unapproved: 0 }],
+  });
+  B.setTab('learn');
+  assert.equal(el('#sg').hidden, true);
+
+  const dayHtml = B.sidebarHtml();
+  assert.ok(dayHtml.includes('class="nv lr-day err"'));
+  assert.ok(dayHtml.includes('>lỗi<'));
+
+  listeners.get('input')[0]({ target: { id: 'sq', value: 'abc' } });
+  B.render();
+  assert.equal(el('#sg').hidden, false);
+
+  listeners.get('input')[0]({ target: { id: 'sq', value: '' } });
+  listeners.get('click')[0]({ target: { closest: () => ({ dataset: { lmode: 'files' } }) } });
+  assert.equal(el('#sg').hidden, false);
+});

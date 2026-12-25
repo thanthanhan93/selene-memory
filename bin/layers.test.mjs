@@ -19,7 +19,6 @@ const SKIP_DIRS = new Set(['node_modules', '.cache', '.worktrees', '.git']);
 
 const ACTION_LEDGER_REASON = 'test checks CLI detection and ledger file path layout';
 const GUARD_SIGNAL_REASON = 'test checks signal constants, sid sanitizing, and dir path';
-const LEARN_PROPOSALS_REASON = 'test checks proposal/index paths, dedup key, and index rebuild';
 const ROLE_MAP_REASON = 'test stages session-handle files directly under the handle dir';
 const CHECK_REASON = 'test asserts checkData, protocolProblems, and formatCheck output directly';
 
@@ -37,12 +36,6 @@ export const EXPORT_ALLOWLIST = [
   { file: 'bin/entity/guard-signal.mjs', name: 'signalDir', reason: GUARD_SIGNAL_REASON },
   { file: 'bin/entity/guard.mjs', name: 'guardsDir', reason: 'test checks guards dir path resolves to <root>/guards' },
   { file: 'bin/entity/guard.mjs', name: 'declVersion', reason: 'test checks 8-hex declaration hash stability' },
-  { file: 'bin/entity/learn-proposals.mjs', name: 'learnProposalsDir', reason: LEARN_PROPOSALS_REASON },
-  { file: 'bin/entity/learn-proposals.mjs', name: 'proposalDayPath', reason: LEARN_PROPOSALS_REASON },
-  { file: 'bin/entity/learn-proposals.mjs', name: 'learnIndexPath', reason: LEARN_PROPOSALS_REASON },
-  { file: 'bin/entity/learn-proposals.mjs', name: 'ruleDedupKey', reason: LEARN_PROPOSALS_REASON },
-  { file: 'bin/entity/learn-proposals.mjs', name: 'rebuildLearnIndex', reason: LEARN_PROPOSALS_REASON },
-  { file: 'bin/entity/learn-proposals.mjs', name: 'readLearnIndex', reason: LEARN_PROPOSALS_REASON },
   { file: 'bin/entity/log-list.mjs', name: 'recentData', reason: 'test imports it dynamically in evalIn subprocess' },
   { file: 'bin/entity/log.mjs', name: 'setClosedFrontmatter', reason: 'test checks closed-stamp frontmatter round trip' },
   { file: 'bin/entity/note.mjs', name: 'factSources', reason: 'test checks fact source extraction helper' },

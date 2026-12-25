@@ -14,12 +14,19 @@ import {
   readDayProposals,
   recordProposals,
 } from './learn-proposals.mjs';
-import { readCases } from './group-memory.mjs';
+import { readCases, withGroupWriteLock } from './group-memory.mjs';
 import {
-  applyDecision,
+  applyDecisionsBatch,
   totalWaitingProposals,
   validateWriteTarget,
 } from './learn-decisions.mjs';
+
+function applyDecision(day, opts, ctx = {}) {
+  const batch = applyDecisionsBatch(day, opts, ctx);
+  const failed = batch.results.find(r => !r.ok);
+  if (failed) throw new Error(failed.message || `proposal #${failed.number} failed`);
+  return batch.proposals;
+}
 
 const DAY = '2026-12-22';
 const DAY2 = '2026-12-23';
@@ -232,4 +239,126 @@ test('totalWaitingProposals sums waiting count across days', () => {
 
   applyDecision(DAY, { numbers: [1], status: 'accepted', at: AT }, { bank });
   assert.equal(totalWaitingProposals({ bank }), 2);
+});
+
+test('me.md accept appends under ## Newly learned with dash and revert removes empty section', () => {
+  const { bank } = makeBank();
+  const me = join(bank, 'me.md');
+  writeFileSync(me, '# Me\n\n## Core\n- Keep it simple.\n');
+
+  recordProposals(DAY, [
+    { group: 'me', op: 'add', target: 'me.md', before: '', text: 'First learned rule.' },
+    { group: 'me', op: 'add', target: 'me.md', before: '', text: '- Second learned rule.' },
+  ], { bank, now: AT });
+
+  applyDecision(DAY, { numbers: [1], status: 'accepted', at: AT }, { bank });
+  assert.equal(
+    readFileSync(me, 'utf8'),
+    '# Me\n\n## Core\n- Keep it simple.\n\n## Newly learned\n- First learned rule.\n'
+  );
+
+  applyDecision(DAY, { numbers: [2], status: 'accepted', at: AT }, { bank });
+  assert.equal(
+    readFileSync(me, 'utf8'),
+    '# Me\n\n## Core\n- Keep it simple.\n\n## Newly learned\n- First learned rule.\n- Second learned rule.\n'
+  );
+
+  applyDecision(DAY, { numbers: [1], status: 'waiting', at: AT }, { bank });
+  assert.equal(
+    readFileSync(me, 'utf8'),
+    '# Me\n\n## Core\n- Keep it simple.\n\n## Newly learned\n- Second learned rule.\n'
+  );
+
+  applyDecision(DAY, { numbers: [2], status: 'waiting', at: AT }, { bank });
+  assert.equal(readFileSync(me, 'utf8'), '# Me\n\n## Core\n- Keep it simple.\n');
+});
+
+test('accepted<->rejected transitions undo prior side effects and onlyIfWaiting blocks stale clicks', () => {
+  const { bank } = makeBank();
+  const guide = join(bank, 'groups', 'alpha', 'guide.md');
+  writeFileSync(guide, '# Alpha\n');
+
+  recordProposals(DAY, [
+    { group: 'alpha', op: 'add', target: 'groups/alpha/guide.md', before: '', text: '- Rule toggle.' },
+  ], { bank, now: AT });
+
+  applyDecision(DAY, { numbers: [1], status: 'accepted', at: AT }, { bank });
+  assert.equal(readFileSync(guide, 'utf8'), '# Alpha\n- Rule toggle.\n');
+  assert.equal(readCases('alpha', bank).length, 0);
+
+  const stale = applyDecisionsBatch(DAY, { numbers: [1], status: 'rejected', at: AT }, { bank, onlyIfWaiting: true });
+  assert.equal(stale.ok, false);
+  assert.equal(stale.results[0].stale, true);
+  assert.equal(stale.results[0].status, 'accepted');
+  assert.equal(readFileSync(guide, 'utf8'), '# Alpha\n- Rule toggle.\n');
+  assert.equal(readCases('alpha', bank).length, 0);
+
+  applyDecision(DAY, { numbers: [1], status: 'rejected', at: AT }, { bank });
+  assert.equal(readFileSync(guide, 'utf8'), '# Alpha\n');
+  assert.equal(readCases('alpha', bank).length, 1);
+  assert.equal(readCases('alpha', bank)[0].status, 'dropped');
+
+  applyDecision(DAY, { numbers: [1], status: 'accepted', at: AT }, { bank });
+  assert.equal(readFileSync(guide, 'utf8'), '# Alpha\n- Rule toggle.\n');
+  assert.equal(readCases('alpha', bank).length, 0);
+});
+
+test('rejecting a proposed delete records nothing in cases.jsonl', () => {
+  const { bank } = makeBank();
+  const guide = join(bank, 'groups', 'alpha', 'guide.md');
+  writeFileSync(guide, '# Alpha\n- Keep this rule.\n');
+
+  recordProposals(DAY, [
+    { group: 'alpha', op: 'delete', target: 'groups/alpha/guide.md', before: '- Keep this rule.', text: '- Keep this rule.' },
+  ], { bank, now: AT });
+
+  applyDecision(DAY, { numbers: [1], status: 'rejected', at: AT }, { bank });
+  assert.equal(readFileSync(guide, 'utf8'), '# Alpha\n- Keep this rule.\n');
+  assert.equal(readCases('alpha', bank).length, 0);
+  assert.equal(readDayProposals(DAY, { bank })[0].decision.status, 'rejected');
+});
+
+test('applyDecisionsBatch processes remaining numbers when one fails', () => {
+  const { bank } = makeBank();
+  const guide = join(bank, 'groups', 'alpha', 'guide.md');
+  writeFileSync(guide, '# Alpha\n');
+
+  recordProposals(DAY, [
+    { group: 'alpha', op: 'add', target: 'groups/alpha/guide.md', before: '', text: '- First ok.' },
+    { group: 'alpha', op: 'edit', target: 'groups/alpha/guide.md', before: '- Missing line.', text: '- Fail.' },
+    { group: 'alpha', op: 'add', target: 'groups/alpha/guide.md', before: '', text: '- Third ok.' },
+  ], { bank, now: AT });
+
+  const batch = applyDecisionsBatch(DAY, { numbers: [1, 2, 3], status: 'accepted', at: AT }, { bank });
+  assert.equal(batch.ok, false);
+  assert.equal(batch.results.length, 3);
+  assert.equal(batch.results[0].ok, true);
+  assert.equal(batch.results[1].ok, false);
+  assert.equal(batch.results[2].ok, true);
+  assert.equal(readFileSync(guide, 'utf8'), '# Alpha\n- First ok.\n- Third ok.\n');
+
+  const stored = readDayProposals(DAY, { bank });
+  assert.equal(stored[0].decision.status, 'accepted');
+  assert.equal(stored[1].decision.status, 'waiting');
+  assert.match(stored[1].decision.reason, /line not found/i);
+  assert.equal(stored[2].decision.status, 'accepted');
+});
+
+test('applyDecisionsBatch acquires group write lock and does not overwrite while lock is held', () => {
+  const { bank } = makeBank();
+  const guide = join(bank, 'groups', 'alpha', 'guide.md');
+  writeFileSync(guide, '# Alpha\n');
+
+  recordProposals(DAY, [
+    { group: 'alpha', op: 'add', target: 'groups/alpha/guide.md', before: '', text: '- Locked write.' },
+  ], { bank, now: AT });
+
+  withGroupWriteLock('alpha', bank, () => {
+    assert.throws(
+      () => applyDecisionsBatch(DAY, { numbers: [1], status: 'accepted', at: AT }, { bank }),
+      /group write alpha|lock held/i
+    );
+    assert.equal(readFileSync(guide, 'utf8'), '# Alpha\n');
+    assert.equal(readDayProposals(DAY, { bank })[0].decision.status, 'waiting');
+  });
 });

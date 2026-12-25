@@ -1,7 +1,7 @@
 import { test, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { readFileSync, rmSync } from 'node:fs';
+import { readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmp } from '../bin/testkit.mjs';
 import { bank, fakeOrca, put, putTicket, resetBank } from './testkit.mjs';
@@ -12,7 +12,7 @@ const {
   explainProposals,
   recordProposals,
 } = await import('../bin/entity/learn-proposals.mjs');
-const { fileGitHistory, listUnapprovedFiles, resetLearnGitCache } = await import('./lib/learn-git.mjs');
+const { fileGitHistory, gitHead, listUnapprovedFiles, resetLearnGitCache } = await import('./lib/learn-git.mjs');
 const { default: activate, deactivate } = await import('./worker.mjs');
 
 const start = opts => { const f = fakeOrca(opts); activate(f.orca); return f; };
@@ -303,17 +303,105 @@ test('learn-git caches results per HEAD without re-scanning git when HEAD is unc
   initGit(bank);
   put('groups/alpha/guide.md', '# Alpha\n- One\n');
   commitAll(bank, 'one');
+  const today = new Date().toISOString().slice(0, 10);
 
-  const first = listUnapprovedFiles({ bank, proposalsByFile: () => [] });
-  const second = listUnapprovedFiles({ bank, proposalsByFile: () => [] });
+  const noFirstDay = listUnapprovedFiles({ bank, proposalsByFile: () => [] });
+  assert.deepEqual(noFirstDay.files, []);
+  assert.deepEqual(noFirstDay.byDay, {});
+
+  const first = listUnapprovedFiles({ bank, firstDay: today, proposalsByFile: () => [] });
+  const second = listUnapprovedFiles({ bank, firstDay: today, proposalsByFile: () => [] });
   assert.equal(first.head, second.head);
   assert.deepEqual(first.files, second.files);
+  assert.equal(first.files.length, 1);
 
-  const hist1 = fileGitHistory('groups/alpha/guide.md', { bank, proposals: [] });
-  const hist2 = fileGitHistory('groups/alpha/guide.md', { bank, proposals: [] });
+  const hist1 = fileGitHistory('groups/alpha/guide.md', { bank, firstDay: today, proposals: [] });
+  const hist2 = fileGitHistory('groups/alpha/guide.md', { bank, firstDay: today, proposals: [] });
   assert.deepEqual(hist1, hist2);
   assert.equal(hist1.length, 1);
   assert.equal(hist1[0].unapproved, true);
+});
+
+test('gitHead reads loose ref and packed-refs directly from .git', () => {
+  initGit(bank);
+  put('groups/alpha/guide.md', '# Alpha\n- One\n');
+  commitAll(bank, 'one');
+  const expected = gitExec(bank, 'rev-parse', 'HEAD');
+  assert.equal(gitHead(bank), expected);
+
+  gitExec(bank, 'pack-refs', '--all', '--prune');
+  assert.equal(gitHead(bank), expected);
+});
+
+test('commits before firstDay show countsOnly for me.md and are never marked unapproved', () => {
+  initGit(bank);
+  const oldDate = '2026-01-05T10:00:00+00:00';
+  put('me.md', '# Me\n- Secret old line\n');
+  put('groups/alpha/guide.md', '# Alpha\n- Old guide line\n');
+  gitExec(bank, 'add', '-A');
+  execFileSync('git', ['commit', '-q', '-m', 'old commit'], {
+    cwd: bank,
+    env: { ...process.env, GIT_AUTHOR_DATE: oldDate, GIT_COMMITTER_DATE: oldDate },
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
+
+  const meHist = fileGitHistory('me.md', { bank, firstDay: '2026-04-01', proposals: [] });
+  assert.equal(meHist.length, 1);
+  assert.equal(meHist[0].countsOnly, true);
+  assert.equal(meHist[0].added, 2);
+  assert.equal(meHist[0].removed, 0);
+  assert.deepEqual(meHist[0].lines, []);
+  assert.equal(meHist[0].unapproved, false);
+
+  const guideHist = fileGitHistory('groups/alpha/guide.md', { bank, firstDay: '2026-04-01', proposals: [] });
+  assert.equal(guideHist.length, 1);
+  assert.equal(guideHist[0].unapproved, false);
+});
+
+test('learnDays lists unapproved changes by day and by file even without proposal file for that day/file', async () => {
+  initGit(bank);
+  const firstDay = '2026-04-01';
+  recordProposals(firstDay, [
+    { op: 'add', group: 'alpha', target: 'groups/alpha/guide.md', text: '- Proposed alpha' },
+  ], { bank });
+
+  const unapprovedDate = '2026-04-20T10:00:00+00:00';
+  put('groups/beta/guide.md', '# Beta\n- Unapproved beta edit\n');
+  gitExec(bank, 'add', '-A');
+  execFileSync('git', ['commit', '-q', '-m', 'beta direct edit'], {
+    cwd: bank,
+    env: { ...process.env, GIT_AUTHOR_DATE: unapprovedDate, GIT_COMMITTER_DATE: unapprovedDate },
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
+
+  const f = start();
+  const res = await f.handlers.learnDays({});
+  const unapprovedDay = res.days.find(d => d.day === '2026-04-20');
+  assert.ok(unapprovedDay);
+  assert.equal(unapprovedDay.state, 'unapproved');
+  assert.equal(unapprovedDay.unapprovedCount, 1);
+
+  const unapprovedFile = res.files.find(x => x.target === 'groups/beta/guide.md');
+  assert.ok(unapprovedFile);
+  assert.equal(unapprovedFile.count, 0);
+  assert.equal(unapprovedFile.unapproved, 1);
+});
+
+test('learnDays marks a day with a waiting failed-write line as failed', async () => {
+  recordProposals('2026-04-21', [
+    { op: 'add', group: 'alpha', target: 'groups/alpha/guide.md', text: '- Retry me' },
+  ], { bank });
+  const dayFile = join(bank, 'groups', 'learn', '2026-04-21.jsonl');
+  const line = JSON.parse(readFileSync(dayFile, 'utf8').trim());
+  line.decision = { status: 'waiting', at: '2026-04-21T10:00:00.000Z', reason: 'line not found' };
+  writeFileSync(dayFile, JSON.stringify(line) + '\n');
+
+  const f = start();
+  const days = await f.handlers.learnDays({});
+  const d = days.days.find(x => x.day === '2026-04-21');
+  assert.ok(d);
+  assert.equal(d.state, 'failed');
+  assert.equal(d.failed, 1);
 });
 
 test('statusBarSummary appends ✎N when waitingLearn > 0 and drops it at 0 without changing tone', () => {

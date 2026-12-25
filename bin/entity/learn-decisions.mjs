@@ -281,7 +281,7 @@ function replaceFilesTogether(writes) {
   }
 }
 
-/** @param {string} file @param {Array<Record<string, any>>} cases */
+/** @param {Array<Record<string, any>>} cases */
 function buildCasesContent(cases) {
   return cases.map(c => JSON.stringify(c) + '\n').join('');
 }
@@ -558,16 +558,6 @@ export function applyDecisionsBatch(
       return { ok: results.every(r => r.ok), results, proposals };
     });
   });
-}
-
-/** @param {string} day @param {{ numbers: number[], status: string, reason?: string, at?: string }} opts @param {{ bank?: string, onlyIfWaiting?: boolean }} [ctx] */
-export function applyDecision(day, opts, ctx = {}) {
-  const batch = applyDecisionsBatch(day, opts, ctx);
-  const failed = batch.results.find(r => !r.ok);
-  if (failed) {
-    throw new Error(failed.message || `proposal #${failed.number} failed`);
-  }
-  return batch.proposals;
 }
 
 /** @param {{ bank?: string }} [opts] */
