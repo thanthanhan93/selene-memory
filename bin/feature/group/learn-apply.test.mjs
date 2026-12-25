@@ -78,7 +78,7 @@ test('shared-bot routing: handoff applies only to target, shared applies to both
       if (req.model === scanModel) {
         return { text: '1 | for beta only | Beta rule.\n2 | for both groups | Both rule.\n3 | nobody wants this | Orphan rule.', cost: 0.1 };
       }
-      if (req.system.includes('group alpha')) {
+      if (req.input.includes('# guide.md\n# alpha')) {
         assert.match(req.system, /beta/);
         return {
           text: [
