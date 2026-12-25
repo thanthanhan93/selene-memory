@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Bank</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="tab.css">
+</head>
+<body>
+<div id="app">
+  <header id="top"><nav id="tabs" aria-label="Tab"></nav><button id="pick" aria-haspopup="true" aria-controls="pk" title="Chọn nhóm hoặc repo"></button><input id="q" type="search" aria-label="Tìm"><button id="fold" class="btn"></button><button id="thm" aria-label="Đổi theme" title="Đổi theme" aria-haspopup="menu" aria-expanded="false"></button><div id="thmm" role="menu" aria-label="Theme" hidden></div></header>
+  <div id="err" role="alert"></div>
+  <nav id="pk" aria-label="Nhóm và repo"><div class="ph"><input id="pkq" type="search" placeholder="Lọc nhóm, repo" aria-label="Lọc nhóm, repo"><button id="pin" class="btn"></button></div><div id="pkl"></div></nav>
+  <main id="main"></main>
+  <aside id="panel" aria-label="Chi tiết"></aside>
+  <div id="toast" role="status"></div>
+</div>
+<script src="base.js"></script>
+<script src="markdown.js"></script>
+<script src="kanban.js"></script>
+<script src="bank.js"></script>
+<script src="drag.js"></script>
+<script src="panel.js"></script>
+<script src="picker.js"></script>
+<script src="tab.js"></script>
+</body>
+</html>

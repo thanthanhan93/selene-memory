@@ -1,5 +1,5 @@
 # Coding standards
-Scope: `bin/`, `tools/`. Reviewers and implementers check code against this file.
+Scope: `bin/`, `tools/`, `plugin/`. Reviewers and implementers check code against this file.
 
 ## Global
 - Stack: Node.js ≥22.5 (`node:path` `matchesGlob`), ESM `.mjs`.
@@ -64,3 +64,4 @@ Layers are folders under `bin/`: `cmd/`, `feature/`, `entity/`, `infra/`; the im
 - `bin/infra/`: `bg.mjs`, `config.mjs`, `detach.mjs`, `frontmatter.mjs`, `fs.mjs`, `gh.mjs`, `git.mjs`, `hook.mjs`, `lock.mjs`, `orca.mjs`, `roots.mjs`, `secrets.mjs`, `shell-parse.mjs`, `stdin.mjs`, `time.mjs`, `util.mjs`.
 - `bin/testkit.mjs` and `bin/testkit/proc.mjs`: test helpers.
 - `tools/`: dev-only scripts such as `test-run.mjs`, `compare-poc-context.mjs` and `compare-poc-backlog.mjs`.
+- `plugin/`: the Orca plugin (`orca-plugin.json`, `worker.mjs`, `lib/*.mjs` one module per job, `ui/` for the tab, `*.test.mjs`, `README.md` on loading it and on the handlers). The worker reads files only under `groups/` and `knowledge/` for the Bank view, changes a ticket only through `bank backlog status`, and imports `bin/entity` and `bin/infra` and holds no second parser of a bank file; nothing in `bin/` imports `plugin/`.

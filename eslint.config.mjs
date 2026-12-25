@@ -41,4 +41,17 @@ export default [
       },
     },
   },
+  {
+    files: ['plugin/ui/**/*.js'],
+    languageOptions: {
+      sourceType: 'script',
+      globals: {
+        document: 'readonly',
+        window: 'readonly',
+        navigator: 'readonly',
+        location: 'readonly',
+        matchMedia: 'readonly',
+      },
+    },
+  },
 ];

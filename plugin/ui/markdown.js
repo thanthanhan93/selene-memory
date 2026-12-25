@@ -1,0 +1,109 @@
+(() => {
+  const B = /** @type {any} */ (window).Bank;
+  const esc = B.esc;
+  B.refs = { keys: {}, file: () => null, ctx: '' };
+
+  /** @param {string} u */
+  const web = u => /^https?:\/\//i.test(u);
+  /** @param {string} u @param {string} text */
+  const link = (u, text) => `<a href="${u}" target="_blank" rel="noreferrer">${text}</a>`;
+
+  /** @param {string} src @param {string} [ctx] */
+  function inline(src, ctx = '') {
+    /** @type {string[]} */
+    const keep = [];
+    /** @param {string} h */
+    const hold = h => { keep.push(h); return `\uE000${keep.length - 1}\uE001`; };
+    /** @param {string} f */
+    const fileRef = f => `<button class="ref" data-f="${esc(f)}">`;
+    let s = src.replace(/(`+)(.+?)\1/g, (_, _a, c) => {
+      const f = /^[\w./-]+\.md$/.test(c) && B.refs.file(c, ctx);
+      const h = `<code>${esc(c.trim())}</code>`;
+      return hold(f ? `${fileRef(f)}${h}</button>` : h);
+    });
+    s = esc(s);
+    s = s.replace(/\[([^\]]+)\]\(([^)\s]+)\)/g, (_, t, u) => {
+      if (web(u)) return hold(link(u, t));
+      const f = B.refs.file(u, ctx);
+      return f ? hold(`${fileRef(f)}${t}</button>`) : t;
+    });
+    s = s.replace(/\bhttps?:\/\/[^\s<)\uE000]+[^\s<).,;:\uE000]/g, u => hold(link(u, u)));
+    s = s.replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>').replace(/(^|[\s(])\*([^\s*][^*]*?)\*(?=[\s).,;:]|$)/g, '$1<em>$2</em>');
+    s = s.replace(/\b[A-Z]{2,6}-\d+\b/g, k => {
+      const t = B.refs.keys[k];
+      return t ? `<button class="ref" data-tk="${esc(B.ref(t.project, t.id))}">${k}</button>` : k;
+    });
+    for (let i = 0; i < 3; i++) s = s.replace(/\uE000(\d+)\uE001/g, (_, n) => keep[n]);
+    return s;
+  }
+
+  /** @param {string} src @param {string} [ctx] */
+  function md(src, ctx = '') {
+    const L = src.replace(/\r/g, '').replace(/<!--[\s\S]*?-->/g, '').split('\n');
+    let i = 0, out = '';
+    const li = /^(\s*)([-*+]|\d+[.)])\s+(.*)$/;
+    const I = (/** @type {string} */ t) => inline(t, ctx);
+    function fence() {
+      const pad = /^\s*/.exec(L[i])[0].length;
+      i++;
+      const c = [];
+      while (i < L.length && !/^\s*```/.test(L[i])) { c.push(L[i].slice(Math.min(pad, /^\s*/.exec(L[i])[0].length))); i++; }
+      i++;
+      return `<pre tabindex="0"><code>${esc(c.join('\n'))}</code></pre>`;
+    }
+    /** @param {number} ind */
+    function list(ind) {
+      const ol = /\d/.test(li.exec(L[i])[2]);
+      let h = '';
+      while (i < L.length) {
+        const m = li.exec(L[i]);
+        if (!m || m[1].length < ind) break;
+        if (m[1].length > ind) { h = h.replace(/<\/li>$/, '') + list(m[1].length) + '</li>'; continue; }
+        if (/\d/.test(m[2]) !== ol) break;
+        i++;
+        let t = m[3], code = '';
+        while (i < L.length && L[i].trim() && !li.test(L[i]) && /^\s/.test(L[i])) {
+          if (/^\s*```/.test(L[i])) { code += fence(); continue; }
+          t += ` ${L[i].trim()}`;
+          i++;
+        }
+        const c = /^\[( |x|X)\]\s+(.*)$/.exec(t);
+        h += c ? `<li class="ck">${B.box(c[1] !== ' ')}${I(c[2])}${code}</li>` : `<li>${I(t)}${code}</li>`;
+        if (i < L.length && !L[i].trim() && li.test(L[i + 1] || '') && li.exec(L[i + 1])[1].length >= ind) i++;
+      }
+      return ol ? `<ol>${h}</ol>` : `<ul>${h}</ul>`;
+    }
+    const cells = (/** @type {string} */ l) => l.trim().replace(/^\||\|$/g, '').split(/(?<!\\)\|/).map(x => x.trim().replace(/\\\|/g, '|'));
+    while (i < L.length) {
+      const l = L[i];
+      let m;
+      if (!l.trim()) { i++; continue; }
+      if (/^\s*```/.test(l)) { out += fence(); continue; }
+      if ((m = /^(#{1,6})\s+(.*)$/.exec(l))) { const n = Math.min(4, m[1].length); out += `<h${n}>${I(m[2])}</h${n}>`; i++; continue; }
+      if (/^\s*([-*_])(\s*\1){2,}\s*$/.test(l)) { out += '<hr>'; i++; continue; }
+      if (/^\s*\|/.test(l) && /^\s*\|?[\s:|-]+$/.test(L[i + 1] || '')) {
+        const h = cells(l);
+        i += 2;
+        let b = '';
+        while (i < L.length && /^\s*\|/.test(L[i])) b += `<tr>${cells(L[i++]).map(c => `<td>${I(c)}</td>`).join('')}</tr>`;
+        out += `<div class="tb"><table><thead><tr>${h.map(c => `<th>${I(c)}</th>`).join('')}</tr></thead><tbody>${b}</tbody></table></div>`;
+        continue;
+      }
+      if (/^\s*>/.test(l)) {
+        const q = [];
+        while (i < L.length && /^\s*>/.test(L[i])) q.push(L[i++].replace(/^\s*>\s?/, ''));
+        out += `<blockquote>${md(q.join('\n'), ctx)}</blockquote>`;
+        continue;
+      }
+      if (li.test(l)) { out += list(li.exec(l)[1].length); continue; }
+      const p = [l.trim()];
+      i++;
+      while (i < L.length && L[i].trim() && !/^(#{1,6}\s|\s*```|\s*>|\s*\|)/.test(L[i]) && !li.test(L[i]) && !/^(Intent|Todo|Cause|catchable|Parent|Goal|Status|Source|Scope):/.test(L[i])) p.push(L[i++].trim());
+      out += `<p>${I(p.join(' '))}</p>`;
+    }
+    return out;
+  }
+
+  B.inline = inline;
+  B.md = md;
+})();
