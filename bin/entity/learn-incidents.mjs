@@ -53,7 +53,7 @@ function computeIncidentKey(lessonKey, sourceRef) {
  *   eventAt?: string | null,
  *   kind?: string,
  *   cause?: string,
- *   history?: { ruleRevision?: string, scope?: string, effectiveAt?: string, priorDecision?: { status?: string } | null } | null,
+ *   history?: { ruleRevision?: string, scope?: string, effectiveAt?: string, priorDecision?: { status?: string, at?: string, day?: string, number?: number, reason?: string } | null } | null,
  *   recordedAt?: string | null,
  * }} input
  */

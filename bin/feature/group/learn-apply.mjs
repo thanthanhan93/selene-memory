@@ -141,7 +141,6 @@ export function applyPoints({
   cases,
   name,
   bank,
-  at,
   otherGroups = [],
   priorDecisions = [],
   clipReply = s => s,
@@ -231,6 +230,7 @@ export function applyPoints({
       }
 
       const priorDecision = findPriorDecision(p.evidenceIds, priorDecisionsById);
+      /** @type {Record<string, any> | null} */
       let effectivePriorDecision = priorDecision;
       let reconsideration = false;
       let beforeLine = '';

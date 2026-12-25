@@ -78,7 +78,6 @@ test('applyPoints resolves ownerWords from verified events, keeps facts/unclear 
       cases: [],
       name: 'cds',
       bank,
-      at: '2026-12-25T12:00:00.000Z',
     });
   } finally {
     console.error = origErr;
@@ -122,7 +121,6 @@ test('applyPoints validates edit and delete before line against me.md', () => {
       cases: [],
       name: 'cds',
       bank,
-      at: '2026-12-25T12:00:00.000Z',
     });
   } finally {
     console.error = origErr;
@@ -161,7 +159,6 @@ test('applyPoints defers valid sibling proposals from a failed event and drops o
       cases: [],
       name: 'cds',
       bank,
-      at: '2026-12-25T12:00:00.000Z',
     });
   } finally {
     console.error = origErr;
@@ -445,7 +442,6 @@ test('applyPoints gates dropped/rejected adds by original event time vs rejectio
     cases,
     name: 'cds',
     bank,
-    at: '2026-12-25T12:00:00.000Z',
   });
   assert.equal(res.unsure.filter(u => u.text === 'skipped dropped line: event time is not after rejection').length, 3);
   assert.equal(res.proposalItems.length, 1);

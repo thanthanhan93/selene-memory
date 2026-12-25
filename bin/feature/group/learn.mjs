@@ -515,7 +515,7 @@ export async function learnGroup({ name, bank = BANK, dry = false, nowMs = Date.
       points: model.points, events: model.events,
       messages: messagesWithRefs, inboxItems: inboxWithRefs,
       files: inputs.files, cases: model.cases,
-      name, bank, at: ctx.at, otherGroups, priorDecisions, clipReply,
+      name, bank, otherGroups, priorDecisions, clipReply,
     });
     const summary = summarizeRun({
       name, untilMs: ctx.untilMs, dry, proposeOnly: ctx.proposeOnly,
