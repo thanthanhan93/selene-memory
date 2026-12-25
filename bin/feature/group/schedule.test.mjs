@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { spawnBank, tmp } from '../../testkit.mjs';
 
 const ROOT = fileURLToPath(new URL('../../..', import.meta.url));
-const MORNING_PROMPT = join(ROOT, 'prompts', 'learn', 'morning.md');
+const CRON_PROMPT = join(ROOT, 'prompts', 'learn', 'cron.md');
 
 /**
  * @param {object} [opts]
@@ -162,7 +162,7 @@ test('create when none exists, then second run edits the same id', () => {
   assert.equal(st1.automations[0].timezone, 'Europe/Berlin');
   assert.equal(st1.automations[0].runsIn, 'new');
   assert.equal(st1.automations[0].resultsTo, 'chat');
-  assert.match(st1.automations[0].prompt, /prompts\/learn\/morning\.md/);
+  assert.match(st1.automations[0].prompt, /prompts\/learn\/cron\.md/);
   assert.match(st1.automations[0].precheck, /test ! -e "\$HOME\/\.orca\/bots\/demo-bot\/memory\/hoc-moi-sang\/\$\(date \+%F\)\.md"/);
 
   const gs1 = s.readGroupState();
@@ -194,7 +194,7 @@ test('adopts existing matching scheduled automation and ignores event-only autom
         id: 'legacy-1',
         name: 'Custom Morning Run',
         bot: { botId: 'bot-1', name: 'demo-bot' },
-        prompt: 'Read ~/.config/luna-bank/framework/prompts/learn/morning.md',
+        prompt: 'Read ~/.config/luna-bank/framework/prompts/learn/cron.md',
         rrule: 'FREQ=DAILY',
         timezone: 'UTC',
         enabled: false,
@@ -341,7 +341,7 @@ test('error cases exit 2 and change nothing', () => {
 
   const dup = setupEnv({
     automations: [
-      { id: 'dup-1', name: 'M1', bot: { botId: 'bot-1', name: 'demo-bot' }, prompt: 'prompts/learn/morning.md', rrule: 'FREQ=DAILY' },
+      { id: 'dup-1', name: 'M1', bot: { botId: 'bot-1', name: 'demo-bot' }, prompt: 'prompts/learn/cron.md', rrule: 'FREQ=DAILY' },
       { id: 'dup-2', name: 'M2', bot: { botId: 'bot-1', name: 'demo-bot' }, prompt: 'bank group learn', rrule: 'FREQ=DAILY' },
     ],
   });
@@ -413,6 +413,6 @@ test('fails loudly when group-schedules.json is invalid JSON', () => {
   assert.equal(s.readOrcaState().automations.length, 0);
 });
 
-test('prompts/learn/morning.md exists', () => {
-  assert.equal(existsSync(MORNING_PROMPT), true);
+test('prompts/learn/cron.md exists', () => {
+  assert.equal(existsSync(CRON_PROMPT), true);
 });

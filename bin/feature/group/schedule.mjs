@@ -10,7 +10,7 @@ import { orcaBotsDir } from '../../entity/bot.mjs';
 const SCHEDULE_USAGE = 'usage: bank group schedule --bot <name> [--time <HH:MM>] [--timezone <tz>] [--model <id>] [--agent <id>] [--report-dir <path>] [--dry] [--remove]';
 const TIME_RE = /^(?:[01]\d|2[0-3]):[0-5]\d$/;
 const DEFAULT_SCHEDULE_NAME = 'Morning learn (group memory)';
-const PROMPT_MARKERS = ['prompts/learn/morning.md', 'bank group learn'];
+const PROMPT_MARKERS = ['prompts/learn/cron.md', 'bank group learn'];
 const STATE_FILE = join(CFG, 'group-schedules.json');
 
 /** @param {string[]} args */
@@ -219,7 +219,7 @@ export function runSchedule(args = []) {
     reportDir = /** @type {{ ok: true, reportDir: string }} */ (resolved).reportDir;
   }
   const precheck = buildPrecheck(reportDir);
-  const prompt = `Read ~/.config/luna-bank/framework/prompts/learn/morning.md and follow every step. Report folder: ${reportDir}.`;
+  const prompt = `Read ~/.config/luna-bank/framework/prompts/learn/cron.md and follow every step. Report folder: ${reportDir}.`;
   const timezone = parsed.timezone || cfg('group_memory.learn_schedule_timezone');
   const model = parsed.model || cfg('group_memory.learn_schedule_model');
   const agent = parsed.agent || cfg('group_memory.learn_schedule_agent');

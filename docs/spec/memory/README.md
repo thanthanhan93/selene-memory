@@ -354,7 +354,7 @@ Three prompts judge candidate lines by the same four questions, each applying th
 
 - `prompts/learn/scan.md` sees only each owner message with its preceding agent reply and applies questions 1 and 2, staying wide when in doubt.
 - `prompts/learn/sort.md` sees `me.md`, `guide.md`, `howto/*.md`, dropped lines, and bot `SOUL.md`/`MEMORY.md` files; it applies questions 1, 2, and the visible part of 3, proposing when in doubt on question 2 or 3.
-- `prompts/learn/morning.md` applies all four questions, reads recent `bank group proposals` decisions as hints rather than proof, and recommends `accept` only when all four pass.
+- `prompts/learn/cron.md` applies all four questions, reads recent `bank group proposals` decisions as hints rather than proof, and recommends `accept` only when all four pass.
 - On a successful morning run, the owner approves only in the Học tab: the run creates no Orca item, lists no lines in chat, keeps facts and unsure lines in the day report, and ends with one short Vietnamese line.
 - Only a failed morning run reports the error in chat and creates one Needs you Orca item.
 
