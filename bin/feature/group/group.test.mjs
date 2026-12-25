@@ -95,6 +95,23 @@ test('group inbox and drop store the text as given', () => {
   assert.equal(readFileSync(join(bank, 'groups/cds/guide.md'), 'utf8'), '# Guide\n\n');
 });
 
+test('group inbox auto-captures available session and repo metadata without inventing missing fields', () => {
+  const { home, bank, repo } = fixture('grp-inbox-ctx-');
+  const env = envOf(home, bank, { CLAUDE_SESSION_ID: 'ses-env-9' });
+  const r = spawnBank(['group', 'inbox', 'keep commits small'], { env, cwd: repo });
+  assert.equal(r.status, 0, r.stderr);
+  const row = JSON.parse(readFileSync(join(bank, 'groups/cds/inbox.jsonl'), 'utf8').trim());
+  assert.equal(row.text, 'keep commits small');
+  assert.equal(row.source, 'inbox');
+  assert.equal(row.provenance, 'owner');
+  assert.match(row.sourceEventId, /^inbox:/);
+  assert.equal(row.session, 'ses-env-9');
+  assert.equal(typeof row.repo, 'string');
+  assert.ok(row.repo.length > 0);
+  assert.equal(row.before, undefined);
+  assert.equal(row.sourceLink, undefined);
+});
+
 test('drop removes the line from guide.md and howto and records a dropped case; malformed cases leave files unchanged', () => {
   const { home, bank, repo } = fixture('grp-drop-cli-');
   const groupDir = join(bank, 'groups/cds');

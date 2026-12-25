@@ -1,4 +1,5 @@
 import { BANK } from '../../infra/roots.mjs';
+import { repoRoot } from '../../infra/git.mjs';
 import { readGroups, resolveGroup, appendInbox, dropLesson } from '../../entity/group-memory.mjs';
 import { runLearn } from './learn.mjs';
 import { runExplain, runDecide, runProposals } from './proposals.mjs';
@@ -41,7 +42,16 @@ export async function groupMain(args = []) {
         return 2;
       }
       if (sub === 'inbox') {
-        appendInbox(picked.name, parsed.text, { bank: BANK });
+        const session = process.env.CLAUDE_SESSION_ID || process.env.ORCA_SESSION_ID || process.env.OPENCODE_SESSION_ID || process.env.AGY_CONVERSATION_ID || '';
+        const cwd = process.cwd();
+        const repo = repoRoot(cwd) || cwd;
+        appendInbox(picked.name, parsed.text, {
+          bank: BANK,
+          meta: {
+            ...(session ? { session } : {}),
+            ...(repo ? { repo } : {}),
+          },
+        });
         console.log(`inbox: appended to ${picked.name}`);
       } else {
         const r = dropLesson(picked.name, parsed.text, { bank: BANK });
