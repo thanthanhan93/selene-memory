@@ -71,6 +71,151 @@ test('scan retries a malformed answer', async () => {
   assert.equal(calls, 2);
 });
 
+test('scan joins lessons for a repeated n in one call', async () => {
+  const { repo, bank } = setup();
+  const calls = [];
+  const ask = async req => {
+    calls.push(req);
+    if (req.model === scanModel) {
+      return { text: '1 | always test and lint | Run tests.\n1 | always lint | Run lint.', cost: 0 };
+    }
+    return { text: '1 | DROP', cost: 0 };
+  };
+  const res = await learnGroup({
+    name: 'cds', bank, nowMs: NOW, sinceMs: 0, ask,
+    reader: () => [msg(repo, 'always test and lint')],
+  });
+  assert.equal(res.error, undefined);
+  const scanCalls = calls.filter(c => c.model === scanModel);
+  const sortCalls = calls.filter(c => c.model !== scanModel);
+  assert.equal(scanCalls.length, 1);
+  assert.equal(sortCalls.length, 1);
+  assert.match(sortCalls[0].input, /1 \| always test and lint \| Run tests\.; Run lint\./);
+});
+
+test('scan treats lesson NONE as not flagged in one call', async () => {
+  const { repo, bank } = setup();
+  const calls = [];
+  const ask = async req => {
+    calls.push(req);
+    return { text: '1 | just asking | NONE', cost: 0 };
+  };
+  const res = await learnGroup({
+    name: 'cds', bank, nowMs: NOW, sinceMs: 0, ask,
+    reader: () => [msg(repo, 'just asking')],
+  });
+  assert.equal(res.error, undefined);
+  assert.equal(calls.length, 1);
+  assert.deepEqual(res.unsure, []);
+});
+
+test('scan ignores an unknown n with a warning and keeps valid lines in one call', async () => {
+  const { repo, bank } = setup();
+  const calls = [];
+  const errs = [];
+  const orig = console.error;
+  console.error = (...a) => { errs.push(a.join(' ')); };
+  let res;
+  try {
+    const ask = async req => {
+      calls.push(req);
+      if (req.model === scanModel) {
+        return { text: '99 | phantom words | Phantom lesson.\n1 | real words | Real lesson.', cost: 0 };
+      }
+      return { text: '1 | DROP', cost: 0 };
+    };
+    res = await learnGroup({
+      name: 'cds', bank, nowMs: NOW, sinceMs: 0, ask,
+      reader: () => [msg(repo, 'real words')],
+    });
+  } finally {
+    console.error = orig;
+  }
+  assert.equal(res.error, undefined);
+  const scanCalls = calls.filter(c => c.model === scanModel);
+  const sortCalls = calls.filter(c => c.model !== scanModel);
+  assert.equal(scanCalls.length, 1);
+  assert.equal(sortCalls.length, 1);
+  assert.match(sortCalls[0].input, /1 \| real words \| Real lesson\./);
+  assert.ok(!sortCalls[0].input.includes('99 |'));
+  assert.ok(errs.some(l => l.includes('unknown line 99')), `expected warning for unknown line 99, got: ${errs.join(' | ')}`);
+});
+
+test('scan retries only messages whose own line was invalid and keeps valid flags', async () => {
+  const { repo, bank } = setup();
+  const messages = [
+    { ...msg(repo, 'first rule'), n: 1 },
+    { ...msg(repo, 'second rule'), n: 2 },
+  ];
+  const scanCalls = [];
+  let sortInput = '';
+  const ask = async req => {
+    if (req.model === scanModel) {
+      scanCalls.push(req);
+      if (scanCalls.length === 1) {
+        return { text: '1 | first rule | Lesson one.\n2 | missing lesson | ', cost: 0 };
+      }
+      return { text: '2 | second rule | Lesson two.', cost: 0 };
+    }
+    sortInput = req.input;
+    return { text: '1 | DROP\n2 | DROP', cost: 0 };
+  };
+  const res = await learnGroup({
+    name: 'cds', bank, nowMs: NOW, sinceMs: 0, ask,
+    reader: () => messages,
+  });
+  assert.equal(res.error, undefined);
+  assert.equal(scanCalls.length, 2);
+  assert.ok(scanCalls[1].input.includes('"n":2'));
+  assert.ok(!scanCalls[1].input.includes('"n":1'));
+  assert.match(sortInput, /1 \| first rule \| Lesson one\./);
+  assert.match(sortInput, /2 \| second rule \| Lesson two\./);
+});
+
+test('scan resends the whole batch when answer holds no valid line and is not NONE', async () => {
+  const { repo, bank } = setup();
+  const messages = [
+    { ...msg(repo, 'first rule'), n: 1 },
+    { ...msg(repo, 'second rule'), n: 2 },
+  ];
+  const scanCalls = [];
+  const ask = async req => {
+    scanCalls.push(req);
+    return { text: scanCalls.length === 1 ? 'garbage line' : 'NONE', cost: 0 };
+  };
+  const res = await learnGroup({
+    name: 'cds', bank, nowMs: NOW, sinceMs: 0, ask,
+    reader: () => messages,
+  });
+  assert.equal(res.error, undefined);
+  assert.equal(scanCalls.length, 2);
+  assert.ok(scanCalls[1].input.includes('"n":1'));
+  assert.ok(scanCalls[1].input.includes('"n":2'));
+});
+
+test('scan retry reminder sits after messages so system and input prefix match the first call', async () => {
+  const { repo, bank } = setup();
+  const messages = [
+    { ...msg(repo, 'first rule'), n: 1 },
+    { ...msg(repo, 'second rule'), n: 2 },
+  ];
+  const scanCalls = [];
+  const ask = async req => {
+    scanCalls.push(req);
+    return { text: scanCalls.length === 1 ? 'garbage' : 'NONE', cost: 0 };
+  };
+  const res = await learnGroup({
+    name: 'cds', bank, nowMs: NOW, sinceMs: 0, ask,
+    reader: () => messages,
+  });
+  assert.equal(res.error, undefined);
+  assert.equal(scanCalls.length, 2);
+  assert.equal(scanCalls[1].system, scanCalls[0].system);
+  assert.ok(scanCalls[1].input.startsWith(scanCalls[0].input));
+  assert.ok(scanCalls[1].input.length > scanCalls[0].input.length);
+  assert.match(scanCalls[1].input.slice(scanCalls[0].input.length), /malformed/i);
+});
+
 test('sort input carries each agent reply beside its own flagged line', async () => {
   const env = setup();
   const messages = [
@@ -310,7 +455,8 @@ test('BANK_GROUP_LEARN_SCAN_BATCH_SIZE and BANK_GROUP_LEARN_SCAN_ATTEMPTS overri
       reader: () => [msg(repo, 'rule')],
       ask: async () => { attemptsSeen++; return { text: 'garbage', cost: 0 }; },
     });
-    assert.match(res2.error ?? '', /invalid scan output/);
+    assert.equal(res2.error, undefined);
+    assert.match(res2.report, /unprocessed scan line; cursor not advanced/);
     assert.equal(attemptsSeen, 2);
   } finally {
     if (savedBatch === undefined) delete process.env.BANK_GROUP_LEARN_SCAN_BATCH_SIZE;

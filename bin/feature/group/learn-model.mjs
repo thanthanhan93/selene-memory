@@ -70,9 +70,8 @@ export function loadLearnPrompts(promptsDir = DEFAULT_PROMPTS_DIR) {
   return { scan, sort };
 }
 
-function scanSystem(scanProse, retry = false) {
-  const base = `${scanProse}\n${SCAN_FORMAT}`;
-  return retry ? `${base}\n${SCAN_RETRY_REMINDER}` : base;
+function scanSystem(scanProse) {
+  return `${scanProse}\n${SCAN_FORMAT}`;
 }
 
 function renderSortProse(sortProse, name, max) {
@@ -203,24 +202,61 @@ function makeRepoLabel(group) {
   };
 }
 
-function parseScanOutput(text, known, seen, batchNo) {
+function parseScanBatch(text, known) {
   const lines = String(text ?? '').split('\n').map(l => l.trim()).filter(Boolean);
-  if (!lines.length) throw new Error(`scan returned no output for batch ${batchNo}`);
-  if (lines.length === 1 && /^NONE$/i.test(lines[0])) return [];
-  const out = [];
-  const local = new Set();
+  if (!lines.length) return { validCount: 0, allNone: false, flags: [], resolvedNs: new Set(), invalidNs: new Set(), reason: 'scan returned no output' };
+  if (lines.length === 1 && /^NONE$/i.test(lines[0])) {
+    return { validCount: 0, allNone: true, flags: [], resolvedNs: new Set(), invalidNs: new Set(), reason: '' };
+  }
+  const flagsByN = new Map();
+  const resolvedNs = new Set();
+  const invalidNs = new Set();
+  let validCount = 0;
+  let lastReason = '';
   for (const line of lines) {
     const m = /^(\d+)\s*\|\s*(.*?)\s*\|\s*(.*)$/.exec(line);
-    if (!m) throw new Error(`invalid scan output: ${clipText(line, 160)}`);
-    const n = Number(m[1]);
-    if (!known.has(n)) throw new Error(`scan output names unknown line ${n}`);
-    if (seen.has(n) || local.has(n)) throw new Error(`scan output repeats line ${n}`);
-    const lesson = m[3].trim();
-    if (!lesson) throw new Error(`scan output has empty lesson for line ${n}`);
-    local.add(n);
-    out.push({ n, words: m[2].trim(), lesson });
+    if (m) {
+      const n = Number(m[1]);
+      const words = m[2].trim();
+      const lesson = m[3].trim();
+      if (!known.has(n)) {
+        console.error(`bank: group learn: scan output names unknown line ${n}`);
+        lastReason = `scan output names unknown line ${n}`;
+        continue;
+      }
+      if (!lesson) {
+        invalidNs.add(n);
+        lastReason = `scan output has empty lesson for line ${n}`;
+        continue;
+      }
+      validCount++;
+      resolvedNs.add(n);
+      if (/^NONE$/i.test(lesson)) continue;
+      const existing = flagsByN.get(n);
+      if (existing) {
+        existing.lesson = `${existing.lesson}; ${lesson}`;
+        if (!existing.words && words) existing.words = words;
+      } else {
+        flagsByN.set(n, { n, words, lesson });
+      }
+      continue;
+    }
+    const lead = /^(\d+)\s*\|/.exec(line);
+    if (lead) {
+      const n = Number(lead[1]);
+      if (!known.has(n)) {
+        console.error(`bank: group learn: scan output names unknown line ${n}`);
+        lastReason = `scan output names unknown line ${n}`;
+      } else {
+        invalidNs.add(n);
+        lastReason = `invalid scan output for line ${n}`;
+      }
+      continue;
+    }
+    lastReason = `invalid scan output: ${clipText(line, 160)}`;
   }
-  return out;
+  for (const n of resolvedNs) invalidNs.delete(n);
+  return { validCount, allNone: false, flags: [...flagsByN.values()], resolvedNs, invalidNs, reason: lastReason || 'invalid scan output' };
 }
 
 export async function scanMessages({ messages, group, ask, scanProse, scanSpec = parseModelSpec(cfg('group_memory.learn_scan_model'), 'group_memory.learn_scan_model') }) {
@@ -228,37 +264,56 @@ export async function scanMessages({ messages, group, ask, scanProse, scanSpec =
   const batchSize = cfg('group_memory.learn_scan_batch_size');
   const attempts = cfg('group_memory.learn_scan_attempts');
   const flags = [];
+  const unprocessed = [];
   const seen = new Set();
+  const system = scanSystem(scanProse);
   let cost = 0;
   let tokens = null;
   let hasCost = false;
   for (let i = 0; i < messages.length; i += batchSize) {
-    const batch = messages.slice(i, i + batchSize);
-    const input = batch.map(m => JSON.stringify({ n: m.n, repo: repoLabel(m.cwd), before: oneLine(m.before), msg: oneLine(m.msg) })).join('\n');
-    const known = new Set(batch.map(m => m.n));
-    let batchFlags;
-    let lastError;
-    for (let attempt = 0; attempt < attempts; attempt++) {
-      const system = scanSystem(scanProse, attempt > 0);
+    let pending = messages.slice(i, i + batchSize);
+    const batchFlags = new Map();
+    let lastReason = 'invalid scan output';
+    for (let attempt = 0; attempt < attempts && pending.length; attempt++) {
+      const baseInput = pending.map(m => JSON.stringify({ n: m.n, repo: repoLabel(m.cwd), before: oneLine(m.before), msg: oneLine(m.msg) })).join('\n');
+      const input = attempt > 0 ? `${baseInput}\n\n${SCAN_RETRY_REMINDER}` : baseInput;
+      const known = new Set(pending.map(m => m.n));
       const res = await ask({ cli: scanSpec.cli, model: scanSpec.model, system, input });
       const callCost = Number(res?.cost) || 0;
       cost += callCost;
       if (res?.tokens) tokens = addTokens(tokens, res.tokens);
       if (!res?.tokens || callCost > 0) hasCost = true;
-      try {
-        batchFlags = parseScanOutput(res?.text, known, seen, i / batchSize + 1);
+      const parsed = parseScanBatch(res?.text, known);
+      if (parsed.allNone) {
+        pending = [];
         break;
-      } catch (e) {
-        lastError = e;
       }
+      if (parsed.validCount === 0) {
+        lastReason = parsed.reason;
+        continue;
+      }
+      for (const f of parsed.flags) {
+        const existing = batchFlags.get(f.n);
+        if (existing) {
+          existing.lesson = `${existing.lesson}; ${f.lesson}`;
+          if (!existing.words && f.words) existing.words = f.words;
+        } else {
+          batchFlags.set(f.n, f);
+        }
+      }
+      lastReason = parsed.reason;
+      pending = pending.filter(m => parsed.invalidNs.has(m.n));
     }
-    if (!batchFlags) throw lastError;
-    for (const f of batchFlags) {
+    for (const f of batchFlags.values()) {
+      if (seen.has(f.n)) continue;
       seen.add(f.n);
       flags.push(f);
     }
+    for (const m of pending) {
+      unprocessed.push({ n: m.n, words: m.msg, reason: lastReason });
+    }
   }
-  return { flags, cost, tokens, hasCost };
+  return { flags, unprocessed, cost, tokens, hasCost };
 }
 
 function parseDirectives(text, messages, inboxItems) {
