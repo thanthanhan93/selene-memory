@@ -371,3 +371,21 @@ test('hook exit codes stay 0 and context usage errors stay exit 0', () => {
   const bgSync = spawnBank(['sync', '--bg'], { cwd: repo, env: envFor(home, join(tmp(), 'no-bank')) });
   assert.equal(bgSync.status, 0);
 });
+
+test('context, search and log-close --help document their flags, positional args and output columns', () => {
+  const ctx = spawnBank(['context', '--help'], { cwd: ROOT, env: missingBankEnv() });
+  assert.equal(ctx.status, 0, ctx.stderr);
+  assert.ok(ctx.stdout.includes('--group'), ctx.stdout);
+  assert.ok(ctx.stdout.includes('--global'), ctx.stdout);
+
+  const search = spawnBank(['search', '--help'], { cwd: ROOT, env: missingBankEnv() });
+  assert.equal(search.status, 0, search.stderr);
+  assert.ok(search.stdout.includes('<terms...>'), search.stdout);
+  for (const col of ['path', 'via', 'cos=<n>|bm25=<n>', 'summary', '  > <snippet>']) {
+    assert.ok(search.stdout.includes(col), `${col} missing from:\n${search.stdout}`);
+  }
+
+  const logClose = spawnBank(['log-close', '--help'], { cwd: ROOT, env: missingBankEnv() });
+  assert.equal(logClose.status, 0, logClose.stderr);
+  assert.ok(logClose.stdout.includes('<file>'), logClose.stdout);
+});
