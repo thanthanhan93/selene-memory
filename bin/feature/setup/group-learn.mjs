@@ -220,6 +220,7 @@ const SCAN_SYS = [
   'You read lines a coding agent overheard from the owner of a repo, each with the assistant reply just before it.',
   'Judge every line on its own.',
   'Flag a line only when the owner corrects the agent, states a constraint, gives a recommendation, or repeats a point.',
+  'Do not flag a message that only asks for information; a question that also corrects the agent, points out something the agent missed or left inconsistent, states a constraint, gives a recommendation, or repeats a point is still flagged.',
   'For each flagged line output exactly one line: <n> | <owner words> | <narrowest lesson>',
   'Never output the same n more than once; if a message has several points, put them on that one line.',
   'Output only those lines, or NONE.',
@@ -286,7 +287,10 @@ function sortSystem(name, max, otherGroups = []) {
     'A new line overrules a conflicting old line; never soften a line.',
     'Use the narrowest wording that keeps exact names, paths and ids.',
     'Never propose a dropped line again.',
-    'DROP an order that covers only the task at hand; use UNSURE when the words do not settle whether it lasts.',
+    "A proposed line states only what the owner's words say, read with the agent reply before them; add no idea, name or limit of your own.",
+    'Leads and workers read guide.md, howto files and me.md; they never read the bot files. DROP a line that a bot file limits or overrules, and use REPEAT for a duty of the bot alone, such as handling its items, that a bot file already holds. A rule that leads or workers must also follow is still proposed when only a bot file holds it.',
+    'When the owner corrects how the agent worked, propose the rule that would have prevented that mistake, even when the words are a question or name one case.',
+    'DROP an order about the content of the task at hand; use UNSURE when the words do not settle whether it lasts.',
     'me.md proposals only; the owner applies them. Do not propose a line for me.md if me.md already covers it; use REPEAT or DROP instead.',
     'Use FACT for a fact the owner states about a system, table, tool or process (for example "table X now refreshes at 6h"); facts are listed for the group\'s bot to verify, never turned into guide lines or knowledge.',
   ];
@@ -317,15 +321,15 @@ function parseDirectives(text, messages, inboxItems) {
   const resolve = id => {
     if (/^i\d+$/.test(id)) {
       const it = byI.get(id);
-      return it ? it.text : null;
+      return it ? { words: it.text, reply: '' } : null;
     }
     const m = byN.get(Number(id));
-    return m ? m.msg : null;
+    return m ? { words: m.msg, reply: m.before } : null;
   };
   const out = [];
   const malformedLine = (id, reason) => {
     console.error(`bank: group learn: ${reason}`);
-    out.push({ id, kind: null, malformed: reason, words: resolve(id) ?? '' });
+    out.push({ id, kind: null, malformed: reason, words: resolve(id)?.words ?? '', reply: resolve(id)?.reply ?? '' });
   };
   for (const raw of String(text ?? '').split('\n')) {
     const line = raw.trim();
@@ -338,15 +342,16 @@ function parseDirectives(text, messages, inboxItems) {
       continue;
     }
     const id = m[1], kind = m[2], rest = (m[3] ?? '').trim();
-    const words = resolve(id);
-    if (words === null) { console.error(`bank: group learn: directive for unknown line ${id}`); continue; }
-    if (kind === 'DROP') { out.push({ id, kind, words, target: '', text: '' }); continue; }
+    const found = resolve(id);
+    if (found === null) { console.error(`bank: group learn: directive for unknown line ${id}`); continue; }
+    const { words, reply } = found;
+    if (kind === 'DROP') { out.push({ id, kind, words, reply, target: '', text: '' }); continue; }
     if (kind === 'OTHER_GROUP') {
       const cut = rest.indexOf('|');
       const target = (cut < 0 ? rest : rest.slice(0, cut)).trim();
       const text = (cut < 0 ? '' : rest.slice(cut + 1)).trim();
       if (!target) { malformedLine(id, `malformed OTHER_GROUP directive for ${id}`); continue; }
-      out.push({ id, kind, words, target, text });
+      out.push({ id, kind, words, reply, target, text });
       continue;
     }
     if (kind === 'ADD' || kind === 'DELETE') {
@@ -355,7 +360,7 @@ function parseDirectives(text, messages, inboxItems) {
       const target = rest.slice(0, cut).trim();
       const text = rest.slice(cut + 1).trim();
       if (!target || !text) { malformedLine(id, `malformed ${kind} directive for ${id}`); continue; }
-      out.push({ id, kind, words, target, text });
+      out.push({ id, kind, words, reply, target, text });
       continue;
     }
     if (kind === 'EDIT') {
@@ -368,11 +373,26 @@ function parseDirectives(text, messages, inboxItems) {
       const oldText = body.slice(0, sep).trim();
       const text = body.slice(sep + 4).trim();
       if (!target || !oldText || !text) { malformedLine(id, `malformed EDIT directive for ${id}`); continue; }
-      out.push({ id, kind, words, target, oldText, text });
+      out.push({ id, kind, words, reply, target, oldText, text });
       continue;
     }
     if (!rest) { malformedLine(id, `empty ${kind} directive for ${id}`); continue; }
-    out.push({ id, kind, words, target: '', text: rest });
+    out.push({ id, kind, words, reply, target: '', text: rest });
+  }
+  return out;
+}
+
+function readBotFiles(group) {
+  const out = [];
+  for (const bot of group.bots) {
+    for (const file of ['SOUL.md', 'MEMORY.md']) {
+      const path = join(resolve(bot), file);
+      try { out.push({ path, text: readFileSync(path, 'utf8') }); }
+      catch (e) {
+        if (absentCode(/** @type {NodeJS.ErrnoException} */ (e)?.code)) continue;
+        console.error(`bank: group learn: ${path}: ${/** @type {Error} */ (e).message}`);
+      }
+    }
   }
   return out;
 }
@@ -395,18 +415,21 @@ async function sortDirectives({ name, bank, group, messages, flags, inboxItems, 
   }
   const flaggedBlocks = flags.map(f => {
     const msg = byN.get(f.n) || {};
-    return `${f.n} | ${oneLine(f.words)} | ${oneLine(f.lesson)} | ${repoLabel(msg.cwd)} | ${msg.d || ''}`;
+    const reply = JSON.stringify(oneLine(msg.before)).replaceAll('|', '\\u007c');
+    return `${f.n} | ${oneLine(f.words)} | ${oneLine(f.lesson)} | ${repoLabel(msg.cwd)} | ${msg.d || ''} | ${reply}`;
   });
   const inboxBlocks = inboxItems.map(it => `${it.id} | ${oneLine(it.text)} | ${oneLine(it.text)} | ${name} | ${it.at}`);
   const mp = mePath(bank);
   const meText = existsSync(mp) ? readFileSync(mp, 'utf8').trim() : '';
+  const botSections = readBotFiles(group).map(b => `# bot file ${b.path} (read only)\n${b.text.trim() || '(empty)'}`);
   const sections = [
     `# me.md\n${meText || '(empty)'}`,
     `# guide.md\n${files.get('guide').text.trim() || '(empty)'}`,
   ];
   if (howtoBlocks.length) sections.push(`# howto files\n${howtoBlocks.join('\n\n')}`);
   sections.push(`# dropped lines (never propose again)\n${droppedLines.length ? droppedLines.map(l => `- ${l}`).join('\n') : '(none)'}`);
-  sections.push(`# flagged lines (n | owner words | lesson | repo | date)\n${flaggedBlocks.length ? flaggedBlocks.join('\n') : '(none)'}`);
+  sections.push(...botSections);
+  sections.push(`# flagged lines (n | owner words | lesson | repo | date | agent reply before, as a JSON string)\n${flaggedBlocks.length ? flaggedBlocks.join('\n') : '(none)'}`);
   sections.push(`# inbox lines (id | text | text | group | at)\n${inboxBlocks.length ? inboxBlocks.join('\n') : '(none)'}`);
   const max = cfg('group_memory.guide_max_chars');
   const res = await ask({ model: cfg('group_memory.learn_sort_model'), system: sortSystem(name, max, otherGroups), input: sections.join('\n\n') });
@@ -444,14 +467,14 @@ function applyDirectives({ directives, files, cases, name, bank, at, otherGroups
   const saveCase = spec => { plannedCases.push(spec); };
   const fail = (d, reason) => {
     console.error(`bank: group learn: ${reason}`);
-    unsure.push({ text: `not applied: ${reason}`, words: d.words });
+    unsure.push({ text: `not applied: ${reason}`, words: d.words, reply: d.reply });
   };
   for (const d of directives) {
     if (idCounts.get(d.id) > 1) {
       if (!rejectedIds.has(d.id)) {
         rejectedIds.add(d.id);
         console.error(`bank: group learn: duplicate directives for ${d.id}; none applied`);
-        unsure.push({ text: `not applied: duplicate directives for ${d.id}`, words: d.words });
+        unsure.push({ text: `not applied: duplicate directives for ${d.id}`, words: d.words, reply: d.reply });
       }
       continue;
     }
@@ -459,7 +482,7 @@ function applyDirectives({ directives, files, cases, name, bank, at, otherGroups
       if (!rejectedIds.has(d.id)) {
         rejectedIds.add(d.id);
         console.error(`bank: group learn: ${d.malformed}; none applied`);
-        unsure.push({ text: `not applied: ${d.malformed}`, words: d.words });
+        unsure.push({ text: `not applied: ${d.malformed}`, words: d.words, reply: d.reply });
       }
       continue;
     }
@@ -468,15 +491,15 @@ function applyDirectives({ directives, files, cases, name, bank, at, otherGroups
       if (/^i\d+$/.test(d.id)) { fail(d, `OTHER_GROUP is only allowed for transcript lines, not inbox item ${d.id}`); continue; }
       if (!otherGroups.includes(d.target)) { fail(d, `unknown other group for ${d.id}: ${clipText(d.target, 80)}`); continue; }
       processedIds.add(d.id);
-      handoffs.push({ id: d.id, toGroup: d.target, reason: d.text, words: d.words });
+      handoffs.push({ id: d.id, toGroup: d.target, reason: d.text, words: d.words, reply: d.reply });
       continue;
     }
-    if (d.kind === 'UNSURE') { unsure.push({ text: d.text, words: d.words }); unsureBy.set(d.id, d.text); processedIds.add(d.id); continue; }
+    if (d.kind === 'UNSURE') { unsure.push({ text: d.text, words: d.words, reply: d.reply }); unsureBy.set(d.id, d.text); processedIds.add(d.id); continue; }
     if (d.kind === 'REPEAT') { saveCase({ text: d.words, lesson: d.text, at }); processedIds.add(d.id); continue; }
     if (d.kind === 'ME') {
       const line = String(d.text ?? '').trim();
       if (!line) { fail(d, `empty ME directive for ${d.id}`); continue; }
-      meProposals.push({ line, words: d.words });
+      meProposals.push({ line, words: d.words, reply: d.reply });
       saveCase({ text: d.words, lesson: line, at });
       processedIds.add(d.id);
       continue;
@@ -484,7 +507,7 @@ function applyDirectives({ directives, files, cases, name, bank, at, otherGroups
     if (d.kind === 'FACT') {
       const line = String(d.text ?? '').trim();
       if (!line) { fail(d, `empty FACT directive for ${d.id}`); continue; }
-      facts.push({ text: line, words: d.words });
+      facts.push({ text: line, words: d.words, reply: d.reply });
       processedIds.add(d.id);
       continue;
     }
@@ -495,13 +518,13 @@ function applyDirectives({ directives, files, cases, name, bank, at, otherGroups
       if (!line) { fail(d, `empty ADD directive for ${d.id}`); continue; }
       if (isDroppedLine(cases, line)) {
         console.error(`bank: group learn: skipped dropped line for ${d.id}`);
-        unsure.push({ text: 'skipped dropped line', words: d.words });
+        unsure.push({ text: 'skipped dropped line', words: d.words, reply: d.reply });
         processedIds.add(d.id);
         continue;
       }
       if (hasLine(entry.text, line)) { saveCase({ text: d.words, lesson: stripDash(line), at }); processedIds.add(d.id); continue; }
       entry.text = appendLine(entry.text, line);
-      changes.push({ id: d.id, file: entry.label, before: '(none)', after: `- ${stripDash(line)}`, words: d.words });
+      changes.push({ id: d.id, file: entry.label, before: '(none)', after: `- ${stripDash(line)}`, words: d.words, reply: d.reply });
       saveCase({ text: d.words, lesson: stripDash(line), at });
       processedIds.add(d.id);
       continue;
@@ -512,7 +535,7 @@ function applyDirectives({ directives, files, cases, name, bank, at, otherGroups
       if (!oldRaw || !newLine) { fail(d, `empty EDIT directive for ${d.id}`); continue; }
       if (isDroppedLine(cases, newLine) || isDroppedLine(cases, oldRaw)) {
         console.error(`bank: group learn: skipped dropped line for ${d.id}`);
-        unsure.push({ text: 'skipped dropped line', words: d.words });
+        unsure.push({ text: 'skipped dropped line', words: d.words, reply: d.reply });
         processedIds.add(d.id);
         continue;
       }
@@ -523,7 +546,7 @@ function applyDirectives({ directives, files, cases, name, bank, at, otherGroups
       const replaced = replaceLine(oldLine, newLine);
       lines[idx] = replaced;
       entry.text = lines.join('\n');
-      changes.push({ id: d.id, file: entry.label, before: oldLine, after: replaced, words: d.words });
+      changes.push({ id: d.id, file: entry.label, before: oldLine, after: replaced, words: d.words, reply: d.reply });
       saveCase({ text: d.words, lesson: newLine, at });
       processedIds.add(d.id);
       continue;
@@ -537,7 +560,7 @@ function applyDirectives({ directives, files, cases, name, bank, at, otherGroups
       const removed = lines[idx];
       lines.splice(idx, 1);
       entry.text = lines.join('\n');
-      changes.push({ id: d.id, file: entry.label, before: removed, after: '(removed)', words: d.words });
+      changes.push({ id: d.id, file: entry.label, before: removed, after: '(removed)', words: d.words, reply: d.reply });
       saveCase({ text: d.words, lesson: stripDash(rawText), at });
       processedIds.add(d.id);
     }
@@ -574,6 +597,11 @@ function writeAtomic(path, text) {
   renameSync(tmp, path);
 }
 
+function replyLine(reply) {
+  const tail = oneLine(reply).slice(-cfg('group_memory.report_reply_max_chars'));
+  return `agent reply: ${tail ? JSON.stringify(tail) : 'none'}`;
+}
+
 function buildReport({ name, untilMs, files, changes, meProposals, unsure, unsureBy, facts = [], issues = [], proposeOnly = false }) {
   if (!changes.length && !meProposals.length && !unsure.length && !facts.length && !issues.length) return `${name}: Nothing changed.`;
   const lines = [`# Learning report ${name} ${today(new Date(untilMs))}`];
@@ -581,15 +609,16 @@ function buildReport({ name, untilMs, files, changes, meProposals, unsure, unsur
     lines.push(proposeOnly ? `- ${ch.file} (proposed, not applied)` : `- ${ch.file}`);
     lines.push(`  - before: ${oneLine(ch.before || '(none)')}`);
     lines.push(`    after: ${oneLine(ch.after || '(none)')}`);
+    lines.push(`    ${replyLine(ch.reply)}`);
     lines.push(`    owner words: "${oneLine(ch.words)}"`);
     lines.push(`    unsure: ${unsureBy.has(ch.id) ? oneLine(unsureBy.get(ch.id)) : 'none'}`);
   }
   if (facts.length) {
     lines.push('## Facts the owner stated');
-    for (const f of facts) lines.push(`- ${oneLine(f.text)} (owner words: "${oneLine(f.words)}")`);
+    for (const f of facts) lines.push(`- ${oneLine(f.text)} (owner words: "${oneLine(f.words)}")`, `  - ${replyLine(f.reply)}`);
   }
-  for (const p of meProposals) lines.push(`- me.md proposal (not applied): ${oneLine(p.line)} (owner words: "${oneLine(p.words)}")`);
-  for (const u of unsure) lines.push(`- unsure: ${oneLine(u.text)} (owner words: "${oneLine(u.words)}")`);
+  for (const p of meProposals) lines.push(`- me.md proposal (not applied): ${oneLine(p.line)} (owner words: "${oneLine(p.words)}")`, `  - ${replyLine(p.reply)}`);
+  for (const u of unsure) lines.push(`- unsure: ${oneLine(u.text)} (owner words: "${oneLine(u.words)}")`, `  - ${replyLine(u.reply)}`);
   if (issues.length) {
     lines.push('## Unreadable records');
     for (const i of issues) lines.push(`- ${i.cli} ${i.sid}${i.cwd ? ` in ${i.cwd}` : ''}: ${i.reason} (will be retried next run)`);
@@ -628,7 +657,7 @@ export async function learnGroup({ name, bank = BANK, dry = false, nowMs = Date.
     const messages = rawMessages.filter(r => !prevSeenSet.has(messageFingerprint(r)));
     pendingIssues = attachPendingSince(dedupeIssues(issues), prevPending, resolvedSinceIso);
     if (!messages.length && !inboxItems.length) {
-      const unsure = malformed.map(m => ({ text: 'malformed inbox line kept', words: clipText(m.line, 200) }));
+      const unsure = malformed.map(m => ({ text: 'malformed inbox line kept', words: clipText(m.line, 200), reply: '' }));
       const report = buildReport({ name, untilMs, files, changes: [], meProposals: [], unsure, unsureBy: new Map(), issues: pendingIssues });
       const result = { group: name, report, diff: '', cost: 0, changed: [], meProposals: [], unsure, issues: pendingIssues, handoffs: [], acceptedMsgKeys: [] };
       if (!dry) {
@@ -677,9 +706,9 @@ export async function learnGroup({ name, bank = BANK, dry = false, nowMs = Date.
     const keptInbox = inboxItems.filter(it => !processedIds.has(it.id));
     const unprocessedFlags = flags.filter(f => !processedIds.has(String(f.n)));
     const warnings = [
-      ...keptInbox.map(it => ({ text: 'unprocessed inbox line kept', words: it.text })),
-      ...malformed.map(m => ({ text: 'malformed inbox line kept', words: clipText(m.line, 200) })),
-      ...unprocessedFlags.map(f => ({ text: 'unprocessed flagged line; cursor not advanced', words: f.words })),
+      ...keptInbox.map(it => ({ text: 'unprocessed inbox line kept', words: it.text, reply: '' })),
+      ...malformed.map(m => ({ text: 'malformed inbox line kept', words: clipText(m.line, 200), reply: '' })),
+      ...unprocessedFlags.map(f => ({ text: 'unprocessed flagged line; cursor not advanced', words: f.words, reply: byN.get(f.n)?.before ?? '' })),
     ];
     const unsure = [...applied.unsure, ...warnings];
     const mutatedFiles = [...files.values()].filter(e => e.text !== e.before);
@@ -894,12 +923,14 @@ export async function runLearn(args = [], { bank = BANK, ask, reader, out = s =>
   for (const res of results) {
     for (const h of res.handoffs ?? []) {
       if (!h.msgKey) continue;
-      const entry = byKey.get(h.msgKey) || { words: h.words, handoffs: new Set(), accepted: new Set() };
+      const entry = byKey.get(h.msgKey) || { words: h.words, reply: h.reply, handoffs: new Set(), accepted: new Set() };
+      entry.words = h.words;
+      entry.reply = h.reply;
       entry.handoffs.add(res.group);
       byKey.set(h.msgKey, entry);
     }
     for (const key of res.acceptedMsgKeys ?? []) {
-      const entry = byKey.get(key) || { words: '', handoffs: new Set(), accepted: new Set() };
+      const entry = byKey.get(key) || { words: '', reply: '', handoffs: new Set(), accepted: new Set() };
       entry.accepted.add(res.group);
       byKey.set(key, entry);
     }
@@ -908,9 +939,9 @@ export async function runLearn(args = [], { bank = BANK, ask, reader, out = s =>
     if (entry.handoffs.size === 0 || entry.accepted.size > 0) continue;
     const text = `handed off by ${[...entry.handoffs].sort().join(', ')} and accepted by no group`;
     for (const res of results) {
-      if (entry.handoffs.has(res.group)) res.unsure.push({ text, words: entry.words });
+      if (entry.handoffs.has(res.group)) res.unsure.push({ text, words: entry.words, reply: entry.reply });
     }
-    if (!tryOut(`- unsure: ${text} (owner words: "${oneLine(entry.words)}")\n`)) return 1;
+    if (!tryOut(`- unsure: ${text} (owner words: "${oneLine(entry.words)}")\n  - ${replyLine(entry.reply)}\n`)) return 1;
   }
   return code;
 }

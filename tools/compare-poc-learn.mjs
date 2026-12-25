@@ -234,7 +234,15 @@ function compareScenario(pocRoot, newSide, pocSide, scenario, tally) {
     return fail('exit code', `${describeRun('new', newRun)}\n${describeRun('poc', pocRun)}`);
   }
   tally.total++; tally.passed++;
-  if (newRun.out !== pocRun.out) {
+  const replyLines = newRun.out.split('\n').filter(line => line.includes('agent reply:'));
+  const expectedReplies = [
+    '    agent reply: "assistant reply before the owner message"',
+    '    agent reply: none',
+    '  - agent reply: none',
+  ];
+  if (JSON.stringify(replyLines) !== JSON.stringify(expectedReplies)) return fail('agent replies', replyLines.join('\n'));
+  const comparableOut = newRun.out.split('\n').filter(line => !line.includes('agent reply:')).join('\n');
+  if (comparableOut !== pocRun.out) {
     return fail('stdout', `--- new stdout ---\n${newRun.out}--- poc stdout ---\n${pocRun.out}--- new stderr ---\n${newRun.err}--- poc stderr ---\n${pocRun.err}`);
   }
   tally.total++; tally.passed++;

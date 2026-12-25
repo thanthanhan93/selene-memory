@@ -312,7 +312,7 @@ Every Markdown page under `groups/<group>/howto/` must be named, and every named
 - The engine reads declarations from this repo's `guards/` folder for each dispatch; the bank holds only signals and check state.
 ### Group learn
 
-**Trigger/Input**: `bank group learn [--group <name>] [--dry] [--since <iso|Nd|Nh>] [--now <iso>]`; owner messages from Claude, opencode and agy transcripts, group `inbox.jsonl`, `guide.md`, `howto/*.md`, `me.md` and `cases.jsonl`; cursor at `<bank>/.cache/group-learn/<name>.json`.
+**Trigger/Input**: `bank group learn [--group <name>] [--dry] [--since <iso|Nd|Nh>] [--now <iso>]`; owner messages from Claude, opencode and agy transcripts, group `inbox.jsonl`, `guide.md`, `howto/*.md`, `me.md`, `cases.jsonl`, the agent reply just before each owner message, and `SOUL.md` and `MEMORY.md` of each bot folder in the group (read only; an absent folder or file is skipped, an unreadable file is named on stderr); cursor at `<bank>/.cache/group-learn/<name>.json`.
 The cursor holds `lastRunAt`, `cost`, `runs`, `pending` (each with `since`) and bounded `seen` (SHA-256 prefixes of processed messages, no message text).
 The reader window starts at the cursor `lastRunAt`, else `now - group_memory.first_run_window_ms`, or at `--since` when given.
 When `--since` is later than the cursor `lastRunAt`, `lastRunAt` is not advanced.
@@ -331,4 +331,5 @@ When `--since` is later than the cursor `lastRunAt`, `lastRunAt` is not advanced
 | `--group` | unknown name, bad flag or value | usage or unknown-group message on stderr | exit 2 |
 | groups dir | missing or unreadable | stderr error | exit 1 |
 | groups dir entry | directory without `group.json` | ignored | - |
+| report entry | quotes owner words (guide or howto change, `me.md` proposal, fact, `unsure` line, shared-bot handoff nobody accepted) | carries the line `agent reply: "<reply>"`, the agent reply just before those words (skipping `NO_REPLY`) collapsed to one line, its last `group_memory.report_reply_max_chars` characters; a change entry puts it between `after:` and `owner words:`, any other entry follows it as `  - agent reply: ...` | an inbox line or an empty reply reads `agent reply: none` |
 | run | `--group` omitted | every listed group in turn | one group failing sets exit 1 and the rest still run |
