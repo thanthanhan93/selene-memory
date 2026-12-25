@@ -1,6 +1,6 @@
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
-import { guidePath, howtoDir, isDroppedLine } from '../../entity/group-memory.mjs';
+import { guidePath, howtoDir, isDroppedLine, mePath } from '../../entity/group-memory.mjs';
 import { appendLine, findLineIndex, hasLine, replaceLine, stripDash } from '../../entity/rule-text.mjs';
 import { clipText } from './learn-model.mjs';
 
@@ -25,7 +25,9 @@ export function loadFiles(name, bank) {
 
 function loadTargetInfo(files, name, bank, target) {
   if (target === 'me') {
-    return { target: 'me', isNew: false, targetPath: 'me.md', label: 'me.md', before: '' };
+    const mp = mePath(bank);
+    const before = existsSync(mp) ? readFileSync(mp, 'utf8') : '';
+    return { target: 'me', isNew: false, targetPath: 'me.md', label: 'me.md', before };
   }
   if (files.has(target)) {
     const entry = files.get(target);
@@ -162,6 +164,7 @@ export function applyPoints({
   const processedIds = new Set();
   const failedEventIds = new Set();
   const handoffs = [];
+  const pendingProposals = [];
 
   const failPoint = (p, reason, sources) => {
     console.error(`bank: group learn: ${reason}`);
@@ -240,114 +243,114 @@ export function applyPoints({
           failPoint(p, `empty edit proposal for ${p.id}`, sources);
           continue;
         }
-        if (info.target === 'me') {
-          beforeLine = oldRaw;
-          afterLine = `- ${newLine}`;
-        } else {
-          const lines = info.before.split('\n');
-          const idx = findLineIndex(lines, oldRaw);
-          if (idx < 0) {
-            failPoint(p, `line not found for edit in ${info.label}: ${clipText(oldRaw, 120)}`, sources);
-            continue;
-          }
-          beforeLine = lines[idx];
-          afterLine = replaceLine(beforeLine, newLine);
+        const lines = info.before.split('\n');
+        const idx = findLineIndex(lines, oldRaw);
+        if (idx < 0) {
+          failPoint(p, `line not found for edit in ${info.label}: ${clipText(oldRaw, 120)}`, sources);
+          continue;
         }
+        beforeLine = lines[idx];
+        afterLine = replaceLine(beforeLine, newLine);
       } else if (p.op === 'delete') {
         const oldRaw = String(p.before ?? '').trim();
         if (!oldRaw) {
           failPoint(p, `empty delete proposal for ${p.id}`, sources);
           continue;
         }
-        if (info.target === 'me') {
-          beforeLine = oldRaw;
-          afterLine = '';
-        } else {
-          const lines = info.before.split('\n');
-          const idx = findLineIndex(lines, oldRaw);
-          if (idx < 0) {
-            failPoint(p, `line not found for delete in ${info.label}: ${clipText(oldRaw, 120)}`, sources);
-            continue;
-          }
-          beforeLine = lines[idx];
-          afterLine = '';
+        const lines = info.before.split('\n');
+        const idx = findLineIndex(lines, oldRaw);
+        if (idx < 0) {
+          failPoint(p, `line not found for delete in ${info.label}: ${clipText(oldRaw, 120)}`, sources);
+          continue;
         }
+        beforeLine = lines[idx];
+        afterLine = '';
       } else {
         failPoint(p, `invalid op for ${p.id}: ${String(p.op)}`, sources);
         continue;
       }
 
-      const notChecked = Array.isArray(p.notChecked) ? p.notChecked : [];
-      const recommendation = enforceRecommendation(p.answers, notChecked, p.recommendation);
-      const ownerWordsClip = primarySource.ownerWords;
-      const agentReplyClip = clipReply(primarySource.agentReply);
-      const targets = buildProposalTargets({
-        name,
-        op: p.op,
-        info,
-        beforeLine,
-        afterLine,
-        guidePointer: p.guidePointer,
-        ownerWords: ownerWordsClip,
-        agentReply: agentReplyClip,
-      });
-
-      const formattedSources = sources.map(s => ({
-        ...(s.sourceId ? { sourceId: s.sourceId } : {}),
-        ...(s.evidenceRef ? { evidenceRef: s.evidenceRef } : {}),
-        ownerWords: s.ownerWords,
-        agentReply: clipReply(s.agentReply),
-        ...(s.at ? { at: s.at } : {}),
-        ...(s.repo ? { repo: s.repo } : {}),
-        ...(s.session ? { session: s.session } : {}),
-      }));
-
-      const item = {
-        op: p.op,
-        targets,
-        title: p.title,
-        situation: p.situation,
-        rule: p.rule,
-        reason: p.reason,
-        recommendation,
-        answers: p.answers,
-        evidenceIds: [...new Set(p.evidenceIds ?? [])],
-        sources: formattedSources,
-        ...(notChecked.length ? { notChecked } : {}),
-        ...(priorDecision ? { priorDecision } : {}),
-        ...(info.isNew && p.guidePointer ? { guidePointer: p.guidePointer } : {}),
-        status: 'waiting',
-      };
-      proposalItems.push(item);
-
-      if (info.target === 'me') {
-        meProposals.push({ line: afterLine || beforeLine, words: ownerWordsClip, reply: agentReplyClip });
-      } else {
-        const entry = files.get(info.target);
-        if (entry) {
-          if (p.op === 'add') entry.text = appendLine(entry.text, afterLine);
-          else if (p.op === 'edit') {
-            const ls = entry.text.split('\n');
-            const idx = findLineIndex(ls, beforeLine);
-            if (idx >= 0) { ls[idx] = afterLine; entry.text = ls.join('\n'); }
-          } else if (p.op === 'delete') {
-            const ls = entry.text.split('\n');
-            const idx = findLineIndex(ls, beforeLine);
-            if (idx >= 0) { ls.splice(idx, 1); entry.text = ls.join('\n'); }
-          }
-        }
-        changes.push({
-          id: p.id,
-          file: info.label,
-          before: p.op === 'add' ? '(none)' : beforeLine,
-          after: p.op === 'delete' ? '(removed)' : afterLine,
-          words: ownerWordsClip,
-          reply: primarySource.agentReply,
-          ...(info.isNew && p.guidePointer ? { guidePointer: p.guidePointer } : {}),
-        });
-      }
-      plannedCases.push({ text: primarySource.ownerWords, lesson: stripDash(afterLine || beforeLine), at });
+      pendingProposals.push({ p, info, sources, beforeLine, afterLine, priorDecision });
     }
+  }
+
+  for (const cand of pendingProposals) {
+    const { p, info, beforeLine, afterLine, priorDecision } = cand;
+    const rawEventIds = p.eventIds ?? [];
+    const survivingSources = cand.sources.filter(s => !failedEventIds.has(s.eventId));
+    if (rawEventIds.length > 0 && survivingSources.length === 0) continue;
+
+    const primarySource = survivingSources[0] ?? cand.sources[0] ?? { ownerWords: '', agentReply: '' };
+    const notChecked = Array.isArray(p.notChecked) ? p.notChecked : [];
+    const recommendation = enforceRecommendation(p.answers, notChecked, p.recommendation);
+    const ownerWordsClip = primarySource.ownerWords;
+    const agentReplyClip = clipReply(primarySource.agentReply);
+    const targets = buildProposalTargets({
+      name,
+      op: p.op,
+      info,
+      beforeLine,
+      afterLine,
+      guidePointer: p.guidePointer,
+      ownerWords: ownerWordsClip,
+      agentReply: agentReplyClip,
+    });
+
+    const formattedSources = survivingSources.map(s => ({
+      ...(s.sourceId ? { sourceId: s.sourceId } : {}),
+      ...(s.evidenceRef ? { evidenceRef: s.evidenceRef } : {}),
+      ownerWords: s.ownerWords,
+      agentReply: clipReply(s.agentReply),
+      ...(s.at ? { at: s.at } : {}),
+      ...(s.repo ? { repo: s.repo } : {}),
+      ...(s.session ? { session: s.session } : {}),
+    }));
+
+    const item = {
+      op: p.op,
+      targets,
+      title: p.title,
+      situation: p.situation,
+      rule: p.rule,
+      reason: p.reason,
+      recommendation,
+      answers: p.answers,
+      evidenceIds: [...new Set(p.evidenceIds ?? [])],
+      sources: formattedSources,
+      ...(notChecked.length ? { notChecked } : {}),
+      ...(priorDecision ? { priorDecision } : {}),
+      ...(info.isNew && p.guidePointer ? { guidePointer: p.guidePointer } : {}),
+      status: 'waiting',
+    };
+    proposalItems.push(item);
+
+    if (info.target === 'me') {
+      meProposals.push({ line: afterLine || beforeLine, words: ownerWordsClip, reply: agentReplyClip });
+    } else {
+      const entry = files.get(info.target);
+      if (entry) {
+        if (p.op === 'add') entry.text = appendLine(entry.text, afterLine);
+        else if (p.op === 'edit') {
+          const ls = entry.text.split('\n');
+          const idx = findLineIndex(ls, beforeLine);
+          if (idx >= 0) { ls[idx] = afterLine; entry.text = ls.join('\n'); }
+        } else if (p.op === 'delete') {
+          const ls = entry.text.split('\n');
+          const idx = findLineIndex(ls, beforeLine);
+          if (idx >= 0) { ls.splice(idx, 1); entry.text = ls.join('\n'); }
+        }
+      }
+      changes.push({
+        id: p.id,
+        file: info.label,
+        before: p.op === 'add' ? '(none)' : beforeLine,
+        after: p.op === 'delete' ? '(removed)' : afterLine,
+        words: ownerWordsClip,
+        reply: primarySource.agentReply,
+        ...(info.isNew && p.guidePointer ? { guidePointer: p.guidePointer } : {}),
+      });
+    }
+    plannedCases.push({ text: primarySource.ownerWords, lesson: stripDash(afterLine || beforeLine), at });
   }
 
   for (const ev of events ?? []) {

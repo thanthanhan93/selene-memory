@@ -401,6 +401,25 @@ export function recordProposalsWithRefs(day, items, { bank = BANK, now = new Dat
       }
       if (Number.isInteger(p.number) && p.number >= nextNumber) nextNumber = p.number + 1;
     }
+    /** @type {Map<string, { day: string, proposal: any }>} */
+    const priorByKey = new Map();
+    /** @type {Map<string, { day: string, file: string, proposals: any[], dirty: boolean }>} */
+    const otherDays = new Map();
+    for (const otherDay of listDayFiles(bank)) {
+      if (otherDay === day) continue;
+      const otherFile = proposalDayPath(otherDay, bank);
+      if (!existsSync(otherFile)) continue;
+      const otherProposals = readDayFile(otherFile, otherDay);
+      const entry = { day: otherDay, file: otherFile, proposals: otherProposals, dirty: false };
+      otherDays.set(otherDay, entry);
+      for (const p of otherProposals) {
+        if (p.decision?.status === 'waiting') {
+          const first = p.targets?.[0] ?? {};
+          const k = itemDedupKey(p, first);
+          if (!priorByKey.has(k)) priorByKey.set(k, { day: otherDay, proposal: p });
+        }
+      }
+    }
     let changed = false;
     /** @type {Array<{ day: string, number: number }>} */
     const created = [];
@@ -428,8 +447,11 @@ export function recordProposalsWithRefs(day, items, { bank = BANK, now = new Dat
       const incomingSources = Array.isArray(item.sources) ? item.sources : [];
 
       if (status === 'waiting') {
-        const match = byKey.get(key);
-        if (match) {
+        const sameDayMatch = byKey.get(key);
+        const priorMatch = sameDayMatch ? null : priorByKey.get(key);
+        const match = sameDayMatch ?? priorMatch?.proposal;
+        const matchDay = sameDayMatch ? day : priorMatch?.day;
+        if (match && matchDay) {
           let recordChanged = false;
           for (const entry of targetEntries) {
             const dup = match.targets.some(t => t.group === entry.group && t.target === entry.target && t.before === entry.before && t.text === entry.text);
@@ -451,10 +473,15 @@ export function recordProposalsWithRefs(day, items, { bank = BANK, now = new Dat
             if (m.changed) { match.sources = m.list; recordChanged = true; }
           }
           if (recordChanged) {
-            changed = true;
-            if (!seenUpdated.has(match.number)) {
-              seenUpdated.add(match.number);
-              updated.push({ day, number: match.number });
+            if (sameDayMatch) changed = true;
+            else {
+              const od = otherDays.get(matchDay);
+              if (od) od.dirty = true;
+            }
+            const refKey = `${matchDay}#${match.number}`;
+            if (!seenUpdated.has(refKey)) {
+              seenUpdated.add(refKey);
+              updated.push({ day: matchDay, number: match.number });
             }
           }
           continue;
@@ -483,6 +510,11 @@ export function recordProposalsWithRefs(day, items, { bank = BANK, now = new Dat
       created.push({ day, number: record.number });
       if (status === 'waiting') byKey.set(key, record);
       changed = true;
+    }
+    for (const od of otherDays.values()) {
+      if (!od.dirty) continue;
+      writeDayFile(od.file, od.proposals);
+      updateIndexForDay(od.day, od.proposals, bank);
     }
     if (!changed) return { proposals: existing, created, updated };
     writeDayFile(file, existing);

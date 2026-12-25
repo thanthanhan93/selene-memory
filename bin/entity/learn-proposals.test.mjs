@@ -591,3 +591,98 @@ test('resolveDecisionHistory resolves explicit decisions and returns unknown whe
     priorDecision: null,
   });
 });
+
+test('cross-day waiting dedup merges sources into earlier day without creating duplicate', () => {
+  const bank = makeBank();
+  const day1 = addDays(AT, 0);
+  const day2 = addDays(AT, 1);
+
+  const r1 = recordProposalsWithRefs(day1, [{
+    op: 'add',
+    group: 'alpha',
+    target: 'groups/alpha/guide.md',
+    before: '',
+    text: '- Always run lint before push.',
+    ownerWords: 'run lint',
+    agentReply: '',
+    evidenceIds: ['ev:0000000000000001'],
+    sources: [{ sourceId: 'claude:s1:e1', ownerWords: 'run lint', agentReply: '' }],
+  }], { bank, now: AT });
+  assert.deepEqual(r1.created, [{ day: day1, number: 1 }]);
+
+  // Exact retry on day2 with same source creates no duplicate and reports no update
+  const r2 = recordProposalsWithRefs(day2, [{
+    op: 'add',
+    group: 'alpha',
+    target: 'groups/alpha/guide.md',
+    before: '',
+    text: '- Always run lint before push.',
+    ownerWords: 'run lint',
+    agentReply: '',
+    evidenceIds: ['ev:0000000000000001'],
+    sources: [{ sourceId: 'claude:s1:e1', ownerWords: 'run lint', agentReply: '' }],
+  }], { bank, now: AT2 });
+  assert.deepEqual(r2.created, []);
+  assert.deepEqual(r2.updated, []);
+  assert.equal(existsSync(proposalDayPath(day2, bank)), false);
+
+  // Retry on day2 with new evidence merges into day1#1 and records day1#1 in updated
+  const r3 = recordProposalsWithRefs(day2, [{
+    op: 'add',
+    group: 'alpha',
+    target: 'groups/alpha/guide.md',
+    before: '',
+    text: 'always run lint before push.',
+    ownerWords: 'run lint again',
+    agentReply: '',
+    evidenceIds: ['ev:0000000000000002'],
+    sources: [{ sourceId: 'claude:s2:e2', ownerWords: 'run lint again', agentReply: '' }],
+  }], { bank, now: AT2 });
+  assert.deepEqual(r3.created, []);
+  assert.deepEqual(r3.updated, [{ day: day1, number: 1 }]);
+  assert.equal(existsSync(proposalDayPath(day2, bank)), false);
+
+  const day1Rows = readDayProposals(day1, { bank });
+  assert.equal(day1Rows.length, 1);
+  assert.deepEqual(day1Rows[0].evidenceIds, ['ev:0000000000000001', 'ev:0000000000000002']);
+  assert.equal(day1Rows[0].sources.length, 2);
+});
+
+test('secret-hit proposal is skipped on stderr while ownerWords/agentReply are redacted', () => {
+  const bank = makeBank();
+  const fakeToken = ['sk', 'proj', 'abcdefghijklmnopqrstuvwxyz123456'].join('-');
+  const errs = [];
+  const origErr = console.error;
+  console.error = (...a) => { errs.push(a.join(' ')); };
+  let res;
+  try {
+    res = recordProposalsWithRefs(DAY, [
+      {
+        op: 'add',
+        group: 'alpha',
+        target: 'groups/alpha/guide.md',
+        before: '',
+        text: `- Use token ${fakeToken}.`,
+        ownerWords: 'use this key',
+        agentReply: '',
+      },
+      {
+        op: 'add',
+        group: 'alpha',
+        target: 'groups/alpha/guide.md',
+        before: '',
+        text: '- Never commit secrets.',
+        ownerWords: `do not paste ${fakeToken}`,
+        agentReply: `saw ${fakeToken}`,
+      },
+    ], { bank, now: AT });
+  } finally {
+    console.error = origErr;
+  }
+  assert.equal(res.created.length, 1);
+  assert.ok(errs.some(e => e.includes('secret pattern')));
+  const stored = readDayProposals(DAY, { bank });
+  assert.equal(stored.length, 1);
+  assert.equal(stored[0].targets[0].ownerWords.includes(fakeToken), false);
+  assert.equal(stored[0].targets[0].agentReply.includes(fakeToken), false);
+});

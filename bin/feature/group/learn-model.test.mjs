@@ -402,3 +402,144 @@ test('addTokens sums token counters and handles null', () => {
     input: 5, output: 1, thinking: 0, cacheRead: 0, total: 6,
   });
 });
+
+test('follow-up budget probe includes Unresolved points per event line', async () => {
+  const { bank, repo } = setup();
+  const group = { repos: [repo], bots: [] };
+  const files = loadFiles('cds', bank);
+  const prompts = loadLearnPrompts(DEFAULT_PROMPTS_DIR);
+  const messages = [msg(1, repo, 'check me.md before adding rule')];
+  const flags = [{ n: 1, words: 'check me.md before adding rule', lesson: 'check me.md' }];
+  const system = prompts.sort.replaceAll('{group}', 'cds').replaceAll('{guide_max_chars}', String(cfg('group_memory.guide_max_chars')));
+
+  // Probe the exact size of the follow-up request WITH and WITHOUT the unresolved note
+  const meText = 'x'.repeat(200);
+  writeFileSync(join(bank, 'me.md'), meText);
+  let capturedInput = '';
+  let callNum = 0;
+  // First measure without limit to get the exact follow-up input size
+  await sortDirectives({
+    name: 'cds', bank, group, messages, flags, inboxItems: [], files, cases: [],
+    sortProse: prompts.sort, sortSpec: { cli: 'claude', model: 'm' },
+    ask: async req => {
+      callNum++;
+      if (callNum === 1) {
+        return {
+          text: JSON.stringify({
+            events: [{ id: '1', pointIds: ['p1'] }],
+            points: [{ id: 'p1', kind: 'unclear', evidenceIds: [], reason: 'Need me.md.' }],
+            requests: [{ pointId: 'p1', evidenceId: 'cat:me', question: 'Covered?' }],
+          }),
+          cost: 0,
+        };
+      }
+      capturedInput = req.input;
+      return {
+        text: JSON.stringify({
+          events: [{ id: '1', pointIds: ['p1'] }],
+          points: [{ id: 'p1', kind: 'unclear', evidenceIds: [], reason: 'Still unclear.' }],
+          requests: [],
+        }),
+        cost: 0,
+      };
+    },
+  });
+  const fullBytes = measureRequestBytes('claude', system, capturedInput);
+  const unresolvedLine = capturedInput.split('\n').find(l => l.startsWith('Unresolved points per event:'));
+  assert.ok(unresolvedLine, 'expected Unresolved points per event line in follow-up input');
+  const limitBetween = fullBytes - 1;
+  assert.ok(limitBetween > fullBytes - Buffer.byteLength(unresolvedLine, 'utf8'));
+
+  const prevMax = process.env.BANK_GROUP_LEARN_REQUEST_MAX_BYTES;
+  process.env.BANK_GROUP_LEARN_REQUEST_MAX_BYTES = String(limitBetween);
+  let callsBounded = 0;
+  try {
+    const resBounded = await sortDirectives({
+      name: 'cds', bank, group, messages, flags, inboxItems: [], files, cases: [],
+      sortProse: prompts.sort, sortSpec: { cli: 'claude', model: 'm' },
+      ask: async req => {
+        callsBounded++;
+        assert.ok(measureRequestBytes('claude', req.system, req.input) <= limitBetween, 'request exceeded byte limit');
+        return {
+          text: JSON.stringify({
+            events: [{ id: '1', pointIds: ['p1'] }],
+            points: [{ id: 'p1', kind: 'unclear', evidenceIds: [], reason: 'Need me.md.' }],
+            requests: [{ pointId: 'p1', evidenceId: 'cat:me', question: 'Covered?' }],
+          }),
+          cost: 0,
+        };
+      },
+    });
+    assert.equal(callsBounded, 1);
+    assert.ok(resBounded.points[0].notChecked?.some(x => x.includes('cat:me')));
+  } finally {
+    if (prevMax === undefined) delete process.env.BANK_GROUP_LEARN_REQUEST_MAX_BYTES;
+    else process.env.BANK_GROUP_LEARN_REQUEST_MAX_BYTES = prevMax;
+  }
+});
+
+test('bot files (SOUL.md/MEMORY.md) are indexed in catalog, absent skipped, unreadable warned', async () => {
+  const { base, bank, repo } = setup();
+  const botOk = join(base, 'bot-ok');
+  const botBad = join(base, 'bot-bad');
+  const botMissing = join(base, 'bot-missing');
+  mkdirSync(botOk, { recursive: true });
+  writeFileSync(join(botOk, 'SOUL.md'), 'soul text\n');
+  mkdirSync(join(botBad, 'MEMORY.md'), { recursive: true });
+
+  const errs = [];
+  const origErr = console.error;
+  console.error = (...a) => { errs.push(a.join(' ')); };
+  let sortInput = '';
+  try {
+    const files = loadFiles('cds', bank);
+    const prompts = loadLearnPrompts(DEFAULT_PROMPTS_DIR);
+    await sortDirectives({
+      name: 'cds',
+      bank,
+      group: { repos: [repo], bots: [botOk, botBad, botMissing] },
+      messages: [msg(1, repo, 'check bot')],
+      flags: [{ n: 1, words: 'check bot', lesson: 'check bot' }],
+      inboxItems: [],
+      files,
+      cases: [],
+      sortProse: prompts.sort,
+      sortSpec: { cli: 'claude', model: 'm' },
+      ask: async req => {
+        sortInput = req.input;
+        return {
+          text: JSON.stringify({
+            events: [{ id: '1', pointIds: ['p1'] }],
+            points: [{ id: 'p1', kind: 'drop', evidenceIds: [], reason: 'no change' }],
+            requests: [],
+          }),
+          cost: 0,
+        };
+      },
+    });
+  } finally {
+    console.error = origErr;
+  }
+  assert.ok(sortInput.includes('cat:bot:0:SOUL.md'));
+  assert.equal(sortInput.includes('bot-missing'), false);
+  assert.ok(errs.some(e => e.includes(join(botBad, 'MEMORY.md'))));
+});
+
+test('prompt and model spec validation rejects missing/empty lesson.md, unknown placeholders, unknown CLI and empty model', () => {
+  const { base } = setup();
+  const makeDir = (name, files) => {
+    const d = join(base, name);
+    mkdirSync(d, { recursive: true });
+    for (const [f, content] of Object.entries(files)) writeFileSync(join(d, f), content);
+    return d;
+  };
+  assert.throws(() => loadLearnPrompts(makeDir('p1', { 'scan.md': 's', 'sort.md': 't' })), /lesson\.md/);
+  assert.throws(() => loadLearnPrompts(makeDir('p2', { 'lesson.md': '  \n', 'scan.md': 's', 'sort.md': 't' })), /lesson\.md/);
+  assert.throws(() => loadLearnPrompts(makeDir('p3', { 'lesson.md': '{nope}', 'scan.md': 's', 'sort.md': 't' })), /\{nope\}/);
+  assert.throws(() => loadLearnPrompts(makeDir('p4', { 'lesson.md': 'ok', 'scan.md': '{bogus}', 'sort.md': 't' })), /\{bogus\}/);
+  assert.throws(() => loadLearnPrompts(makeDir('p5', { 'lesson.md': 'ok', 'scan.md': 's', 'sort.md': '{bad_key}' })), /\{bad_key\}/);
+
+  assert.throws(() => parseModelSpec('bogus:x', 'group_memory.learn_scan_model'), /unknown CLI "bogus"/);
+  assert.throws(() => parseModelSpec('claude:', 'group_memory.learn_sort_model'), /empty model/);
+  assert.throws(() => parseModelSpec('   ', 'group_memory.learn_scan_model'), /empty model/);
+});

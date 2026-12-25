@@ -881,6 +881,11 @@ export async function sortDirectives({
         const onlyUnresolved = mapped.pointIds.filter(pid => unresolvedPointIds.has(pid));
         return { ...ev, unresolvedPointIds: onlyUnresolved };
       });
+      const followupEventsMeta = makeFollowupEvents();
+      const followupNote = [
+        SORT_FOLLOWUP_PROMPT,
+        `Unresolved points per event: ${JSON.stringify(followupEventsMeta.map(e => ({ id: e.id, pointIds: e.unresolvedPointIds })))}`,
+      ].join('\n');
 
       for (const evId of requestedUniqueIds) {
         const cat = catalog.get(evId);
@@ -890,10 +895,10 @@ export async function sortDirectives({
         const nextList = [...selectedEvidence, { id: cat.id, label: cat.label, text: entryText }];
         const probeInput = buildSortInput({
           fixedSections,
-          eventsChunk: makeFollowupEvents(),
+          eventsChunk: followupEventsMeta,
           catalogEntries: [],
           extraEvidence: nextList,
-          followupNote: SORT_FOLLOWUP_PROMPT,
+          followupNote,
         });
         if (usedEvidenceBytes + entryBytes > maxEvidenceBytes || measureRequestBytes(sortSpec.cli, system, probeInput) > limit) {
           for (const req of first.parsed.requests) {
@@ -911,11 +916,6 @@ export async function sortDirectives({
 
       if (selectedEvidence.length > 0) {
         const followupEventIds = linkedChunkEvents.map(ev => ev.id);
-        const followupEventsMeta = makeFollowupEvents();
-        const followupNote = [
-          SORT_FOLLOWUP_PROMPT,
-          `Unresolved points per event: ${JSON.stringify(followupEventsMeta.map(e => ({ id: e.id, pointIds: e.unresolvedPointIds })))}`,
-        ].join('\n');
         const followupInput = buildSortInput({
           fixedSections,
           eventsChunk: followupEventsMeta,

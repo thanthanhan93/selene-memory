@@ -5,8 +5,10 @@ import { join } from 'node:path';
 import { tmp, SCRIPT, snapshotTree } from '../../testkit.mjs';
 import { spawnProc } from '../../testkit/proc.mjs';
 import { cfg } from '../../infra/config.mjs';
-import { readGroups } from '../../entity/group-memory.mjs';
-import { proposalDayPath, readDayProposals } from '../../entity/learn-proposals.mjs';
+import { readGroups, dropLesson } from '../../entity/group-memory.mjs';
+import { messageFingerprint } from '../../entity/learn-cursor.mjs';
+import { readOwnerMessages } from '../../entity/owner-messages.mjs';
+import { proposalDayPath, readDayProposals, recordProposalsWithRefs } from '../../entity/learn-proposals.mjs';
 import { readReceipt } from '../../entity/learn-receipt.mjs';
 import { readEventsState, evRefFor, readEvidence } from '../../entity/owner-events.mjs';
 import { today } from '../../infra/time.mjs';
@@ -357,4 +359,370 @@ test('evidence file under .cache/owner-evidence is written with mode 0o600', asy
   const ref = evRefFor('claude:s9:e9');
   const file = join(bank, '.cache', 'owner-evidence', `${ref.slice(3)}.json`);
   assert.equal(statSync(file).mode & 0o777, 0o600);
+});
+
+test('learnGroup preserves previouslyCommitted on catch and runLearn records res.error in receipt', async () => {
+  const { bank, repo } = setup();
+  const day = today(new Date(NOW));
+  recordProposalsWithRefs(day, [{
+    op: 'add',
+    group: 'cds',
+    target: 'groups/cds/guide.md',
+    before: '',
+    text: '- Existing waiting rule.',
+    ownerWords: 'existing',
+    agentReply: '',
+  }], { bank, now: new Date(NOW).toISOString() });
+
+  const origErr = console.error;
+  console.error = () => {};
+  let res;
+  try {
+    res = await learnGroup({
+      name: 'cds', bank, nowMs: NOW, sinceMs: 0,
+      reader: () => [msg(repo, 'boom', { session: 's1', sourceEventId: 'e1' })],
+      ask: async () => { throw new Error('boom specific error'); },
+    });
+  } finally {
+    console.error = origErr;
+  }
+  assert.equal(res.error, 'boom specific error');
+  assert.deepEqual(res.previouslyCommitted, [{ day, number: 1 }]);
+
+  const out = [];
+  console.error = () => {};
+  let code;
+  try {
+    code = await runLearn(['--group', 'cds', '--now', new Date(NOW).toISOString(), '--since', '0'], {
+      bank,
+      out: s => out.push(s),
+      reader: () => [msg(repo, 'boom', { session: 's1', sourceEventId: 'e1' })],
+      ask: async () => { throw new Error('specific receipt failure'); },
+    });
+  } finally {
+    console.error = origErr;
+  }
+  assert.equal(code, 1);
+  const match = /Receipt: (.+)/.exec(out.join(''));
+  assert.ok(match);
+  const runId = match[1].replace(/^.*-([a-zA-Z0-9]+)\.json$/, '$1');
+  const receipt = readReceipt(day, runId, bank);
+  assert.equal(receipt.groups[0].status, 'error');
+  assert.deepEqual(receipt.groups[0].errors, ['specific receipt failure']);
+});
+
+test('recordGroupEventStates and linkedItemOutcome record actual unprocessedSort errorCode', async () => {
+  const { bank, repo, dir } = setup();
+  seedCursor(bank, 'cds', { lastRunAt: '2026-12-23T00:00:00.000Z', runs: 1 });
+  const linkedLine = JSON.stringify({
+    at: new Date(NOW - 500).toISOString(),
+    text: 'linked sort fail',
+    source: 'inbox',
+    sourceEventId: 'inbox:sort-err',
+    provenance: 'owner',
+    sourceLink: { sourceId: 'claude:ses-se:u1' },
+  });
+  writeFileSync(join(dir, 'inbox.jsonl'), linkedLine + '\n');
+  const chatMsg = msg(repo, 'chat owner words', {
+    session: 'ses-se', sourceEventId: 'u1', sourceId: 'claude:ses-se:u1', at: new Date(NOW - 1000).toISOString(),
+  });
+  const origErr = console.error;
+  console.error = () => {};
+  let res;
+  try {
+    res = await learnGroup({
+      name: 'cds', bank, nowMs: NOW,
+      reader: () => [chatMsg],
+      ask: async req => {
+        if (req.model === scanModel) return { text: JSON.stringify({ id: '1', result: 'keep', reason: 'rule' }), cost: 0 };
+        return { text: 'not json sort output', cost: 0 };
+      },
+    });
+  } finally {
+    console.error = origErr;
+  }
+  assert.equal(res.error, undefined);
+  assert.equal(readFileSync(join(dir, 'inbox.jsonl'), 'utf8'), linkedLine + '\n');
+  const state = readEventsState(bank);
+  assert.equal(state.events['claude:ses-se:u1'].groups.cds.state, 'failed');
+  assert.equal(state.events['claude:ses-se:u1'].groups.cds.errorCode, 'validation_failed');
+  assert.equal(state.events['inbox:unknown:inbox:sort-err'].groups.cds.state, 'failed');
+  assert.equal(state.events['inbox:unknown:inbox:sort-err'].groups.cds.errorCode, 'validation_failed');
+});
+
+test('sourceLink deduplicates inbox item, retains on scan/sort fail, and clears on retry', async () => {
+  const { bank, repo, dir } = setup();
+  seedCursor(bank, 'cds', { runs: 1 });
+  const linkedLine = JSON.stringify({
+    at: new Date(NOW - 500).toISOString(),
+    text: 'different summary text',
+    source: 'inbox',
+    sourceEventId: 'inbox:link-retry',
+    provenance: 'owner',
+    sourceLink: { sourceId: 'claude:ses-retry:u1' },
+  });
+  writeFileSync(join(dir, 'inbox.jsonl'), linkedLine + '\n');
+  const chatMsg = msg(repo, 'chat owner words', {
+    session: 'ses-retry', sourceEventId: 'u1', sourceId: 'claude:ses-retry:u1', at: new Date(NOW - 1000).toISOString(),
+  });
+  const origErr = console.error;
+  console.error = () => {};
+  try {
+    const scanFail = await learnGroup({
+      name: 'cds', bank, nowMs: NOW, reader: () => [chatMsg],
+      ask: async () => ({ text: 'bad ndjson', cost: 0 }),
+    });
+    assert.equal(scanFail.error, undefined);
+    assert.equal(readFileSync(join(dir, 'inbox.jsonl'), 'utf8'), linkedLine + '\n');
+    const s1 = readEventsState(bank);
+    assert.equal(s1.events['inbox:unknown:inbox:link-retry'].groups.cds.errorCode, 'scan_unprocessed');
+
+    let sortInput = '';
+    const ok = await learnGroup({
+      name: 'cds', bank, nowMs: NOW + 1000, reader: () => [chatMsg],
+      ask: async req => {
+        if (req.model === scanModel) return { text: JSON.stringify({ id: '1', result: 'keep', reason: 'Retry lesson.' }), cost: 0 };
+        sortInput = req.input;
+        return { text: JSON.stringify({ events: [{ id: '1', pointIds: ['p1'] }], points: [mkProposal('p1', 'guide', 'Retry lesson.')], requests: [] }), cost: 0 };
+      },
+    });
+    assert.equal(ok.error, undefined);
+    assert.equal(sortInput.includes('different summary text'), false);
+    assert.equal(readFileSync(join(dir, 'inbox.jsonl'), 'utf8'), '');
+    const s2 = readEventsState(bank);
+    assert.equal(s2.events['claude:ses-retry:u1'].groups.cds.state, 'applied');
+    assert.equal(s2.events['inbox:unknown:inbox:link-retry'].groups.cds.state, 'skipped');
+  } finally {
+    console.error = origErr;
+  }
+});
+
+test('events-state.json privacy canary never leaks raw message/reply text and messageFingerprint distinguishes equal msgs', async () => {
+  const { bank, repo } = setup();
+  seedCursor(bank, 'cds', { runs: 1 });
+  const canary = 'SM44_PRIVATE_CANARY_TOKEN_991122';
+  const m = msg(repo, `owner ${canary}`, {
+    before: `reply ${canary}`, session: 'ses-c', sourceEventId: 'c1', sourceId: 'claude:ses-c:c1',
+  });
+  const res = await learnGroup({
+    name: 'cds', bank, nowMs: NOW, reader: () => [m],
+    ask: async req => req.model === scanModel
+      ? { text: JSON.stringify({ id: '1', result: 'keep', reason: 'Redacted lesson.' }), cost: 0 }
+      : { text: JSON.stringify({ events: [{ id: '1', pointIds: ['p1'] }], points: [mkProposal('p1', 'guide', 'Redacted lesson.')], requests: [] }), cost: 0 },
+  });
+  assert.equal(res.error, undefined);
+  const stateRaw = readFileSync(join(bank, '.cache', 'group-learn', 'events-state.json'), 'utf8');
+  const cursorRaw = readFileSync(join(bank, '.cache', 'group-learn', 'cds.json'), 'utf8');
+  assert.equal(stateRaw.includes(canary), false);
+  assert.equal(cursorRaw.includes(canary), false);
+
+  const a = { cli: 'claude', sid: 's1', ms: 0, msg: 'same text', sourceEventId: 'e1' };
+  const b = { cli: 'claude', sid: 's1', ms: 0, msg: 'same text', sourceEventId: 'e2' };
+  assert.notEqual(messageFingerprint(a), messageFingerprint(b));
+});
+
+test('mirrored event across two groups sharing a bot is scanned once', async () => {
+  const base = tmp('learn-shared-scan-');
+  const bank = join(base, 'bank');
+  const bot = join(base, 'bot');
+  mkdirSync(bot, { recursive: true });
+  for (const name of ['alpha', 'beta']) {
+    const dir = join(bank, 'groups', name);
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, 'group.json'), JSON.stringify({ repos: [], bots: [bot] }));
+    writeFileSync(join(dir, 'guide.md'), `# ${name}\n`);
+    writeFileSync(join(dir, 'cases.jsonl'), '');
+    writeFileSync(join(dir, 'inbox.jsonl'), '');
+    seedCursor(bank, name, { runs: 1 });
+  }
+  const shared = msg(bot, 'shared rule', { session: 'ss', sourceEventId: 'e4', sourceId: 'claude:ss:e4' });
+  let scanCalls = 0;
+  const code = await runLearn(['--now', new Date(NOW).toISOString()], {
+    bank, out: () => {}, reader: ({ inGroup }) => (inGroup(bot) ? [shared] : []),
+    ask: async req => {
+      if (req.model === scanModel) {
+        scanCalls++;
+        return { text: JSON.stringify({ id: '1', result: 'keep', reason: 'Shared.' }), cost: 0 };
+      }
+      return { text: JSON.stringify({ events: [{ id: '1', pointIds: ['p1'] }], points: [mkProposal('p1', 'guide', 'Shared.')], requests: [] }), cost: 0 };
+    },
+  });
+  assert.equal(code, 0);
+  assert.equal(scanCalls, 1);
+});
+
+test('--since later than cursor does not advance lastRunAt; at or before advances', async () => {
+  const { bank, repo } = setup();
+  const twoDaysAgo = NOW - 48 * 3600000;
+  const oneDayAgo = NOW - 24 * 3600000;
+  const threeDaysAgo = NOW - 72 * 3600000;
+  seedCursor(bank, 'cds', { lastRunAt: new Date(twoDaysAgo).toISOString(), runs: 3 });
+
+  const r1 = await learnGroup({
+    name: 'cds', bank, nowMs: NOW, sinceMs: oneDayAgo,
+    ask: async () => ({ text: JSON.stringify({ id: '1', result: 'skip', reason: '' }), cost: 0 }),
+    reader: () => [msg(repo, 'recent', { ms: oneDayAgo + 1000 })],
+  });
+  assert.equal(r1.error, undefined);
+  assert.equal(JSON.parse(readFileSync(join(bank, '.cache', 'group-learn', 'cds.json'), 'utf8')).lastRunAt, new Date(twoDaysAgo).toISOString());
+
+  const r2 = await learnGroup({
+    name: 'cds', bank, nowMs: NOW, sinceMs: threeDaysAgo,
+    ask: async () => ({ text: JSON.stringify({ id: '1', result: 'skip', reason: '' }), cost: 0 }),
+    reader: () => [msg(repo, 'older', { ms: twoDaysAgo + 1000 })],
+  });
+  assert.equal(r2.error, undefined);
+  assert.equal(JSON.parse(readFileSync(join(bank, '.cache', 'group-learn', 'cds.json'), 'utf8')).lastRunAt, new Date(NOW).toISOString());
+});
+
+test('broken transcript over three runs retries via pending[].since without replaying old messages', async () => {
+  const T1 = NOW;
+  const T2 = NOW + 60_000;
+  const T3 = NOW + 120_000;
+  const oldMs = NOW - 48 * 3600000;
+  const windowStart = NOW - 3600000;
+  const msg1Ms = NOW - 10_000;
+  const truncMs = NOW - 5_000;
+  const newMs = T2 - 1_000;
+
+  const { base, bank, repo } = setup();
+  seedCursor(bank, 'cds', { lastRunAt: new Date(windowStart).toISOString(), runs: 3 });
+  const claudeDir = join(base, 'projects', 'p');
+  mkdirSync(claudeDir, { recursive: true });
+  const file = join(claudeDir, 's.jsonl');
+  const readerOpts = { claudeRoots: [join(base, 'projects')], opencodeDb: join(base, 'none.db'), agyDirPath: join(base, 'none-agy') };
+
+  const writeState = phase => {
+    const lines = [
+      JSON.stringify({ type: 'user', timestamp: new Date(oldMs).toISOString(), cwd: repo, message: { content: 'old message' } }),
+      JSON.stringify({ type: 'user', timestamp: new Date(msg1Ms).toISOString(), cwd: repo, message: { content: 'first message' } }),
+    ];
+    if (phase === 1) lines.push('{"type":"user","timestamp":"' + new Date(truncMs).toISOString());
+    else lines.push(JSON.stringify({ type: 'user', timestamp: new Date(truncMs).toISOString(), cwd: repo, message: { content: 'completed line' } }));
+    if (phase >= 2) lines.push(JSON.stringify({ type: 'user', timestamp: new Date(newMs).toISOString(), cwd: repo, message: { content: 'later message' } }));
+    writeFileSync(file, lines.join('\n') + '\n');
+  };
+
+  const runPhase = async (phase, now) => {
+    writeState(phase);
+    const seenTexts = [];
+    const res = await learnGroup({
+      name: 'cds', bank, nowMs: now,
+      ask: async req => {
+        seenTexts.push(req.input);
+        const ids = [...req.input.matchAll(/"id":"(\d+)"/g)].map(m => m[1]);
+        return { text: ids.map(id => JSON.stringify({ id, result: 'skip', reason: '' })).join('\n'), cost: 0 };
+      },
+      reader: opts => readOwnerMessages({ ...opts, ...readerOpts }),
+    });
+    assert.equal(res.error, undefined);
+    return { res, seen: seenTexts.join('\n') };
+  };
+
+  const r1 = await runPhase(1, T1);
+  assert.ok(!r1.seen.includes('old message'));
+  assert.ok(r1.seen.includes('first message'));
+  assert.equal(r1.res.issues.length, 1);
+
+  const r2 = await runPhase(2, T2);
+  assert.ok(!r2.seen.includes('old message'));
+  assert.ok(!r2.seen.includes('first message'));
+  assert.ok(r2.seen.includes('completed line'));
+  assert.ok(r2.seen.includes('later message'));
+  assert.equal(r2.res.issues.length, 0);
+
+  const r3 = await runPhase(3, T3);
+  assert.equal(r3.seen, '');
+});
+
+test('guide changed during run aborts without advancing cursor or clearing inbox', async () => {
+  const { bank, repo, dir } = setup();
+  const inboxRaw = JSON.stringify({ at: '2026-12-23T19:00:00.000Z', text: 'check first' }) + '\n';
+  writeFileSync(join(dir, 'inbox.jsonl'), inboxRaw);
+  seedCursor(bank, 'cds', { lastRunAt: '2026-12-23T19:59:00.000Z', runs: 3 });
+  const origErr = console.error;
+  console.error = () => {};
+  let res;
+  try {
+    res = await learnGroup({
+      name: 'cds', bank, nowMs: NOW, sinceMs: 0,
+      reader: () => [msg(repo, 'run smoke test')],
+      ask: async req => {
+        if (req.model === scanModel) return { text: JSON.stringify({ id: '1', result: 'keep', reason: 'rule' }), cost: 0 };
+        dropLesson('cds', 'Run the smoke test before opening a PR.', { bank, now: NOW });
+        return { text: JSON.stringify({ events: [{ id: '1', pointIds: ['p1'] }, { id: 'i1', pointIds: ['p2'] }], points: [mkProposal('p1', 'guide', 'New.'), { id: 'p2', kind: 'drop', evidenceIds: [], reason: 'dup' }], requests: [] }), cost: 0 };
+      },
+    });
+  } finally {
+    console.error = origErr;
+  }
+  assert.match(res.error ?? '', /file changed during the run; retry/);
+  assert.equal(readFileSync(join(dir, 'inbox.jsonl'), 'utf8'), inboxRaw);
+  assert.equal(JSON.parse(readFileSync(join(bank, '.cache', 'group-learn', 'cds.json'), 'utf8')).lastRunAt, '2026-12-23T19:59:00.000Z');
+});
+
+test('malformed inbox line stays with warning and does not hold cursor', async () => {
+  const { bank, repo, dir } = setup();
+  seedCursor(bank, 'cds', { lastRunAt: '2026-12-23T00:00:00.000Z', runs: 3 });
+  writeFileSync(join(dir, 'inbox.jsonl'), '{not json\n');
+  const r1 = await learnGroup({
+    name: 'cds', bank, nowMs: NOW,
+    reader: () => [msg(repo, 'check once', { ms: NOW - 1000 })],
+    ask: async () => ({ text: JSON.stringify({ id: '1', result: 'skip', reason: '' }), cost: 0 }),
+  });
+  assert.equal(r1.error, undefined);
+  assert.equal(readFileSync(join(dir, 'inbox.jsonl'), 'utf8'), '{not json\n');
+  assert.match(r1.report, /malformed inbox line kept/);
+  assert.equal(JSON.parse(readFileSync(join(bank, '.cache', 'group-learn', 'cds.json'), 'utf8')).lastRunAt, new Date(NOW).toISOString());
+});
+
+test('report write failure aborts without advancing cursor or clearing inbox', async () => {
+  const { bank, dir } = setup();
+  writeFileSync(join(dir, 'inbox.jsonl'), twoLineInbox());
+  seedCursor(bank, 'cds', { lastRunAt: '2026-12-23T00:00:00.000Z', runs: 3 });
+  const before = readFileSync(join(dir, 'inbox.jsonl'), 'utf8');
+  const origErr = console.error;
+  console.error = () => {};
+  let res;
+  try {
+    res = await learnGroup({
+      name: 'cds', bank, nowMs: NOW, sinceMs: 0,
+      reader: () => [],
+      writeReport: () => { throw new Error('disk full'); },
+      ask: async () => ({
+        text: JSON.stringify({
+          events: [{ id: 'i1', pointIds: ['p1'] }, { id: 'i2', pointIds: ['p2'] }],
+          points: [mkProposal('p1', 'guide', 'Rule one.'), mkProposal('p2', 'me', 'Rule two.')],
+          requests: [],
+        }),
+        cost: 0,
+      }),
+    });
+  } finally {
+    console.error = origErr;
+  }
+  assert.match(res.error ?? '', /disk full/);
+  assert.equal(readFileSync(join(dir, 'inbox.jsonl'), 'utf8'), before);
+  assert.equal(JSON.parse(readFileSync(join(bank, '.cache', 'group-learn', 'cds.json'), 'utf8')).lastRunAt, '2026-12-23T00:00:00.000Z');
+});
+
+test('messageFingerprint dedups already seen messages across runs', async () => {
+  const { bank, repo } = setup();
+  seedCursor(bank, 'cds', { lastRunAt: '2026-12-23T00:00:00.000Z', runs: 1 });
+  const m1 = msg(repo, 'first rule', { n: 1, ms: NOW - 2000, session: 's1', sourceEventId: 'e1' });
+  const m2 = msg(repo, 'second rule', { n: 2, ms: NOW - 1000, session: 's1', sourceEventId: 'e2' });
+  await learnGroup({
+    name: 'cds', bank, nowMs: NOW, reader: () => [m1],
+    ask: async () => ({ text: JSON.stringify({ id: '1', result: 'skip', reason: '' }), cost: 0 }),
+  });
+  let scanInput = '';
+  await learnGroup({
+    name: 'cds', bank, nowMs: NOW + 1000, reader: () => [m1, m2],
+    ask: async req => {
+      scanInput = req.input;
+      return { text: JSON.stringify({ id: '1', result: 'skip', reason: '' }), cost: 0 };
+    },
+  });
+  assert.equal(scanInput.includes('first rule'), false);
+  assert.equal(scanInput.includes('second rule'), true);
 });

@@ -55,7 +55,10 @@ const prop = (overrides = {}) => ({
 test('applyPoints resolves ownerWords from verified events, keeps facts/unclear separate, and fails missing before on edit', () => {
   const { bank, repo } = setup();
   const files = loadFiles('cds', bank);
-  const messages = [{ n: 1, cli: 'claude', cwd: repo, msg: 'VERIFIED OWNER WORDS', before: 'VERIFIED REPLY', sourceId: 'claude:s:1', evidenceRef: 'ev:1111111111111111', at: '2026-12-25T10:00:00.000Z' }];
+  const messages = [
+    { n: 1, cli: 'claude', cwd: repo, msg: 'BAD EVENT WORDS', before: 'BAD REPLY', sourceId: 'claude:s:1', evidenceRef: 'ev:1111111111111111', at: '2026-12-25T10:00:00.000Z' },
+    { n: 2, cli: 'claude', cwd: repo, msg: 'VERIFIED OWNER WORDS', before: 'VERIFIED REPLY', sourceId: 'claude:s:2', evidenceRef: 'ev:2222222222222222', at: '2026-12-25T10:05:00.000Z' },
+  ];
   const origErr = console.error;
   console.error = () => {};
   let res;
@@ -64,10 +67,10 @@ test('applyPoints resolves ownerWords from verified events, keeps facts/unclear 
       points: [
         { id: 'f1', kind: 'fact', eventIds: ['1'], evidenceIds: [], reason: 'System fact only.' },
         { id: 'u1', kind: 'unclear', eventIds: ['1'], evidenceIds: [], reason: 'Ambiguous.' },
-        prop({ id: 'pBad', op: 'edit', before: '- Line that does not exist.', text: 'New rule.' }),
-        prop({ id: 'pOk', op: 'add', text: 'New valid rule.', notChecked: ['cat:bot:0:SOUL.md'] }),
+        prop({ id: 'pBad', eventIds: ['1'], op: 'edit', before: '- Line that does not exist.', text: 'New rule.' }),
+        prop({ id: 'pOk', eventIds: ['2'], op: 'add', text: 'New valid rule.', notChecked: ['cat:bot:0:SOUL.md'] }),
       ],
-      events: [{ id: '1', pointIds: ['f1', 'u1', 'pBad', 'pOk'] }],
+      events: [{ id: '1', pointIds: ['f1', 'u1', 'pBad'] }, { id: '2', pointIds: ['pOk'] }],
       messages,
       inboxItems: [],
       files,
@@ -88,6 +91,84 @@ test('applyPoints resolves ownerWords from verified events, keeps facts/unclear 
   assert.equal(item.recommendation, 'reject');
   assert.deepEqual(item.notChecked, ['cat:bot:0:SOUL.md']);
   assert.ok(res.unsure.some(u => u.text.includes('line not found for edit')));
+});
+
+test('applyPoints validates edit and delete before line against me.md', () => {
+  const { bank, repo } = setup();
+  const files = loadFiles('cds', bank);
+  const messages = [
+    { n: 1, cli: 'claude', cwd: repo, msg: 'edit missing', before: '', sourceId: 'claude:s:1', evidenceRef: 'ev:1' },
+    { n: 2, cli: 'claude', cwd: repo, msg: 'delete missing', before: '', sourceId: 'claude:s:2', evidenceRef: 'ev:2' },
+    { n: 3, cli: 'claude', cwd: repo, msg: 'edit existing', before: '', sourceId: 'claude:s:3', evidenceRef: 'ev:3' },
+  ];
+  const errs = [];
+  const origErr = console.error;
+  console.error = (...a) => { errs.push(a.join(' ')); };
+  let res;
+  try {
+    res = applyPoints({
+      points: [
+        prop({ id: 'pEditMiss', eventIds: ['1'], target: 'me', op: 'edit', before: '- Not in me.md.', text: 'Replacement.' }),
+        prop({ id: 'pDelMiss', eventIds: ['2'], target: 'me', op: 'delete', before: '- Also missing.', text: '' }),
+        prop({ id: 'pEditOk', eventIds: ['3'], target: 'me', op: 'edit', before: '- Keep replies short.', text: 'Keep replies concise.' }),
+      ],
+      events: [{ id: '1', pointIds: ['pEditMiss'] }, { id: '2', pointIds: ['pDelMiss'] }, { id: '3', pointIds: ['pEditOk'] }],
+      messages,
+      inboxItems: [],
+      files,
+      cases: [],
+      name: 'cds',
+      bank,
+      at: '2026-12-25T12:00:00.000Z',
+    });
+  } finally {
+    console.error = origErr;
+  }
+  assert.equal(res.proposalItems.length, 1);
+  assert.equal(res.proposalItems[0].targets[0].before, '- Keep replies short.');
+  assert.equal(res.proposalItems[0].targets[0].text, '- Keep replies concise.');
+  assert.equal(res.processedIds.has('1'), false);
+  assert.equal(res.processedIds.has('2'), false);
+  assert.equal(res.processedIds.has('3'), true);
+  assert.ok(errs.some(e => e.includes('line not found for edit in me.md')));
+  assert.ok(errs.some(e => e.includes('line not found for delete in me.md')));
+});
+
+test('applyPoints defers valid sibling proposals from a failed event and drops only the failed source on shared proposals', () => {
+  const { bank, repo } = setup();
+  const files = loadFiles('cds', bank);
+  const messages = [
+    { n: 1, cli: 'claude', cwd: repo, msg: 'multi-lesson failed', before: '', sourceId: 'claude:s:1', evidenceRef: 'ev:1' },
+    { n: 2, cli: 'claude', cwd: repo, msg: 'independent ok', before: '', sourceId: 'claude:s:2', evidenceRef: 'ev:2' },
+  ];
+  const origErr = console.error;
+  console.error = () => {};
+  let res;
+  try {
+    res = applyPoints({
+      points: [
+        prop({ id: 'pBad', eventIds: ['1'], op: 'edit', before: '- Missing line.', text: 'Nope.' }),
+        prop({ id: 'pSibling', eventIds: ['1'], op: 'add', text: 'Should be deferred.' }),
+        prop({ id: 'pShared', eventIds: ['1', '2'], op: 'add', text: 'Keep via event 2.' }),
+      ],
+      events: [{ id: '1', pointIds: ['pBad', 'pSibling', 'pShared'] }, { id: '2', pointIds: ['pShared'] }],
+      messages,
+      inboxItems: [],
+      files,
+      cases: [],
+      name: 'cds',
+      bank,
+      at: '2026-12-25T12:00:00.000Z',
+    });
+  } finally {
+    console.error = origErr;
+  }
+  assert.equal(res.processedIds.has('1'), false);
+  assert.equal(res.processedIds.has('2'), true);
+  assert.equal(res.proposalItems.length, 1);
+  assert.equal(res.proposalItems[0].targets[0].text, '- Keep via event 2.');
+  assert.deepEqual(res.proposalItems[0].sources.map(s => s.sourceId), ['claude:s:2']);
+  assert.ok(!files.get('guide').text.includes('Should be deferred.'));
 });
 
 test('ADD refused by isDroppedLine without priorDecision counts as processed and clears inbox', async () => {
@@ -250,4 +331,83 @@ test('SM-44/SM-45/SM-34 synthetic fixture covers e1-e5, decision history and rec
   assert.equal(receipt.groups.length, 2);
   assert.ok(receipt.groups.every(g => g.status === 'ok'));
   assert.equal(readReceipt(day, 'no-such-run', bank), null);
+});
+
+test('shared-bot other_group handoff warns when unaccepted and rejects inbox handoff', async () => {
+  const base = tmp('group-learn-handoff-');
+  const bank = join(base, 'bank');
+  const bot = join(base, 'bot');
+  mkdirSync(bot, { recursive: true });
+  for (const name of ['alpha', 'beta']) {
+    const dir = join(bank, 'groups', name);
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, 'group.json'), JSON.stringify({ repos: [], bots: [bot] }));
+    writeFileSync(join(dir, 'guide.md'), `# ${name}\n`);
+    writeFileSync(join(dir, 'cases.jsonl'), '');
+    writeFileSync(join(dir, 'inbox.jsonl'), '');
+  }
+  const msgs = [{ n: 1, ms: NOW - 1000, d: '2026-12-25T11:59', cli: 'claude', cwd: bot, before: 'reply text', msg: 'unaccepted handoff' }];
+  const printed = [];
+  const origErr = console.error;
+  console.error = () => {};
+  let code;
+  try {
+    code = await runLearn(['--now', new Date(NOW).toISOString(), '--since', new Date(NOW - 60_000).toISOString()], {
+      bank,
+      out: s => printed.push(s),
+      reader: () => msgs,
+      ask: async req => {
+        if (req.model === scanModel) return { text: JSON.stringify({ id: '1', result: 'keep', reason: 'rule' }), cost: 0 };
+        if (req.input.includes('# guide.md\n# alpha')) {
+          return {
+            text: JSON.stringify({
+              events: [{ id: '1', pointIds: ['p1'] }],
+              points: [{ id: 'p1', kind: 'other_group', group: 'beta', evidenceIds: [], reason: 'beta rule' }],
+              requests: [],
+            }),
+            cost: 0,
+          };
+        }
+        return {
+          text: JSON.stringify({
+            events: [{ id: '1', pointIds: ['p1'] }],
+            points: [{ id: 'p1', kind: 'other_group', group: 'alpha', evidenceIds: [], reason: 'alpha rule' }],
+            requests: [],
+          }),
+          cost: 0,
+        };
+      },
+    });
+  } finally {
+    console.error = origErr;
+  }
+  assert.equal(code, 0);
+  assert.match(printed.join(''), /handed off by alpha, beta and accepted by no group/);
+
+  // other_group on an inbox item is rejected by validation and keeps the inbox line
+  const inboxLine = JSON.stringify({ at: '2026-12-25T11:00:00.000Z', text: 'belongs to beta only' }) + '\n';
+  writeFileSync(join(bank, 'groups', 'alpha', 'inbox.jsonl'), inboxLine);
+  const inboxOut = [];
+  console.error = () => {};
+  let inboxCode;
+  try {
+    inboxCode = await runLearn(['--group', 'alpha', '--now', new Date(NOW + 1000).toISOString(), '--since', new Date(NOW).toISOString()], {
+      bank,
+      out: s => inboxOut.push(s),
+      reader: () => [],
+      ask: async () => ({
+        text: JSON.stringify({
+          events: [{ id: 'i1', pointIds: ['p2'] }],
+          points: [{ id: 'p2', kind: 'other_group', group: 'beta', evidenceIds: [], reason: 'inbox beta' }],
+          requests: [],
+        }),
+        cost: 0,
+      }),
+    });
+  } finally {
+    console.error = origErr;
+  }
+  assert.equal(inboxCode, 0);
+  assert.equal(readFileSync(join(bank, 'groups', 'alpha', 'inbox.jsonl'), 'utf8'), inboxLine);
+  assert.match(inboxOut.join(''), /unprocessed inbox line kept.*belongs to beta only/);
 });
