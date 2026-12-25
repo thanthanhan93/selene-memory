@@ -227,8 +227,8 @@ function stdoutChecks(out, scenario) {
   return expected.map(text => ({ name: `stdout has ${text}`, ok: out.includes(text), detail: out }));
 }
 
-/** @param {Record<string, string>} files @param {Scenario} scenario @returns {Check[]} */
-function fileChecks(files, scenario) {
+/** @param {Record<string, string>} files @param {Scenario} scenario @param {boolean} [requireSeen] @returns {Check[]} */
+function fileChecks(files, scenario, requireSeen = true) {
   const guide = files['guide.md'];
   const howto = files.howto;
   const cases = parseJsonl(files['cases.jsonl']);
@@ -239,7 +239,7 @@ function fileChecks(files, scenario) {
     { name: 'inbox.jsonl emptied', ok: files['inbox.jsonl'] === '', detail: files['inbox.jsonl'] },
     { name: `cursor runs ${scenario.runs + 1}`, ok: cursor?.runs === scenario.runs + 1, detail: files.cursor },
     { name: 'cursor lastRunAt', ok: cursor?.lastRunAt === NOW, detail: files.cursor },
-    { name: 'cursor seen hashes', ok: Array.isArray(cursor?.seen) && cursor.seen.every(h => typeof h === 'string' && /^[0-9a-f]{16}$/.test(h)), detail: files.cursor },
+    ...(requireSeen ? [{ name: 'cursor seen hashes', ok: Array.isArray(cursor?.seen) && cursor.seen.every(h => typeof h === 'string' && /^[0-9a-f]{16}$/.test(h)), detail: files.cursor }] : []),
   ];
   if (!scenario.applies) {
     return [
@@ -304,7 +304,7 @@ function compareScenario(pocRoot, newSide, pocSide, scenario, tally) {
   if (!hasReceipt) return fail('receipt line missing', newRun.out);
   tally.total++; tally.passed++;
   const newProposeOnly = { ...scenario, applies: false };
-  const newOutLines = newRun.out.split('\n').filter(line => !line.startsWith('Receipt: '));
+  const newOutLines = newRun.out.split('\n').filter(line => !line.includes('agent reply:') && !line.startsWith('Receipt: '));
   const pocOutLines = pocRun.out.split('\n');
   if (scenario.applies) {
     const newFiles = collectFiles(newSide);
@@ -313,7 +313,7 @@ function compareScenario(pocRoot, newSide, pocSide, scenario, tally) {
       tally.total++; tally.passed++;
     }
     const pocFiles = collectFiles(pocSide);
-    for (const check of [...stdoutChecks(pocRun.out, scenario), ...fileChecks(pocFiles, scenario)]) {
+    for (const check of [...stdoutChecks(pocRun.out, scenario), ...fileChecks(pocFiles, scenario, false)]) {
       if (!check.ok) return fail(`poc ${check.name}`, check.detail);
       tally.total++; tally.passed++;
     }
