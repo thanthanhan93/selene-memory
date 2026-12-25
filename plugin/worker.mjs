@@ -8,6 +8,7 @@ import { bankSearch } from './lib/bank-search.mjs';
 import { file } from './lib/bank-file.mjs';
 import { files } from './lib/bank-files.mjs';
 import { move } from './lib/move.mjs';
+import { currentFile, openFile, resetReader } from './lib/reader.mjs';
 import { log, ticket } from './lib/ticket.mjs';
 import { readTickets } from './lib/tickets.mjs';
 
@@ -42,8 +43,10 @@ export default function activate(orca) {
   orca.panels.handle('files', answers(files));
   orca.panels.handle('file', answers(file));
   orca.panels.handle('bankSearch', answers(bankSearch));
+  orca.panels.handle('openFile', answers(input => openFile(input, orca.host, orca.panels)));
+  orca.panels.handle('currentFile', answers(currentFile));
   orca.commands.register('bank.open', () => openBoard(orca.host));
   keepStatusBarFresh(orca);
 }
 
-export function deactivate() { clearInterval(timer); }
+export function deactivate() { clearInterval(timer); resetReader(); }

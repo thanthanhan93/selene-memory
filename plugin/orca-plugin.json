@@ -21,8 +21,19 @@
     "commands": [
       { "id": "bank.open", "title": "Mở Bank" }
     ],
+    "panels": [
+      {
+        "id": "bank",
+        "title": "Bank",
+        "icon": { "path": "M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z", "viewBox": "0 0 24 24", "mode": "fill" },
+        "entry": "ui/sidebar.html",
+        "ui": "html",
+        "whenHidden": "keep"
+      }
+    ],
     "customEditors": [
-      { "id": "board", "frame": "isolated", "title": "Bank", "extensions": [".bankboard"], "entry": "ui/tab.html" }
+      { "id": "board", "frame": "isolated", "title": "Bank", "extensions": [".bankboard"], "entry": "ui/tab.html" },
+      { "id": "reader", "frame": "isolated", "title": "Bank", "extensions": [".bankread"], "entry": "ui/reader.html" }
     ]
   }
 }

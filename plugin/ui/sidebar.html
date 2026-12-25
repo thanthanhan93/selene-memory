@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Bank</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="theme.css">
+<link rel="stylesheet" href="sidebar.css">
+</head>
+<body>
+<div id="app">
+  <header id="stop">
+    <input id="sq" type="search" placeholder="Tìm file, nội dung" aria-label="Tìm file, nội dung" autocomplete="off">
+    <select id="sg" aria-label="Chọn nhóm"></select>
+    <button id="thm" aria-label="Đổi theme" title="Đổi theme" aria-haspopup="menu" aria-expanded="false"></button>
+    <div id="thmm" role="menu" aria-label="Theme" hidden></div>
+  </header>
+  <div id="err" role="alert"></div>
+  <main id="slist" aria-label="Danh sách file trong Bank"></main>
+  <div id="toast" role="status"></div>
+</div>
+<script src="base.js"></script>
+<script src="state.js"></script>
+<script src="theme.js"></script>
+<script src="sidebar.js"></script>
+</body>
+</html>
