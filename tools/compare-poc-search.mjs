@@ -50,7 +50,6 @@ function buildFixture() {
   put(bank, 'knowledge/p/retry.md', note('Retry with backoff', 'src/retry.ts', 'exponential backoff jitter'));
   put(bank, 'knowledge/p/mixed.md', note('Kho tạm của Git', 'src/worktree.ts', 'kho tạm của Git worktree và cache'));
   put(bank, 'knowledge/p/dead.md', `---\nsource: src/dead.ts\ncreated: 2026-01-01\nsummary: Retired note\ninvalid_at: 2026-02-01\n---\nzephyr spectre note\n`);
-  put(bank, 'docs/guide.md', '# Quokka manual\n\nquokka runbook reference\n');
   return { base, home, bank };
 }
 
@@ -61,11 +60,9 @@ const QUERIES = [
   ['tim kiem ngu nghia'],
   ['kho', 'tạm', 'của', 'Git'],
   ['zephyr'],
-  ['quokka'],
   ['max', 'connections', 'pool'],
 ];
 const JSON_QUERIES = [
-  ['quokka'],
   ['backoff'],
 ];
 

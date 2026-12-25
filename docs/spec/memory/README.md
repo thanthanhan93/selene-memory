@@ -24,14 +24,13 @@ Stubs do not exist in this bank and the optional backlog `intent:` sub-line is n
 
 ### 8. Search
 
-**Trigger/Input**: `bank search <terms...> [--k N] [--fts-only|--sem-only] [--json]`, `bank search --index`; knowledge notes and Markdown under bank `docs/`; ollama at `external.ollama_host` with `external.embed_model`.
+**Trigger/Input**: `bank search <terms...> [--k N] [--fts-only|--sem-only] [--json]`, `bank search --index`; knowledge notes; ollama at `external.ollama_host` with `external.embed_model`.
 Index cache: SQLite at `<bank>/.cache/bank.db`, tables `notes(path, hash, summary)`, `fts` (FTS5), `vecs(path, chunk, model, dim, vec, head)`.
 
 | Input | Condition | Observable result | On failure |
 |---|---|---|---|
 | terms | normal | re-indexes changed notes; ranks BM25 and cosine lists by reciprocal rank fusion; sem-only hits under the configured minimum cosine score are dropped; k hits (default 5), each `path`, `via`, strength, summary, then a snippet line | - |
 | output | other parts parse it | tab-separated columns as in `bank search --help`: `path`, `via`, `cos=<n>|bm25=<n>`, `summary`, followed by `  > <snippet>`; `# no matches` when empty; `--json` prints mode, status, results | - |
-| bank doc | Markdown under `docs/` | searchable with bank-relative path and heading or filename summary; removed from results when deleted; `invalid_at` excludes it | - |
 | note | `invalid_at` in frontmatter | not searchable, also when invalidated after indexing | - |
 | fact line | `invalid_at:` | that line stripped; when every fact line is invalid the note is dropped | - |
 | query | mixed Vietnamese and English | only English words go to FTS | - |
@@ -52,7 +51,7 @@ Index cache: SQLite at `<bank>/.cache/bank.db`, tables `notes(path, hash, summar
 | Input | Condition | Observable result | On failure |
 |---|---|---|---|
 | bank | normal | stages every changed file, commits with the `--msg` text or `bank: <project> <date>`, fetch, rebase with autostash when behind, push; prints `bank sync: pulled <n>, pushed <m>` or up to date | - |
-| a changed file | worktree or staged content matches a secret-detection pattern; assignment values that are calls or member chains do not match, and `.html` under `work/<p>/docs/` or `docs/` is not scanned | stderr `held back <file> (possible secret <name>)`; content with the secret is not committed, and a staged secret is unstaged; a clean staged version, or a clean worktree version (or deletion) over a staged secret, is committed; others committed | the worktree file stays as it is |
+| a changed file | worktree or staged content matches a secret-detection pattern; assignment values that are calls or member chains do not match | stderr `held back <file> (possible secret <name>)`; content with the secret is not committed, and a staged secret is unstaged; a clean staged version, or a clean worktree version (or deletion) over a staged secret, is committed; others committed | the worktree file stays as it is |
 | changed-path scan | `git status` or `git show :0:<path>` fails, times out, or output is cut by the buffer limit | one stderr line `bank sync: <reason>`, exit 1 | nothing staged, committed, or pushed |
 | `--msg` | no path or unreadable | stderr, exit 1 | nothing committed |
 | bank | not a repo, or detached HEAD | stderr, exit 1 | none |

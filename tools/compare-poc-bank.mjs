@@ -62,7 +62,6 @@ function buildFixture() {
   put(bank, 'me.md', '# How I work (me.md)\n\n- Keep replies short.\n');
   put(bank, 'knowledge/global/pool.md', note('Database pool exhaustion', evidence, 'raise max connections for the pool'));
   put(bank, 'knowledge/p/retry.md', note('Retry with backoff', evidence, 'exponential backoff jitter'));
-  put(bank, 'docs/guide.md', '# Bank guide\n\nRun bank search before guessing.\n');
   put(bank, 'groups/g/group.json', JSON.stringify({ repos: [], bots: [] }) + '\n');
   put(bank, 'groups/g/guide.md', '# Group g guide\n\n- When deploying, read `ops.md` first.\n');
   put(bank, 'groups/g/howto/ops.md', '# Ops\n\n- Check the queue before a deploy.\n');
