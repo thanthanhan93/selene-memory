@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, readFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { BANK } from '../infra/roots.mjs';
 import { writeAtomic } from '../infra/fs.mjs';
@@ -90,4 +90,11 @@ export function readReceipt(date, runId, bank = BANK) {
   const parsed = JSON.parse(readFileSync(target, 'utf8'));
   validateReceipt(parsed);
   return parsed;
+}
+
+/** @param {string} [bank] */
+export function countReceipts(bank = BANK) {
+  const dir = learnReceiptsDir(bank);
+  if (!existsSync(dir)) return 0;
+  return readdirSync(dir).filter(f => f.endsWith('.json') && !f.endsWith('.verified.json')).length;
 }
