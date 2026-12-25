@@ -9,6 +9,7 @@ export const dbPath = bank => join(cacheRoot(bank), 'bank.db');
 /** @param {string} bank @param {{ ignoreGitignoreError?: boolean }} [opts] */
 export function initCacheDir(bank, { ignoreGitignoreError = false } = {}) {
   const root = cacheRoot(bank), ignore = join(root, '.gitignore');
+  if (!existsSync(bank)) throw new Error(`no bank at ${bank}`);
   mkdirSync(root, { recursive: true });
   if (existsSync(ignore)) return;
   if (ignoreGitignoreError) { try { writeFileSync(ignore, '*\n'); } catch { } }

@@ -1,7 +1,7 @@
 // Router for `bank guard`: `run` is the hook hot path (silent, exit 0), the other subs load their feature lazily. Used by: bin/bank.mjs via bin/registry.mjs.
-import { readFileSync } from 'node:fs';
 import { BANK, ROOT } from '../infra/roots.mjs';
 import { usageError } from '../infra/help.mjs';
+import { readStdin } from '../infra/stdin.mjs';
 
 const SUBS = {
   list: () => import('../feature/guard/guard-list.mjs'),
@@ -9,10 +9,6 @@ const SUBS = {
 };
 
 const USAGE = 'usage: bank guard <run|list|show> ...';
-
-const readHookJson = () => {
-  try { return process.stdin.isTTY ? '' : readFileSync(0, 'utf8'); } catch { return ''; }
-};
 
 /** @param {string[]} args */
 function parseRun(args) {
@@ -27,7 +23,7 @@ async function guardRun(args) {
   try {
     const { moment, cli } = parseRun(args);
     if (!moment || !cli || cli.startsWith('--')) return 0;
-    const event = JSON.parse(readHookJson());
+    const event = JSON.parse(readStdin());
     if (event === null || typeof event !== 'object' || Array.isArray(event)) return 0;
     const { dispatch } = /** @type {{ dispatch: (opts: { moment: string, cli: string, event: object }) => Promise<{ reply: unknown, sent: () => void }> }} */ (/** @type {unknown} */ (await import('../feature/guard/guard-dispatch.mjs')));
     const { reply, sent } = await dispatch({ moment, cli, event });

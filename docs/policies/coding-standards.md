@@ -61,6 +61,6 @@ Layers are folders under `bin/`: `cmd/`, `feature/`, `entity/`, `infra/`; the im
 - `bin/cmd/`: thin descriptors for `context`, `group`, `search`, `check`, `sync`, `backlog`, `ledger`, `ledger-hook`, `role-register`, `git-guard`, `agent-isolation`.
 - `bin/feature/`: one folder per domain: `session/` (`context.mjs`, `role-register.mjs`), `setup/` (`group.mjs`), `bank/` (`search.mjs`, `check.mjs`, `sync.mjs`), `work/` (`backlog.mjs`, `backlog-sync.mjs`, `ledger.mjs`, `ledger-hook.mjs`, `worker-state.mjs`), `guard/` (`git-guard.mjs`, `agent-isolation.mjs`).
 - `bin/entity/`: `action-ledger.mjs`, `backlog.mjs`, `bot.mjs`, `cache.mjs`, `group-memory.mjs`, `layers.mjs`, `note.mjs`, `project.mjs`, `role-map.mjs`, `session-projects.mjs`.
-- `bin/infra/`: `bg.mjs`, `config.mjs`, `detach.mjs`, `frontmatter.mjs`, `fs.mjs`, `gh.mjs`, `git.mjs`, `hook.mjs`, `lock.mjs`, `orca.mjs`, `roots.mjs`, `secrets.mjs`, `shell-parse.mjs`, `time.mjs`, `util.mjs`.
+- `bin/infra/`: `bg.mjs`, `config.mjs`, `detach.mjs`, `frontmatter.mjs`, `fs.mjs`, `gh.mjs`, `git.mjs`, `hook.mjs`, `lock.mjs`, `orca.mjs`, `roots.mjs`, `secrets.mjs`, `shell-parse.mjs`, `stdin.mjs`, `time.mjs`, `util.mjs`.
 - `bin/testkit.mjs` and `bin/testkit/proc.mjs`: test helpers.
 - `tools/`: dev-only scripts such as `test-run.mjs`, `compare-poc-context.mjs` and `compare-poc-backlog.mjs`.

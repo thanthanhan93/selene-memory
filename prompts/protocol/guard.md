@@ -33,7 +33,7 @@ match-content: <regex>             # optional
 
 - `export default (event, ctx) => boolean | { fire: boolean, detail?: string }`, sync or async.
 - `event` is the canonical Claude Code hook JSON; adapters normalise tool names (opencode `shell` arrives as `Bash`, `subagent` as `Agent`).
-- `ctx.state.dir` is the guard's state dir (`<bank>/.cache/guard-state/<scope>/<id>`) or `''` when unavailable; the check keeps its own files there (counters, markers). A check that reads the bank takes the bank root as the part of `ctx.state.dir` before `/.cache/guard-state/`.
+- `ctx.state.dir` is the guard's state dir (`<bank>/.cache/guard-state/<scope>/<id>`, or `<tmpdir>/bank-no-bank-cache/guard-state/<scope>/<id>` with no bank folder) or `''` when unavailable; the check keeps its own files there (counters, markers). A check that reads the bank takes the bank root as the part of `ctx.state.dir` before `/.cache/guard-state/`.
 - The check decides only; the engine performs the effect. `detail` is the guard's own words, appended to the message; it may carry the fact's value (a count, a path), and is clipped to 200 chars.
 - Keep the check fast: it runs in a child process with a time limit, its stdout and stderr are discarded, and any failure or timeout fails open.
 - Guards live in and are read from this repo's `guards/<scope>/<id>/` folder; the bank holds only `.cache/guards` signals and `.cache/guard-state/<scope>/<id>` state. `check.mjs` and its modules import only `node:` builtins or a module of a sibling guard folder of the same scope by relative path (`../<id>/<file>.mjs`); a test file beside it loads this repo's `bin/` through the repo path.
