@@ -1,0 +1,378 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import vm from 'node:vm';
+
+function makeDom() {
+  const els = new Map();
+  const el = id => {
+    if (!els.has(id)) {
+      els.set(id, {
+        id,
+        innerHTML: '',
+        value: '',
+        textContent: '',
+        hidden: false,
+        disabled: false,
+        scrollTop: 0,
+        scrollLeft: 0,
+        dataset: {},
+        classList: {
+          _s: new Set(),
+          add(c) { this._s.add(c); },
+          remove(c) { this._s.delete(c); },
+          toggle(c, f) { if (f === undefined) { if (this._s.has(c)) this._s.delete(c); else this._s.add(c); } else if (f) this._s.add(c); else this._s.delete(c); },
+          contains(c) { return this._s.has(c); },
+        },
+        setAttribute(k, v) { this[k] = v; },
+        addEventListener() {},
+        focus() {},
+        querySelector: () => null,
+      });
+    }
+    return els.get(id);
+  };
+  const back = { disabled: true, dataset: { nav: 'back' } };
+  const fwd = { disabled: true, dataset: { nav: 'forward' } };
+  const listeners = new Map();
+  const document = {
+    title: '',
+    activeElement: null,
+    documentElement: { dataset: {}, toggleAttribute() {} },
+    querySelector: s => (s === '[data-nav="back"]' ? back : s === '[data-nav="forward"]' ? fwd : s.startsWith('#') ? el(s) : null),
+    querySelectorAll: () => [],
+    addEventListener: (type, fn) => {
+      if (!listeners.has(type)) listeners.set(type, []);
+      listeners.get(type).push(fn);
+    },
+  };
+  return { document, el, back, fwd, listeners };
+}
+
+function loadSidebar(requestImpl) {
+  const { document, el, listeners } = makeDom();
+  const pluginListeners = new Map();
+  const storageData = new Map();
+  const calls = [];
+  const orca = {
+    plugin: {
+      request: async (name, input) => {
+        calls.push({ name, input });
+        if (requestImpl) return requestImpl(name, input);
+        if (name === 'files') return { rev: '1', pollMs: 60000, files: [] };
+        if (name === 'learnDays') return { unchanged: false, rev: 'l1', pollMs: 60000, totalWaiting: 0, neverRun: true, days: [], files: [] };
+        if (name === 'learnSearch') return { total: 0, results: [] };
+        return {};
+      },
+      on: (ev, fn) => pluginListeners.set(ev, fn),
+    },
+    storage: {
+      get: async k => storageData.get(k) ?? null,
+      set: async (k, v) => { storageData.set(k, v); },
+      onDidChange: () => {},
+    },
+  };
+  const window = { orca, setTimeout: () => 0, clearTimeout: () => {} };
+  const context = vm.createContext({ window, document, setTimeout: window.setTimeout, clearTimeout: window.clearTimeout });
+  for (const name of ['base.js', 'state.js', 'theme.js', 'sidebar.js']) {
+    vm.runInContext(readFileSync(new URL(`./ui/${name}`, import.meta.url), 'utf8'), context, { filename: name });
+  }
+  return { B: /** @type {any} */ (window).Bank, el, listeners, pluginListeners, calls, storageData };
+}
+
+function loadReader(requestImpl) {
+  const { document, el, back, fwd, listeners } = makeDom();
+  const pluginListeners = new Map();
+  const storageData = new Map();
+  const calls = [];
+  const orca = {
+    document: { get: async () => ({}) },
+    plugin: {
+      request: async (name, input) => {
+        calls.push({ name, input });
+        if (requestImpl) return requestImpl(name, input);
+        if (name === 'files') return { files: [] };
+        if (name === 'currentView') return null;
+        if (name === 'currentFile') return { path: '' };
+        return {};
+      },
+      on: (ev, fn) => pluginListeners.set(ev, fn),
+    },
+    storage: {
+      get: async k => storageData.get(k) ?? null,
+      set: async (k, v) => { storageData.set(k, v); },
+      onDidChange: () => {},
+    },
+  };
+  const window = { orca, setTimeout: () => 0, clearTimeout: () => {} };
+  const context = vm.createContext({ window, document, setTimeout: window.setTimeout, clearTimeout: window.clearTimeout });
+  for (const name of ['base.js', 'state.js', 'theme.js', 'markdown.js', 'learn-reader.js', 'reader.js']) {
+    vm.runInContext(readFileSync(new URL(`./ui/${name}`, import.meta.url), 'utf8'), context, { filename: name });
+  }
+  return { B: /** @type {any} */ (window).Bank, document, el, back, fwd, listeners, pluginListeners, calls, storageData };
+}
+
+const makeDay = (overrides = {}) => ({
+  day: '2026-12-25',
+  state: 'waiting',
+  count: 2,
+  waiting: 2,
+  failed: 0,
+  recommendedCount: 1,
+  lines: [
+    {
+      day: '2026-12-25',
+      number: 1,
+      op: 'add',
+      title: 'Quy tắc deploy',
+      situation: 'Khi deploy staging',
+      rule: 'Luôn kiểm tra healthcheck',
+      reason: 'Tránh rollback muộn',
+      recommendation: 'accept',
+      decision: { status: 'waiting' },
+      targets: [{ target: 'groups/alpha/howto/deploy.md', group: 'alpha', before: '', text: '- Kiểm tra healthcheck', ownerWords: 'nhớ check health' }],
+    },
+    {
+      day: '2026-12-25',
+      number: 2,
+      op: 'replace',
+      title: 'Bỏ bước cũ',
+      situation: 'Khi dọn log',
+      rule: 'Không xóa log prod',
+      reason: 'Cần audit',
+      recommendation: null,
+      decision: { status: 'waiting' },
+      targets: [{ target: 'me.md', group: '', before: '- Xóa log cũ', text: '- Giữ log 30 ngày', ownerWords: 'đừng xóa log' }],
+    },
+  ],
+  unapproved: [],
+  ...overrides,
+});
+
+const countButtons = (html, attr) => (html.match(new RegExp(attr, 'g')) || []).length;
+
+test('sidebar Học tab shows badge when totalWaiting > 0 and hides at 0', async () => {
+  const { B, el } = loadSidebar();
+  await B.ready;
+  B.setLearnData({ totalWaiting: 3, neverRun: false, days: [{ day: '2026-12-25', count: 3, waiting: 3, state: 'waiting' }], files: [] });
+  B.setTab('learn');
+  assert.equal(el('#lbdg').hidden, false);
+  assert.equal(el('#lbdg').textContent, '3');
+
+  B.setLearnData({ totalWaiting: 0, neverRun: false, days: [{ day: '2026-12-25', count: 1, waiting: 0, state: 'done' }], files: [] });
+  B.render();
+  assert.equal(el('#lbdg').hidden, true);
+  assert.equal(el('#lbdg').textContent, '');
+});
+
+test('sidebar Học tab handles neverRun, 30-day cap with Xem thêm, Theo file unapproved marker, and XSS escaping', async () => {
+  const days = Array.from({ length: 35 }, (_, i) => ({
+    day: `2026-11-${String(35 - i).padStart(2, '0')}`,
+    count: 2,
+    waiting: i === 0 ? 1 : 0,
+    state: i === 0 ? 'partly' : 'done',
+  }));
+  const { B, listeners } = loadSidebar();
+  await B.ready;
+
+  B.setTab('learn');
+  B.setLearnData({ totalWaiting: 0, neverRun: true, days: [], files: [] });
+  assert.ok(B.sidebarHtml().includes('Chưa có lần học nào.'));
+
+  B.setLearnData({
+    totalWaiting: 1,
+    neverRun: false,
+    days,
+    files: [
+      { target: 'groups/alpha/howto/<script>x</script>.md', count: 4, unapproved: 2 },
+      { target: 'me.md', count: 1, unapproved: 0 },
+    ],
+  });
+  B.render();
+  const dayHtml = B.sidebarHtml();
+  assert.equal(countButtons(dayHtml, 'data-learn-day='), 30);
+  assert.ok(dayHtml.includes('Xem thêm (5)'));
+
+  const click = listeners.get('click')[0];
+  click({ target: { closest: () => ({ dataset: { learnMoreDays: '1' } }) } });
+  assert.equal(countButtons(B.sidebarHtml(), 'data-learn-day='), 35);
+
+  click({ target: { closest: () => ({ dataset: { lmode: 'files' } }) } });
+  const fileHtml = B.sidebarHtml();
+  assert.ok(fileHtml.includes('2 chưa duyệt'));
+  assert.equal(/<script>/i.test(fileHtml), false);
+  assert.ok(fileHtml.includes('&lt;script&gt;x&lt;/script&gt;'));
+});
+
+test('sidebar Học tab searches via worker learnSearch and opens via openLearn', async () => {
+  const { B, calls, listeners } = loadSidebar(async (name, input) => {
+    if (name === 'files') return { rev: '1', pollMs: 60000, files: [] };
+    if (name === 'learnDays') return { unchanged: false, rev: 'l1', pollMs: 60000, totalWaiting: 1, neverRun: false, days: [{ day: '2026-12-25', count: 1, waiting: 1, state: 'waiting' }], files: [{ target: 'groups/alpha/guide.md', count: 1, unapproved: 0 }] };
+    if (name === 'learnSearch') {
+      return {
+        total: 1,
+        results: [{ day: '2026-12-25', number: 1, op: 'add', status: 'waiting', title: '<b>Hit</b>', target: 'groups/alpha/guide.md', group: 'alpha', snippet: 'check <img src=x>' }],
+      };
+    }
+    return {};
+  });
+  await B.ready;
+  B.setTab('learn');
+  listeners.get('input')[0]({ target: { id: 'sq', value: 'health' } });
+  B.setLearnResults({
+    total: 1,
+    results: [{ day: '2026-12-25', number: 1, op: 'add', status: 'waiting', title: '<b>Hit</b>', target: 'groups/alpha/guide.md', group: 'alpha', snippet: 'check <img src=x>' }],
+  });
+  B.render();
+  const html = B.sidebarHtml();
+  assert.equal(/<b>Hit<\/b>|<img/i.test(html), false);
+  assert.ok(html.includes('&lt;b&gt;Hit&lt;/b&gt;'));
+
+  await B.refresh(true);
+  assert.ok(calls.some(c => c.name === 'learnSearch' && c.input.q === 'health'));
+
+  listeners.get('click')[0]({ target: { closest: () => ({ dataset: { learnDay: '2026-12-25' } }) } });
+  assert.ok(calls.some(c => c.name === 'openLearn' && c.input.mode === 'day' && c.input.key === '2026-12-25'));
+});
+
+test('learn-reader day view renders all 6 states, enforces 2 actions on waiting and 0 on decided/failed, and escapes XSS', async () => {
+  const { B } = loadReader();
+  await B.ready;
+
+  // neverRun
+  const neverHtml = B.learnDayHtml(null, { expanded: new Set(), busy: false, neverRun: true });
+  assert.ok(neverHtml.includes('Chưa có lần học nào'));
+
+  // empty
+  const emptyHtml = B.learnDayHtml(makeDay({ state: 'empty', count: 0, waiting: 0, recommendedCount: 0, lines: [] }), { expanded: new Set(), busy: false });
+  assert.ok(emptyHtml.includes('Ngày này trống'));
+
+  // waiting
+  const waitHtml = B.learnDayHtml(makeDay(), { expanded: new Set(), busy: false });
+  assert.ok(waitHtml.includes('Làm theo gợi ý (1)'));
+  assert.equal(countButtons(waitHtml, 'data-learn-decide="accepted"'), 2);
+  assert.equal(countButtons(waitHtml, 'data-learn-decide="rejected"'), 2);
+  assert.equal(/Hoàn lại|Xét lại|<input|<textarea/i.test(waitHtml), false);
+
+  // waiting with failed write reason
+  const retryData = makeDay({
+    recommendedCount: 0,
+    lines: [{
+      ...makeDay().lines[0],
+      decision: { status: 'waiting', reason: 'before text not found' },
+    }],
+  });
+  const retryHtml = B.learnDayHtml(retryData, { expanded: new Set(), busy: false });
+  assert.ok(retryHtml.includes('class="bad"'));
+  assert.ok(retryHtml.includes('before text not found'));
+
+  // partly with one decided row expanded + unapproved changes
+  const partlyData = makeDay({
+    state: 'partly',
+    waiting: 1,
+    lines: [
+      makeDay().lines[0],
+      {
+        ...makeDay().lines[1],
+        decision: { status: 'accepted', reason: 'ok' },
+      },
+    ],
+    unapproved: [{ target: 'me.md', sha: 'abcdef1234', shortSha: 'abcdef1', at: '2026-12-25T10:00:00Z', lines: [{ sign: '+', text: '<script>bad</script>' }] }],
+  });
+  const partlyHtml = B.learnDayHtml(partlyData, { expanded: new Set([2]), busy: false });
+  assert.equal(countButtons(partlyHtml, 'data-learn-decide='), 2);
+  assert.ok(partlyHtml.includes('Đã nhận'));
+  assert.ok(partlyHtml.includes('Thay đổi chưa duyệt'));
+  assert.equal(/<script>/i.test(partlyHtml), false);
+  assert.ok(partlyHtml.includes('&lt;script&gt;bad&lt;/script&gt;'));
+
+  // done (zero action buttons)
+  const doneData = makeDay({
+    state: 'done',
+    waiting: 0,
+    recommendedCount: 0,
+    lines: [
+      { ...makeDay().lines[0], decision: { status: 'accepted' } },
+      { ...makeDay().lines[1], decision: { status: 'rejected' } },
+    ],
+  });
+  const doneHtml = B.learnDayHtml(doneData, { expanded: new Set([1, 2]), busy: false });
+  assert.equal(countButtons(doneHtml, 'data-learn-decide='), 0);
+  assert.equal(countButtons(doneHtml, 'data-learn-recs='), 0);
+  assert.equal(/Hoàn lại|Xét lại/i.test(doneHtml), false);
+
+  // failed (zero action buttons)
+  const failedData = makeDay({
+    state: 'failed',
+    waiting: 0,
+    failed: 1,
+    recommendedCount: 0,
+    lines: [{ ...makeDay().lines[0], decision: { status: 'failed', reason: 'permission denied' } }],
+  });
+  const failedHtml = B.learnDayHtml(failedData, { expanded: new Set([1]), busy: false });
+  assert.equal(countButtons(failedHtml, 'data-learn-decide='), 0);
+  assert.ok(failedHtml.includes('Lỗi'));
+  assert.ok(failedHtml.includes('permission denied'));
+});
+
+test('learn-reader file view renders me.md privacy note, pagination, git history with Chưa duyệt, and escapes XSS', async () => {
+  const { B } = loadReader();
+  await B.ready;
+  const html = B.learnFileHtml({
+    target: 'me.md',
+    total: 25,
+    offset: 0,
+    limit: 20,
+    hasMore: true,
+    lines: [{ ...makeDay().lines[0], title: '<img src=x>', decision: { status: 'accepted' } }],
+    history: [{ sha: '1111111', shortSha: '1111111', at: '2026-12-25T12:00:00Z', subject: 'manual edit', unapproved: true, lines: [{ sign: '+', text: 'new line' }, { sign: '-', text: 'old line' }] }],
+  }, { expanded: new Set([1]), busy: false });
+
+  assert.ok(html.includes('không hiện phần còn lại của me.md'));
+  assert.ok(html.includes('data-learn-more="me.md"'));
+  assert.ok(html.includes('Chưa duyệt'));
+  assert.equal(/<img/i.test(html), false);
+  assert.equal(countButtons(html, 'data-learn-decide='), 0);
+});
+
+test('reader navigates back/forward mixing Bank files and Học views', async () => {
+  const docs = {
+    'groups/alpha/guide.md': { path: 'groups/alpha/guide.md', kind: 'guide', group: 'alpha', repo: '', name: 'guide', date: '2026-01-01', format: 'md', body: '# Guide', truncated: false },
+  };
+  const { B, el, back, fwd, pluginListeners, calls } = loadReader(async (name, input) => {
+    if (name === 'files') return { files: Object.values(docs) };
+    if (name === 'currentView') return null;
+    if (name === 'currentFile') return { path: '' };
+    if (name === 'file') return docs[input.path];
+    if (name === 'learnDay') return makeDay({ day: input.day });
+    if (name === 'learnFile') return { target: input.target, total: 0, offset: 0, limit: 20, hasMore: false, lines: [], history: [] };
+    if (name === 'learnDecide') return { ok: true, ...input };
+    return {};
+  });
+  await B.ready;
+
+  await B.openFile('groups/alpha/guide.md');
+  assert.equal(el('#rlabel').textContent, 'Bank / Alpha');
+
+  pluginListeners.get('bank.learn')({ mode: 'day', key: '2026-12-25', id: 'v1' });
+  await new Promise(r => setImmediate(r));
+  assert.ok(el('#rlabel').textContent.includes('25/12/2026'));
+  assert.equal(back.disabled, false);
+
+  await B.openLearn('file', 'me.md');
+  assert.ok(el('#rlabel').textContent.includes('me.md'));
+  assert.equal(back.disabled, false);
+  assert.equal(fwd.disabled, true);
+
+  await B.goBack();
+  assert.ok(el('#rlabel').textContent.includes('25/12/2026'));
+  assert.equal(fwd.disabled, false);
+
+  await B.goBack();
+  assert.equal(el('#rlabel').textContent, 'Bank / Alpha');
+  assert.equal(back.disabled, true);
+
+  await B.goForward();
+  assert.ok(el('#rlabel').textContent.includes('25/12/2026'));
+  assert.ok(calls.some(c => c.name === 'learnDay' && c.input.day === '2026-12-25'));
+});

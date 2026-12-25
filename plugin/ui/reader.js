@@ -10,6 +10,9 @@
   let index = -1;
   let seenId = '';
   let current = /** @type {any} */ (null);
+  let currentLearn = /** @type {{ mode: 'day'|'file', key: string, data: any } | null} */ (null);
+  let expandedSet = new Set();
+  let learnBusy = false;
   let reqId = 0;
 
   B.refs.file = B.fileRefResolver(() => files);
@@ -18,10 +21,24 @@
   const pretty = n => n.replace(/[-_]+/g, ' ').replace(/^./, c => c.toUpperCase());
   /** @param {string} g */
   const gLabel = g => (g === '' ? 'Dùng chung' : pretty(g));
+  /** @param {string} d */
+  const dmy = d => (d && d.length >= 10 ? `${d.slice(8, 10)}/${d.slice(5, 7)}/${d.slice(0, 4)}` : d || '');
   /** @param {any} f */
   const fname = f => (f.kind === 'guide' ? 'Hướng dẫn chung' : f.kind === 'gfile' ? ({ inbox: 'Inbox', group: 'Repo và bot' }[/** @type {'inbox' | 'group'} */ (f.name)] || f.name) : f.name === 'overview' ? 'Tổng quan' : pretty(f.name));
   /** @param {any} f */
   const typeOf = f => /** @type {'g' | 'h' | 'x' | 'k'} */ (TYPE[/** @type {'guide'} */ (f.kind)] || 'x');
+  /** @param {'day'|'file'} mode @param {string} key */
+  const encodeLearn = (mode, key) => `learn:${mode}:${key}`;
+  /** @param {string} entry */
+  const parseHistEntry = entry => {
+    if (typeof entry === 'string' && entry.startsWith('learn:day:')) {
+      return { kind: 'learn', mode: /** @type {'day'} */ ('day'), key: entry.slice('learn:day:'.length) };
+    }
+    if (typeof entry === 'string' && entry.startsWith('learn:file:')) {
+      return { kind: 'learn', mode: /** @type {'file'} */ ('file'), key: entry.slice('learn:file:'.length) };
+    }
+    return { kind: 'file', path: entry };
+  };
 
   /** @param {boolean} [debounce] */
   const persist = (debounce = false) => {
@@ -61,12 +78,32 @@
     if (back) back.disabled = !(index > 0);
     if (fwd) fwd.disabled = !(index >= 0 && index < history.length - 1);
     const label = $('#rlabel');
-    if (label) label.textContent = current ? `Bank / ${gLabel(current.group || '')}` : 'Bank';
     B.renderThemeMenu();
     const main = $('#rmain');
+    if (currentLearn) {
+      if (label) label.textContent = currentLearn.mode === 'day' ? `Học / ${dmy(currentLearn.key)}` : `Học / ${currentLearn.key}`;
+      if (main) {
+        main.innerHTML = currentLearn.mode === 'day'
+          ? B.learnDayHtml(currentLearn.data, { expanded: expandedSet, busy: learnBusy })
+          : B.learnFileHtml(currentLearn.data, { expanded: expandedSet, busy: learnBusy });
+      }
+      document.title = currentLearn.mode === 'day' ? `Học ${dmy(currentLearn.key)} | Bank` : `${currentLearn.key} | Học | Bank`;
+      return;
+    }
+    if (label) label.textContent = current ? `Bank / ${gLabel(current.group || '')}` : 'Bank';
     if (main) main.innerHTML = current ? B.fileHtml(current) : '<p class="rempty">Chọn một file ở thanh Bank bên phải để đọc.</p>';
     document.title = current ? `${fname(current)} | Bank` : 'Bank';
   };
+
+  /** @param {string} entry @param {boolean} push */
+  function pushEntry(entry, push) {
+    if (!push) return;
+    if (index < 0 || history[index] !== entry) {
+      history = history.slice(0, index + 1);
+      history.push(entry);
+      index = history.length - 1;
+    }
+  }
 
   /** @param {string} path @param {{ push?: boolean, restoring?: boolean, scroll?: number }} [opts] */
   async function loadFile(path, opts = {}) {
@@ -76,13 +113,8 @@
       const f = await B.request('file', { path });
       if (id !== reqId) return false;
       current = f;
-      if (push) {
-        if (index < 0 || history[index] !== path) {
-          history = history.slice(0, index + 1);
-          history.push(path);
-          index = history.length - 1;
-        }
-      }
+      currentLearn = null;
+      pushEntry(path, push);
       B.clearFail();
       persist();
       B.render();
@@ -94,6 +126,7 @@
         history = history.filter(p => p !== path);
         index = Math.min(index, history.length - 1);
         current = null;
+        currentLearn = null;
         persist();
         B.render();
         return false;
@@ -103,26 +136,137 @@
     }
   }
 
+  /** @param {'day'|'file'} mode @param {string} key @param {{ push?: boolean, restoring?: boolean, scroll?: number, keepExpanded?: boolean }} [opts] */
+  async function loadLearn(mode, key, opts = {}) {
+    const { push = true, restoring = false, scroll = 0, keepExpanded = false } = opts;
+    const id = ++reqId;
+    const entry = encodeLearn(mode, key);
+    try {
+      const data = mode === 'day'
+        ? await B.request('learnDay', { day: key })
+        : await B.request('learnFile', { target: key, offset: 0, limit: 20 });
+      if (id !== reqId) return false;
+      current = null;
+      currentLearn = { mode, key, data };
+      if (!keepExpanded) expandedSet = new Set();
+      pushEntry(entry, push);
+      B.clearFail();
+      persist();
+      B.render();
+      if ($('#rmain')) $('#rmain').scrollTop = scroll;
+      return true;
+    } catch (e) {
+      if (id !== reqId) return false;
+      if (restoring && e && e.code === 'invalid_params') {
+        history = history.filter(p => p !== entry);
+        index = Math.min(index, history.length - 1);
+        currentLearn = null;
+        persist();
+        B.render();
+        return false;
+      }
+      B.fail(e);
+      return false;
+    }
+  }
+
+  /** @param {string} entry @param {{ push?: boolean, restoring?: boolean, scroll?: number }} [opts] */
+  function loadEntry(entry, opts) {
+    const parsed = parseHistEntry(entry);
+    return parsed.kind === 'learn'
+      ? loadLearn(parsed.mode, parsed.key, opts)
+      : loadFile(parsed.path, opts);
+  }
+
   /** @param {string} path */
   B.openFile = path => loadFile(path, { push: true, scroll: 0 });
+  /** @param {'day'|'file'} mode @param {string} key @param {{ push?: boolean, scroll?: number }} [opts] */
+  B.openLearn = (mode, key, opts = {}) => loadLearn(mode, key, { push: true, scroll: 0, ...opts });
 
   B.goBack = async () => {
     if (index <= 0) return false;
     index -= 1;
-    return loadFile(history[index], { push: false, restoring: true, scroll: 0 });
+    return loadEntry(history[index], { push: false, restoring: true, scroll: 0 });
   };
 
   B.goForward = async () => {
     if (index < 0 || index >= history.length - 1) return false;
     index += 1;
-    return loadFile(history[index], { push: false, restoring: true, scroll: 0 });
+    return loadEntry(history[index], { push: false, restoring: true, scroll: 0 });
   };
+
+  /** @param {string} day @param {number} number @param {'accepted'|'rejected'} status */
+  async function handleDecide(day, number, status) {
+    if (learnBusy) return;
+    learnBusy = true;
+    B.render();
+    try {
+      const res = await B.request('learnDecide', { day, number, status });
+      await loadLearn('day', day, { push: false, keepExpanded: true });
+      if (res && res.ok) B.toast(status === 'accepted' ? `Đã nhận #${number}` : `Đã bỏ #${number}`);
+      else B.fail(new Error((res && res.message) || 'Không thể lưu quyết định'));
+    } catch (e) {
+      B.fail(e);
+    } finally {
+      learnBusy = false;
+      B.render();
+    }
+  }
+
+  /** @param {string} day */
+  async function handleApplyRecs(day) {
+    if (learnBusy) return;
+    learnBusy = true;
+    B.render();
+    try {
+      const res = await B.request('learnApplyRecs', { day });
+      await loadLearn('day', day, { push: false, keepExpanded: true });
+      const applied = Array.isArray(res && res.applied) ? res.applied.length : 0;
+      const errs = Array.isArray(res && res.errors) ? res.errors : [];
+      if (errs.length) B.fail(new Error(`${errs.length} dòng lỗi: ${errs.map((/** @type {any} */ x) => `#${x.number}`).join(', ')}`));
+      else B.toast(`Đã áp dụng ${applied} gợi ý`);
+    } catch (e) {
+      B.fail(e);
+    } finally {
+      learnBusy = false;
+      B.render();
+    }
+  }
+
+  /** @param {string} target */
+  async function handleMoreLines(target) {
+    if (learnBusy || !currentLearn || currentLearn.mode !== 'file' || currentLearn.key !== target) return;
+    learnBusy = true;
+    B.render();
+    try {
+      const curData = currentLearn.data || {};
+      const offset = Array.isArray(curData.lines) ? curData.lines.length : 0;
+      const next = await B.request('learnFile', { target, offset, limit: 20 });
+      currentLearn.data = {
+        ...next,
+        lines: [...(curData.lines || []), ...(next.lines || [])],
+      };
+      B.clearFail();
+    } catch (e) {
+      B.fail(e);
+    } finally {
+      learnBusy = false;
+      B.render();
+    }
+  }
 
   document.addEventListener('click', (/** @type {any} */ e) => {
     const b = e.target.closest('button,a[href]');
     if (!b) return;
     if (b.dataset.nav === 'back') B.goBack();
     else if (b.dataset.nav === 'forward') B.goForward();
+    else if (b.dataset.learnDecide) handleDecide(b.dataset.day, Number(b.dataset.num), b.dataset.learnDecide);
+    else if (b.dataset.learnRecs) handleApplyRecs(b.dataset.learnRecs);
+    else if (b.dataset.learnToggle) {
+      const num = Number(b.dataset.learnToggle);
+      if (expandedSet.has(num)) expandedSet.delete(num); else expandedSet.add(num);
+      B.render();
+    } else if (b.dataset.learnMore) handleMoreLines(b.dataset.learnMore);
     else if (b.dataset.f) B.openFile(b.dataset.f);
     else if (b.matches('a[href^="http"]')) {
       if (B.bridge && B.bridge.shell) { e.preventDefault(); B.bridge.shell.openExternal(b.href).catch(() => {}); }
@@ -141,6 +285,12 @@
         B.openFile(payload.path);
       }
     });
+    B.bridge.plugin.on('bank.learn', (/** @type {any} */ payload) => {
+      if (payload && (payload.mode === 'day' || payload.mode === 'file') && typeof payload.key === 'string') {
+        if (typeof payload.id === 'string' && payload.id) seenId = payload.id;
+        B.openLearn(payload.mode, payload.key);
+      }
+    });
   }
 
   B.bindThemeMenu(() => B.render());
@@ -156,6 +306,17 @@
     const filesRes = await B.request('files', {}).catch(() => null);
     if (filesRes && Array.isArray(filesRes.files)) files = filesRes.files;
 
+    const view = await B.request('currentView', {}).catch(() => null);
+    if (view && view.kind === 'learn' && (view.mode === 'day' || view.mode === 'file') && typeof view.key === 'string') {
+      const viewId = typeof view.id === 'string' ? view.id : '';
+      if (viewId && viewId !== seenId) {
+        seenId = viewId;
+        const ok = await loadLearn(view.mode, view.key, { push: true, restoring: false, scroll: 0 });
+        if (!ok) B.render();
+        return;
+      }
+    }
+
     const cur = await B.request('currentFile', {}).catch(() => null);
     const curPath = cur && typeof cur.path === 'string' ? cur.path : '';
     const curId = cur && typeof cur.id === 'string' ? cur.id : '';
@@ -165,7 +326,7 @@
       const ok = await loadFile(curPath, { push: true, restoring: false, scroll: 0 });
       if (!ok) B.render();
     } else if (savedPath) {
-      const ok = await loadFile(savedPath, { push: index < 0, restoring: true, scroll: savedScroll });
+      const ok = await loadEntry(savedPath, { push: index < 0, restoring: true, scroll: savedScroll });
       if (!ok) B.render();
     } else if (curPath && !curId) {
       const ok = await loadFile(curPath, { push: true, restoring: false, scroll: 0 });

@@ -3,19 +3,39 @@
   const { $, esc } = B;
   const GLOBAL = 'global';
   const MAX_SHOWN = 60;
+  const DAY_PAGE = 30;
   const RETRY_MS = 5000;
-  const DEFAULTS = { group: '', q: '', open: /** @type {string[]} */ ([]), current: '', scroll: 0 };
+  const DAY_STATE = { waiting: 'chờ', partly: 'một phần', done: 'xong', empty: 'trống', failed: 'lỗi' };
+  const DEFAULTS = {
+    tab: 'bank',
+    learnMode: 'days',
+    group: '',
+    q: '',
+    open: /** @type {string[]} */ ([]),
+    current: '',
+    currentLearn: /** @type {{ mode: string, key: string } | null} */ (null),
+    scroll: 0,
+  };
 
   const store = B.stateStore('state:sidebar', DEFAULTS);
   const openSet = new Set();
   let files = /** @type {any[]} */ ([]);
   let results = /** @type {any} */ (null);
-  let rev = '', lastQ = '', lastGroup = '', group = '', q = '', current = '', pollMs = 0, timer = 0, busy = false, restoredScroll = false;
+  let learnData = /** @type {any} */ (null);
+  let learnResults = /** @type {any} */ (null);
+  let tab = 'bank';
+  let learnMode = 'days';
+  let learnRev = '';
+  let learnDaysShown = DAY_PAGE;
+  let currentLearn = /** @type {{ mode: string, key: string } | null} */ (null);
+  let rev = '', lastQ = '', lastGroup = '', lastTab = 'bank', group = '', q = '', current = '', pollMs = 0, timer = 0, busy = false, restoredScroll = false;
 
   /** @param {string} n */
   const pretty = n => n.replace(/[-_]+/g, ' ').replace(/^./, c => c.toUpperCase());
   /** @param {string} g */
   const gLabel = g => (g === GLOBAL ? 'Dùng chung' : g === '' ? 'Ngoài nhóm' : pretty(g));
+  /** @param {string} d */
+  const dmy = d => (d && d.length >= 10 ? `${d.slice(8, 10)}/${d.slice(5, 7)}/${d.slice(0, 4)}` : d || '');
   /** @param {any} f */
   const fname = f => (f.kind === 'guide' ? 'Hướng dẫn chung' : f.kind === 'gfile' ? ({ inbox: 'Inbox', group: 'Repo và bot' }[/** @type {'inbox' | 'group'} */ (f.name)] || f.name) : f.name === 'overview' ? 'Tổng quan' : pretty(f.name));
   /** @param {any} a @param {any} b */
@@ -24,9 +44,22 @@
   const byKn = (a, b) => Number(b.name === 'overview') - Number(a.name === 'overview') || byName(a, b);
   /** @param {any} f */
   const curAttr = f => (current && current === f.path ? ' aria-current="true"' : '');
+  /** @param {string} mode @param {string} key */
+  const curLearnAttr = (mode, key) => (currentLearn && currentLearn.mode === mode && currentLearn.key === key ? ' aria-current="true"' : '');
+  /** @param {string} target */
+  const groupOfTarget = target => (typeof target === 'string' && target.startsWith('groups/') ? target.split('/')[1] || '' : '');
 
   /** @param {boolean} [debounce] */
-  const persist = (debounce = false) => store.save({ group, q, open: [...openSet], current, scroll: ($('#slist') && $('#slist').scrollTop) || 0 }, debounce);
+  const persist = (debounce = false) => store.save({
+    tab,
+    learnMode,
+    group,
+    q,
+    open: [...openSet],
+    current,
+    currentLearn,
+    scroll: ($('#slist') && $('#slist').scrollTop) || 0,
+  }, debounce);
 
   /** Single-pass grouping so large banks redraw in O(n). @param {any[]} list */
   function buildTree(list) {
@@ -104,9 +137,76 @@
     return `<p class="none num">${head}</p>${shown.map(f => `<button class="hit" data-f="${esc(f.path)}"${curAttr(f)}><span class="hh1"><b>${esc(fname(f))}</b><span class="soft">${esc(f.kind === 'knowledge' && f.group ? f.repo : gLabel(f.kind === 'knowledge' ? GLOBAL : f.group || ''))}</span></span><span>${esc(f.before || '')}${f.hit ? `<mark>${esc(f.hit)}</mark>` : ''}${esc(f.after || '')}</span></button>`).join('')}`;
   }
 
+  /** @param {any[]} list @param {number} total */
+  function learnSearchHtml(list, total) {
+    const shown = list.slice(0, MAX_SHOWN);
+    const head = shown.length ? `${total} đề xuất khớp${total > MAX_SHOWN ? `, hiện ${shown.length} dòng đầu` : ''}` : `Không có đề xuất nào khớp “${esc(q)}”.`;
+    return `<p class="none num">${head}</p>${shown.map(r => {
+      const label = r.title || r.target || `#${r.number}`;
+      return `<button class="hit" data-learn-day="${esc(r.day)}"${curLearnAttr('day', r.day)}><span class="hh1"><b>${esc(label)}</b><span class="soft num">${esc(dmy(r.day))} #${esc(r.number)}</span></span><span>${esc(r.snippet || '')}</span></button>`;
+    }).join('')}`;
+  }
+
+  function learnSubToggleHtml() {
+    return `<div class="seg lsub" role="group" aria-label="Chế độ xem Học">`
+      + `<button data-lmode="days" aria-pressed="${learnMode === 'days'}">Theo ngày</button>`
+      + `<button data-lmode="files" aria-pressed="${learnMode === 'files'}">Theo file</button>`
+      + `</div>`;
+  }
+
+  function learnDaysHtml() {
+    if (!learnData || learnData.neverRun) return '<p class="none">Chưa có lần học nào.</p>';
+    const allDays = Array.isArray(learnData.days) ? learnData.days : [];
+    if (!allDays.length) return '<p class="none">Chưa có lần học nào.</p>';
+    const shown = allDays.slice(0, learnDaysShown);
+    const remain = allDays.length - shown.length;
+    const rows = shown.map((/** @type {any} */ d) => {
+      const stateLabel = DAY_STATE[/** @type {'waiting'} */ (d.state)] || d.state || '';
+      const hot = d.state === 'waiting' || d.state === 'partly' || d.state === 'failed';
+      return `<button class="nv lr-day${hot ? ' hot' : ''}" data-learn-day="${esc(d.day)}"${curLearnAttr('day', d.day)}>`
+        + `<b><span class="el num">${esc(dmy(d.day))}</span><span class="num">${esc(d.waiting)}/${esc(d.count)}</span></b>`
+        + `<div class="lr-meta"><span class="st">${esc(stateLabel)}</span></div>`
+        + `</button>`;
+    }).join('');
+    return rows + (remain > 0 ? `<button class="more-btn num" data-learn-more-days="1">Xem thêm (${remain})</button>` : '');
+  }
+
+  function learnFilesHtml() {
+    const allFiles = Array.isArray(learnData && learnData.files) ? learnData.files : [];
+    const filtered = group ? allFiles.filter((/** @type {any} */ f) => groupOfTarget(f.target) === group) : allFiles;
+    if (!filtered.length) return '<p class="none">Chưa có file nào.</p>';
+    return filtered.map((/** @type {any} */ f) => {
+      const odd = f.unapproved > 0 ? `<span class="odd num">${esc(f.unapproved)} chưa duyệt</span>` : '';
+      return `<button class="nv lr-file" data-learn-file="${esc(f.target)}"${curLearnAttr('file', f.target)} title="${esc(f.target)}">`
+        + `<b><span class="el">${esc(f.target)}</span><span class="num">${esc(f.count)}</span></b>`
+        + (odd ? `<div class="lr-meta">${odd}</div>` : '')
+        + `</button>`;
+    }).join('');
+  }
+
+  function renderTabs() {
+    const btns = document.querySelectorAll('#stab [data-stab]');
+    for (const b of btns) {
+      b.setAttribute('aria-selected', b.dataset.stab === tab ? 'true' : 'false');
+    }
+    const bdg = $('#lbdg');
+    if (bdg) {
+      const waiting = Number(learnData && learnData.totalWaiting) || 0;
+      bdg.hidden = waiting <= 0;
+      bdg.textContent = waiting > 0 ? String(waiting) : '';
+    }
+  }
+
   function renderFilter() {
     const sel = $('#sg');
     if (!sel) return;
+    if (tab === 'learn') {
+      const allFiles = Array.isArray(learnData && learnData.files) ? learnData.files : [];
+      const names = [...new Set(allFiles.map((/** @type {any} */ f) => groupOfTarget(f.target)).filter(Boolean))].sort();
+      const opts = [['', 'Tất cả nhóm'], ...names.map(g => [g, gLabel(g)])];
+      sel.innerHTML = opts.map(([v, label]) => `<option value="${esc(v)}"${v === group ? ' selected' : ''}>${esc(label)}</option>`).join('');
+      return;
+    }
     const { groups, globals } = buildTree(files);
     const names = [...groups.keys()].sort();
     const opts = [['', 'Tất cả nhóm'], ...names.map(g => [g, gLabel(g)]), ...(globals.length ? [[GLOBAL, gLabel(GLOBAL)]] : [])];
@@ -114,6 +214,12 @@
   }
 
   B.sidebarHtml = () => {
+    if (tab === 'learn') {
+      const body = q.trim() && learnResults
+        ? learnSearchHtml(learnResults.results || [], learnResults.total || 0)
+        : learnMode === 'files' ? learnFilesHtml() : learnDaysHtml();
+      return learnSubToggleHtml() + body;
+    }
     if (q.trim() && results) return searchHtml(results.results || [], results.total || 0);
     const { groups, globals } = buildTree(files);
     const names = [...groups.keys()].sort();
@@ -132,6 +238,7 @@
   };
 
   B.render = () => {
+    renderTabs();
     const sq = $('#sq');
     if (sq && sq.value !== q) sq.value = q;
     renderFilter();
@@ -143,14 +250,27 @@
   /** @param {string} path */
   const selectFile = path => {
     current = path;
+    currentLearn = null;
     persist();
     B.render();
     if (B.request) B.request('openFile', { path }).catch(B.fail);
   };
 
+  /** @param {'day'|'file'} mode @param {string} key */
+  const selectLearn = (mode, key) => {
+    currentLearn = { mode, key };
+    current = '';
+    persist();
+    B.render();
+    if (B.request) B.request('openLearn', { mode, key }).catch(B.fail);
+  };
+
   B.setFiles = (/** @type {any[]} */ next) => { files = next; };
   B.setResults = (/** @type {any} */ next) => { results = next; };
-  B.getState = () => ({ group, q, open: [...openSet], current, scroll: ($('#slist') && $('#slist').scrollTop) || 0 });
+  B.setLearnData = (/** @type {any} */ next) => { learnData = next; B.render(); };
+  B.setLearnResults = (/** @type {any} */ next) => { learnResults = next; B.render(); };
+  B.setTab = (/** @type {string} */ next) => { tab = next === 'learn' ? 'learn' : 'bank'; persist(); B.render(); };
+  B.getState = () => ({ tab, learnMode, group, q, open: [...openSet], current, currentLearn, scroll: ($('#slist') && $('#slist').scrollTop) || 0 });
 
   B.refresh = async (force = false) => {
     if (busy) return;
@@ -158,25 +278,39 @@
     try {
       const out = await B.request('files', { rev: force ? '' : rev });
       let changed = false;
-      if (!out.unchanged) {
-        rev = out.rev;
+      if (out && !out.unchanged) {
+        rev = out.rev || '';
         pollMs = out.pollMs || 0;
         files = out.files || [];
         changed = true;
-        if (group && group !== GLOBAL && !files.some(f => f.group === group)) {
+        if (tab === 'bank' && group && group !== GLOBAL && !files.some(f => f.group === group)) {
           group = '';
           persist();
         }
       }
+      const lOut = await B.request('learnDays', { rev: force ? '' : learnRev }).catch(() => null);
+      if (lOut && !lOut.unchanged) {
+        learnRev = lOut.rev || '';
+        if (lOut.pollMs) pollMs = lOut.pollMs;
+        learnData = lOut;
+        changed = true;
+      }
       const trimmed = q.trim();
       if (!trimmed) {
         if (results) { results = null; changed = true; }
+        if (learnResults) { learnResults = null; changed = true; }
         lastQ = '';
         lastGroup = group;
-      } else if (force || changed || trimmed !== lastQ || group !== lastGroup) {
-        results = await B.request('bankSearch', { q: trimmed, group });
+        lastTab = tab;
+      } else if (force || changed || trimmed !== lastQ || group !== lastGroup || tab !== lastTab) {
+        if (tab === 'learn') {
+          learnResults = await B.request('learnSearch', { q: trimmed, group });
+        } else {
+          results = await B.request('bankSearch', { q: trimmed, group });
+        }
         lastQ = trimmed;
         lastGroup = group;
+        lastTab = tab;
         changed = true;
       }
       if (changed) {
@@ -218,16 +352,36 @@
 
   document.addEventListener('keydown', (/** @type {any} */ e) => {
     if (e.key === 'ArrowDown' && e.target.id === 'sq') {
-      const first = document.querySelector('#slist button[data-f]');
+      const first = document.querySelector('#slist button[data-f],#slist button[data-learn-day],#slist button[data-learn-file]');
       if (first) { e.preventDefault(); /** @type {HTMLElement} */ (first).focus(); }
     }
   });
 
   document.addEventListener('click', (/** @type {any} */ e) => {
-    const b = e.target.closest('[data-f],[data-tw]');
+    const b = e.target.closest('[data-stab],[data-lmode],[data-learn-day],[data-learn-file],[data-learn-more-days],[data-f],[data-tw]');
     if (!b) return;
-    if (b.dataset.f) selectFile(b.dataset.f);
-    else {
+    if (b.dataset.stab) {
+      const next = b.dataset.stab === 'learn' ? 'learn' : 'bank';
+      if (next !== tab) {
+        tab = next;
+        persist();
+        if (q.trim()) B.refresh(true);
+        else B.render();
+      }
+    } else if (b.dataset.lmode) {
+      learnMode = b.dataset.lmode === 'files' ? 'files' : 'days';
+      persist();
+      B.render();
+    } else if (b.dataset.learnMoreDays) {
+      learnDaysShown += DAY_PAGE;
+      B.render();
+    } else if (b.dataset.learnDay) {
+      selectLearn('day', b.dataset.learnDay);
+    } else if (b.dataset.learnFile) {
+      selectLearn('file', b.dataset.learnFile);
+    } else if (b.dataset.f) {
+      selectFile(b.dataset.f);
+    } else if (b.dataset.tw) {
       const k = b.dataset.tw;
       if (openSet.has(k)) openSet.delete(k); else openSet.add(k);
       persist();
@@ -244,6 +398,15 @@
     B.bridge.plugin.on('bank.open', (/** @type {any} */ payload) => {
       if (payload && typeof payload.path === 'string' && payload.path !== current) {
         current = payload.path;
+        currentLearn = null;
+        persist();
+        B.render();
+      }
+    });
+    B.bridge.plugin.on('bank.learn', (/** @type {any} */ payload) => {
+      if (payload && (payload.mode === 'day' || payload.mode === 'file') && typeof payload.key === 'string') {
+        currentLearn = { mode: payload.mode, key: payload.key };
+        current = '';
         persist();
         B.render();
       }
@@ -253,9 +416,14 @@
   B.bindThemeMenu(() => B.render());
 
   B.ready = Promise.all([B.initTheme(() => B.render()), store.load()]).then(([, saved]) => {
+    tab = saved.tab === 'learn' ? 'learn' : 'bank';
+    learnMode = saved.learnMode === 'files' ? 'files' : 'days';
     group = typeof saved.group === 'string' ? saved.group : '';
     q = typeof saved.q === 'string' ? saved.q : '';
     current = typeof saved.current === 'string' ? saved.current : '';
+    currentLearn = saved.currentLearn && (saved.currentLearn.mode === 'day' || saved.currentLearn.mode === 'file') && typeof saved.currentLearn.key === 'string'
+      ? { mode: saved.currentLearn.mode, key: saved.currentLearn.key }
+      : null;
     openSet.clear();
     if (Array.isArray(saved.open)) for (const k of saved.open) if (typeof k === 'string') openSet.add(k);
     B.render();

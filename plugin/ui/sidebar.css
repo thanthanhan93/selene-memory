@@ -1,5 +1,24 @@
 #app{flex:1;min-height:0;display:flex;flex-direction:column;position:relative}
 #stop{display:grid;grid-template-columns:minmax(0,1fr) auto auto;align-items:center;gap:6px;padding:10px 10px;border-bottom:1px solid var(--line);flex:none}
+#stab{grid-column:1/-1}
+.seg{display:flex;gap:3px;padding:3px;border:1px solid var(--line);border-radius:8px;background:var(--card)}
+.seg button{flex:1;display:flex;align-items:center;justify-content:center;gap:5px;padding:4px 8px;border-radius:6px;font-size:12.5px;font-weight:600;color:var(--soft);text-align:center}
+.seg button:hover{background:var(--hov);color:var(--fg)}
+.seg button[aria-selected=true],.seg button[aria-pressed=true]{background:var(--sel);color:var(--fg)}
+.bdg{display:inline-flex;align-items:center;justify-content:center;min-width:18px;height:18px;padding:0 5px;border-radius:999px;background:var(--pri);color:var(--prit);font-size:11px;font-weight:700;line-height:1}
+.bdg[hidden]{display:none}
+.lsub{margin:2px 2px 8px}
+.nv.lr-day,.nv.lr-file{display:block;width:100%;padding:6px 9px;border-radius:7px;text-align:left;margin-bottom:2px}
+.nv.lr-day:hover,.nv.lr-file:hover{background:var(--hov)}
+.nv.lr-day[aria-current=true],.nv.lr-file[aria-current=true]{background:var(--sel)}
+.nv.lr-day b,.nv.lr-file b{display:flex;align-items:center;gap:8px;font-size:13.5px;font-weight:500;min-width:0}
+.nv.lr-day[aria-current=true] b,.nv.lr-file[aria-current=true] b{font-weight:650}
+.nv.lr-day .num,.nv.lr-file .num{margin-left:auto;font-size:12px;font-weight:500;color:var(--soft);white-space:nowrap}
+.nv.lr-day.hot .st{color:var(--amb);font-weight:600}
+.lr-meta{display:flex;align-items:center;gap:6px;margin-top:2px;font-size:11.5px;color:var(--soft)}
+.odd{display:inline-block;padding:0 6px;border-radius:999px;background:color-mix(in srgb,var(--amb) 18%,var(--bg));color:var(--amb);font-size:11px;font-weight:600;white-space:nowrap}
+.more-btn{display:block;width:100%;margin-top:8px;padding:6px 10px;border:1px solid var(--line);border-radius:7px;background:var(--card);text-align:center;font-size:12.5px;color:var(--soft)}
+.more-btn:hover{background:var(--hov);color:var(--fg)}
 #sq,#sg{padding:6px 9px;border:1px solid var(--line);border-radius:7px;background:var(--card);min-width:0}
 #sq{width:100%}
 #sg{max-width:124px;font-size:12.5px}

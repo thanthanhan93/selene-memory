@@ -11,6 +11,10 @@
 <body>
 <div id="app">
   <header id="stop">
+    <div id="stab" class="seg" role="tablist" aria-label="Chế độ thanh bên">
+      <button role="tab" data-stab="bank" aria-selected="true">Bank</button>
+      <button role="tab" data-stab="learn" aria-selected="false">Học <span id="lbdg" class="bdg num" hidden></span></button>
+    </div>
     <input id="sq" type="search" placeholder="Tìm file, nội dung" aria-label="Tìm file, nội dung" autocomplete="off">
     <select id="sg" aria-label="Chọn nhóm"></select>
     <button id="thm" aria-label="Đổi theme" title="Đổi theme" aria-haspopup="menu" aria-expanded="false"></button>
