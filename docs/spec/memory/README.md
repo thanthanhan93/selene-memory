@@ -318,20 +318,21 @@ The reader window starts at the cursor `lastRunAt`, else `now - group_memory.fir
 When `--since` is later than the cursor `lastRunAt`, `lastRunAt` is not advanced.
 Each step selects its CLI and model with `<cli>:<model>` via `group_memory.learn_scan_model` (default `agy:claude-sonnet-5-5-medium`, env `BANK_GROUP_LEARN_SCAN_MODEL`) and `group_memory.learn_sort_model` (default `agy:claude-opus-5-5-medium`, env `BANK_GROUP_LEARN_SORT_MODEL`); a bare model name means `claude`, allowed CLIs are `claude` and `agy`, and there is no fallback between CLIs.
 Scan batch size and attempts per batch are configured via `group_memory.learn_scan_batch_size` (default `40`, env `BANK_GROUP_LEARN_SCAN_BATCH_SIZE`) and `group_memory.learn_scan_attempts` (default `3`, env `BANK_GROUP_LEARN_SCAN_ATTEMPTS`).
+Sort batch size, full serialized request ceiling, evidence follow-up ceiling, validation retries, and follow-up round limit are configured via `group_memory.learn_sort_max_items` (default `25`, env `BANK_GROUP_LEARN_SORT_MAX_ITEMS`), `group_memory.learn_request_max_bytes` (default `180000`, env `BANK_GROUP_LEARN_REQUEST_MAX_BYTES`), `group_memory.learn_evidence_max_bytes` (default `16000`, env `BANK_GROUP_LEARN_EVIDENCE_MAX_BYTES`), `group_memory.learn_validation_retries` (default `2`, env `BANK_GROUP_LEARN_VALIDATION_RETRIES`), and `group_memory.learn_followup_max_rounds` (default `1`, env `BANK_GROUP_LEARN_FOLLOWUP_MAX_ROUNDS`).
+Request bytes are measured on the full serialized payload including system text and adapter JSON framing (`agy` enforces `min(learn_request_max_bytes, 191580)`).
 When `agy` is selected, it runs in a fresh temp directory outside every group with `--sandbox --disable-slash-commands --input-format stream-json --output-format stream-json --print-timeout <sec>s`, passing the prompt as NDJSON on stdin and checking the last `result` event has `status === "SUCCESS"`.
 
 | Input | Condition | Observable result | On failure |
 |---|---|---|---|
-| group | normal | report on stdout under `# Group <name>`, then `Cost: $<n>` for Claude calls and/or `Tokens: <in> in, <out> out, <thinking> thinking, <cacheRead> cache read, <total> total` for `agy` calls; exit 0 | - |
+| group | normal | report on stdout under `# Group <name>`, then `Cost: $<n>` for Claude calls and/or `Tokens: <in> in, <out> out, <thinking> thinking, <cacheRead> cache read, <total> total` for `agy` calls, and a durable receipt line `Receipt: <path>` on non-dry runs; exit 0 | - |
 | model config | unknown CLI or empty model in `learn_scan_model` or `learn_sort_model` | error naming the config key before reading inputs, calling any model, or writing any file | exit 1 |
-| run | `autoApply` missing, `false`, or invalid in `group.json` (default off; invalid value warns on stderr and counts as off) | guide and howto changes are marked `(proposed, not applied)`; guide and howto files are not written, while proposals (`groups/learn/<YYYY-MM-DD>.jsonl`), cursor, processed inbox removal and cases still update | - |
-| run | `"autoApply": true` in `group.json` | guide and howto files are edited regardless of `runs`; proposals are recorded in `groups/learn/<YYYY-MM-DD>.jsonl`; `me.md` is never edited, its proposals appear only in the report and proposals file | - |
-| run | half-processed | processed message fingerprints, `pending` and `cost` are saved to the cursor; `lastRunAt` and `runs` do not advance | next run skips already-processed messages and retries unprocessed ones |
+| run | any `group.json` `autoApply` value | every proposed change recorded by `bank group learn` stays `status: "waiting"` for Học; guide, howto, and `me.md` files are never written directly during `learn` | - |
+| run | half-processed or oversized singleton | processed message fingerprints, `pending` and `cost` are saved to the cursor; `lastRunAt` and `runs` do not advance; oversized singletons are reported in stderr and `unprocessed` without skipping or blindly retrying unchanged input, and unrelated items/groups proceed | next run skips already-processed messages and retries unprocessed ones |
 | inbox line | processed or dropped-line refusal | removed from `inbox.jsonl` after the report is built and files are written; lines added during the run stay | unprocessed lines stay with a warning and hold the cursor; malformed lines stay with a warning and do not hold the cursor |
 | broken transcript | retried with `pending[].since` | old messages before `since` are excluded; readable messages are processed once; completed lines are read once; each file is named once | - |
-| shared bot | multiple groups share a bot path | sort may emit `OTHER_GROUP` to hand off a message belonging to another group | if no group accepts a handed-off message (target did not flag it, handed it on, did not run, or failed), report emits an `unsure` line |
-| run | model call, scan parse, reader or concurrent guide, howto or cases change fails | no writes; inbox, guide, howto, cases and cursor stay as they were | error line, exit 1 |
-| `--dry` | normal | prints diff and report; writes no file, proposal file, cursor or cache dir | - |
+| shared bot | multiple groups share a bot path | sort may emit `other_group` points to hand off a non-inbox event belonging to another listed group | if no group accepts a handed-off event (target did not flag it, handed it on, did not run, or failed), report emits an `unsure` line |
+| run | model call, scan/sort parse, reader or concurrent guide, howto or cases change fails | no writes; inbox, guide, howto, cases and cursor stay as they were | error line, exit 1 |
+| `--dry` | normal | prints diff and report; writes no file, proposal file, receipt, cursor or cache dir | - |
 | `--group` | unknown name, bad flag or value | usage or unknown-group message on stderr | exit 2 |
 | groups dir | missing or unreadable | stderr error | exit 1 |
 | groups dir entry | directory without `group.json` | ignored | - |
@@ -353,26 +354,29 @@ When `agy` is selected, it runs in a fresh temp directory outside every group wi
 4. Without this line, would an agent get it wrong next time?
    Name what it would do differently.
 
-- `prompts/learn/scan.md` embeds `prompts/learn/lesson.md` via `{lesson}` (a missing or empty `lesson.md` fails before model calls), uses `Input`, `Judge`, `Do`, and `Output` sections, holds its own output format, sees only each owner message with its preceding agent reply, and applies questions 1 and 2, flagging when in doubt.
-- `prompts/learn/sort.md` embeds `prompts/learn/lesson.md` via `{lesson}` (a missing or empty `lesson.md` fails before model calls), uses `Input`, `Judge`, `Do`, and `Output` sections, holds its own output forms (`OTHER_GROUP` is still appended by `learn-model.mjs` only when shared bots exist), sees `me.md`, `guide.md`, `howto/*.md`, dropped lines, and bot `SOUL.md`/`MEMORY.md` files, and applies questions 1, 2, and 3 on the files shown, proposing when in doubt on question 2 or 3.
-- `prompts/learn/cron.md` reads `lesson.md` in the same folder, uses `Input`, `Judge`, `Do`, `Output`, and `Safety` sections, applies all four questions, reads recent `bank group proposals` decisions as hints rather than proof, and recommends `accept` only when all four pass.
-- On a successful scheduled run, the owner decides in the Học tab: the run keeps facts and unsure lines in the report file and ends with one short Vietnamese line.
-- On a failed scheduled run (including a proposal in the report that is missing from the stored list), it reports the error in chat and creates one Needs you item.
-- When the owner asks in chat to accept, reject, or undo a line, `prompts/learn/cron.md` points to `prompts/learn/decide.md`.
+- `prompts/learn/scan.md` embeds `prompts/learn/lesson.md` via `{lesson}` (a missing or empty `lesson.md` fails before model calls), applies questions 1 and 2, and returns strict NDJSON lines `{ id, result: "keep" | "skip", reason }`.
+- `prompts/learn/sort.md` embeds `prompts/learn/lesson.md` via `{lesson}` (a missing or empty `lesson.md` fails before model calls), sees `me.md`, `guide.md`, `howto/*.md`, dropped lines, prior decisions, and bot `SOUL.md`/`MEMORY.md` files, and returns a strict single JSON object `{ events, points, requests }`.
+- Follow-up evidence retrieval runs at most `learn_followup_max_rounds` per original review batch, reading only allowlisted local repo catalog ids (`cat:me`, `cat:guide`, `cat:howto:<file>.md`, `cat:bot:<index>:<file>`) within `learn_evidence_max_bytes` and the full request ceiling; missing/unfit evidence is recorded in `notChecked` and prevents an `accept` recommendation.
+- `prompts/learn/cron.md` runs `bank group learn` once, inspects the durable receipt at `<bank>/.cache/group-learn/receipts/<YYYY-MM-DD>-<runId>.json`, verifies referenced proposals without rejudging or running a second explanation pass, and atomically writes `<YYYY-MM-DD>.verified.json` only after all checks pass.
+- On a failed scheduled run (including a missing proposal), it reports the error in chat and creates or updates one Needs you item.
+- When the owner asks in chat to accept, reject, or reconsider a line, `prompts/learn/decide.md` directs them to Học without applying decisions in chat.
 
 ### Group learn proposals
 
-**Trigger/Input**: `bank group learn` writes proposals; `bank group explain`, `bank group decide`, and `bank group proposals` enrich, decide, and list them.
+**Trigger/Input**: `bank group learn` writes explained proposals; `bank group explain`, `bank group decide`, and `bank group proposals` enrich, decide, and list them.
 Storage: `groups/learn/<YYYY-MM-DD>.jsonl` (one JSON object per line, no `group.json`; skipped by `bank check`).
-Index: `<bank>/.cache/learn-index.json` (`{ version: 1, days: { [day]: { count, waiting, size, mtimeMs } }, byFile: { [target]: [{ day, number }] } }`); rebuilt in full when missing, corrupt, or wrong version, otherwise `stat`s each day file and rereads only days whose `size` or `mtimeMs` changed or that were added, removing deleted days.
+Receipts: `<bank>/.cache/group-learn/receipts/<YYYY-MM-DD>-<runId>.json` (`{ version: 1, date, runId, startedAt, finishedAt, ok, groups: [{ group, status, created, updated, previouslyCommitted, errors }] }`).
+Index: `<bank>/.cache/learn-index.json` (`{ version: 2, days: { [day]: { count, waiting, failed, size, mtimeMs } }, byFile: { [target]: [{ day, number }] } }`); rebuilt in full when missing, corrupt, or wrong version, otherwise `stat`s each day file and rereads only days whose `size` or `mtimeMs` changed or that were added, removing deleted days.
 
 **Fields and writers**:
-- `bank group learn`: `day`, `number` (1-based within day), `op` (`add`|`edit`|`delete`), `targets` (array of `{ group, target, before, text, ownerWords, agentReply }`, where `target` is `me.md`, `groups/<group>/guide.md`, or `groups/<group>/howto/<file>.md`), initial `decision: { status, at }` (`status` is `accepted` for written guide/howto changes when `autoApply: true`, otherwise `waiting`; `me.md` proposals always start as `waiting`), and `null` placeholders for `title`, `situation`, `rule`, `reason`, `recommendation`.
+- `bank group learn`: `day`, `number` (1-based within day), `op` (`add`|`edit`|`delete`), `targets` (array of `{ group, target, before, text, ownerWords, agentReply }`, where `target` is `me.md`, `groups/<group>/guide.md`, or `groups/<group>/howto/<file>.md`; a new `howto:<file>.md` and its `guide.md` pointer share one proposal and decision), initial `decision: { status: "waiting", at }`, explanation fields `title`, `situation`, `rule`, `reason`, `recommendation`, plus `answers` (4-element `yes|no|unknown` array), `evidenceIds`, `sources` (resolved strictly from the verified event/evidence store by id), `notChecked`, `priorDecision`, and `guidePointer`.
+  `recommendation` is `accept` only when all four answers are `yes` and `notChecked` is empty; otherwise `reject`.
   `agentReply` is collapsed to one line and clipped to the last `group_memory.report_reply_max_chars` characters, sharing the same helper as the report.
   `ownerWords` and `agentReply` pass through secret redaction before storage; if `text` or `before` matches a secret pattern, that proposal is skipped without modifying it and stderr names the group, target, op, and pattern names (never the secret value).
   When all items are skipped and no day file existed yet, no empty day file is created.
 - `bank group explain`: `title`, `situation`, `rule` (Vietnamese), `reason`, `recommendation`.
 - `bank group decide`: `decision` (`{ status: 'waiting'|'accepted'|'rejected'|'failed', at, reason? }`).
+- Decision history resolution (`resolveDecisionHistory`): resolves `{ ruleRevision, scope, effectiveAt, priorDecision }` strictly from explicit proposal history; returns `'unknown'` for missing history and never infers timing from file mtime, ingestion time, or current rule presence.
 
 **Deduplication and ordering**:
 - Two incoming proposals with `status: 'waiting'` merge into an existing `waiting` line on the same day when they share `op` and normalized rule text (trimmed, leading `- ` stripped, whitespace collapsed, lowercased): `add` keys on `text`, `edit` keys on both `before` and `text`, and `delete` keys on `text || before`.
