@@ -25,7 +25,7 @@ const ACCEPTED_FLAGS = {
   setup: ['--dry'],
   uninstall: ['--dry'],
   context: ['--inbox', '--part', '--session', '--cli', '--worker'],
-  group: ['--group', '--dry', '--since', '--now'],
+  group: ['--group', '--dry', '--since', '--now', '--day', '--file', '--status', '--numbers', '--reason', '--at', '--days', '--json'],
   guard: ['--cli', '--scope', '--json'],
   ledger: ['--action', '--item', '--detail', '--branch', '--cli', '--session', '--project', '--actor', '--role', '--since'],
   'role-register': ['--terminal', '--role', '--item'],

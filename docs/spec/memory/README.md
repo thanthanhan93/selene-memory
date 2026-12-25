@@ -79,7 +79,7 @@ Scope: the whole bank.
 | knowledge note | missing `created` or `summary`, or missing `source` (`source` may be per-fact as `(source: ...)` in the body; an overview always requires frontmatter `source`) | error | - |
 | any `.md` file under the bank | matches a secret-detection pattern | error with path:line and pattern name, never the value | - |
 | any `.md` file under the bank | cannot be read | error `<path>: unreadable` | - |
-| `groups/<group>/group.json` | missing or invalid: not a JSON object with string arrays `repos` and `bots` | error | - |
+| `groups/<group>/group.json` | missing or invalid: not a JSON object with string arrays `repos` and `bots` (`groups/learn` is skipped as a reserved folder) | error | - |
 | `groups/<group>/guide.md` | missing | error | - |
 | howto page named in `guide.md` | `howto/<name>.md` does not exist | error | - |
 | `groups/<group>/howto/<name>.md` | existing page not named in `guide.md` | error | - |
@@ -324,16 +324,44 @@ When `agy` is selected, it runs in a fresh temp directory outside every group wi
 |---|---|---|---|
 | group | normal | report on stdout under `# Group <name>`, then `Cost: $<n>` for Claude calls and/or `Tokens: <in> in, <out> out, <thinking> thinking, <cacheRead> cache read, <total> total` for `agy` calls; exit 0 | - |
 | model config | unknown CLI or empty model in `learn_scan_model` or `learn_sort_model` | error naming the config key before reading inputs, calling any model, or writing any file | exit 1 |
-| run | `autoApply` missing, `false`, or invalid in `group.json` (default off; invalid value warns on stderr and counts as off) | guide and howto changes are marked `(proposed, not applied)`; guide and howto files are not written, while cursor, processed inbox removal and cases still update | - |
-| run | `"autoApply": true` in `group.json` | guide and howto files are edited regardless of `runs`; `me.md` is never edited, its proposals appear only in the report | - |
+| run | `autoApply` missing, `false`, or invalid in `group.json` (default off; invalid value warns on stderr and counts as off) | guide and howto changes are marked `(proposed, not applied)`; guide and howto files are not written, while proposals (`groups/learn/<YYYY-MM-DD>.jsonl`), cursor, processed inbox removal and cases still update | - |
+| run | `"autoApply": true` in `group.json` | guide and howto files are edited regardless of `runs`; proposals are recorded in `groups/learn/<YYYY-MM-DD>.jsonl`; `me.md` is never edited, its proposals appear only in the report and proposals file | - |
 | run | half-processed | processed message fingerprints, `pending` and `cost` are saved to the cursor; `lastRunAt` and `runs` do not advance | next run skips already-processed messages and retries unprocessed ones |
 | inbox line | processed or dropped-line refusal | removed from `inbox.jsonl` after the report is built and files are written; lines added during the run stay | unprocessed lines stay with a warning and hold the cursor; malformed lines stay with a warning and do not hold the cursor |
 | broken transcript | retried with `pending[].since` | old messages before `since` are excluded; readable messages are processed once; completed lines are read once; each file is named once | - |
 | shared bot | multiple groups share a bot path | sort may emit `OTHER_GROUP` to hand off a message belonging to another group | if no group accepts a handed-off message (target did not flag it, handed it on, did not run, or failed), report emits an `unsure` line |
 | run | model call, scan parse, reader or concurrent guide, howto or cases change fails | no writes; inbox, guide, howto, cases and cursor stay as they were | error line, exit 1 |
-| `--dry` | normal | prints diff and report; writes no file, cursor or cache dir | - |
+| `--dry` | normal | prints diff and report; writes no file, proposal file, cursor or cache dir | - |
 | `--group` | unknown name, bad flag or value | usage or unknown-group message on stderr | exit 2 |
 | groups dir | missing or unreadable | stderr error | exit 1 |
 | groups dir entry | directory without `group.json` | ignored | - |
 | report entry | quotes owner words (guide or howto change, `me.md` proposal, fact, `unsure` line, shared-bot handoff nobody accepted) | carries the line `agent reply: "<reply>"`, the agent reply just before those words (skipping `NO_REPLY`) collapsed to one line, its last `group_memory.report_reply_max_chars` characters; a change entry puts it between `after:` and `owner words:`, any other entry follows it as `  - agent reply: ...` | an inbox line or an empty reply reads `agent reply: none` |
 | run | `--group` omitted | every listed group in turn | one group failing sets exit 1 and the rest still run |
+
+### Group learn proposals
+
+**Trigger/Input**: `bank group learn` writes proposals; `bank group explain`, `bank group decide`, and `bank group proposals` enrich, decide, and list them.
+Storage: `groups/learn/<YYYY-MM-DD>.jsonl` (one JSON object per line, no `group.json`; skipped by `bank check`).
+Index: `<bank>/.cache/learn-index.json` (`{ version: 1, days: { [day]: { count, waiting, size, mtimeMs } }, byFile: { [target]: [{ day, number }] } }`); rebuilt in full when missing, corrupt, or wrong version, otherwise `stat`s each day file and rereads only days whose `size` or `mtimeMs` changed or that were added, removing deleted days.
+
+**Fields and writers**:
+- `bank group learn`: `day`, `number` (1-based within day), `op` (`add`|`edit`|`delete`), `targets` (array of `{ group, target, before, text, ownerWords, agentReply }`, where `target` is `me.md`, `groups/<group>/guide.md`, or `groups/<group>/howto/<file>.md`), initial `decision: { status, at }` (`status` is `accepted` for written guide/howto changes when `autoApply: true`, otherwise `waiting`; `me.md` proposals always start as `waiting`), and `null` placeholders for `title`, `situation`, `rule`, `reason`, `recommendation`.
+  `agentReply` is collapsed to one line and clipped to the last `group_memory.report_reply_max_chars` characters, sharing the same helper as the report.
+  `ownerWords` and `agentReply` pass through secret redaction before storage; if `text` or `before` matches a secret pattern, that proposal is skipped without modifying it and stderr names the group, target, op, and pattern names (never the secret value).
+  When all items are skipped and no day file existed yet, no empty day file is created.
+- `bank group explain`: `title`, `situation`, `rule` (Vietnamese), `reason`, `recommendation`.
+- `bank group decide`: `decision` (`{ status: 'waiting'|'accepted'|'rejected'|'failed', at, reason? }`).
+
+**Deduplication and ordering**:
+- Two incoming proposals with `status: 'waiting'` merge into an existing `waiting` line on the same day when they share `op` and normalized rule text (trimmed, leading `- ` stripped, whitespace collapsed, lowercased): `add` keys on `text`, `edit` keys on both `before` and `text`, and `delete` keys on `text || before`.
+- Merging appends `{ group, target, before, text, ownerWords, agentReply }` to `targets` (keeping exact per-target values and skipping only an exact duplicate `(group, target, before, text)` entry).
+- Lines whose `decision.status` is not `'waiting'` are never merged into.
+- At the end of a non-dry `bank group learn` run that recorded proposals, unpinned lines (all explanation fields `null` and `decision.status === 'waiting'`) are sorted stably with group rules first and `me.md`-only proposals last, then by primary group `targets[0].group`, and numbered sequentially starting after the highest number among pinned lines (lines with any non-null explanation field or a non-`waiting` decision keep their numbers).
+
+| Input | Condition | Observable result | On failure |
+|---|---|---|---|
+| `bank group explain --day <YYYY-MM-DD> [--file <path>]` | JSON array or JSONL on `--file` or stdin; every entry names an existing integer `number` and string `title`, `situation`, `rule`, `reason`, `recommendation` | updates only those explanation fields atomically | bad args, missing day, unknown number, invalid entry, or malformed JSON: exit 2; file unchanged |
+| `bank group decide --day <YYYY-MM-DD> --status <status> --numbers <n,...> [--reason <text>] [--at <iso>]` | status in `waiting\|accepted\|rejected\|failed`, existing day and numbers | updates `decision` atomically and updates `.cache/learn-index.json` | bad args, invalid status, missing day, or unknown number: exit 2; file unchanged |
+| `bank group proposals --days [--json]` | normal | lists days newest-first with counts and waiting counts, reading only `.cache/learn-index.json` | bad args: exit 2 |
+| `bank group proposals --day <YYYY-MM-DD> [--json]` | normal | lists proposals for that day, reading only that day file | missing day or bad args: exit 2 |
+| `bank group proposals --file <target> [--json]` | normal | lists proposals targeting that file newest-day-first then `number`, reading only day files referenced in `.cache/learn-index.json` (including merged `targets`) | bad args: exit 2 |

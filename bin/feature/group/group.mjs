@@ -1,9 +1,10 @@
 import { BANK } from '../../infra/roots.mjs';
 import { readGroups, resolveGroup, appendInbox, dropLesson } from '../../entity/group-memory.mjs';
 import { runLearn } from './learn.mjs';
+import { runExplain, runDecide, runProposals } from './proposals.mjs';
 import { usageError } from '../../infra/help.mjs';
 
-const USAGE = 'usage: bank group <inbox <text...>|drop <text...>|learn [--group <name>] [--dry] [--since <iso|Nd|Nh>] [--now <iso>]>';
+const USAGE = 'usage: bank group <inbox <text...>|drop <text...>|learn|explain|decide|proposals>';
 
 function parseGroupFlag(args) {
   let group = '';
@@ -52,6 +53,9 @@ export async function groupMain(args = []) {
     return 0;
   }
   if (sub === 'learn') return await runLearn(rest);
+  if (sub === 'explain') return runExplain(rest);
+  if (sub === 'decide') return runDecide(rest);
+  if (sub === 'proposals') return runProposals(rest);
   console.error(usageError('group', USAGE));
   return 2;
 }
