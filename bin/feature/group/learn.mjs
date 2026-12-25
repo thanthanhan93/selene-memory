@@ -15,6 +15,7 @@ import {
   mergeSeen, messageFingerprint,
 } from '../../entity/learn-cursor.mjs';
 import { readOwnerMessages } from '../../entity/owner-messages.mjs';
+import { buildOwnerEvent, evRefFor, storeEvidence, updateEventGroupState } from '../../entity/owner-events.mjs';
 import { recordProposals, orderDayProposals } from '../../entity/learn-proposals.mjs';
 import {
   DEFAULT_PROMPTS_DIR, loadLearnPrompts, askModel, parseModelSpec, addTokens,
@@ -102,16 +103,38 @@ function prepareLearnContext({ name, bank, nowMs, sinceMs }) {
   };
 }
 
+const eventSourceId = m => (typeof m.sourceId === 'string' && m.sourceId)
+  ? m.sourceId
+  : `${m.cli}:${m.session ?? m.sid ?? 'unknown'}:${m.sourceEventId ?? messageFingerprint(m)}`;
+
+function matchesSourceLink(link, messages) {
+  if (!link) return false;
+  for (const m of messages) {
+    const sid = eventSourceId(m);
+    if (link.sourceId && sid === link.sourceId) return true;
+    if (link.session && link.sourceEventId && (m.session ?? m.sid) === link.session && m.sourceEventId === link.sourceEventId) {
+      return true;
+    }
+  }
+  return false;
+}
+
 function loadGroupInputs({ name, bank, group, reader, resolvedSince, untilMs, prevPending, prevSeenSet, resolvedSinceIso }) {
   const snapshotRaw = snapshotInboxRaw(name, bank);
-  const { items: inboxItems, malformed } = snapshotInboxItems(name, snapshotRaw);
+  const { items: rawInboxItems, malformed } = snapshotInboxItems(name, snapshotRaw);
   const files = loadFiles(name, bank);
   const inGroup = buildInGroup(group);
   const issues = [];
   const rawMessages = reader({ inGroup, sinceMs: resolvedSince, untilMs: untilMs + 1, retry: prevPending, onIssue: i => issues.push(i) });
   const messages = rawMessages.filter(r => !prevSeenSet.has(messageFingerprint(r)));
+  const linkedInboxItems = [];
+  const inboxItems = [];
+  for (const it of rawInboxItems) {
+    if (matchesSourceLink(it.sourceLink, rawMessages)) linkedInboxItems.push(it);
+    else inboxItems.push(it);
+  }
   const pendingIssues = attachPendingSince(dedupeIssues(issues), prevPending, resolvedSinceIso);
-  return { snapshotRaw, inboxItems, malformed, files, messages, pendingIssues };
+  return { snapshotRaw, inboxItems, linkedInboxItems, malformed, files, rawMessages, messages, pendingIssues };
 }
 
 function runNoInputOutcome({ name, bank, dry, untilMs, at, advanceLastRunAt, prevCursor, prevRuns, prevSeen, files, malformed, pendingIssues, writeReport }) {
@@ -126,19 +149,42 @@ function runNoInputOutcome({ name, bank, dry, untilMs, at, advanceLastRunAt, pre
   return result;
 }
 
-async function runModelPasses({ name, bank, group, messages, inboxItems, files, ask, otherGroups, prompts, scanSpec, sortSpec }) {
+async function runModelPasses({ name, bank, group, messages, inboxItems, files, ask, otherGroups, prompts, scanSpec, sortSpec, sharedScanCache }) {
   let cost = 0;
   let tokens = null;
   let hasCost = false;
   const flags = [];
   const unprocessedScan = [];
   if (messages.length) {
-    const scan = await scanMessages({ messages, group, ask, scanProse: prompts.scan, scanSpec });
-    cost += scan.cost;
-    tokens = addTokens(tokens, scan.tokens);
-    hasCost ||= Boolean(scan.hasCost);
-    flags.push(...scan.flags);
-    unprocessedScan.push(...(scan.unprocessed ?? []));
+    const uncached = [];
+    for (const m of messages) {
+      const sid = eventSourceId(m);
+      if (sharedScanCache && sharedScanCache.has(sid)) {
+        const hit = sharedScanCache.get(sid);
+        if (hit.flag) flags.push({ ...hit.flag, n: m.n });
+      } else {
+        uncached.push(m);
+      }
+    }
+    if (uncached.length) {
+      const scan = await scanMessages({ messages: uncached, group, ask, scanProse: prompts.scan, scanSpec });
+      cost += scan.cost;
+      tokens = addTokens(tokens, scan.tokens);
+      hasCost ||= Boolean(scan.hasCost);
+      flags.push(...scan.flags);
+      unprocessedScan.push(...(scan.unprocessed ?? []));
+      if (sharedScanCache) {
+        const flagByN = new Map(scan.flags.map(f => [f.n, f]));
+        const unprocNs = new Set((scan.unprocessed ?? []).map(u => u.n));
+        for (const m of uncached) {
+          if (unprocNs.has(m.n)) continue;
+          const sid = eventSourceId(m);
+          const f = flagByN.get(m.n);
+          sharedScanCache.set(sid, { flag: f ? { words: f.words, lesson: f.lesson } : null });
+        }
+      }
+    }
+    flags.sort((a, b) => a.n - b.n);
   }
   const cases = readCases(name, bank);
   let directives = [];
@@ -152,7 +198,7 @@ async function runModelPasses({ name, bank, group, messages, inboxItems, files, 
   return { flags, unprocessedScan, cases, directives, cost, tokens, hasCost };
 }
 
-function summarizeRun({ name, untilMs, dry, proposeOnly, files, messages, flags, unprocessedScan = [], inboxItems, malformed, snapshotRaw, applied, pendingIssues, prevSeen, cost, tokens, hasCost }) {
+function summarizeRun({ name, untilMs, dry, proposeOnly, files, messages, flags, unprocessedScan = [], inboxItems, linkedInboxItems = [], malformed, snapshotRaw, applied, pendingIssues, prevSeen, cost, tokens, hasCost }) {
   const processedIds = applied.processedIds;
   const byN = new Map(messages.map(m => [m.n, m]));
   const handoffIds = new Set(applied.handoffs.map(h => h.id));
@@ -202,7 +248,9 @@ function summarizeRun({ name, untilMs, dry, proposeOnly, files, messages, flags,
     handoffs,
     acceptedMsgKeys,
   };
+  const linkedIdx = new Set(linkedInboxItems.map(i => i.idx));
   const processedRaw = snapshotRaw.filter((_, idx) => {
+    if (linkedIdx.has(idx)) return true;
     const it = inboxItems.find(i => i.idx === idx);
     return !!it && processedIds.has(it.id);
   });
@@ -261,12 +309,75 @@ function commitGroupRun({ name, bank, files, casesBefore, writtenFiles, plannedC
   });
 }
 
-/** @param {{ name: string, bank?: string, dry?: boolean, nowMs?: number, sinceMs?: number, ask?: any, reader?: any, writeReport?: (result: any) => void, otherGroups?: string[], promptsDir?: string }} opts */
-export async function learnGroup({ name, bank = BANK, dry = false, nowMs = Date.now(), sinceMs, ask = askModel, reader = readOwnerMessages, writeReport, otherGroups = [], promptsDir = DEFAULT_PROMPTS_DIR }) {
+function recordEvidenceForMessages(bank, name, messages, dry) {
+  const evidenceRefs = new Map();
+  for (const m of messages) {
+    const sid = eventSourceId(m);
+    const ev = buildOwnerEvent({
+      source: m.cli,
+      sourceEventId: m.sourceEventId ?? messageFingerprint(m),
+      batchId: String(m.n),
+      provenance: m.provenance ?? 'owner',
+      provenanceReason: m.provenanceReason ?? 'transcript_user',
+      at: m.at ?? null,
+      session: m.session ?? m.sid ?? null,
+      repo: m.cwd ?? null,
+      groups: [name],
+      hasReply: Boolean(m.before),
+    });
+    const ref = dry
+      ? evRefFor(sid)
+      : storeEvidence(bank, sid, {
+        msg: m.msg,
+        before: m.before,
+        repo: m.cwd ?? null,
+        session: m.session ?? m.sid ?? null,
+        at: m.at ?? null,
+        sourceEventId: ev.sourceEventId,
+        meta: { cli: m.cli, provenance: ev.provenance, provenanceReason: ev.provenanceReason },
+      });
+    evidenceRefs.set(sid, ref);
+  }
+  return evidenceRefs;
+}
+
+function recordGroupEventStates({ bank, name, at, messages, evidenceRefs, flags, unprocessedScan, processedIds, linkedInboxItems }) {
+  const flaggedNs = new Set(flags.map(f => f.n));
+  const unprocessedScanNs = new Set(unprocessedScan.map(u => u.n));
+  for (const m of messages) {
+    const sid = eventSourceId(m);
+    const evidenceRef = evidenceRefs.get(sid) ?? evRefFor(sid);
+    let state = 'scanned';
+    let errorCode;
+    if (unprocessedScanNs.has(m.n)) { state = 'failed'; errorCode = 'scan_unprocessed'; }
+    else if (flaggedNs.has(m.n) && !processedIds.has(String(m.n))) { state = 'failed'; errorCode = 'flag_unprocessed'; }
+    else if (flaggedNs.has(m.n)) { state = 'applied'; }
+    updateEventGroupState(bank, sid, { evidenceRef, group: name, state, at, ...(errorCode ? { errorCode } : {}) });
+  }
+  for (const it of linkedInboxItems) {
+    if (!it.sourceEventId) continue;
+    const sid = `inbox:${it.session ?? 'unknown'}:${it.sourceEventId}`;
+    updateEventGroupState(bank, sid, { evidenceRef: evRefFor(sid), group: name, state: 'skipped', at });
+  }
+}
+
+function markGroupEventsFailed(bank, name, at, messages, evidenceRefs, errorCode) {
+  for (const m of messages) {
+    const sid = eventSourceId(m);
+    const evidenceRef = evidenceRefs.get(sid) ?? evRefFor(sid);
+    try { updateEventGroupState(bank, sid, { evidenceRef, group: name, state: 'failed', at, errorCode }); }
+    catch { }
+  }
+}
+
+/** @param {{ name: string, bank?: string, dry?: boolean, nowMs?: number, sinceMs?: number, ask?: any, reader?: any, writeReport?: (result: any) => void, otherGroups?: string[], promptsDir?: string, sharedScanCache?: Map<string, any> | null }} opts */
+export async function learnGroup({ name, bank = BANK, dry = false, nowMs = Date.now(), sinceMs, ask = askModel, reader = readOwnerMessages, writeReport, otherGroups = [], promptsDir = DEFAULT_PROMPTS_DIR, sharedScanCache = null }) {
   let cost = 0;
   let tokens = null;
   let hasCost = false;
   let pendingIssues = [];
+  let loadedMessages = [];
+  let evidenceRefs = new Map();
   const ctx = prepareLearnContext({ name, bank, nowMs, sinceMs });
   const prompts = loadLearnPrompts(promptsDir);
   const scanSpec = parseModelSpec(cfg('group_memory.learn_scan_model'), 'group_memory.learn_scan_model');
@@ -279,7 +390,8 @@ export async function learnGroup({ name, bank = BANK, dry = false, nowMs = Date.
       resolvedSinceIso: ctx.resolvedSinceIso,
     });
     pendingIssues = inputs.pendingIssues;
-    if (!inputs.messages.length && !inputs.inboxItems.length) {
+    loadedMessages = inputs.messages;
+    if (!inputs.messages.length && !inputs.inboxItems.length && !inputs.linkedInboxItems.length) {
       return runNoInputOutcome({
         name, bank, dry, untilMs: ctx.untilMs, at: ctx.at,
         advanceLastRunAt: ctx.advanceLastRunAt, prevCursor: ctx.prevCursor,
@@ -287,11 +399,13 @@ export async function learnGroup({ name, bank = BANK, dry = false, nowMs = Date.
         files: inputs.files, malformed: inputs.malformed, pendingIssues, writeReport,
       });
     }
+    evidenceRefs = recordEvidenceForMessages(bank, name, inputs.messages, dry);
     const casesBefore = existsSync(casesPath(name, bank)) ? readFileSync(casesPath(name, bank), 'utf8') : '';
     const model = await runModelPasses({
       name, bank, group: ctx.group,
       messages: inputs.messages, inboxItems: inputs.inboxItems,
       files: inputs.files, ask, otherGroups, prompts, scanSpec, sortSpec,
+      sharedScanCache,
     });
     cost = model.cost;
     tokens = model.tokens;
@@ -304,7 +418,7 @@ export async function learnGroup({ name, bank = BANK, dry = false, nowMs = Date.
       name, untilMs: ctx.untilMs, dry, proposeOnly: ctx.proposeOnly,
       files: inputs.files, messages: inputs.messages, flags: model.flags,
       unprocessedScan: model.unprocessedScan,
-      inboxItems: inputs.inboxItems, malformed: inputs.malformed,
+      inboxItems: inputs.inboxItems, linkedInboxItems: inputs.linkedInboxItems, malformed: inputs.malformed,
       snapshotRaw: inputs.snapshotRaw, applied, pendingIssues,
       prevSeen: ctx.prevSeen, cost, tokens, hasCost,
     });
@@ -323,12 +437,19 @@ export async function learnGroup({ name, bank = BANK, dry = false, nowMs = Date.
       pendingIssues, nextSeen: summary.nextSeen, result: summary.result, writeReport,
     });
     if (commit.error) {
+      markGroupEventsFailed(bank, name, ctx.at, inputs.messages, evidenceRefs, 'commit_failed');
       console.error(`bank: group learn: ${name}: ${commit.error}`);
       return { group: name, report: '', diff: '', cost, tokens, hasCost, changed: [], meProposals: [], unsure: [], issues: pendingIssues, handoffs: [], acceptedMsgKeys: [], error: commit.error };
     }
+    recordGroupEventStates({
+      bank, name, at: ctx.at, messages: inputs.messages, evidenceRefs,
+      flags: model.flags, unprocessedScan: model.unprocessedScan,
+      processedIds: applied.processedIds, linkedInboxItems: inputs.linkedInboxItems,
+    });
     if (proposals.length) summary.result.proposalDay = day;
     return summary.result;
   } catch (e) {
+    if (!dry) markGroupEventsFailed(bank, name, ctx.at, loadedMessages, evidenceRefs, 'run_failed');
     console.error(`bank: group learn: ${name}: ${/** @type {Error} */ (e).message}`);
     return { group: name, report: '', diff: '', cost, tokens, hasCost, changed: [], meProposals: [], unsure: [], issues: pendingIssues, handoffs: [], acceptedMsgKeys: [], error: /** @type {Error} */ (e).message };
   }
@@ -429,7 +550,7 @@ function formatUsage(res) {
   return lines.join('');
 }
 
-async function runOneGroup({ name, bank, dry, nowMs, sinceMs, ask, reader, otherGroups, promptsDir, out, tryOut }) {
+async function runOneGroup({ name, bank, dry, nowMs, sinceMs, ask, reader, otherGroups, promptsDir, sharedScanCache, out, tryOut }) {
   if (!tryOut(`# Group ${name}\n`)) return { fatal: true };
   const writeReport = dry ? undefined : res => {
     out(res.report.endsWith('\n') ? res.report : `${res.report}\n`);
@@ -437,7 +558,7 @@ async function runOneGroup({ name, bank, dry, nowMs, sinceMs, ask, reader, other
   };
   let res;
   try {
-    res = await learnGroup({ name, bank, dry, nowMs, sinceMs, ask, ...(reader ? { reader } : {}), writeReport, otherGroups, ...(promptsDir ? { promptsDir } : {}) });
+    res = await learnGroup({ name, bank, dry, nowMs, sinceMs, ask, ...(reader ? { reader } : {}), writeReport, otherGroups, ...(promptsDir ? { promptsDir } : {}), sharedScanCache });
   } catch (e) {
     console.error(`bank: group learn: ${name}: ${/** @type {Error} */ (e).message}`);
     tryOut(`${name}: error: ${/** @type {Error} */ (e).message}\n`);
@@ -493,10 +614,11 @@ export async function runLearn(args = [], { bank = BANK, ask, reader, out = s =>
   };
   let code = 0;
   const results = [];
+  const sharedScanCache = new Map();
   for (const name of resolved.names) {
     const step = await runOneGroup({
       name, bank, dry: resolved.dry, nowMs: resolved.nowMs, sinceMs: resolved.sinceMs,
-      ask, reader, otherGroups: resolved.peersByGroup.get(name) ?? [], promptsDir, out, tryOut,
+      ask, reader, otherGroups: resolved.peersByGroup.get(name) ?? [], promptsDir, sharedScanCache, out, tryOut,
     });
     if (step.fatal) return 1;
     if (step.errorCode) { code = step.errorCode; continue; }

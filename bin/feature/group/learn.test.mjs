@@ -1,9 +1,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import { tmp, SCRIPT, snapshotTree } from '../../testkit.mjs';
+import { mkrepo, put, tmp, SCRIPT, snapshotTree } from '../../testkit.mjs';
 import { spawnProc } from '../../testkit/proc.mjs';
 import { cfg } from '../../infra/config.mjs';
 import { appendInbox, dropLesson, readGroups } from '../../entity/group-memory.mjs';
@@ -1153,4 +1153,181 @@ test('message still invalid after final scan attempt is reported unprocessed and
   const c2 = JSON.parse(readFileSync(join(bank, '.cache', 'group-learn', 'cds.json'), 'utf8'));
   assert.equal(c2.lastRunAt, new Date(NOW + 1000).toISOString());
   assert.equal(c2.seen.length, 2);
+});
+
+test('mirrored event across two groups sharing a bot is scanned once and routed to both groups', async () => {
+  const bank = tmp('learn-shared-e4-');
+  const repoA = mkrepo('shared-a');
+  const repoB = mkrepo('shared-b');
+  const bot = tmp('shared-bot-');
+  put(bank, 'groups/alpha/group.json', JSON.stringify({ repos: [repoA], bots: [bot], autoApply: true }));
+  put(bank, 'groups/beta/group.json', JSON.stringify({ repos: [repoB], bots: [bot], autoApply: true }));
+  seedCursor(bank, 'alpha', { runs: 1 });
+  seedCursor(bank, 'beta', { runs: 1 });
+
+  const sharedMsg = {
+    n: 1, ms: NOW - 1000, d: '2026-12-23T19:59', cli: 'claude', cwd: bot,
+    before: 'reply shared', msg: 'shared rule across groups',
+    sid: 'shared-ses', session: 'shared-ses', sourceEventId: 'e4',
+    sourceId: 'claude:shared-ses:e4', provenance: 'owner', provenanceReason: 'human_origin',
+    at: new Date(NOW - 1000).toISOString(),
+  };
+
+  let scanCalls = 0;
+  const sortGroups = [];
+  const code = await runLearn(['--now', new Date(NOW).toISOString()], {
+    bank,
+    out: () => {},
+    reader: ({ inGroup }) => (inGroup(bot) ? [sharedMsg] : []),
+    ask: async req => {
+      if (req.model === scanModel) {
+        scanCalls++;
+        return { text: '1 | shared rule across groups | Shared lesson.', cost: 0.1 };
+      }
+      if (req.system.includes('other group(s): beta')) sortGroups.push('alpha');
+      if (req.system.includes('other group(s): alpha')) sortGroups.push('beta');
+      return { text: '1 | ADD | guide | Shared lesson.', cost: 0.1 };
+    },
+  });
+  assert.equal(code, 0);
+  assert.equal(scanCalls, 1);
+  assert.match(readFileSync(join(bank, 'groups/alpha/guide.md'), 'utf8'), /- Shared lesson\./);
+  assert.match(readFileSync(join(bank, 'groups/beta/guide.md'), 'utf8'), /- Shared lesson\./);
+  assert.deepEqual(sortGroups.sort(), ['alpha', 'beta']);
+
+  const state = JSON.parse(readFileSync(join(bank, '.cache', 'group-learn', 'events-state.json'), 'utf8'));
+  assert.equal(state.events['claude:shared-ses:e4'].groups.alpha.state, 'applied');
+  assert.equal(state.events['claude:shared-ses:e4'].groups.beta.state, 'applied');
+});
+
+test('partial group failure keeps successful group committed and retries failed group without clearing unrelated inbox', async () => {
+  const bank = tmp('learn-partial-fail-');
+  const repoA = mkrepo('pf-a');
+  const repoB = mkrepo('pf-b');
+  put(bank, 'groups/alpha/group.json', JSON.stringify({ repos: [repoA], bots: [], autoApply: true }));
+  put(bank, 'groups/beta/group.json', JSON.stringify({ repos: [repoB], bots: [], autoApply: true }));
+  const alphaInbox = JSON.stringify({ at: new Date(NOW - 2000).toISOString(), text: 'alpha pref' });
+  const betaInbox = JSON.stringify({ at: new Date(NOW - 2000).toISOString(), text: 'beta pref' });
+  const unrelatedInbox = JSON.stringify({ at: new Date(NOW - 1000).toISOString(), text: 'unrelated beta pref' });
+  put(bank, 'groups/alpha/inbox.jsonl', alphaInbox + '\n');
+  put(bank, 'groups/beta/inbox.jsonl', betaInbox + '\n' + unrelatedInbox + '\n');
+  seedCursor(bank, 'alpha', { lastRunAt: '2026-12-23T00:00:00.000Z', runs: 1 });
+  seedCursor(bank, 'beta', { lastRunAt: '2026-12-23T00:00:00.000Z', runs: 1 });
+
+  const sharedMsg = {
+    n: 1, ms: NOW - 1000, d: '2026-12-23T19:59', cli: 'claude', cwd: repoA,
+    before: 'reply', msg: 'shared msg',
+    sid: 'pf-ses', session: 'pf-ses', sourceEventId: 'ev-pf',
+    sourceId: 'claude:pf-ses:ev-pf', provenance: 'owner', provenanceReason: 'human_origin',
+    at: new Date(NOW - 1000).toISOString(),
+  };
+
+  let betaFail = true;
+  const code1 = await runLearn(['--now', new Date(NOW).toISOString()], {
+    bank,
+    out: () => {},
+    reader: () => [sharedMsg],
+    ask: async req => {
+      if (req.model === scanModel) return { text: '1 | shared msg | Shared rule.', cost: 0.1 };
+      if (req.input.includes('beta pref')) {
+        if (betaFail) throw new Error('synthetic beta sort failure');
+        return { text: '1 | ADD | guide | Shared rule.\ni1 | ADD | guide | Beta pref.', cost: 0.1 };
+      }
+      return { text: '1 | ADD | guide | Shared rule.\ni1 | ADD | guide | Alpha pref.', cost: 0.1 };
+    },
+  });
+  assert.equal(code1, 1);
+  assert.match(readFileSync(join(bank, 'groups/alpha/guide.md'), 'utf8'), /- Alpha pref\./);
+  assert.equal(readFileSync(join(bank, 'groups/alpha/inbox.jsonl'), 'utf8'), '');
+  assert.equal(readFileSync(join(bank, 'groups/beta/inbox.jsonl'), 'utf8'), betaInbox + '\n' + unrelatedInbox + '\n');
+  const betaCursor1 = JSON.parse(readFileSync(join(bank, '.cache', 'group-learn', 'beta.json'), 'utf8'));
+  assert.equal(betaCursor1.lastRunAt, '2026-12-23T00:00:00.000Z');
+  const state1 = JSON.parse(readFileSync(join(bank, '.cache', 'group-learn', 'events-state.json'), 'utf8'));
+  assert.equal(state1.events['claude:pf-ses:ev-pf'].groups.alpha.state, 'applied');
+  assert.equal(state1.events['claude:pf-ses:ev-pf'].groups.beta.state, 'failed');
+
+  betaFail = false;
+  const code2 = await runLearn(['--group', 'beta', '--now', new Date(NOW + 1000).toISOString()], {
+    bank,
+    out: () => {},
+    reader: () => [sharedMsg],
+    ask: async req => {
+      if (req.model === scanModel) return { text: '1 | shared msg | Shared rule.', cost: 0.1 };
+      return { text: '1 | ADD | guide | Shared rule.\ni1 | ADD | guide | Beta pref.', cost: 0.1 };
+    },
+  });
+  assert.equal(code2, 0);
+  assert.match(readFileSync(join(bank, 'groups/beta/guide.md'), 'utf8'), /- Beta pref\./);
+  assert.equal(readFileSync(join(bank, 'groups/beta/inbox.jsonl'), 'utf8'), unrelatedInbox + '\n');
+  const state2 = JSON.parse(readFileSync(join(bank, '.cache', 'group-learn', 'events-state.json'), 'utf8'));
+  assert.equal(state2.events['claude:pf-ses:ev-pf'].groups.alpha.state, 'applied');
+  assert.equal(state2.events['claude:pf-ses:ev-pf'].groups.beta.state, 'applied');
+});
+
+test('verified sourceLink deduplicates inbox item against chat event without fuzzy text matching', async () => {
+  const { bank, repo, dir } = setup({ autoApply: true });
+  const linkedLine = JSON.stringify({
+    at: new Date(NOW - 500).toISOString(),
+    text: 'different summary text',
+    source: 'inbox',
+    sourceEventId: 'inbox:link-1',
+    provenance: 'owner',
+    sourceLink: { sourceId: 'claude:ses-link:u1' },
+  });
+  put(bank, 'groups/cds/inbox.jsonl', linkedLine + '\n');
+  seedCursor(bank, 'cds', { runs: 1 });
+  const chatMsg = {
+    n: 1, ms: NOW - 1000, d: '2026-12-23T19:59', cli: 'claude', cwd: repo,
+    before: 'reply', msg: 'chat owner words',
+    sid: 'ses-link', session: 'ses-link', sourceEventId: 'u1',
+    sourceId: 'claude:ses-link:u1', provenance: 'owner', provenanceReason: 'human_origin',
+    at: new Date(NOW - 1000).toISOString(),
+  };
+  let sortInput = '';
+  const res = await learnGroup({
+    name: 'cds', bank, nowMs: NOW,
+    reader: () => [chatMsg],
+    ask: async req => {
+      if (req.model === scanModel) return { text: '1 | chat owner words | Chat lesson.', cost: 0.1 };
+      sortInput = req.input;
+      return { text: '1 | ADD | guide | Chat lesson.', cost: 0.1 };
+    },
+  });
+  assert.equal(res.error, undefined);
+  assert.equal(sortInput.includes('different summary text'), false);
+  assert.equal(readFileSync(join(dir, 'inbox.jsonl'), 'utf8'), '');
+  const state = JSON.parse(readFileSync(join(bank, '.cache', 'group-learn', 'events-state.json'), 'utf8'));
+  assert.equal(state.events['claude:ses-link:u1'].groups.cds.state, 'applied');
+  assert.equal(state.events['inbox:unknown:inbox:link-1'].groups.cds.state, 'skipped');
+});
+
+test('private canary lives in local 0600 owner-evidence and never appears in events-state.json or learn cursor', async () => {
+  const { bank, repo } = setup({ autoApply: true });
+  seedCursor(bank, 'cds', { runs: 1 });
+  const canary = 'SM43_PRIVATE_CANARY_TOKEN_774411';
+  const msgWithCanary = {
+    n: 1, ms: NOW - 1000, d: '2026-12-23T19:59', cli: 'claude', cwd: repo,
+    before: `reply ${canary}`, msg: `owner ${canary}`,
+    sid: 'ses-canary', session: 'ses-canary', sourceEventId: 'c1',
+    sourceId: 'claude:ses-canary:c1', provenance: 'owner', provenanceReason: 'human_origin',
+    at: new Date(NOW - 1000).toISOString(),
+  };
+  const res = await learnGroup({
+    name: 'cds', bank, nowMs: NOW,
+    reader: () => [msgWithCanary],
+    ask: async req => {
+      if (req.model === scanModel) return { text: `1 | ${canary} | Redacted lesson.`, cost: 0.1 };
+      return { text: '1 | ADD | guide | Redacted lesson.', cost: 0.1 };
+    },
+  });
+  assert.equal(res.error, undefined);
+  assert.equal(readFileSync(join(bank, '.cache', '.gitignore'), 'utf8'), '*\n');
+  const stateRaw = readFileSync(join(bank, '.cache', 'group-learn', 'events-state.json'), 'utf8');
+  const cursorRaw = readFileSync(join(bank, '.cache', 'group-learn', 'cds.json'), 'utf8');
+  assert.equal(stateRaw.includes(canary), false);
+  assert.equal(cursorRaw.includes(canary), false);
+  const ref = JSON.parse(stateRaw).events['claude:ses-canary:c1'].evidenceRef;
+  const evFile = join(bank, '.cache', 'owner-evidence', `${ref.slice(3)}.json`);
+  assert.equal(statSync(evFile).mode & 0o777, 0o600);
+  assert.equal(readFileSync(evFile, 'utf8').includes(canary), true);
 });
