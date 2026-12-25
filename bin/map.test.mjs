@@ -1,28 +1,62 @@
-// map contract: every repo path and relative link cited in docs/map.md exists. Used by: node --test bin/
+// map contract: every repo path, bare file name and relative link (with its heading) cited in docs/map.md exists. Used by: node --test bin/
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { ROOT } from './infra/roots.mjs';
 
 const REPO_ROOTS = ['bin/', 'docs/', 'tools/', 'config/', 'guards/', 'prompts/', 'hooks/', 'adapters/', 'plugin/', '.claude-plugin/'];
+const DATA_NAMES = new Set(['group.json', 'guide.md', 'inbox.jsonl', 'cases.jsonl', 'overview.md', 'SOUL.md']);
 const LINK_RE = /\[[^\]]+\]\(([^)]+)\)/g;
 const CODE_RE = /`([^`]+)`/g;
+const FILE_NAME_RE = /^[A-Za-z0-9_.-]+\.(mjs|js|md|json)$/;
 const PLACEHOLDER_RE = /[<*{}$…]/;
+const SKIP_DIRS = new Set(['node_modules', '.git', '.worktrees', '.cache']);
+
+/** @param {string} text */
+const slug = text => text.trim().toLowerCase().replace(/[^\p{L}\p{N}\s_-]/gu, '').replace(/\s+/g, '-');
+
+/** @param {string} dir @param {Set<string>} out */
+function collectBasenames(dir, out) {
+  for (const e of readdirSync(dir, { withFileTypes: true })) {
+    if (e.isDirectory()) {
+      if (!SKIP_DIRS.has(e.name)) collectBasenames(join(dir, e.name), out);
+    } else {
+      out.add(e.name);
+    }
+  }
+  return out;
+}
+
+/** @param {string} file */
+function headingSlugs(file) {
+  const text = readFileSync(file, 'utf8');
+  return new Set([...text.matchAll(/^#{1,6}\s+(.+?)\s*$/gm)].map(m => slug(m[1])));
+}
 
 /** @param {string} markdown @param {string} root */
 export function missingRefs(markdown, root) {
   const missing = [];
+  const basenames = collectBasenames(root, new Set());
   for (const m of markdown.matchAll(LINK_RE)) {
-    const target = m[1].split('#')[0];
-    if (!target || /^[a-z]+:/i.test(target)) continue;
-    if (!existsSync(join(root, 'docs', target))) missing.push(target);
+    const [path, fragment] = m[1].split('#');
+    if (!path || /^[a-z]+:/i.test(path)) continue;
+    const full = join(root, 'docs', path);
+    if (!existsSync(full)) {
+      missing.push(path);
+    } else if (fragment && path.endsWith('.md') && !headingSlugs(full).has(fragment)) {
+      missing.push(`${m[1]}`);
+    }
   }
   for (const m of markdown.matchAll(CODE_RE)) {
     const span = m[1].trim();
-    if (!REPO_ROOTS.some(p => span.startsWith(p)) || PLACEHOLDER_RE.test(span)) continue;
-    if (!existsSync(join(root, span))) missing.push(span);
+    if (PLACEHOLDER_RE.test(span)) continue;
+    if (REPO_ROOTS.some(p => span.startsWith(p))) {
+      if (!existsSync(join(root, span))) missing.push(span);
+    } else if (FILE_NAME_RE.test(span) && !(DATA_NAMES.has(span) || existsSync(join(root, span)) || basenames.has(span))) {
+      missing.push(span);
+    }
   }
   return missing;
 }
@@ -30,28 +64,38 @@ export function missingRefs(markdown, root) {
 function makeFixture(t, files) {
   const dir = mkdtempSync(join(tmpdir(), 'selene-map-test-'));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
-  for (const rel of files) {
+  for (const [rel, content] of Object.entries(files)) {
     const full = join(dir, rel);
     mkdirSync(dirname(full), { recursive: true });
-    writeFileSync(full, '');
+    writeFileSync(full, content);
   }
   return dir;
 }
 
-test('map: accepts existing paths and links, and ignores placeholders, globs and URLs', t => {
-  const dir = makeFixture(t, ['docs/policies/a.md', 'bin/feature/x.mjs', 'plugin/README.md']);
+test('map: accepts existing paths, bare names and anchored links, and ignores placeholders, globs, data names and URLs', t => {
+  const dir = makeFixture(t, {
+    'docs/policies/a.md': '# Policies\n\n## Start here\n',
+    'bin/feature/x.mjs': '',
+    'bin/entity/helper.mjs': '',
+    'plugin/README.md': '',
+    'CLAUDE.md': '',
+  });
   const md = [
-    'See [a](policies/a.md#part) and [p](https://example.com/x).',
-    'Paths: `bin/feature/x.mjs`, `bin/feature/`, `plugin/README.md`.',
+    'See [a](policies/a.md#start-here) and [p](https://example.com/x).',
+    'Paths: `bin/feature/x.mjs`, `bin/feature/`, `plugin/README.md`, `helper.mjs`, `CLAUDE.md`.',
     'Dynamic: `bin/cmd/<name>.mjs`, `bin/feature/*.test.mjs`, `prompts/agents/<role>.md`.',
+    'Data names: `guide.md`, `group.json`, `SOUL.md`.',
   ].join('\n');
   assert.deepEqual(missingRefs(md, dir), []);
 });
 
-test('map: reports a missing path and a missing link target', t => {
-  const dir = makeFixture(t, ['docs/policies/a.md']);
-  const md = 'See [gone](policies/gone.md) and `bin/missing.mjs`, plus `docs/missing-dir/`.';
-  assert.deepEqual(missingRefs(md, dir), ['policies/gone.md', 'bin/missing.mjs', 'docs/missing-dir/']);
+test('map: reports a missing path, missing bare file, missing link target and missing heading', t => {
+  const dir = makeFixture(t, { 'docs/policies/a.md': '# Policies\n\n## Start here\n' });
+  const md = [
+    'See [gone](policies/gone.md), [bad anchor](policies/a.md#nowhere) and [ok](policies/a.md#policies).',
+    'Paths: `bin/missing.mjs`, `lost.mjs`, `docs/missing-dir/`.',
+  ].join('\n');
+  assert.deepEqual(missingRefs(md, dir), ['policies/gone.md', 'policies/a.md#nowhere', 'bin/missing.mjs', 'lost.mjs', 'docs/missing-dir/']);
 });
 
 test('map: docs/map.md cites only paths that exist', () => {
