@@ -338,6 +338,26 @@ When `agy` is selected, it runs in a fresh temp directory outside every group wi
 | report entry | quotes owner words (guide or howto change, `me.md` proposal, fact, `unsure` line, shared-bot handoff nobody accepted) | carries the line `agent reply: "<reply>"`, the agent reply just before those words (skipping `NO_REPLY`) collapsed to one line, its last `group_memory.report_reply_max_chars` characters; a change entry puts it between `after:` and `owner words:`, any other entry follows it as `  - agent reply: ...` | an inbox line or an empty reply reads `agent reply: none` |
 | run | `--group` omitted | every listed group in turn | one group failing sets exit 1 and the rest still run |
 
+#### Learning prompts and judgment bar
+
+Three prompts judge candidate lines by the same four questions, each applying the ones it has context for:
+
+1. Did the owner really say this?
+   The line holds only what the words say, read with the agent reply before them.
+2. Does it still hold for later work?
+   An order for one job, the choice of an option, and a plain question do not.
+   A question that corrects how the agent worked does.
+3. Is it already covered?
+   Covered means a line in `me.md`, a guide or howto, a bot's `SOUL.md` or `MEMORY.md`, a doc of the repo it concerns (coding standards, specs), or a change already made to the system or a prompt after the owner said it.
+4. Without this line, would an agent get it wrong next time?
+   Name what it would do differently.
+
+- `prompts/learn/scan.md` sees only each owner message with its preceding agent reply and applies questions 1 and 2, staying wide when in doubt.
+- `prompts/learn/sort.md` sees `me.md`, `guide.md`, `howto/*.md`, dropped lines, and bot `SOUL.md`/`MEMORY.md` files; it applies questions 1, 2, and the visible part of 3, proposing when in doubt on question 2 or 3.
+- `prompts/learn/morning.md` applies all four questions, reads recent `bank group proposals` decisions as hints rather than proof, and recommends `accept` only when all four pass.
+- On a successful morning run, the owner approves only in the Học tab: the run creates no Orca item, lists no lines in chat, keeps facts and unsure lines in the day report, and ends with one short Vietnamese line.
+- Only a failed morning run reports the error in chat and creates one Needs you Orca item.
+
 ### Group learn proposals
 
 **Trigger/Input**: `bank group learn` writes proposals; `bank group explain`, `bank group decide`, and `bank group proposals` enrich, decide, and list them.
