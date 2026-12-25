@@ -408,7 +408,6 @@ function validateProposalPoint(p, { targetIds, group, errors }) {
 /**
  * @param {string} text
  * @param {{
- * @param {{
  *   eventIds: string[],
  *   evidenceIds: Set<string>,
  *   eventRefByEventId?: Map<string, string>,

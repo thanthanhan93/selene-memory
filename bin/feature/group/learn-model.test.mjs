@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { chmodSync, mkdirSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmp } from '../../testkit.mjs';
 import { cfg } from '../../infra/config.mjs';
@@ -542,4 +542,55 @@ test('prompt and model spec validation rejects missing/empty lesson.md, unknown 
   assert.throws(() => parseModelSpec('bogus:x', 'group_memory.learn_scan_model'), /unknown CLI "bogus"/);
   assert.throws(() => parseModelSpec('claude:', 'group_memory.learn_sort_model'), /empty model/);
   assert.throws(() => parseModelSpec('   ', 'group_memory.learn_scan_model'), /empty model/);
+});
+
+test('repo docs catalog includes deduplicated AGENTS.md/CLAUDE.md and rejects symlinks outside repo root', async () => {
+  const { base, bank, repo } = setup();
+  const outside = join(base, 'outside-secret.md');
+  writeFileSync(outside, 'OUTSIDE_SYMLINK_SECRET\n');
+  const agentsCanary = 'AGENTS_DOC_CANARY_9911';
+  writeFileSync(join(repo, 'AGENTS.md'), `# Agents\n\n${agentsCanary}\n`);
+  writeFileSync(join(repo, 'CLAUDE.md'), `# Agents\n\n${agentsCanary}\n`);
+
+  const repo2 = join(base, 'repo2');
+  mkdirSync(repo2, { recursive: true });
+  symlinkSync(outside, join(repo2, 'AGENTS.md'));
+  const claude2Canary = 'CLAUDE_DOC_CANARY_2233';
+  writeFileSync(join(repo2, 'CLAUDE.md'), `# Repo2\n\n${claude2Canary}\n`);
+
+  let sortInput = '';
+  const files = loadFiles('cds', bank);
+  const prompts = loadLearnPrompts(DEFAULT_PROMPTS_DIR);
+  await sortDirectives({
+    name: 'cds',
+    bank,
+    group: { repos: [repo, repo2], bots: [] },
+    messages: [msg(1, repo, 'check repo docs')],
+    flags: [{ n: 1, words: 'check repo docs', lesson: 'check repo docs' }],
+    inboxItems: [],
+    files,
+    cases: [],
+    sortProse: prompts.sort,
+    sortSpec: { cli: 'claude', model: 'm' },
+    ask: async req => {
+      sortInput = req.input;
+      return {
+        text: JSON.stringify({
+          events: [{ id: '1', pointIds: ['p1'] }],
+          points: [{ id: 'p1', kind: 'drop', evidenceIds: [], reason: 'already documented' }],
+          requests: [],
+        }),
+        cost: 0,
+      };
+    },
+  });
+
+  // Deduplicated AGENTS.md/CLAUDE.md canary appears in catalog & prompt exactly once as a repo doc section
+  assert.ok(sortInput.includes('cat:repo:0:AGENTS.md'));
+  assert.equal(sortInput.includes('cat:repo:1:CLAUDE.md') && sortInput.includes('# repo doc repo/CLAUDE.md'), false);
+  assert.equal((sortInput.match(new RegExp(agentsCanary, 'g')) || []).length, 1);
+  // Distinct CLAUDE.md from repo2 is included
+  assert.ok(sortInput.includes(claude2Canary));
+  // Symlink pointing outside repo root is rejected
+  assert.equal(sortInput.includes('OUTSIDE_SYMLINK_SECRET'), false);
 });

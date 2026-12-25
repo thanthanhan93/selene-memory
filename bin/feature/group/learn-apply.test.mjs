@@ -86,8 +86,10 @@ test('applyPoints resolves ownerWords from verified events, keeps facts/unclear 
   assert.equal(res.proposalItems.length, 1);
   const item = res.proposalItems[0];
   assert.equal(item.op, 'add');
-  assert.equal(item.targets[0].ownerWords, 'VERIFIED OWNER WORDS');
-  assert.equal(item.targets[0].agentReply, 'VERIFIED REPLY');
+  assert.equal(item.targets[0].ownerWords, '');
+  assert.equal(item.targets[0].agentReply, '');
+  assert.equal(item.sources[0].evidenceRef, 'ev:2222222222222222');
+  assert.equal(item.sources[0].sourceId, 'claude:s:2');
   assert.equal(item.recommendation, 'reject');
   assert.deepEqual(item.notChecked, ['cat:bot:0:SOUL.md']);
   assert.ok(res.unsure.some(u => u.text.includes('line not found for edit')));
@@ -407,7 +409,7 @@ test('shared-bot other_group handoff warns when unaccepted and rejects inbox han
   } finally {
     console.error = origErr;
   }
-  assert.equal(inboxCode, 0);
+  assert.equal(inboxCode, 1);
   assert.equal(readFileSync(join(bank, 'groups', 'alpha', 'inbox.jsonl'), 'utf8'), inboxLine);
   assert.match(inboxOut.join(''), /unprocessed inbox line kept.*belongs to beta only/);
 });

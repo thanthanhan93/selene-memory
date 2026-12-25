@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { chmodSync, existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmp, SCRIPT, snapshotTree } from '../../testkit.mjs';
 import { spawnProc } from '../../testkit/proc.mjs';
@@ -8,7 +8,8 @@ import { cfg } from '../../infra/config.mjs';
 import { readGroups, dropLesson } from '../../entity/group-memory.mjs';
 import { messageFingerprint } from '../../entity/learn-cursor.mjs';
 import { readOwnerMessages } from '../../entity/owner-messages.mjs';
-import { proposalDayPath, readDayProposals, recordProposalsWithRefs } from '../../entity/learn-proposals.mjs';
+import { hydrateProposal, proposalDayPath, readDayProposals, recordProposalsWithRefs } from '../../entity/learn-proposals.mjs';
+import { learnDay } from '../../../plugin/lib/learn.mjs';
 import { readReceipt } from '../../entity/learn-receipt.mjs';
 import { readEventsState, evRefFor, readEvidence } from '../../entity/owner-events.mjs';
 import { today } from '../../infra/time.mjs';
@@ -117,10 +118,12 @@ test('learn persists explained waiting proposals even when autoApply is true, cl
   assert.ok(proposals.every(p => p.decision.status === 'waiting'));
   assert.ok(proposals.every(p => typeof p.title === 'string' && p.recommendation === 'accept'));
   assert.deepEqual(proposals[0].answers, ['yes', 'yes', 'yes', 'yes']);
-  assert.equal(proposals[0].targets[0].ownerWords, 'always run the smoke test');
+  assert.equal(proposals[0].targets[0].ownerWords, '');
   assert.equal(proposals[0].sources[0].sourceId, 'claude:s1:e1');
 
   const ref = evRefFor('claude:s1:e1');
+  assert.equal(proposals[0].sources[0].evidenceRef, ref);
+  assert.equal(hydrateProposal(proposals[0], bank).targets[0].ownerWords, 'always run the smoke test');
   const evData = readEvidence(bank, ref);
   assert.equal(evData.msg, 'always run the smoke test');
 
@@ -242,7 +245,7 @@ test('runLearn writes durable receipt for empty and non-empty runs and orders pr
   assert.ok(resumeMatch);
   const resumeRunId = resumeMatch[1].replace(/^.*-([a-zA-Z0-9]+)\.json$/, '$1');
   const resumeReceipt = readReceipt(day, resumeRunId, bank);
-  assert.equal(resumeReceipt.groups.find(g => g.group === 'alpha').previouslyCommitted.length, 2);
+  assert.equal(resumeReceipt.groups.find(g => g.group === 'alpha').previouslyCommitted.length, 3);
 });
 
 test('partial group failure keeps successful group committed and retries failed group', async () => {
@@ -725,4 +728,209 @@ test('messageFingerprint dedups already seen messages across runs', async () => 
   });
   assert.equal(scanInput.includes('first rule'), false);
   assert.equal(scanInput.includes('second rule'), true);
+});
+
+test('incomplete scan/sort through runLearn exits 1 with partial receipt, preserves refs, and distinguishes empty success', async () => {
+  const { bank, repo, dir } = setup();
+  const day = today(new Date(NOW));
+  writeFileSync(join(dir, 'inbox.jsonl'), twoLineInbox());
+  seedCursor(bank, 'cds', { lastRunAt: '2026-12-23T00:00:00.000Z', runs: 1 });
+  const chatMsg = msg(repo, 'chat rule', { session: 's-inc', sourceEventId: 'e-inc', ms: NOW - 1000 });
+
+  const origErr = console.error;
+  console.error = () => {};
+  const scanOut = [];
+  let scanCode;
+  try {
+    scanCode = await runLearn(['--group', 'cds', '--now', new Date(NOW).toISOString(), '--since', '0'], {
+      bank,
+      out: s => scanOut.push(s),
+      reader: () => [chatMsg],
+      ask: async req => {
+        if (req.model === scanModel) return { text: 'not valid ndjson', cost: 0 };
+        return {
+          text: JSON.stringify({
+            events: [{ id: 'i1', pointIds: ['p1'] }, { id: 'i2', pointIds: ['p2'] }],
+            points: [mkProposal('p1', 'guide', 'Inbox rule one.'), mkProposal('p2', 'howto:ops.md', 'Inbox rule two.')],
+            requests: [],
+          }),
+          cost: 0,
+        };
+      },
+    });
+  } finally {
+    console.error = origErr;
+  }
+  assert.equal(scanCode, 1);
+  const scanMatch = /Receipt: (.+)/.exec(scanOut.join(''));
+  assert.ok(scanMatch);
+  const scanRunId = scanMatch[1].replace(/^.*-([a-zA-Z0-9]+)\.json$/, '$1');
+  const scanReceipt = readReceipt(day, scanRunId, bank);
+  assert.equal(scanReceipt.ok, false);
+  assert.equal(scanReceipt.groups[0].status, 'partial');
+  assert.equal(scanReceipt.groups[0].created.length, 2);
+  assert.equal(readFileSync(join(dir, 'inbox.jsonl'), 'utf8'), '');
+
+  // Second run: empty success distinguishes status 'empty' and includes only relevant previouslyCommitted refs
+  const otherDir = join(bank, 'groups', 'other');
+  mkdirSync(otherDir, { recursive: true });
+  writeFileSync(join(otherDir, 'group.json'), JSON.stringify({ repos: [], bots: [] }));
+  writeFileSync(join(otherDir, 'guide.md'), '# Other\n');
+  recordProposalsWithRefs(day, [{
+    op: 'add',
+    targets: [{ group: 'other', target: 'groups/other/guide.md', before: '', text: '- Other only.', ownerWords: '', agentReply: '' }],
+    title: 'Other', situation: 'S', rule: 'R', reason: 'Because.', recommendation: 'accept', answers: ['yes', 'yes', 'yes', 'yes'],
+  }], { bank, now: new Date(NOW).toISOString() });
+
+  const emptyOut = [];
+  const emptyCode = await runLearn(['--group', 'cds', '--now', new Date(NOW + 1000).toISOString(), '--since', new Date(NOW).toISOString()], {
+    bank, out: s => emptyOut.push(s), reader: () => [], ask: async () => { throw new Error('should not call'); },
+  });
+  assert.equal(emptyCode, 0);
+  const emptyMatch = /Receipt: (.+)/.exec(emptyOut.join(''));
+  assert.ok(emptyMatch);
+  const emptyRunId = emptyMatch[1].replace(/^.*-([a-zA-Z0-9]+)\.json$/, '$1');
+  const emptyReceipt = readReceipt(day, emptyRunId, bank);
+  assert.equal(emptyReceipt.ok, true);
+  assert.equal(emptyReceipt.groups[0].status, 'empty');
+  assert.equal(emptyReceipt.groups[0].previouslyCommitted.length, 2);
+});
+
+test('learnGroup rejects cross-event evidence binding across retries and scopes priorDecisions with original timestamps', async () => {
+  const { bank, dir } = setup();
+  const otherDir = join(bank, 'groups', 'other');
+  mkdirSync(otherDir, { recursive: true });
+  writeFileSync(join(otherDir, 'group.json'), JSON.stringify({ repos: [], bots: [] }));
+  writeFileSync(join(otherDir, 'guide.md'), '# Other\n');
+  writeFileSync(join(dir, 'inbox.jsonl'), twoLineInbox());
+  seedCursor(bank, 'cds', { runs: 1 });
+
+  const origAt = '2026-12-20T08:15:00.000Z';
+  recordProposalsWithRefs('2026-12-20', [
+    {
+      op: 'add',
+      targets: [{ group: 'cds', target: 'groups/cds/guide.md', before: '', text: '- CDS prior.', ownerWords: '', agentReply: '' }],
+      title: 'CDS prior', situation: 'S', rule: 'R', reason: 'Because.', recommendation: 'accept', answers: ['yes', 'yes', 'yes', 'yes'],
+    },
+    {
+      op: 'add',
+      targets: [{ group: 'other', target: 'groups/other/guide.md', before: '', text: '- OTHER_GROUP_SECRET_PRIOR.', ownerWords: '', agentReply: '' }],
+      title: 'Other prior', situation: 'S', rule: 'R', reason: 'Because.', recommendation: 'accept', answers: ['yes', 'yes', 'yes', 'yes'],
+    },
+    {
+      op: 'add',
+      targets: [{ group: 'other', target: 'me.md', before: '', text: '- Shared me prior.', ownerWords: '', agentReply: '' }],
+      title: 'Me prior', situation: 'S', rule: 'R', reason: 'Because.', recommendation: 'accept', answers: ['yes', 'yes', 'yes', 'yes'],
+    },
+  ], { bank, now: origAt });
+  const priorFile = proposalDayPath('2026-12-20', bank);
+  const priorRows = readDayProposals('2026-12-20', { bank });
+  for (const r of priorRows) r.decision = { status: 'accepted', at: origAt };
+  writeFileSync(priorFile, priorRows.map(r => JSON.stringify(r)).join('\n') + '\n');
+
+  let capturedInput = '';
+  let sortCalls = 0;
+  const origErr = console.error;
+  console.error = () => {};
+  let res;
+  try {
+    res = await learnGroup({
+      name: 'cds', bank, nowMs: NOW, sinceMs: 0, reader: () => [],
+      ask: async req => {
+        sortCalls++;
+        capturedInput = req.input;
+        const marker = '# events\n';
+        const start = req.input.indexOf(marker);
+        const evs = start >= 0 ? req.input.slice(start + marker.length).split('\n').filter(Boolean).map(l => JSON.parse(l)) : [];
+        const i2Ref = evs.find(e => e.id === 'i2')?.evidenceId ?? 'i2';
+        return {
+          text: JSON.stringify({
+            events: [{ id: 'i1', pointIds: ['p1'] }, { id: 'i2', pointIds: ['p2'] }],
+            points: [
+              mkProposal('p1', 'guide', 'Cross bound rule.', { evidenceIds: [sortCalls === 1 ? 'i2' : i2Ref] }),
+              mkProposal('p2', 'howto:ops.md', 'Valid rule.'),
+            ],
+            requests: [],
+          }),
+          cost: 0,
+        };
+      },
+    });
+  } finally {
+    console.error = origErr;
+  }
+  assert.ok(sortCalls >= 2, 'expected validation retry');
+  assert.equal(res.createdRefs.length, 0);
+  assert.equal(readFileSync(join(dir, 'inbox.jsonl'), 'utf8'), twoLineInbox());
+  assert.ok(capturedInput.includes(`at=${origAt}`));
+  assert.ok(capturedInput.includes('CDS prior.'));
+  assert.ok(capturedInput.includes('Shared me prior.'));
+  assert.equal(capturedInput.includes('OTHER_GROUP_SECRET_PRIOR'), false);
+});
+
+test('privacy canary stays out of raw day JSONL, cases.jsonl, and receipt while CLI and Học reader hydrate evidence', async t => {
+  const { base, bank, repo, dir } = setup();
+  const home = join(base, 'home');
+  mkdirSync(home, { recursive: true });
+  const day = today(new Date(NOW));
+  const ownerCanary = 'OWNER_CANARY_XYZ_7788';
+  const replyCanary = 'REPLY_CANARY_ABC_5566';
+  const m = msg(repo, `rule ${ownerCanary}`, {
+    before: `reply ${replyCanary}`, session: 'ses-priv', sourceEventId: 'ev-priv', sourceId: 'claude:ses-priv:ev-priv', ms: NOW - 1000,
+  });
+
+  const out = [];
+  const code = await runLearn(['--group', 'cds', '--now', new Date(NOW).toISOString(), '--since', '0'], {
+    bank,
+    out: s => out.push(s),
+    reader: () => [m],
+    ask: async req => req.model === scanModel
+      ? { text: JSON.stringify({ id: '1', result: 'keep', reason: 'Private lesson.' }), cost: 0 }
+      : { text: JSON.stringify({ events: [{ id: '1', pointIds: ['p1'] }], points: [mkProposal('p1', 'guide', 'Sanitized rule.')], requests: [] }), cost: 0 },
+  });
+  assert.equal(code, 0);
+
+  const rawDay = readFileSync(proposalDayPath(day, bank), 'utf8');
+  const rawCases = readFileSync(join(dir, 'cases.jsonl'), 'utf8');
+  const match = /Receipt: (.+)/.exec(out.join(''));
+  assert.ok(match);
+  const rawReceipt = readFileSync(match[1], 'utf8');
+  for (const raw of [rawDay, rawCases, rawReceipt]) {
+    assert.equal(raw.includes(ownerCanary), false);
+    assert.equal(raw.includes(replyCanary), false);
+  }
+
+  // CLI hydration
+  const env = { ...process.env, HOME: home, MEMORY_BANK: bank };
+  const cli = await spawnProc(process.execPath, [SCRIPT, 'group', 'proposals', '--day', day, '--json'], { env, cwd: repo, t }).done;
+  assert.equal(cli.code, 0);
+  const cliRows = JSON.parse(cli.out);
+  assert.equal(cliRows[0].targets[0].ownerWords, `rule ${ownerCanary}`);
+  assert.equal(cliRows[0].targets[0].agentReply, `reply ${replyCanary}`);
+  assert.match(cliRows[0].sources[0].evidenceRef, /^ev:[0-9a-f]{16}$/);
+
+  // Học reader hydration
+  const hydratedDay = learnDay({ day }, { bank });
+  assert.equal(hydratedDay.lines[0].targets[0].ownerWords, `rule ${ownerCanary}`);
+  assert.equal(hydratedDay.lines[0].missingEvidence, undefined);
+
+  // Missing evidence visibly flagged
+  const ref = evRefFor('claude:ses-priv:ev-priv');
+  rmSync(join(bank, '.cache', 'owner-evidence', `${ref.slice(3)}.json`));
+  const missingDay = learnDay({ day }, { bank });
+  assert.equal(missingDay.lines[0].missingEvidence, true);
+  assert.deepEqual(missingDay.lines[0].missingEvidenceRefs, [ref]);
+
+  // Legacy read without ev:<hex> still works
+  const legacyDay = '2026-12-10';
+  writeFileSync(proposalDayPath(legacyDay, bank), JSON.stringify({
+    day: legacyDay,
+    number: 1,
+    op: 'add',
+    targets: [{ group: 'cds', target: 'groups/cds/guide.md', before: '', text: '- Legacy rule.', ownerWords: 'legacy owner words', agentReply: 'legacy reply' }],
+    decision: { status: 'waiting' },
+  }) + '\n');
+  const legacyRes = learnDay({ day: legacyDay }, { bank });
+  assert.equal(legacyRes.lines[0].targets[0].ownerWords, 'legacy owner words');
+  assert.equal(legacyRes.lines[0].missingEvidence, undefined);
 });
