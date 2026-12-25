@@ -1020,3 +1020,121 @@ test('bot files are never written by a non-dry run with autoApply true', async (
   assert.equal(readFileSync(join(a, 'SOUL.md'), 'utf8'), 'soul bytes\n');
   assert.equal(readFileSync(join(a, 'MEMORY.md'), 'utf8'), 'memory bytes\n');
 });
+
+const replyEntryOf = (lines, ownerWords, { change = false } = {}) => {
+  const i = lines.findIndex(l => l.includes(`owner words: "${ownerWords}"`));
+  assert.ok(i >= 0, `no entry for ${ownerWords}`);
+  return lines[change ? i - 1 : i + 1];
+};
+
+const reportOfReplies = async ({ messages, inbox = '', sortText }) => {
+  const env = setup();
+  writeFileSync(join(env.dir, 'inbox.jsonl'), inbox);
+  const ask = async req => req.model === scanModel
+    ? { text: messages.map(m => `${m.n} | ${m.msg} | lesson ${m.n}`).join('\n'), cost: 0 }
+    : { text: sortText, cost: 0 };
+  const res = await learnGroup({ name: 'cds', bank: env.bank, nowMs: NOW, sinceMs: 0, ask, reader: () => messages });
+  assert.equal(res.error, undefined);
+  return res.report.split('\n');
+};
+
+test('each report entry carries the agent reply of its own message', async () => {
+  const w = n => `words ${n}`;
+  const messages = [1, 2, 3, 4, 5, 6].map(n => ({ ...msg(setup().repo, w(n)), n, before: `reply ${n}` }));
+  const inbox = [
+    JSON.stringify({ at: '2026-12-23T19:00:00.000Z', text: 'inbox unsure words' }),
+    JSON.stringify({ at: '2026-12-23T19:10:00.000Z', text: 'inbox kept words' }),
+    'not json at all',
+  ].join('\n') + '\n';
+  const lines = await reportOfReplies({
+    messages, inbox,
+    sortText: [
+      `1 | ADD | guide | Line one.`,
+      `2 | ME | Me line.`,
+      `3 | FACT | Fact text.`,
+      `4 | UNSURE | open question`,
+      `5 | ADD | howto:nope.md | x`,
+      `i1 | UNSURE | inbox question`,
+    ].join('\n'),
+  });
+  assert.equal(replyEntryOf(lines, w(1), { change: true }), '    agent reply: "reply 1"');
+  assert.equal(replyEntryOf(lines, w(2)), '  - agent reply: "reply 2"');
+  assert.equal(replyEntryOf(lines, w(3)), '  - agent reply: "reply 3"');
+  assert.equal(replyEntryOf(lines, w(4)), '  - agent reply: "reply 4"');
+  assert.equal(replyEntryOf(lines, w(5)), '  - agent reply: "reply 5"');
+  assert.equal(replyEntryOf(lines, w(6)), '  - agent reply: "reply 6"');
+  assert.equal(replyEntryOf(lines, 'inbox unsure words'), '  - agent reply: none');
+  assert.equal(replyEntryOf(lines, 'inbox kept words'), '  - agent reply: none');
+  assert.equal(replyEntryOf(lines, 'not json at all'), '  - agent reply: none');
+});
+
+test('a skipped dropped line carries its own agent reply', async () => {
+  const env = setup();
+  dropLesson('cds', 'Never do the thing.', env.bank);
+  const messages = [{ ...msg(env.repo, 'do the thing'), before: 'dropped reply' }];
+  const ask = async req => req.model === scanModel
+    ? { text: '1 | do the thing | Do the thing.', cost: 0 }
+    : { text: '1 | ADD | guide | Never do the thing.', cost: 0 };
+  const res = await learnGroup({ name: 'cds', bank: env.bank, nowMs: NOW, sinceMs: 0, ask, reader: () => messages });
+  const lines = res.report.split('\n');
+  assert.ok(lines.some(l => l.includes('skipped dropped line')));
+  assert.equal(replyEntryOf(lines, 'do the thing'), '  - agent reply: "dropped reply"');
+});
+
+test('a long agent reply keeps its last 600 characters', async () => {
+  const before = `${'A'.repeat(50)}${'B'.repeat(600)}`;
+  const lines = await reportOfReplies({
+    messages: [{ ...msg(setup().repo, 'long words'), before }],
+    sortText: '1 | FACT | Fact text.',
+  });
+  assert.equal(replyEntryOf(lines, 'long words'), `  - agent reply: "${'B'.repeat(600)}"`);
+});
+
+test('a multi-line agent reply stays on one line', async () => {
+  const lines = await reportOfReplies({
+    messages: [{ ...msg(setup().repo, 'tall words'), before: 'first line\n\n  second line\nthird' }],
+    sortText: '1 | FACT | Fact text.',
+  });
+  assert.equal(replyEntryOf(lines, 'tall words'), '  - agent reply: "first line second line third"');
+});
+
+test('an empty agent reply reads none', async () => {
+  const lines = await reportOfReplies({
+    messages: [{ ...msg(setup().repo, 'quiet words'), before: '  ' }],
+    sortText: '1 | FACT | Fact text.',
+  });
+  assert.equal(replyEntryOf(lines, 'quiet words'), '  - agent reply: none');
+});
+
+test('a shared-bot handoff nobody accepted carries the agent reply', async () => {
+  const base = tmp('group-learn-handoff-reply-');
+  const bank = join(base, 'bank');
+  const bot = join(base, 'bot');
+  mkdirSync(bot, { recursive: true });
+  for (const name of ['alpha', 'beta']) {
+    const dir = join(bank, 'groups', name);
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, 'group.json'), JSON.stringify({ repos: [], bots: [bot] }));
+    writeFileSync(join(dir, 'guide.md'), `# ${name}\n`);
+    writeFileSync(join(dir, 'cases.jsonl'), '');
+    writeFileSync(join(dir, 'inbox.jsonl'), '');
+    seedCursor(bank, name, { runs: 3 });
+  }
+  const msgs = [{ n: 1, ms: NOW - 1000, d: '2026-12-23T19:59', cli: 'claude', cwd: bot, before: 'handoff reply', msg: 'handoff words' }];
+  const printed = [];
+  let scanCalls = 0;
+  await runLearn(['--now', new Date(NOW).toISOString(), '--since', new Date(NOW - 60_000).toISOString()], {
+    bank,
+    out: s => printed.push(s),
+    reader: () => msgs,
+    ask: async req => {
+      if (req.model === scanModel) {
+        scanCalls += 1;
+        return scanCalls === 1 ? { text: '1 | handoff words | Beta rule.', cost: 0 } : { text: 'NONE', cost: 0 };
+      }
+      return { text: '1 | OTHER_GROUP | beta | belongs to beta', cost: 0 };
+    },
+  });
+  const lines = printed.join('').split('\n');
+  assert.equal(replyEntryOf(lines, 'handoff words'), '  - agent reply: "handoff reply"');
+});
