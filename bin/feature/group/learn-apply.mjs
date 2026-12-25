@@ -1,12 +1,13 @@
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { guidePath, howtoDir, findDroppedCase, mePath } from '../../entity/group-memory.mjs';
-import { compareEventToRejection } from '../../entity/learn-incidents.mjs';
+import { INCIDENT_CAUSES, compareEventToRejection } from '../../entity/learn-incidents.mjs';
 import { appendLine, findLineIndex, hasLine, replaceLine, stripDash } from '../../entity/rule-text.mjs';
 import { clipText } from './learn-model.mjs';
 
 const HOWTO_RE = /^[a-z0-9]+(-[a-z0-9]+)*\.md$/;
 const DEC_ID_RE = /^dec:(\d{4}-\d{2}-\d{2})#(\d+)$/;
+const RULE_ID_RE = /^(.+)#L(\d+)$/;
 
 export function loadFiles(name, bank) {
   const files = new Map();
@@ -206,19 +207,30 @@ export function applyPoints({
       continue;
     }
     if (p.kind === 'repeat') {
-      const repeatText = stripDash(String(p.reason ?? '').trim());
-      const repeatTarget = `groups/${name}/guide.md`;
+      const ruleId = typeof p.existingRuleId === 'string' ? p.existingRuleId.trim() : '';
+      const m = RULE_ID_RE.exec(ruleId);
+      if (!m) continue;
+      const prefix = m[1];
+      const lineNumber = Number(m[2]);
+      if (!Number.isInteger(lineNumber) || lineNumber < 1) continue;
+      const info = loadTargetInfo(files, name, bank, prefix);
+      if (!info || info.isNew) continue;
+      const lines = info.before.split('\n');
+      if (lineNumber > lines.length) continue;
+      const repeatText = stripDash(lines[lineNumber - 1]);
+      if (!repeatText) continue;
       const repeatKind = p.signal === 'correction' || p.signal === 'reminder' ? p.signal : 'other';
+      const repeatCause = INCIDENT_CAUSES.includes(p.cause) ? p.cause : 'unknown';
       plannedIncidents.push({
-        lessonKey: `${repeatTarget}\0${repeatText.toLowerCase()}`,
+        lessonKey: `${info.targetPath}\0${repeatText.toLowerCase()}`,
         group: name,
-        target: repeatTarget,
+        target: info.targetPath,
         text: repeatText,
         sourceId: primarySource.sourceId ?? null,
         evidenceRef: primarySource.evidenceRef ?? null,
         eventAt: primarySource.at ?? null,
         kind: repeatKind,
-        cause: p.cause ?? 'unknown',
+        cause: repeatCause,
       });
       continue;
     }
@@ -232,6 +244,7 @@ export function applyPoints({
       const priorDecision = findPriorDecision(p.evidenceIds, priorDecisionsById);
       /** @type {Record<string, any> | null} */
       let effectivePriorDecision = priorDecision;
+      let effectiveSources = sources;
       let reconsideration = false;
       let beforeLine = '';
       let afterLine = '';
@@ -247,7 +260,8 @@ export function applyPoints({
           const rejectionAt = priorDecision?.status === 'rejected'
             ? priorDecision.at
             : (droppedCase?.droppedAt || droppedCase?.at || null);
-          if (compareEventToRejection(primarySource.at, rejectionAt) !== 'after') {
+          const afterSources = sources.filter(s => compareEventToRejection(s.at, rejectionAt) === 'after');
+          if (afterSources.length === 0) {
             unsure.push({
               text: 'skipped dropped line: event time is not after rejection',
               words: primarySource.ownerWords,
@@ -255,6 +269,7 @@ export function applyPoints({
             });
             continue;
           }
+          effectiveSources = afterSources;
           reconsideration = true;
           if (!effectivePriorDecision) {
             effectivePriorDecision = { status: 'rejected', at: rejectionAt, source: 'cases.jsonl' };
@@ -262,6 +277,7 @@ export function applyPoints({
         }
         if (info.target !== 'me' && !info.isNew && hasLine(info.before, line)) {
           const cleanLine = stripDash(line);
+          const dupKind = p.signal === 'correction' ? 'correction' : (p.signal === 'reminder' ? 'reminder' : 'ambiguous');
           plannedIncidents.push({
             lessonKey: `${info.targetPath}\0${cleanLine.toLowerCase()}`,
             group: name,
@@ -270,7 +286,7 @@ export function applyPoints({
             sourceId: primarySource.sourceId ?? null,
             evidenceRef: primarySource.evidenceRef ?? null,
             eventAt: primarySource.at ?? null,
-            kind: 'correction',
+            kind: dupKind,
             cause: 'unknown',
           });
           continue;
@@ -311,7 +327,7 @@ export function applyPoints({
         continue;
       }
 
-      pendingProposals.push({ p, info, sources, beforeLine, afterLine, priorDecision: effectivePriorDecision, reconsideration });
+      pendingProposals.push({ p, info, sources: effectiveSources, beforeLine, afterLine, priorDecision: effectivePriorDecision, reconsideration });
     }
   }
 

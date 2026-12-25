@@ -55,11 +55,17 @@ function proposalMatchesGroup(p, group) {
 }
 
 /** @param {Record<string, any>} p */
-function proposalTimestampMs(p) {
-  const at = typeof p?.decision?.at === 'string' ? Date.parse(p.decision.at) : NaN;
+function proposalCreatedMs(p) {
+  const at = typeof p?.createdAt === 'string' ? Date.parse(p.createdAt) : NaN;
   if (Number.isFinite(at)) return at;
   const dayMs = typeof p?.day === 'string' ? Date.parse(`${p.day}T00:00:00.000Z`) : NaN;
   return Number.isFinite(dayMs) ? dayMs : null;
+}
+
+/** @param {Record<string, any>} p @param {number | null} createdMs */
+function proposalDecidedMs(p, createdMs) {
+  const at = typeof p?.decision?.at === 'string' ? Date.parse(p.decision.at) : NaN;
+  return Number.isFinite(at) ? at : createdMs;
 }
 
 /**
@@ -100,19 +106,24 @@ export function buildLearnReport({
 
   for (const p of groupProposals) {
     const status = p?.decision?.status ?? 'waiting';
-    const tsMs = proposalTimestampMs(p);
-    const inWindow = sinceMs === undefined || (tsMs !== null && tsMs >= sinceMs && tsMs <= nowMs);
+    const createdMs = proposalCreatedMs(p);
+    const decidedMs = proposalDecidedMs(p, createdMs);
+    const createdInWindow = sinceMs === undefined || (createdMs !== null && createdMs >= sinceMs && createdMs <= nowMs);
+    const decidedInWindow = sinceMs === undefined || (decidedMs !== null && decidedMs >= sinceMs && decidedMs <= nowMs);
+    if (createdInWindow) newCount++;
     if (status === 'waiting') {
       waitingCount++;
-      if (tsMs !== null && (oldestPendingMs === null || tsMs < oldestPendingMs)) {
-        oldestPendingMs = tsMs;
-        oldestPendingAt = typeof p?.decision?.at === 'string' ? p.decision.at : new Date(tsMs).toISOString();
+      const hasCreatedAt = typeof p?.createdAt === 'string' && Number.isFinite(Date.parse(p.createdAt));
+      const pendingMs = hasCreatedAt ? createdMs : (decidedMs ?? createdMs);
+      if (pendingMs !== null && (oldestPendingMs === null || pendingMs < oldestPendingMs)) {
+        oldestPendingMs = pendingMs;
+        oldestPendingAt = hasCreatedAt
+          ? p.createdAt
+          : (typeof p?.decision?.at === 'string' ? p.decision.at : new Date(pendingMs).toISOString());
       }
-      if (inWindow) newCount++;
       continue;
     }
-    if (!inWindow) continue;
-    newCount++;
+    if (!decidedInWindow) continue;
     decidedCount++;
     if (status === 'accepted') acceptedCount++;
     else if (status === 'rejected') rejectedCount++;
@@ -146,8 +157,9 @@ export function buildLearnReport({
     : 0;
   let improvement = { comparable: false, status: 'insufficient_denominator', delta: null };
   if (safeOpps > 0 && baseOpps > 0) {
-    const baseErrors = Number(baseline?.confirmedViolations ?? baseline?.corrections ?? 0);
-    const curErrors = incSummary.confirmedViolations || incSummary.corrections;
+    const useConfirmed = baseline?.confirmedViolations !== undefined;
+    const baseErrors = Number(useConfirmed ? baseline.confirmedViolations : (baseline?.corrections ?? 0));
+    const curErrors = useConfirmed ? incSummary.confirmedViolations : incSummary.corrections;
     improvement = {
       comparable: true,
       status: 'compared',
@@ -166,6 +178,11 @@ export function buildLearnReport({
         const gMs = Date.parse(String(groupEntry.at ?? ''));
         if (Number.isFinite(gMs) && (gMs < sinceMs || gMs > nowMs)) continue;
       }
+    } else if (sinceMs !== undefined) {
+      const timestamps = Object.values(entry.groups ?? {})
+        .map(g => Date.parse(String(g?.at ?? '')))
+        .filter(Number.isFinite);
+      if (timestamps.length > 0 && !timestamps.some(t => t >= sinceMs && t <= nowMs)) continue;
     }
     eventsSeen++;
     const prefix = sourceId.split(':', 1)[0];

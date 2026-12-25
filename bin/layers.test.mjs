@@ -40,7 +40,6 @@ export const EXPORT_ALLOWLIST = [
   { file: 'bin/entity/guard.mjs', name: 'declVersion', reason: 'test checks 8-hex declaration hash stability' },
   { file: 'bin/entity/learn-incidents.mjs', name: 'INCIDENT_VERSION', reason: 'exported contract constant verified by unit tests' },
   { file: 'bin/entity/learn-incidents.mjs', name: 'INCIDENT_KINDS', reason: 'exported contract constant verified by unit tests' },
-  { file: 'bin/entity/learn-incidents.mjs', name: 'INCIDENT_CAUSES', reason: 'exported contract constant verified by unit tests' },
   { file: 'bin/entity/learn-incidents.mjs', name: 'incidentsPath', reason: 'test checks private incidents store path and file mode' },
   { file: 'bin/entity/learn-receipt.mjs', name: 'receiptPath', reason: 'test verifies receipt path layout and input validation' },
   { file: 'bin/entity/learn-receipt.mjs', name: 'readReceipt', reason: 'test verifies durable receipt round-trip and missing vs empty' },

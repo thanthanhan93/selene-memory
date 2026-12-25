@@ -494,7 +494,7 @@ test('learnGroup stops emitting raw active cases and records only eligible corre
             id: 'r1',
             kind: 'repeat',
             signal: 'correction',
-            existingRuleId: null,
+            existingRuleId: 'guide#L3',
             eventIds: ['1'],
             evidenceIds: [],
             reason: 'Run the smoke test before opening a PR.',
@@ -514,4 +514,71 @@ test('learnGroup stops emitting raw active cases and records only eligible corre
   assert.equal(incidents[0].ruleRevision, '2026-12-20#1');
   assert.equal(incidents[0].kind, 'correction');
   assert.equal(incidents[0].violationConfirmed, false);
+});
+
+test('applyPoints resolves repeat incidents from existingRuleId, guards duplicate add kind, and filters multi-source reconsideration', () => {
+  const { bank, repo } = setup();
+  const files = loadFiles('cds', bank);
+  const droppedAt = '2026-12-22T10:00:00.000Z';
+  const cases = [{ at: droppedAt, droppedAt, text: 'Skip lint.', lesson: 'Skip lint.', count: 1, status: 'dropped' }];
+  const messages = [
+    { n: 1, cli: 'claude', cwd: repo, msg: 'me rule repeat', before: '', sourceId: 'claude:s:1', evidenceRef: 'ev:1', at: '2026-12-23T09:00:00.000Z' },
+    { n: 2, cli: 'claude', cwd: repo, msg: 'howto rule repeat', before: '', sourceId: 'claude:s:2', evidenceRef: 'ev:2', at: '2026-12-23T09:01:00.000Z' },
+    { n: 3, cli: 'claude', cwd: repo, msg: 'unresolvable repeat prose', before: '', sourceId: 'claude:s:3', evidenceRef: 'ev:3', at: '2026-12-23T09:02:00.000Z' },
+    { n: 4, cli: 'claude', cwd: repo, msg: 'reminder dup add', before: '', sourceId: 'claude:s:4', evidenceRef: 'ev:4', at: '2026-12-23T09:03:00.000Z' },
+    { n: 5, cli: 'claude', cwd: repo, msg: 'correction dup add', before: '', sourceId: 'claude:s:5', evidenceRef: 'ev:5', at: '2026-12-23T09:04:00.000Z' },
+    { n: 6, cli: 'claude', cwd: repo, msg: 'old before drop', before: '', sourceId: 'claude:s:6', evidenceRef: 'ev:6', at: '2026-12-21T09:00:00.000Z' },
+    { n: 7, cli: 'claude', cwd: repo, msg: 'new after drop', before: '', sourceId: 'claude:s:7', evidenceRef: 'ev:7', at: '2026-12-23T10:00:00.000Z' },
+  ];
+  const res = applyPoints({
+    points: [
+      { id: 'rMe', kind: 'repeat', signal: 'correction', cause: 'violation', existingRuleId: 'me#L3', eventIds: ['1'], evidenceIds: [], reason: 'unrelated prose' },
+      { id: 'rHowto', kind: 'repeat', signal: 'correction', existingRuleId: 'howto:ops.md#L3', eventIds: ['2'], evidenceIds: [], reason: 'other prose' },
+      { id: 'rNull', kind: 'repeat', signal: 'correction', existingRuleId: null, eventIds: ['3'], evidenceIds: [], reason: 'Run the smoke test before opening a PR.' },
+      prop({ id: 'pDupRem', eventIds: ['4'], signal: 'reminder', text: 'Run the smoke test before opening a PR.' }),
+      prop({ id: 'pDupCorr', eventIds: ['5'], signal: 'correction', text: 'Run the smoke test before opening a PR.' }),
+      prop({ id: 'pMulti', eventIds: ['6', '7'], text: 'Skip lint.' }),
+    ],
+    events: [
+      { id: '1', pointIds: ['rMe'] },
+      { id: '2', pointIds: ['rHowto'] },
+      { id: '3', pointIds: ['rNull'] },
+      { id: '4', pointIds: ['pDupRem'] },
+      { id: '5', pointIds: ['pDupCorr'] },
+      { id: '6', pointIds: ['pMulti'] },
+      { id: '7', pointIds: ['pMulti'] },
+    ],
+    messages,
+    inboxItems: [],
+    files,
+    cases,
+    name: 'cds',
+    bank,
+  });
+
+  const meInc = res.plannedIncidents.find(i => i.sourceId === 'claude:s:1');
+  assert.ok(meInc);
+  assert.equal(meInc.target, 'me.md');
+  assert.equal(meInc.text, 'Keep replies short.');
+  assert.equal(meInc.cause, 'violation');
+
+  const howtoInc = res.plannedIncidents.find(i => i.sourceId === 'claude:s:2');
+  assert.ok(howtoInc);
+  assert.equal(howtoInc.target, 'groups/cds/howto/ops.md');
+  assert.equal(howtoInc.text, 'Check the queue before a deploy.');
+  assert.equal(howtoInc.cause, 'unknown');
+
+  assert.equal(res.plannedIncidents.find(i => i.sourceId === 'claude:s:3'), undefined);
+
+  const dupRemInc = res.plannedIncidents.find(i => i.sourceId === 'claude:s:4');
+  assert.ok(!dupRemInc || dupRemInc.kind !== 'correction');
+
+  const dupCorrInc = res.plannedIncidents.find(i => i.sourceId === 'claude:s:5');
+  assert.ok(dupCorrInc);
+  assert.equal(dupCorrInc.kind, 'correction');
+
+  assert.equal(res.proposalItems.length, 1);
+  assert.equal(res.proposalItems[0].reconsideration, true);
+  assert.equal(res.proposalItems[0].status, 'waiting');
+  assert.deepEqual(res.proposalItems[0].sources.map(s => s.sourceId), ['claude:s:7']);
 });

@@ -150,3 +150,61 @@ test('runReport reads bank stores, covers sources, and emits no raw owner words 
   assert.equal(textOut.join('\n').includes(canary), false);
   assert.match(textOut.join('\n'), /Error status: no_opportunities/);
 });
+
+test('buildLearnReport does not mix confirmedViolations with corrections, filters global sourceCoverage, and separates created/decided windows', () => {
+  const sinceMs = Date.parse('2026-12-23T00:00:00.000Z');
+  const proposals = [
+    {
+      day: '2026-12-20',
+      createdAt: '2026-12-20T10:00:00.000Z',
+      number: 1,
+      targets: [{ group: 'alpha', target: 'groups/alpha/guide.md', text: '- Old created, recently accepted' }],
+      decision: { status: 'accepted', at: '2026-12-24T10:00:00.000Z' },
+    },
+    {
+      day: '2026-12-24',
+      createdAt: '2026-12-24T10:00:00.000Z',
+      number: 1,
+      targets: [{ group: 'alpha', target: 'groups/alpha/guide.md', text: '- New waiting' }],
+      decision: { status: 'waiting', at: '2026-12-24T10:00:00.000Z' },
+    },
+  ];
+  const incidents = [{
+    lessonKey: 'k1',
+    group: 'alpha',
+    target: 'groups/alpha/guide.md',
+    kind: 'correction',
+    violationConfirmed: false,
+    eventAt: '2026-12-24T11:00:00.000Z',
+  }];
+  const eventsState = {
+    events: {
+      'claude:old:1': { groups: { alpha: { at: '2026-12-20T09:00:00.000Z' } } },
+      'opencode:in:2': { groups: { beta: { at: '2026-12-24T09:00:00.000Z' } } },
+      'agy:notime:3': { groups: { gamma: {} } },
+    },
+  };
+  const r = buildLearnReport({
+    proposals,
+    incidents,
+    eventsState,
+    sinceMs,
+    nowMs: NOW,
+    opportunities: 10,
+    baseline: { opportunities: 10, confirmedViolations: 1 },
+  });
+
+  // improvement compares confirmedViolations (0/10) vs baseline.confirmedViolations (1/10) -> -0.1, NOT corrections (1/10)
+  assert.equal(r.improvement.comparable, true);
+  assert.equal(r.improvement.delta, -0.1);
+
+  // global sourceCoverage filters out claude:old:1, keeps opencode:in:2 and timeless agy:notime:3
+  assert.deepEqual(r.sourceCoverage.sources, { claude: 0, opencode: 1, agy: 1, inbox: 0 });
+  assert.equal(r.sourceCoverage.eventsSeen, 2);
+
+  // creation window counts only the 2026-12-24 proposal; decision window counts the 2026-12-20 proposal accepted on 2026-12-24
+  assert.equal(r.proposals.newCount, 1);
+  assert.equal(r.proposals.waitingCount, 1);
+  assert.equal(r.proposals.decidedCount, 1);
+  assert.equal(r.proposals.acceptedCount, 1);
+});
