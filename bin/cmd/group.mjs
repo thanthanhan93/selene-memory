@@ -1,4 +1,4 @@
-import { groupMain } from '../feature/setup/group.mjs';
+import { groupMain } from '../feature/group/group.mjs';
 
 export default {
   needsBank: false,
