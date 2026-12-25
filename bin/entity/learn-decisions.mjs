@@ -493,8 +493,8 @@ function applySingleLocked(proposal, status, { reason, at, bank, onlyIfWaiting }
 }
 
 /**
- * Processes every requested proposal number under fixed-order locks (proposals lock, then sorted group write locks).
- * Never aborts remaining numbers when one fails; returns per-number results.
+ * Processes every requested proposal number under fixed-order locks (sorted group write locks, then proposals lock).
+ * Re-reads the day file inside the locks and never aborts remaining numbers when one fails.
  * @param {string} day
  * @param {{ numbers: number[], status: string, reason?: string, at?: string }} opts
  * @param {{ bank?: string, onlyIfWaiting?: boolean }} [ctx]
@@ -520,44 +520,62 @@ export function applyDecisionsBatch(
     throw new Error(`invalid timestamp ${String(at)}`);
   }
 
-  return withProposalsLock(bank, () => {
-    const file = proposalDayPath(day, bank);
+  const file = proposalDayPath(day, bank);
+  for (let attempt = 0; attempt < 3; attempt++) {
     if (!existsSync(file)) throw new Error(`no proposals for day ${day}`);
-    const proposals = readDayFile(file, day);
-    const byNumber = new Map(proposals.map(p => [p.number, p]));
+    const initialProposals = readDayFile(file, day);
+    const initialByNumber = new Map(initialProposals.map(p => [p.number, p]));
 
     const lockNamesSet = new Set();
     for (const n of numbers) {
-      const p = byNumber.get(n);
+      const p = initialByNumber.get(n);
       if (p) for (const name of lockNamesForProposal(p)) lockNamesSet.add(name);
     }
     const lockNames = [...lockNamesSet].sort();
 
-    return withSortedGroupLocks(lockNames, bank, () => {
-      /** @type {Array<{ number: number, ok: boolean, status: string, message?: string, stale?: boolean }>} */
-      const results = [];
-      let dirty = false;
+    const outcome = withSortedGroupLocks(lockNames, bank, () =>
+      withProposalsLock(bank, () => {
+        if (!existsSync(file)) throw new Error(`no proposals for day ${day}`);
+        const proposals = readDayFile(file, day);
+        const byNumber = new Map(proposals.map(p => [p.number, p]));
 
-      for (const n of numbers) {
-        const proposal = byNumber.get(n);
-        if (!proposal) {
-          results.push({ number: n, ok: false, status: 'missing', message: `unknown proposal number ${n} for day ${day}` });
-          continue;
+        for (const n of numbers) {
+          const p = byNumber.get(n);
+          if (!p) continue;
+          for (const name of lockNamesForProposal(p)) {
+            if (!lockNamesSet.has(name)) return null;
+          }
         }
-        const beforeDecision = JSON.stringify(proposal.decision ?? null);
-        const res = applySingleLocked(proposal, status, { reason, at, bank, onlyIfWaiting });
-        if (JSON.stringify(proposal.decision ?? null) !== beforeDecision) dirty = true;
-        results.push(res);
-      }
 
-      if (dirty) {
-        writeDayFile(file, proposals);
-        updateIndexForDay(day, proposals, bank);
-      }
+        /** @type {Array<{ number: number, ok: boolean, status: string, message?: string, stale?: boolean }>} */
+        const results = [];
+        let dirty = false;
 
-      return { ok: results.every(r => r.ok), results, proposals };
-    });
-  });
+        for (const n of numbers) {
+          const proposal = byNumber.get(n);
+          if (!proposal) {
+            results.push({ number: n, ok: false, status: 'missing', message: `unknown proposal number ${n} for day ${day}` });
+            continue;
+          }
+          const beforeDecision = JSON.stringify(proposal.decision ?? null);
+          const res = applySingleLocked(proposal, status, { reason, at, bank, onlyIfWaiting });
+          if (JSON.stringify(proposal.decision ?? null) !== beforeDecision) dirty = true;
+          results.push(res);
+        }
+
+        if (dirty) {
+          writeDayFile(file, proposals);
+          updateIndexForDay(day, proposals, bank);
+        }
+
+        return { ok: results.every(r => r.ok), results, proposals };
+      })
+    );
+
+    if (outcome !== null) return outcome;
+  }
+
+  throw new Error(`proposals for day ${day} changed targets repeatedly while acquiring locks; retry`);
 }
 
 /** @param {{ bank?: string }} [opts] */

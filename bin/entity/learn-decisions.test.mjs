@@ -1,5 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
 import {
   existsSync,
   mkdirSync,
@@ -342,6 +343,68 @@ test('applyDecisionsBatch processes remaining numbers when one fails', () => {
   assert.equal(stored[1].decision.status, 'waiting');
   assert.match(stored[1].decision.reason, /line not found/i);
   assert.equal(stored[2].decision.status, 'accepted');
+});
+
+function runWorkerScript(code, env = {}) {
+  return new Promise((resolve, reject) => {
+    const child = spawn(process.execPath, ['--input-type=module', '-e', code], {
+      env: { ...process.env, ...env },
+      stdio: ['ignore', 'pipe', 'pipe'],
+    });
+    let stdout = '';
+    let stderr = '';
+    child.stdout.on('data', d => { stdout += d; });
+    child.stderr.on('data', d => { stderr += d; });
+    child.on('error', reject);
+    child.on('close', exitCode => resolve({ exitCode, stdout, stderr }));
+  });
+}
+
+test('applyDecisionsBatch acquires group lock before proposals lock and does not deadlock with learn commit', async () => {
+  const { bank } = makeBank();
+  const guide = join(bank, 'groups', 'alpha', 'guide.md');
+  writeFileSync(guide, '# Alpha\n');
+
+  recordProposals(DAY, [
+    { group: 'alpha', op: 'add', target: 'groups/alpha/guide.md', before: '', text: '- Concurrent decision.' },
+  ], { bank, now: AT });
+
+  const gmUrl = new URL('./group-memory.mjs', import.meta.url).href;
+  const lpUrl = new URL('./learn-proposals.mjs', import.meta.url).href;
+  const ldUrl = new URL('./learn-decisions.mjs', import.meta.url).href;
+
+  // Process A mirrors commitGroupRun: group lock first, brief hold, then proposals lock.
+  const learnProc = runWorkerScript(`
+    import { withGroupWriteLock } from ${JSON.stringify(gmUrl)};
+    import { recordProposals } from ${JSON.stringify(lpUrl)};
+    const bank = ${JSON.stringify(bank)};
+    const sleep = ms => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+    withGroupWriteLock('alpha', bank, () => {
+      console.log('group_locked');
+      sleep(250);
+      recordProposals(${JSON.stringify(DAY)}, [
+        { group: 'alpha', op: 'add', target: 'groups/alpha/guide.md', before: '', text: '- Concurrent proposal.' },
+      ], { bank, now: ${JSON.stringify(AT)} });
+    });
+  `);
+
+  // Wait briefly so Process A holds the group lock while Process B starts applyDecisionsBatch.
+  await new Promise(r => setTimeout(r, 80));
+
+  const decideProc = runWorkerScript(`
+    import { applyDecisionsBatch } from ${JSON.stringify(ldUrl)};
+    const res = applyDecisionsBatch(${JSON.stringify(DAY)}, { numbers: [1], status: 'accepted', at: ${JSON.stringify(AT)} }, { bank: ${JSON.stringify(bank)} });
+    if (!res.ok) throw new Error(JSON.stringify(res.results));
+  `);
+
+  const [learnRes, decideRes] = await Promise.all([learnProc, decideProc]);
+  assert.equal(learnRes.exitCode, 0, learnRes.stderr);
+  assert.equal(decideRes.exitCode, 0, decideRes.stderr);
+  assert.equal(readFileSync(guide, 'utf8'), '# Alpha\n- Concurrent decision.\n');
+  const stored = readDayProposals(DAY, { bank });
+  assert.equal(stored.length, 2);
+  assert.equal(stored[0].decision.status, 'accepted');
+  assert.equal(stored[1].decision.status, 'waiting');
 });
 
 test('applyDecisionsBatch acquires group write lock and does not overwrite while lock is held', () => {

@@ -433,6 +433,7 @@ test('sidebar and reader CSS keep day label left-aligned and header status tag v
   assert.match(readerCss, /\.lh\{[^}]*align-items:center/);
   assert.match(readerCss, /\.lh h1\{[^}]*line-height:1\.25/);
   assert.match(readerCss, /\.lh \.tag\{[^}]*line-height:1\.25/);
+  assert.match(readerCss, /\.tag\.wait\{[^}]*margin-bottom:0/);
 });
 
 test('file view shows day per row and clicking a waiting line opens its day', async () => {
