@@ -187,7 +187,7 @@
   function renderTabs() {
     const btns = document.querySelectorAll('#stab [data-stab]');
     for (const b of btns) {
-      b.setAttribute('aria-selected', b.dataset.stab === tab ? 'true' : 'false');
+      b.setAttribute('aria-selected', /** @type {HTMLElement} */ (b).dataset.stab === tab ? 'true' : 'false');
     }
     const bdg = $('#lbdg');
     if (bdg) {

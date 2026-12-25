@@ -43,6 +43,10 @@ function median(values) {
   return sorted.length % 2 === 1 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2;
 }
 
+/**
+ * @param {() => any} fn
+ * @param {{ before?: (i: number) => void }} [opts]
+ */
 function measure(fn, { before } = {}) {
   const times = [];
   let last;

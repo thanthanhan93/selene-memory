@@ -53,7 +53,7 @@ export async function openLearn(input, host, panels) {
     throw invalid('Chế độ không hợp lệ');
   }
   const id = `${Date.now()}-${++reqSeq}`;
-  lastView = { kind: 'learn', mode, key, id };
+  lastView = { kind: 'learn', mode, key: /** @type {string} */ (key), id };
   const opened = await openReader(host);
   if (typeof panels?.post === 'function') panels.post('bank.learn', { mode, key, id });
   return { ok: true, mode, key, id, opened: opened.ok, message: opened.ok ? '' : opened.message };
