@@ -158,7 +158,7 @@ test('leftover tmp files are ignored and failed write leaves original file intac
   }
 });
 
-test('dedup merges two groups proposing the same rule for me.md and guide.md', () => {
+test('dedup merges same-scope rules (me.md across groups, same group guide.md) and keeps distinct scopes separate', () => {
   const bank = makeBank();
   assert.equal(ruleDedupKey('add', '-  Keep   replies short'), ruleDedupKey('add', 'keep replies short'));
 
@@ -191,6 +191,16 @@ test('dedup merges two groups proposing the same rule for me.md and guide.md', (
       agentReply: '',
     },
     {
+      group: 'alpha',
+      op: 'add',
+      target: 'groups/alpha/guide.md',
+      before: '',
+      text: 'run lint before push.',
+      ownerWords: 'run lint again',
+      agentReply: '',
+      sources: [{ sourceId: 'claude:s2:e2', at: AT2 }],
+    },
+    {
       group: 'beta',
       op: 'add',
       target: 'groups/beta/guide.md',
@@ -201,43 +211,106 @@ test('dedup merges two groups proposing the same rule for me.md and guide.md', (
     },
     {
       group: 'alpha',
-      op: 'delete',
-      target: 'groups/alpha/guide.md',
-      before: '- Obsolete line.',
-      text: '',
-      ownerWords: 'drop obsolete',
+      op: 'add',
+      target: 'groups/alpha/howto/ops.md',
+      before: '',
+      text: 'run lint before push.',
+      ownerWords: 'lint in ops',
       agentReply: '',
     },
     {
-      group: 'beta',
-      op: 'delete',
-      target: 'groups/beta/guide.md',
-      before: 'obsolete line.',
-      text: '',
-      ownerWords: 'drop obsolete',
+      group: 'alpha',
+      op: 'add',
+      target: 'me.md',
+      before: '',
+      text: 'run lint before push.',
+      ownerWords: 'lint globally',
       agentReply: '',
     },
   ], { bank, now: AT });
 
   const back = readDayProposals(DAY, { bank });
-  assert.equal(back.length, 3);
+  assert.equal(back.length, 5);
   assert.equal(back[0].number, 1);
-  assert.equal(back[0].group, undefined);
-  assert.equal(back[0].groups, undefined);
-  assert.equal(back[0].target, undefined);
   assert.deepEqual(back[0].targets, [
     { group: 'alpha', target: 'me.md', before: '', text: 'Keep replies short.', ownerWords: 'keep replies short', agentReply: '' },
     { group: 'beta', target: 'me.md', before: '', text: '-  keep   replies short.', ownerWords: 'be brief', agentReply: '' },
   ]);
   assert.equal(back[1].number, 2);
-  assert.deepEqual(back[1].targets.map(t => t.group), ['alpha', 'beta']);
-  assert.deepEqual(back[1].targets.map(t => t.target), ['groups/alpha/guide.md', 'groups/beta/guide.md']);
-  assert.equal(back[2].number, 3);
-  assert.deepEqual(back[2].targets.map(t => t.group), ['alpha', 'beta']);
-  assert.deepEqual(back[2].targets.map(t => t.target), ['groups/alpha/guide.md', 'groups/beta/guide.md']);
+  assert.deepEqual(back[1].targets.map(t => t.target), ['groups/alpha/guide.md', 'groups/alpha/guide.md']);
+  assert.equal(back[1].sources.length, 1);
+  assert.equal(back[2].targets[0].target, 'groups/beta/guide.md');
+  assert.equal(back[3].targets[0].target, 'groups/alpha/howto/ops.md');
+  assert.equal(back[4].targets[0].target, 'me.md');
 
   const betaHits = listProposalsByFile('groups/beta/guide.md', { bank });
-  assert.deepEqual(betaHits.map(p => p.number), [2, 3]);
+  assert.deepEqual(betaHits.map(p => p.number), [3]);
+});
+
+test('reconsideration flag persists and merge never overwrites proposed action or decided status', () => {
+  const bank = makeBank();
+  recordProposalsWithRefs(DAY, [{
+    group: 'alpha',
+    op: 'add',
+    target: 'groups/alpha/guide.md',
+    before: '',
+    text: '- Reconsidered rule.',
+    ownerWords: 'reconsider',
+    agentReply: '',
+    title: 'Original title',
+    situation: 'Original situation',
+    rule: 'Original rule',
+    reason: 'Original reason',
+    recommendation: 'reject',
+    answers: ['yes', 'no', 'yes', 'yes'],
+    reconsideration: true,
+    priorDecision: { status: 'rejected', at: '2026-12-10T00:00:00.000Z', source: 'cases.jsonl' },
+  }], { bank, now: AT });
+
+  recordProposalsWithRefs(DAY, [{
+    group: 'alpha',
+    op: 'add',
+    target: 'groups/alpha/guide.md',
+    before: '',
+    text: '- Reconsidered rule.',
+    ownerWords: 'second mention',
+    agentReply: '',
+    title: 'Overwrite title',
+    situation: 'Overwrite situation',
+    rule: 'Overwrite rule',
+    reason: 'Overwrite reason',
+    recommendation: 'accept',
+    answers: ['yes', 'yes', 'yes', 'yes'],
+    priorDecision: { status: 'accepted', at: AT2 },
+    sources: [{ sourceId: 'claude:s9:e9', at: AT2 }],
+  }], { bank, now: AT2 });
+
+  const back = readDayProposals(DAY, { bank });
+  assert.equal(back.length, 1);
+  assert.equal(back[0].reconsideration, true);
+  assert.equal(back[0].title, 'Original title');
+  assert.equal(back[0].situation, 'Original situation');
+  assert.equal(back[0].rule, 'Original rule');
+  assert.equal(back[0].reason, 'Original reason');
+  assert.equal(back[0].recommendation, 'reject');
+  assert.deepEqual(back[0].answers, ['yes', 'no', 'yes', 'yes']);
+  assert.deepEqual(back[0].priorDecision, { status: 'rejected', at: '2026-12-10T00:00:00.000Z', source: 'cases.jsonl' });
+  assert.equal(back[0].sources.length, 1);
+
+  decideProposals(DAY, { numbers: [1], status: 'rejected', reason: 'Keep rejected', at: AT2 }, { bank });
+  recordProposalsWithRefs(DAY, [{
+    group: 'alpha',
+    op: 'add',
+    target: 'groups/alpha/guide.md',
+    before: '',
+    text: '- Reconsidered rule.',
+    ownerWords: 'stale write',
+    agentReply: '',
+  }], { bank, now: AT2 });
+  const afterDecide = readDayProposals(DAY, { bank });
+  assert.equal(afterDecide.length, 2);
+  assert.deepEqual(afterDecide[0].decision, { status: 'rejected', at: AT2, reason: 'Keep rejected' });
+  assert.equal(afterDecide[1].decision.status, 'waiting');
 });
 
 test('index rebuilds when missing, corrupt, or out of sync', () => {

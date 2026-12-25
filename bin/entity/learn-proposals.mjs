@@ -433,13 +433,23 @@ function normalizeTargetEntries(item) {
   }];
 }
 
+/** @param {string} target @param {string} [group] */
+export function proposalScope(target, group) {
+  const t = normTargetPath(target);
+  if (t === 'me.md') return 'global';
+  if (t) return t;
+  return group ? `group:${group}` : 'unknown';
+}
+
 /** @param {Record<string, any>} item */
 function itemDedupKey(item, primaryEntry) {
   const base = ruleDedupKey(item.op, primaryEntry.text, primaryEntry.before);
+  const scope = proposalScope(primaryEntry.target, primaryEntry.group ?? item.group);
+  const scoped = `${base}\0scope:${scope}`;
   if (typeof item.guidePointer === 'string' && item.guidePointer.trim()) {
-    return `${base}\0ptr:${normRuleText(item.guidePointer)}`;
+    return `${scoped}\0ptr:${normRuleText(item.guidePointer)}`;
   }
-  return base;
+  return scoped;
 }
 
 /** @param {string} day @param {Array<Record<string, any>>} items @param {{ bank?: string, now?: string }} [opts] */
@@ -578,6 +588,7 @@ export function recordProposalsWithRefs(day, items, { bank = BANK, now = new Dat
         ...(incomingSources.length ? { sources: mergeUniqueSources([], incomingSources).list } : {}),
         ...(incomingNotChecked.length ? { notChecked: mergeUniqueStrings([], incomingNotChecked).list } : {}),
         ...(item.priorDecision && typeof item.priorDecision === 'object' ? { priorDecision: item.priorDecision } : {}),
+        ...(item.reconsideration === true ? { reconsideration: true } : {}),
         ...(typeof item.guidePointer === 'string' && item.guidePointer.trim() ? { guidePointer: item.guidePointer.trim() } : {}),
         decision: { status, at: now },
       };
