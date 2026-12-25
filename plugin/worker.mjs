@@ -4,6 +4,7 @@ import { fitsAnswer } from './lib/limits.mjs';
 import { openBoard } from './lib/open-board.mjs';
 import { bankFingerprint } from './lib/rev.mjs';
 import { statusBarSummary } from './lib/status-bar.mjs';
+import { move } from './lib/move.mjs';
 import { log, ticket } from './lib/ticket.mjs';
 import { readTickets } from './lib/tickets.mjs';
 
@@ -34,6 +35,7 @@ export default function activate(orca) {
   orca.panels.handle('board', answers(board));
   orca.panels.handle('ticket', answers(ticket));
   orca.panels.handle('log', answers(log));
+  orca.panels.handle('move', answers(move));
   orca.commands.register('bank.open', () => openBoard(orca.host));
   keepStatusBarFresh(orca);
 }

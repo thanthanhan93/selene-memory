@@ -1,6 +1,6 @@
 (() => {
   const B = /** @type {any} */ (window).Bank;
-  const { esc, plain, S, STATE } = B;
+  const { esc, plain, S } = B;
   const folds = new Set();
   B.panelData = null;
 
@@ -39,7 +39,6 @@
     const ago = t.done ? B.dm(t.doneDate) : (B.age(t.changedMs) || '');
     return `<dl class="fd num"><div><dt>Trạng thái</dt><dd class="${t.lane}"><i class="st-dot"></i>${B.statusControl(t)}</dd></div>${fd('Nhóm', esc(B.gLabel(t.group)))}${fd('Repo', esc(t.project))}${fd('Người làm', esc(t.assignee || 'chưa có'))}${fd('Tạo', t.created ? B.dm(t.created) : '')}${fd(t.done ? 'Xong' : 'Cập nhật', esc(ago))}</dl>`;
   }
-  B.statusControl = (/** @type {any} */ t) => esc(STATE[t.lane] || t.lane);
 
   /** @param {any} t */
   function boxes(t, own) {
@@ -111,14 +110,14 @@
   }
 
   let lastHtml = '';
-  B.renderPanel = () => {
+  B.renderPanel = (/** @type {boolean} */ force = false) => {
     const P = B.$('#panel');
     const on = !!(S.t || S.f) && !!B.panelData;
     P.classList.toggle('full', S.full);
     P.style.top = `${B.$('#top').offsetHeight}px`;
     P.classList.toggle('open', on);
     const html = on ? panelBody(B.panelData) : '';
-    if (html === lastHtml) return;
+    if (html === lastHtml && !force) return;
     const keep = P.scrollTop, same = on && B.panelData.stamp === B.panelStamp;
     P.innerHTML = html;
     P.scrollTop = same ? keep : 0;
