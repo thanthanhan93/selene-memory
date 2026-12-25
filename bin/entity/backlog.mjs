@@ -671,7 +671,7 @@ const idleDays = (fm, body, now = Date.now()) => {
   return Number.isNaN(ms) ? null : Math.max(0, Math.floor((now - ms) / DAY_MS));
 };
 /** @param {number | null | undefined} days @param {number[]} [tiers] */
-export const idleTier = (days, tiers = [cfg('idle.amber_days'), cfg('idle.orange_days'), cfg('idle.red_days')]) => {
+const idleTier = (days, tiers = [cfg('idle.amber_days'), cfg('idle.orange_days'), cfg('idle.red_days')]) => {
   if (days == null || days < tiers[0]) return '';
   return days >= tiers[2] ? 'red' : days >= tiers[1] ? 'orange' : 'amber';
 };

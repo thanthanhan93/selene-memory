@@ -3,7 +3,7 @@ import { okId } from '../../entity/backlog.mjs';
 import { ROLES, isValidHandle, roleMode, writeRoleEntry } from '../../entity/role-map.mjs';
 import { usageError } from '../../infra/help.mjs';
 
-export const ROLE_REGISTER_USAGE = `usage: bank role-register --terminal <handle> --role <${ROLES.join('|')}> [--item <id>]`;
+const ROLE_REGISTER_USAGE = `usage: bank role-register --terminal <handle> --role <${ROLES.join('|')}> [--item <id>]`;
 
 /** @param {string[]} args */
 function parseArgs(args) {

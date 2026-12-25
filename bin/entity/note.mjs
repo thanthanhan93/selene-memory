@@ -4,7 +4,7 @@ import { BANK } from '../infra/roots.mjs';
 import { mdsDeep } from '../infra/fs.mjs';
 
 export const notesRoot = (bank = BANK) => join(bank, 'knowledge');
-export const noteDir = scope => join(notesRoot(), scope);
+const noteDir = scope => join(notesRoot(), scope);
 export const overviewPath = project => join(noteDir(project), 'overview.md');
 /** @param {string} scope @param {string} f */
 export const noteRel = (scope, f) => join('knowledge', scope, f);
@@ -12,7 +12,7 @@ export const noteRel = (scope, f) => join('knowledge', scope, f);
 export const isOverview = f => f === 'overview.md';
 
 /** @param {Record<string, any> | null | undefined} fm */
-export const invalidDate = fm => fm?.invalid_at;
+const invalidDate = fm => fm?.invalid_at;
 /** @param {Record<string, any> | null | undefined} fm */
 export const isInvalid = fm => !!invalidDate(fm);
 

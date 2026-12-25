@@ -1,15 +1,15 @@
 import { spawn } from 'node:child_process';
 
-export const RUN_ID_ENV = 'BANK_TEST_RUN_ID';
+const RUN_ID_ENV = 'BANK_TEST_RUN_ID';
 
-export const ENV_ALLOW_NAMES = Object.freeze([
+const ENV_ALLOW_NAMES = Object.freeze([
   'PATH', 'HOME', 'USER', 'LOGNAME', 'SHELL', 'TMPDIR', 'TERM', 'LANG', 'TZ', 'PWD', 'SSH_AUTH_SOCK',
   'MEMORY_BANK', 'NO_COLOR', 'FORCE_COLOR',
   'HTTP_PROXY', 'HTTPS_PROXY', 'NO_PROXY', 'ALL_PROXY', 'http_proxy', 'https_proxy', 'no_proxy', 'all_proxy',
   'SSL_CERT_FILE', 'SSL_CERT_DIR', 'REQUESTS_CA_BUNDLE', 'CURL_CA_BUNDLE',
 ]);
 
-export const ENV_ALLOW_PREFIXES = Object.freeze([
+const ENV_ALLOW_PREFIXES = Object.freeze([
   'LC_', 'XDG_', 'GIT_', 'GH_', 'GITHUB_', 'NODE_', 'BANK_', 'ORCA_', 'CLAUDE', 'ANTHROPIC_',
   'NINEROUTER_', 'OLLAMA_', 'SA_', 'ANTIGRAVITY_', 'AGY', 'OPENCODE', 'AWS_', 'GOOGLE_', 'GEMINI_',
 ]);
@@ -22,7 +22,7 @@ const allowed = name => ENV_ALLOW_NAMES.includes(name) || ENV_ALLOW_PREFIXES.som
  * @param {Record<string, string | undefined>} [extra]
  * @returns {NodeJS.ProcessEnv}
  */
-export function allowedEnv(source = process.env, extra = {}) {
+function allowedEnv(source = process.env, extra = {}) {
   /** @type {NodeJS.ProcessEnv} */
   const out = {};
   for (const [k, v] of Object.entries(source)) if (v !== undefined && allowed(k)) out[k] = v;

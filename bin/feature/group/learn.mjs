@@ -47,7 +47,7 @@ function diffLines(before, after) {
   return [...removed.map(l => `- ${l}\n`), ...added.map(l => `+ ${l}\n`)].join('');
 }
 
-export const clipReply = reply => oneLine(reply).slice(-cfg('group_memory.report_reply_max_chars'));
+const clipReply = reply => oneLine(reply).slice(-cfg('group_memory.report_reply_max_chars'));
 
 function replyLine(reply) {
   const tail = clipReply(reply);

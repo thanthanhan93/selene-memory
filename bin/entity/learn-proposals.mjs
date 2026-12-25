@@ -11,7 +11,7 @@ import { groupsRoot } from './group-memory.mjs';
 
 export const LEARN_DIR_NAME = 'learn';
 export const PROPOSAL_STATUSES = ['waiting', 'accepted', 'rejected', 'failed'];
-export const PROPOSAL_OPS = ['add', 'edit', 'delete'];
+const PROPOSAL_OPS = ['add', 'edit', 'delete'];
 
 const RECORD_STATUSES = ['waiting', 'accepted'];
 const INDEX_VERSION = 1;

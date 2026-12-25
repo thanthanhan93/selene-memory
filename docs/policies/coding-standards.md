@@ -63,11 +63,13 @@ A tool is a script a developer, CI or an agent runs from the checkout; the bank 
 - Review: reject a diff that adds a dependency edge or a private copy of an invariant only to avoid touching the existing design.
 
 ## Architecture (as built)
-Layers are folders under `bin/`: `cmd/`, `feature/`, `entity/`, `infra/`; the import direction is `bin/bank.mjs`/`bin/cmd/` -> `feature/` -> `entity/` -> `infra/`.
-- `bin/cmd/`: thin descriptors for `context`, `group`, `search`, `check`, `sync`, `backlog`, `ledger`, `ledger-hook`, `role-register`, `git-guard`, `agent-isolation`.
-- `bin/feature/`: one folder per domain: `session/` (`context.mjs`, `role-register.mjs`), `setup/` (`setup.mjs`, `uninstall.mjs`), `group/` (`group.mjs`, `learn.mjs`, `learn-model.mjs`, `learn-apply.mjs`), `bank/` (`search.mjs`, `check.mjs`, `sync.mjs`), `work/` (`backlog.mjs`, `backlog-sync.mjs`, `ledger.mjs`, `ledger-hook.mjs`, `worker-state.mjs`), `guard/` (`git-guard.mjs`, `agent-isolation.mjs`).
-- `bin/entity/`: `action-ledger.mjs`, `backlog.mjs`, `bot.mjs`, `cache.mjs`, `group-memory.mjs`, `layers.mjs`, `learn-cursor.mjs`, `note.mjs`, `owner-messages.mjs`, `project.mjs`, `role-map.mjs`.
-- `bin/infra/`: `bg.mjs`, `config.mjs`, `detach.mjs`, `frontmatter.mjs`, `fs.mjs`, `gh.mjs`, `git.mjs`, `hook.mjs`, `lock.mjs`, `orca.mjs`, `roots.mjs`, `secrets.mjs`, `shell-parse.mjs`, `stdin.mjs`, `time.mjs`, `util.mjs`.
-- `bin/testkit.mjs` and `bin/testkit/proc.mjs`: test helpers.
-- `tools/`: dev-only scripts such as `test-run.mjs`, `compare-poc-context.mjs` and `compare-poc-backlog.mjs`.
-- `plugin/`: the Orca plugin (`orca-plugin.json`, `worker.mjs`, `lib/*.mjs` one module per job, `ui/` for the tab, `*.test.mjs`, `README.md` on loading it and on the handlers). The worker reads files only under `groups/` and `knowledge/` for the Bank view, changes a ticket only through `bank backlog status`, and imports `bin/entity` and `bin/infra` and holds no second parser of a bank file; nothing in `bin/` imports `plugin/`.
+Layers are folders under `bin/`: `bin/cmd/`, `bin/feature/`, `bin/entity/`, `bin/infra/`, and `bin/testkit/` (test helpers).
+Imports go one way: `cmd/` -> `feature/` -> `entity/` -> `infra/`, with no cycles, no imports from `tools/` or `plugin/`, and only three cross-domain `feature/` edges (`bank/check` -> `guard`, `bank/check` -> `session`, `setup` -> `bank/check`).
+`bin/layers.test.mjs` enforces those rules along with allowed `bin/` folders and unused/test-only export checks.
+- `bin/cmd/`: thin command descriptors that delegate to `bin/feature/`.
+- `bin/feature/`: one folder per domain (`bank/`, `group/`, `guard/`, `session/`, `setup/`, `work/`).
+- `bin/entity/`: bank file formats, domain models, and stored-data ownership.
+- `bin/infra/`: filesystem, git, config, process spawning, hooks, locking, and other low-level utilities.
+- `bin/testkit/`: shared test helpers for temporary environments and child processes.
+- `tools/`: dev-only scripts run from the checkout; never imported by `bin/`.
+- `plugin/`: the Orca plugin (`plugin/lib/` and `plugin/ui/`). Its worker reads files only under `groups/` and `knowledge/` for the Bank view, changes tickets only through `bank backlog status`, and imports `bin/entity/` and `bin/infra/` with no second parser; nothing in `bin/` imports `plugin/`.

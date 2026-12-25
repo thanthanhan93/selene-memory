@@ -6,7 +6,7 @@ import { cacheRoot, initCacheDir } from './cache.mjs';
 
 const MAX_SEEN = 5000;
 
-export const cursorPath = (name, bank) => join(cacheRoot(bank), 'group-learn', `${name}.json`);
+const cursorPath = (name, bank) => join(cacheRoot(bank), 'group-learn', `${name}.json`);
 
 export const messageFingerprint = r =>
   createHash('sha256').update(`${r.cli}\0${r.sid}\0${r.ms}\0${r.msg}`).digest('hex').slice(0, 16);

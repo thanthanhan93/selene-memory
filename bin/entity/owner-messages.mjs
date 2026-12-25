@@ -97,7 +97,7 @@ function commandText(text) {
 }
 
 /** @param {unknown} text */
-export function ownWords(text) {
+function ownWords(text) {
   let s = String(text ?? '');
   const m = s.match(/Original human instruction[^\n]*:\n([\s\S]*)$/);
   if (m) s = m[1];
@@ -110,7 +110,7 @@ export function ownWords(text) {
 }
 
 /** @param {unknown} rows */
-export function filterOwnerMessages(rows) {
+function filterOwnerMessages(rows) {
   const list = [];
   for (const r of Array.isArray(rows) ? rows : []) {
     if (!r || typeof r.msg !== 'string') continue;
