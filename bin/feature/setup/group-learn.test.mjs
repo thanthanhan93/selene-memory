@@ -2,10 +2,12 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import { tmp, SCRIPT, snapshotTree } from '../../testkit.mjs';
 import { spawnProc } from '../../testkit/proc.mjs';
 import { cfg } from '../../infra/config.mjs';
 import { appendInbox, dropLesson } from '../../entity/group-memory.mjs';
+import { readOwnerMessages } from '../../source/owner-messages.mjs';
 import { learnGroup, runLearn } from './group-learn.mjs';
 
 const scanModel = cfg('group_memory.learn_scan_model');
@@ -72,7 +74,12 @@ test('successful run writes guide, howto, cases, clears processed inbox and writ
   assert.ok(cases.some(c => c.text === 'keep replies short' && c.lesson === 'Keep replies short.'));
   assert.equal(readFileSync(join(dir, 'inbox.jsonl'), 'utf8').trim(), '');
   const cursor = JSON.parse(readFileSync(join(bank, '.cache', 'group-learn', 'cds.json'), 'utf8'));
-  assert.deepEqual(cursor, { lastRunAt: new Date(NOW).toISOString(), cost: 0.5, runs: 4, pending: [] });
+  assert.equal(cursor.lastRunAt, new Date(NOW).toISOString());
+  assert.equal(cursor.cost, 0.5);
+  assert.equal(cursor.runs, 4);
+  assert.deepEqual(cursor.pending, []);
+  assert.equal(cursor.seen.length, 1);
+  assert.match(cursor.seen[0], /^[0-9a-f]{16}$/);
   assert.match(res.report, /# Learning report cds /);
   assert.match(res.report, /before: \(none\)/);
   assert.match(res.report, /after: - Run the smoke test first\./);
@@ -388,4 +395,288 @@ test('CLI whose stdout pipe closes during the model call exits non-zero and chan
   assert.deepEqual(watched.map(f => readFileSync(f, 'utf8')), before);
   assert.equal(res.code, 1, res.err);
   assert.match(res.err, /EPIPE/);
+});
+
+test('--since later than cursor does not advance lastRunAt; plain run still reads missed message', async () => {
+  const { bank, repo } = setup();
+  const twoDaysAgo = NOW - 48 * 3600000;
+  const twentyFiveHoursAgo = NOW - 25 * 3600000;
+  const oneHourAgo = NOW - 3600000;
+  seedCursor(bank, 'cds', { lastRunAt: new Date(twoDaysAgo).toISOString(), runs: 3 });
+  const reader = ({ sinceMs }) => {
+    if (twentyFiveHoursAgo >= sinceMs) return [{ ...msg(repo, 'missed lesson'), ms: twentyFiveHoursAgo }];
+    return [];
+  };
+  const r1 = await learnGroup({ name: 'cds', bank, nowMs: NOW, sinceMs: oneHourAgo, ask: async () => ({ text: 'NONE', cost: 0 }), reader });
+  assert.equal(r1.error, undefined);
+  const c1 = JSON.parse(readFileSync(join(bank, '.cache', 'group-learn', 'cds.json'), 'utf8'));
+  assert.equal(c1.lastRunAt, new Date(twoDaysAgo).toISOString());
+
+  const seenMsgs = [];
+  const r2 = await learnGroup({
+    name: 'cds', bank, nowMs: NOW + 1000,
+    ask: async req => { seenMsgs.push(req.input); return { text: 'NONE', cost: 0 }; },
+    reader,
+  });
+  assert.equal(r2.error, undefined);
+  assert.ok(seenMsgs.some(s => s.includes('missed lesson')));
+  const c2 = JSON.parse(readFileSync(join(bank, '.cache', 'group-learn', 'cds.json'), 'utf8'));
+  assert.equal(c2.lastRunAt, new Date(NOW + 1000).toISOString());
+});
+
+test('--since at or before cursor advances lastRunAt to now', async () => {
+  const { bank, repo } = setup();
+  const twoDaysAgo = NOW - 48 * 3600000;
+  const threeDaysAgo = NOW - 72 * 3600000;
+  seedCursor(bank, 'cds', { lastRunAt: new Date(twoDaysAgo).toISOString(), runs: 3 });
+  const r = await learnGroup({
+    name: 'cds', bank, nowMs: NOW, sinceMs: threeDaysAgo,
+    ask: async () => ({ text: 'NONE', cost: 0 }),
+    reader: () => [{ ...msg(repo, 'check'), ms: twoDaysAgo + 1000 }],
+  });
+  assert.equal(r.error, undefined);
+  const c = JSON.parse(readFileSync(join(bank, '.cache', 'group-learn', 'cds.json'), 'utf8'));
+  assert.equal(c.lastRunAt, new Date(NOW).toISOString());
+});
+
+test('broken transcript over three runs never brings back old messages on claude, opencode and agy', async () => {
+  const T1 = NOW;
+  const T2 = NOW + 60_000;
+  const T3 = NOW + 120_000;
+  const oldMs = NOW - 48 * 3600000;
+  const windowStart = NOW - 3600000;
+  const msg1Ms = NOW - 10_000;
+  const truncMs = NOW - 5_000;
+  const newMs = T2 - 1_000;
+
+  for (const cli of ['claude', 'opencode', 'agy']) {
+    const { base, bank, repo } = setup();
+    seedCursor(bank, 'cds', { lastRunAt: new Date(windowStart).toISOString(), runs: 3 });
+    const claudeDir = join(base, 'projects', 'p');
+    const opencodeDb = join(base, 'opencode.db');
+    const agyDir = join(base, 'agy');
+    let readerOpts = { claudeRoots: [], opencodeDb: join(base, 'none.db'), agyDirPath: join(base, 'none-agy') };
+    let expectedSid = '';
+
+    const writeState = phase => {
+      if (cli === 'claude') {
+        mkdirSync(claudeDir, { recursive: true });
+        const file = join(claudeDir, 's.jsonl');
+        expectedSid = file;
+        const lines = [
+          JSON.stringify({ type: 'user', timestamp: new Date(oldMs).toISOString(), cwd: repo, message: { content: 'old message' } }),
+          JSON.stringify({ type: 'user', timestamp: new Date(msg1Ms).toISOString(), cwd: repo, message: { content: 'first message' } }),
+        ];
+        if (phase === 1) lines.push('{"type":"user","timestamp":"' + new Date(truncMs).toISOString());
+        else lines.push(JSON.stringify({ type: 'user', timestamp: new Date(truncMs).toISOString(), cwd: repo, message: { content: 'completed line' } }));
+        if (phase >= 2) lines.push(JSON.stringify({ type: 'user', timestamp: new Date(newMs).toISOString(), cwd: repo, message: { content: 'later message' } }));
+        writeFileSync(file, lines.join('\n') + '\n');
+        readerOpts = { claudeRoots: [join(base, 'projects')], opencodeDb: join(base, 'none.db'), agyDirPath: join(base, 'none-agy') };
+      } else if (cli === 'opencode') {
+        expectedSid = 'ses_1';
+        const db = new DatabaseSync(opencodeDb);
+        db.exec('create table if not exists session_v2 (id text primary key, directory text, parent_id text, time_updated integer)');
+        db.exec('create table if not exists session_message (id text primary key, session_id text, type text, time_created integer, data text)');
+        db.exec('delete from session_v2; delete from session_message;');
+        db.prepare('insert into session_v2 values (?,?,?,?)').run('ses_1', repo, null, msg1Ms);
+        db.prepare('insert into session_message values (?,?,?,?,?)').run('m0', 'ses_1', 'user', oldMs, JSON.stringify({ text: 'old message' }));
+        db.prepare('insert into session_message values (?,?,?,?,?)').run('m1', 'ses_1', 'user', msg1Ms, JSON.stringify({ text: 'first message' }));
+        if (phase === 1) db.prepare('insert into session_message values (?,?,?,?,?)').run('m2', 'ses_1', 'user', truncMs, '{"text":"cut');
+        else db.prepare('insert into session_message values (?,?,?,?,?)').run('m2', 'ses_1', 'user', truncMs, JSON.stringify({ text: 'completed line' }));
+        if (phase >= 2) db.prepare('insert into session_message values (?,?,?,?,?)').run('m3', 'ses_1', 'user', newMs, JSON.stringify({ text: 'later message' }));
+        db.close();
+        readerOpts = { claudeRoots: [], opencodeDb, agyDirPath: join(base, 'none-agy') };
+      } else {
+        expectedSid = 'c1';
+        mkdirSync(agyDir, { recursive: true });
+        const db = new DatabaseSync(join(agyDir, 'conversation_summaries.db'));
+        db.exec('create table if not exists conversation_summaries (conversation_id text primary key, workspace_uris text, parent_conversation_id text)');
+        db.exec('delete from conversation_summaries;');
+        db.prepare('insert into conversation_summaries values (?,?,?)').run('c1', JSON.stringify([repo]), '');
+        db.close();
+        const logs = join(agyDir, 'brain', 'c1', '.system_generated', 'logs');
+        mkdirSync(logs, { recursive: true });
+        const lines = [
+          JSON.stringify({ type: 'USER_INPUT', created_at: new Date(oldMs).toISOString(), content: '<USER_REQUEST>old message</USER_REQUEST>' }),
+          JSON.stringify({ type: 'USER_INPUT', created_at: new Date(msg1Ms).toISOString(), content: '<USER_REQUEST>first message</USER_REQUEST>' }),
+        ];
+        if (phase === 1) lines.push('{"type":"USER_INPUT","content":"<USER_REQUEST>cut');
+        else lines.push(JSON.stringify({ type: 'USER_INPUT', created_at: new Date(truncMs).toISOString(), content: '<USER_REQUEST>completed line</USER_REQUEST>' }));
+        if (phase >= 2) lines.push(JSON.stringify({ type: 'USER_INPUT', created_at: new Date(newMs).toISOString(), content: '<USER_REQUEST>later message</USER_REQUEST>' }));
+        writeFileSync(join(logs, 'transcript.jsonl'), lines.join('\n') + '\n');
+        readerOpts = { claudeRoots: [], opencodeDb: join(base, 'none.db'), agyDirPath: agyDir };
+      }
+    };
+
+    const runPhase = async (phase, now) => {
+      writeState(phase);
+      const seenTexts = [];
+      const res = await learnGroup({
+        name: 'cds', bank, nowMs: now,
+        ask: async req => { seenTexts.push(req.input); return { text: 'NONE', cost: 0 }; },
+        reader: opts => readOwnerMessages({ ...opts, ...readerOpts }),
+      });
+      assert.equal(res.error, undefined, `${cli} phase ${phase}`);
+      return { res, seen: seenTexts.join('\n') };
+    };
+
+    const r1 = await runPhase(1, T1);
+    assert.ok(!r1.seen.includes('old message'), `${cli} r1 old`);
+    assert.ok(r1.seen.includes('first message'), `${cli} r1 first`);
+    assert.equal(r1.res.issues.length, 1, `${cli} r1 issue`);
+    assert.equal(r1.res.issues[0].sid, expectedSid, `${cli} r1 sid`);
+    assert.equal((r1.res.report.match(new RegExp(expectedSid.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'g')) || []).length, 1, `${cli} r1 report once`);
+
+    const r2 = await runPhase(2, T2);
+    assert.ok(!r2.seen.includes('old message'), `${cli} r2 old`);
+    assert.ok(!r2.seen.includes('first message'), `${cli} r2 first deduped`);
+    assert.ok(r2.seen.includes('completed line'), `${cli} r2 completed`);
+    assert.ok(r2.seen.includes('later message'), `${cli} r2 later`);
+    assert.equal(r2.res.issues.length, 0, `${cli} r2 resolved`);
+
+    const r3 = await runPhase(3, T3);
+    assert.ok(!r3.seen.includes('old message'), `${cli} r3 old`);
+    assert.ok(!r3.seen.includes('first message'), `${cli} r3 first`);
+    assert.ok(!r3.seen.includes('completed line'), `${cli} r3 completed`);
+    assert.ok(!r3.seen.includes('later message'), `${cli} r3 later`);
+  }
+});
+
+test('half-processed run records processed message in seen and does not repeat it on the next run', async () => {
+  const { bank, repo, dir } = setup();
+  seedCursor(bank, 'cds', { runs: 3 });
+  const m1 = { n: 1, ms: NOW - 2000, d: '2026-12-23T19:59', cli: 'claude', cwd: repo, before: '', msg: 'first rule' };
+  const m2 = { n: 2, ms: NOW - 1000, d: '2026-12-23T19:59', cli: 'claude', cwd: repo, before: '', msg: 'second rule' };
+  const r1 = await learnGroup({
+    name: 'cds', bank, nowMs: NOW,
+    reader: () => [m1, m2],
+    ask: async req => {
+      if (req.model === scanModel) return { text: '1 | first rule | Lesson one.\n2 | second rule | Lesson two.', cost: 0.1 };
+      return { text: '1 | ADD | guide | Lesson one.\n2 | ADD | invalid:target | Lesson two.', cost: 0.1 };
+    },
+  });
+  assert.equal(r1.error, undefined);
+  assert.match(readFileSync(join(dir, 'guide.md'), 'utf8'), /- Lesson one\./);
+
+  const scanInputs = [];
+  const r2 = await learnGroup({
+    name: 'cds', bank, nowMs: NOW + 1000,
+    reader: () => [m1, m2],
+    ask: async req => {
+      if (req.model === scanModel) {
+        scanInputs.push(req.input);
+        return { text: '2 | second rule | Lesson two.', cost: 0.1 };
+      }
+      return { text: '2 | ADD | guide | Lesson two.', cost: 0.1 };
+    },
+  });
+  assert.equal(r2.error, undefined);
+  assert.ok(!scanInputs.join('\n').includes('first rule'));
+  assert.ok(scanInputs.join('\n').includes('second rule'));
+  const guide = readFileSync(join(dir, 'guide.md'), 'utf8');
+  assert.equal((guide.match(/Lesson one/g) || []).length, 1);
+  assert.match(guide, /- Lesson two\./);
+});
+
+test('ADD refused by isDroppedLine counts as processed, clears inbox and moves cursor', async () => {
+  const { bank, dir } = setup();
+  seedCursor(bank, 'cds', { lastRunAt: '2026-12-23T00:00:00.000Z', runs: 3 });
+  dropLesson('cds', 'Old dropped lesson.', { bank, now: NOW });
+  writeFileSync(join(dir, 'inbox.jsonl'), JSON.stringify({ at: '2026-12-23T19:00:00.000Z', text: 're-propose dropped' }) + '\n');
+  const res = await learnGroup({
+    name: 'cds', bank, nowMs: NOW, reader: () => [],
+    ask: async () => ({ text: 'i1 | ADD | guide | Old dropped lesson.', cost: 0.1 }),
+  });
+  assert.equal(res.error, undefined);
+  assert.equal(readFileSync(join(dir, 'inbox.jsonl'), 'utf8').trim(), '');
+  const cursor = JSON.parse(readFileSync(join(bank, '.cache', 'group-learn', 'cds.json'), 'utf8'));
+  assert.equal(cursor.lastRunAt, new Date(NOW).toISOString());
+  assert.equal((res.report.match(/skipped dropped line/g) || []).length, 1);
+});
+
+test('malformed inbox line stays with warning and does not hold cursor', async () => {
+  const { bank, repo, dir } = setup();
+  seedCursor(bank, 'cds', { lastRunAt: '2026-12-23T00:00:00.000Z', runs: 3 });
+  writeFileSync(join(dir, 'inbox.jsonl'), '{not json\n');
+  const r1 = await learnGroup({
+    name: 'cds', bank, nowMs: NOW,
+    reader: () => [{ ...msg(repo, 'check once'), ms: NOW - 1000 }],
+    ask: async () => ({ text: 'NONE', cost: 0 }),
+  });
+  assert.equal(r1.error, undefined);
+  assert.equal(readFileSync(join(dir, 'inbox.jsonl'), 'utf8'), '{not json\n');
+  assert.match(r1.report, /malformed inbox line kept/);
+  const c1 = JSON.parse(readFileSync(join(bank, '.cache', 'group-learn', 'cds.json'), 'utf8'));
+  assert.equal(c1.lastRunAt, new Date(NOW).toISOString());
+
+  // Empty run with malformed inbox line also advances cursor
+  const r2 = await learnGroup({
+    name: 'cds', bank, nowMs: NOW + 1000,
+    reader: () => [],
+    ask: async () => ({ text: 'NONE', cost: 0 }),
+  });
+  assert.equal(r2.error, undefined);
+  assert.match(r2.report, /malformed inbox line kept/);
+  const c2 = JSON.parse(readFileSync(join(bank, '.cache', 'group-learn', 'cds.json'), 'utf8'));
+  assert.equal(c2.lastRunAt, new Date(NOW + 1000).toISOString());
+});
+
+test('shared-bot routing: handoff applies only to target, shared applies to both, mutual handoff warns', async () => {
+  const base = tmp('group-learn-shared-');
+  const bank = join(base, 'bank');
+  const bot = join(base, 'bot');
+  mkdirSync(bot, { recursive: true });
+  for (const name of ['alpha', 'beta']) {
+    const dir = join(bank, 'groups', name);
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, 'group.json'), JSON.stringify({ repos: [], bots: [bot] }));
+    writeFileSync(join(dir, 'guide.md'), `# ${name}\n`);
+    writeFileSync(join(dir, 'cases.jsonl'), '');
+    writeFileSync(join(dir, 'inbox.jsonl'), '');
+    seedCursor(bank, name, { runs: 3 });
+  }
+  const msgs = [
+    { n: 1, ms: NOW - 3000, d: '2026-12-23T19:59', cli: 'claude', cwd: bot, before: '', msg: 'for beta only' },
+    { n: 2, ms: NOW - 2000, d: '2026-12-23T19:59', cli: 'claude', cwd: bot, before: '', msg: 'for both groups' },
+    { n: 3, ms: NOW - 1000, d: '2026-12-23T19:59', cli: 'claude', cwd: bot, before: '', msg: 'nobody wants this' },
+  ];
+  const printed = [];
+  const code = await runLearn(['--now', new Date(NOW).toISOString(), '--since', new Date(NOW - 60_000).toISOString()], {
+    bank,
+    out: s => printed.push(s),
+    reader: () => msgs,
+    ask: async req => {
+      if (req.model === scanModel) {
+        return { text: '1 | for beta only | Beta rule.\n2 | for both groups | Both rule.\n3 | nobody wants this | Orphan rule.', cost: 0.1 };
+      }
+      if (req.system.includes('group alpha')) {
+        assert.match(req.system, /beta/);
+        return {
+          text: [
+            '1 | OTHER_GROUP | beta | belongs to beta',
+            '2 | ADD | guide | Both rule.',
+            '3 | OTHER_GROUP | beta | maybe beta',
+          ].join('\n'),
+          cost: 0.1,
+        };
+      }
+      assert.match(req.system, /alpha/);
+      return {
+        text: [
+          '1 | ADD | guide | Beta rule.',
+          '2 | ADD | guide | Both rule.',
+          '3 | OTHER_GROUP | alpha | maybe alpha',
+        ].join('\n'),
+        cost: 0.1,
+      };
+    },
+  });
+  assert.equal(code, 0);
+  const alphaGuide = readFileSync(join(bank, 'groups', 'alpha', 'guide.md'), 'utf8');
+  const betaGuide = readFileSync(join(bank, 'groups', 'beta', 'guide.md'), 'utf8');
+  assert.ok(!alphaGuide.includes('Beta rule.'));
+  assert.ok(betaGuide.includes('Beta rule.'));
+  assert.ok(alphaGuide.includes('Both rule.'));
+  assert.ok(betaGuide.includes('Both rule.'));
+  assert.match(printed.join(''), /unsure:.*nobody wants this/);
 });

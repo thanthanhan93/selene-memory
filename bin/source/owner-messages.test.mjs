@@ -398,3 +398,118 @@ test('Claude slash commands with no text are dropped', () => {
   ];
   assert.deepEqual(readClaudeRecords(base, records).map(m => m.msg), []);
 });
+
+test('pending retry entries with since keep older messages out of the window on claude, opencode and agy', () => {
+  const base = tmp('owner-msg-retry-since-');
+  const floorMs = T0 - 10_000;
+  const oldMs = T0 - 50_000;
+  const newMs = T0 - 5_000;
+
+  // Claude: broken line in file, old message before floor, readable message inside floor
+  const claudeDir = join(base, 'projects', 'p');
+  mkdirSync(claudeDir, { recursive: true });
+  const claudeFile = join(claudeDir, 's.jsonl');
+  writeFileSync(claudeFile, [
+    JSON.stringify({ type: 'user', timestamp: new Date(oldMs).toISOString(), cwd: repo, message: { content: 'ancient claude' } }),
+    JSON.stringify({ type: 'user', timestamp: new Date(newMs).toISOString(), cwd: repo, message: { content: 'recent claude' } }),
+    '{broken json',
+  ].join('\n') + '\n');
+  const claudeIssues = [];
+  const claudeMsgs = readOwnerMessages({
+    inGroup: cwd => cwd === repo,
+    sinceMs: T0,
+    untilMs,
+    claudeRoots: [join(base, 'projects')],
+    opencodeDb: join(base, 'none.db'),
+    agyDirPath: join(base, 'none-agy'),
+    retry: [{ cli: 'claude', sid: claudeFile, cwd: repo, since: new Date(floorMs).toISOString() }],
+    onIssue: i => claudeIssues.push(i),
+  });
+  assert.deepEqual(claudeMsgs.map(m => m.msg), ['recent claude']);
+  assert.equal(claudeIssues.length, 1);
+
+  // Opencode: broken row, old message before floor, recent message inside floor
+  const dbPath = join(base, 'opencode.db');
+  const db = new DatabaseSync(dbPath);
+  db.exec('create table session_v2 (id text primary key, directory text, parent_id text, time_updated integer)');
+  db.exec('create table session_message (id text primary key, session_id text, type text, time_created integer, data text)');
+  db.prepare('insert into session_v2 values (?,?,?,?)').run('ses_r', repo, null, oldMs);
+  db.prepare('insert into session_message values (?,?,?,?,?)').run('m_old', 'ses_r', 'user', oldMs, JSON.stringify({ text: 'ancient opencode' }));
+  db.prepare('insert into session_message values (?,?,?,?,?)').run('m_new', 'ses_r', 'user', newMs, JSON.stringify({ text: 'recent opencode' }));
+  db.prepare('insert into session_message values (?,?,?,?,?)').run('m_bad', 'ses_r', 'user', newMs + 1, '{bad');
+  db.close();
+  const opencodeIssues = [];
+  const opencodeMsgs = readOwnerMessages({
+    inGroup: cwd => cwd === repo,
+    sinceMs: T0,
+    untilMs,
+    claudeRoots: [],
+    opencodeDb: dbPath,
+    agyDirPath: join(base, 'none-agy'),
+    retry: [{ cli: 'opencode', sid: 'ses_r', cwd: repo, since: new Date(floorMs).toISOString() }],
+    onIssue: i => opencodeIssues.push(i),
+  });
+  assert.deepEqual(opencodeMsgs.map(m => m.msg), ['recent opencode']);
+  assert.equal(opencodeIssues.length, 1);
+
+  // Agy: broken line, old message before floor, recent message inside floor
+  const agy = join(base, 'agy');
+  mkdirSync(agy, { recursive: true });
+  const agyDb = new DatabaseSync(join(agy, 'conversation_summaries.db'));
+  agyDb.exec('create table conversation_summaries (conversation_id text primary key, workspace_uris text, parent_conversation_id text)');
+  agyDb.prepare('insert into conversation_summaries values (?,?,?)').run('c_r', JSON.stringify([repo]), '');
+  agyDb.close();
+  const logs = join(agy, 'brain', 'c_r', '.system_generated', 'logs');
+  mkdirSync(logs, { recursive: true });
+  writeFileSync(join(logs, 'transcript.jsonl'), [
+    JSON.stringify({ type: 'USER_INPUT', created_at: new Date(oldMs).toISOString(), content: '<USER_REQUEST>ancient agy</USER_REQUEST>' }),
+    JSON.stringify({ type: 'USER_INPUT', created_at: new Date(newMs).toISOString(), content: '<USER_REQUEST>recent agy</USER_REQUEST>' }),
+    '{broken agy',
+  ].join('\n') + '\n');
+  const agyIssues = [];
+  const agyMsgs = readOwnerMessages({
+    inGroup: cwd => cwd === repo,
+    sinceMs: T0,
+    untilMs,
+    claudeRoots: [],
+    opencodeDb: join(base, 'none.db'),
+    agyDirPath: agy,
+    retry: [{ cli: 'agy', sid: 'c_r', cwd: repo, since: new Date(floorMs).toISOString() }],
+    onIssue: i => agyIssues.push(i),
+  });
+  assert.deepEqual(agyMsgs.map(m => m.msg), ['recent agy']);
+  assert.equal(agyIssues.length, 1);
+});
+
+test('parseAgyCwd ignores empty workspace_uris silently and warns on broken JSON', () => {
+  const base = tmp('owner-msg-agy-uris-');
+  const agy = join(base, 'agy');
+  mkdirSync(agy, { recursive: true });
+  const db = new DatabaseSync(join(agy, 'conversation_summaries.db'));
+  db.exec('create table conversation_summaries (conversation_id text primary key, workspace_uris text, parent_conversation_id text)');
+  const ins = db.prepare('insert into conversation_summaries values (?,?,?)');
+  ins.run('c_empty', '', '');
+  ins.run('c_null', null, '');
+  ins.run('c_ws', '   ', '');
+  ins.run('c_bad', '{bad', '');
+  db.close();
+
+  const errors = [];
+  const orig = console.error;
+  console.error = (...args) => errors.push(args.join(' '));
+  try {
+    const msgs = readOwnerMessages({
+      inGroup: cwd => cwd === repo,
+      sinceMs: 0,
+      untilMs,
+      claudeRoots: [],
+      opencodeDb: join(base, 'none.db'),
+      agyDirPath: agy,
+    });
+    assert.deepEqual(msgs, []);
+  } finally {
+    console.error = orig;
+  }
+  assert.equal(errors.length, 1);
+  assert.match(errors[0], /agy workspace_uris/);
+});
