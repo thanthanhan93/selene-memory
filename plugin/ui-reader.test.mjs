@@ -70,7 +70,7 @@ test('reader opens files, navigates back/forward, and handles bank.open events',
   assert.equal(fwd.disabled, true);
 
   await B.openFile('groups/alpha/guide.md');
-  assert.equal(el('#rlabel').textContent, 'Hướng dẫn · groups/alpha/guide.md');
+  assert.equal(el('#rlabel').textContent, 'Bank / Alpha');
   assert.ok(el('#rmain').innerHTML.includes('Hello'));
   assert.equal(back.disabled, true);
 
@@ -86,12 +86,12 @@ test('reader opens files, navigates back/forward, and handles bank.open events',
   assert.equal(fwd.disabled, true);
 
   await B.goBack();
-  assert.equal(el('#rlabel').textContent, 'Hướng dẫn · groups/alpha/guide.md');
+  assert.equal(el('#rlabel').textContent, 'Bank / Alpha');
   assert.equal(back.disabled, true);
   assert.equal(fwd.disabled, false);
 
   await B.goForward();
-  assert.equal(el('#rlabel').textContent, 'Knowledge · knowledge/global/note.md');
+  assert.equal(el('#rlabel').textContent, 'Bank / Dùng chung');
   assert.equal(back.disabled, false);
   assert.equal(fwd.disabled, true);
 

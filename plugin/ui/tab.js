@@ -75,14 +75,16 @@
     if (B.dragging) { B.dirty = true; return; }
     B.dirty = false;
     const main = $('#main');
-    const keep = main.dataset.view === 'kanban' ? readScrolls() : null;
+    const keep = loaded && main.dataset.view === 'kanban' ? readScrolls() : null;
     drawChrome();
     B.drawPicker();
     main.className = 'kb';
     main.innerHTML = B.kanbanHtml();
-    main.dataset.view = 'kanban';
-    if (keep) applyScrolls(keep);
-    else if (!restoredScroll) { applyScrolls(store.get().scroll); restoredScroll = true; }
+    if (loaded) {
+      main.dataset.view = 'kanban';
+      if (keep) applyScrolls(keep);
+      else if (!restoredScroll) { applyScrolls(store.get().scroll); restoredScroll = true; }
+    }
     B.renderPanel();
     B.draws++;
   };

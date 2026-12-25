@@ -146,24 +146,30 @@ test('openFile creates one Bank.bankread kept out of git, posts bank.open, and u
   put('groups/team/guide.md', '# Guide\n');
   put('knowledge/global/note.md', '# Note\n');
   const f = start({ context: { workspaceId: 'w1' }, workspaces: [{ id: 'w1', path: dir, hostId: 'local' }] });
-  assert.deepEqual(await f.handlers.currentFile({}), { path: '' });
+  assert.deepEqual(await f.handlers.currentFile({}), { path: '', id: '' });
 
   const first = await f.handlers.openFile({ path: 'groups/team/guide.md' });
   const file = join(dir, 'Bank.bankread');
-  assert.deepEqual(first, { ok: true, path: 'groups/team/guide.md', opened: true, message: '' });
+  assert.equal(first.ok, true);
+  assert.equal(first.path, 'groups/team/guide.md');
+  assert.equal(first.opened, true);
+  assert.equal(first.message, '');
+  assert.ok(typeof first.id === 'string' && first.id.length > 0);
   assert.equal(existsSync(file), true);
-  assert.deepEqual(await f.handlers.currentFile({}), { path: 'groups/team/guide.md' });
+  assert.deepEqual(await f.handlers.currentFile({}), { path: 'groups/team/guide.md', id: first.id });
   assert.deepEqual(f.callsOf('editor.open').map(c => c.params), [{ workspaceId: 'w1', path: file }]);
-  assert.deepEqual(f.posts, [{ event: 'bank.open', payload: { path: 'groups/team/guide.md' } }]);
+  assert.deepEqual(f.posts, [{ event: 'bank.open', payload: { path: 'groups/team/guide.md', id: first.id } }]);
 
   const second = await f.handlers.openFile({ path: 'knowledge/global/note.md' });
-  assert.deepEqual(second, { ok: true, path: 'knowledge/global/note.md', opened: true, message: '' });
-  assert.deepEqual(await f.handlers.currentFile({}), { path: 'knowledge/global/note.md' });
+  assert.equal(second.ok, true);
+  assert.equal(second.path, 'knowledge/global/note.md');
+  assert.ok(typeof second.id === 'string' && second.id !== first.id);
+  assert.deepEqual(await f.handlers.currentFile({}), { path: 'knowledge/global/note.md', id: second.id });
   assert.deepEqual(f.callsOf('editor.open').map(c => c.params), [
     { workspaceId: 'w1', path: file },
     { workspaceId: 'w1', path: file },
   ]);
-  assert.deepEqual(f.posts.at(-1), { event: 'bank.open', payload: { path: 'knowledge/global/note.md' } });
+  assert.deepEqual(f.posts.at(-1), { event: 'bank.open', payload: { path: 'knowledge/global/note.md', id: second.id } });
   const exclude = readFileSync(join(dir, '.git', 'info', 'exclude'), 'utf8').split('\n');
   assert.equal(exclude.filter(l => l === 'Bank.bankread').length, 1);
   assert.equal(g(dir, 'status', '--porcelain'), '');
@@ -175,5 +181,5 @@ test('openFile refuses invalid or unsafe paths with invalid_params', async () =>
     await assert.rejects(() => f.handlers.openFile({ path: bad }), { code: 'invalid_params' });
   }
   assert.equal(f.posts.length, 0);
-  assert.deepEqual(await f.handlers.currentFile({}), { path: '' });
+  assert.deepEqual(await f.handlers.currentFile({}), { path: '', id: '' });
 });

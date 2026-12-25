@@ -160,3 +160,132 @@ test('reader waits for storage before first draw, restores history/index/scroll,
   assert.equal(el('#err').textContent, '');
   assert.deepEqual([...B.historyState().history], ['groups/alpha/guide.md']);
 });
+
+test('reader keeps its Back position and scroll on reload when worker still holds the older sidebar click', async () => {
+  const st = makeStorage({
+    'state:reader': {
+      path: 'groups/alpha/howto/howto-2.md',
+      history: ['groups/alpha/howto/howto-2.md', 'groups/alpha/howto/howto-3.md'],
+      index: 0,
+      scroll: 700,
+      seenId: 'req-2',
+    },
+  });
+  const docs = {
+    'groups/alpha/howto/howto-2.md': { path: 'groups/alpha/howto/howto-2.md', kind: 'howto', group: 'alpha', repo: '', name: 'howto-2', date: '2026-01-01', format: 'md', body: 'Two', truncated: false },
+    'groups/alpha/howto/howto-3.md': { path: 'groups/alpha/howto/howto-3.md', kind: 'howto', group: 'alpha', repo: '', name: 'howto-3', date: '2026-01-02', format: 'md', body: 'Three', truncated: false },
+  };
+  const req = async (name, input) => {
+    if (name === 'files') return { files: [] };
+    if (name === 'currentFile') return { path: 'groups/alpha/howto/howto-3.md', id: 'req-2' };
+    if (name === 'file') return docs[input.path];
+    return {};
+  };
+
+  const { B, el } = boot(['base.js', 'state.js', 'theme.js', 'markdown.js', 'reader.js'], st.api, req);
+  await B.ready;
+  assert.deepEqual(structuredClone(B.historyState()), {
+    history: ['groups/alpha/howto/howto-2.md', 'groups/alpha/howto/howto-3.md'],
+    index: 0,
+    canBack: false,
+    canForward: true,
+  });
+  assert.equal(el('#rmain').scrollTop, 700);
+  assert.ok(el('#rmain').innerHTML.includes('Two'));
+});
+
+test('reader opens an unseen sidebar click that arrived while the reader was closed', async () => {
+  const st = makeStorage({
+    'state:reader': {
+      path: 'groups/alpha/howto/howto-2.md',
+      history: ['groups/alpha/howto/howto-2.md'],
+      index: 0,
+      scroll: 700,
+      seenId: 'req-1',
+    },
+  });
+  const docs = {
+    'groups/alpha/howto/howto-2.md': { path: 'groups/alpha/howto/howto-2.md', kind: 'howto', group: 'alpha', repo: '', name: 'howto-2', date: '2026-01-01', format: 'md', body: 'Two', truncated: false },
+    'groups/alpha/howto/howto-3.md': { path: 'groups/alpha/howto/howto-3.md', kind: 'howto', group: 'alpha', repo: '', name: 'howto-3', date: '2026-01-02', format: 'md', body: 'Three', truncated: false },
+  };
+  const req = async (name, input) => {
+    if (name === 'files') return { files: [] };
+    if (name === 'currentFile') return { path: 'groups/alpha/howto/howto-3.md', id: 'req-2' };
+    if (name === 'file') return docs[input.path];
+    return {};
+  };
+
+  const { B, el } = boot(['base.js', 'state.js', 'theme.js', 'markdown.js', 'reader.js'], st.api, req);
+  await B.ready;
+  assert.deepEqual(structuredClone(B.historyState()), {
+    history: ['groups/alpha/howto/howto-2.md', 'groups/alpha/howto/howto-3.md'],
+    index: 1,
+    canBack: true,
+    canForward: false,
+  });
+  assert.equal(el('#rmain').scrollTop, 0);
+  assert.ok(el('#rmain').innerHTML.includes('Three'));
+});
+
+test('kanban waits until board data renders before restoring scroll positions', async () => {
+  const st = makeStorage({
+    'state:kanban': {
+      scope: '',
+      parent: '',
+      q: '',
+      rail: {},
+      shut: [],
+      kidOpen: [],
+      pinned: false,
+      ticket: null,
+      log: null,
+      full: false,
+      scroll: { '.cols': [0, 120], '.col.ready .in': [300, 0] },
+    },
+  });
+  const cols = { scrollTop: 0, scrollLeft: 0 };
+  const readyIn = { scrollTop: 0, scrollLeft: 0 };
+  const els = new Map();
+  const el = id => {
+    if (!els.has(id)) els.set(id, { id, innerHTML: '', value: '', textContent: '', hidden: false, disabled: false, offsetHeight: 40, offsetLeft: 0, offsetWidth: 200, scrollTop: 0, scrollLeft: 0, style: {}, dataset: {}, classList: { add() {}, remove() {}, toggle() {} }, setAttribute() {}, addEventListener() {}, focus() {}, querySelector: () => null });
+    return els.get(id);
+  };
+  const main = el('#main');
+  main.querySelector = s => {
+    if (s === '.cols') return main.innerHTML.includes('class="cols"') ? cols : null;
+    if (s === '.col.ready .in') return main.innerHTML.includes('class="col ready "') ? readyIn : null;
+    return null;
+  };
+  const document = {
+    title: '',
+    activeElement: null,
+    documentElement: { dataset: {}, toggleAttribute() {} },
+    querySelector: s => (s.startsWith('#') ? el(s) : null),
+    querySelectorAll: () => [],
+    addEventListener: () => {},
+  };
+  const window = {
+    orca: {
+      document: { get: async () => ({}) },
+      storage: st.api,
+      plugin: {
+        request: async name => {
+          if (name === 'board') return { rev: '1', pollMs: 60000, cards: [{ project: 'alpha', id: 'a-1', key: 'A-1', title: 'One', kind: 'feat', lane: 'ready', group: '', changedMs: Date.now() }], done: [], groups: [{ name: '', count: 1, projects: [{ name: 'alpha', count: 1 }] }], total: 1, lanes: ['ready'], keys: {}, parentLabel: '' };
+          if (name === 'files') return { rev: '1', files: [] };
+          return {};
+        },
+        on: () => {},
+      },
+    },
+    setTimeout: () => 0,
+    clearTimeout: () => {},
+  };
+  const context = vm.createContext({ window, document, setTimeout: window.setTimeout, clearTimeout: window.clearTimeout });
+  for (const name of ['base.js', 'state.js', 'theme.js', 'markdown.js', 'kanban.js', 'panel.js', 'picker.js', 'tab.js']) {
+    vm.runInContext(readFileSync(new URL(`./ui/${name}`, import.meta.url), 'utf8'), context, { filename: name });
+  }
+  const B = /** @type {any} */ (window).Bank;
+  await B.ready;
+  assert.equal(cols.scrollLeft, 120);
+  assert.equal(readyIn.scrollTop, 300);
+});

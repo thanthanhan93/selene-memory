@@ -10,14 +10,14 @@
   const openSet = new Set();
   let files = /** @type {any[]} */ ([]);
   let results = /** @type {any} */ (null);
-  let rev = '', lastQ = '', group = '', q = '', current = '', pollMs = 0, timer = 0, busy = false, restoredScroll = false;
+  let rev = '', lastQ = '', lastGroup = '', group = '', q = '', current = '', pollMs = 0, timer = 0, busy = false, restoredScroll = false;
 
   /** @param {string} n */
   const pretty = n => n.replace(/[-_]+/g, ' ').replace(/^./, c => c.toUpperCase());
+  /** @param {string} g */
+  const gLabel = g => (g === GLOBAL ? 'Dùng chung' : g === '' ? 'Ngoài nhóm' : pretty(g));
   /** @param {any} f */
   const fname = f => (f.kind === 'guide' ? 'Hướng dẫn chung' : f.kind === 'gfile' ? ({ inbox: 'Inbox', group: 'Repo và bot' }[/** @type {'inbox' | 'group'} */ (f.name)] || f.name) : f.name === 'overview' ? 'Tổng quan' : pretty(f.name));
-  /** @param {any} f */
-  const summ = f => (f.kind === 'guide' ? 'Agent đọc file này khi bắt đầu' : f.kind === 'gfile' ? ({ inbox: 'Lời bạn dặn, chờ lượt học tới', group: 'Nhóm này gồm những gì' }[/** @type {'inbox' | 'group'} */ (f.name)] || 'File đi kèm') : f.summary || '');
   /** @param {any} a @param {any} b */
   const byName = (a, b) => fname(a).localeCompare(fname(b));
   /** @param {any} a @param {any} b */
@@ -66,38 +66,42 @@
   }
 
   /** @param {any} f */
-  const fileRow = f => `<button class="sf" data-f="${esc(f.path)}"${curAttr(f)}><b class="${f.dead ? 'old' : ''}">${esc(fname(f))}</b><time class="num">${esc(B.dm(f.date))}</time>${summ(f) ? `<span>${esc(summ(f))}</span>` : ''}</button>`;
+  const fileRow = f => `<button class="nv fr" data-f="${esc(f.path)}"${curAttr(f)} title="${esc(f.path)}"><b><span class="el${f.dead ? ' old' : ''}">${esc(fname(f))}</span><span class="num">${esc(B.dm(f.date))}</span></b></button>`;
 
-  /** @param {string} key @param {string} label @param {string} cls @param {any[]} list */
-  function sectionHtml(key, label, cls, list) {
+  /** @param {string} label @param {string} cls @param {any[]} list */
+  function sectionHtml(label, cls, list) {
     if (!list.length) return '';
-    const on = openSet.has(key);
-    return `<div class="st-sec ${cls}"><button class="st-sh" data-tw="${esc(key)}" aria-expanded="${on}">${B.car(on)}<span class="ty">${esc(label)}</span><span class="num">${list.length}</span></button>${on ? `<div class="st-files">${list.map(fileRow).join('')}</div>` : ''}</div>`;
+    return `<div class="${cls}"><div class="tg2 ty">${esc(label)}</div>${list.map(fileRow).join('')}</div>`;
   }
 
   /** @param {string} g @param {{ guides: any[], howtos: any[], gfiles: any[], knowledgeByRepo: Map<string, any[]> }} node */
   function groupHtml(g, node) {
     const key = `g:${g}`;
-    const on = openSet.has(key);
+    const on = !!group || openSet.has(key);
     const knCount = [...node.knowledgeByRepo.values()].reduce((n, l) => n + l.length, 0);
     const total = node.guides.length + node.howtos.length + node.gfiles.length + knCount;
+    const head = group ? '' : `<button class="tg1" data-tw="${esc(key)}" aria-expanded="${on}">${B.car(on)}<span class="el">${esc(gLabel(g))}</span><span class="num">${total}</span></button>`;
+    if (!on) return head;
     const repos = [...node.knowledgeByRepo.keys()].sort();
-    const inner = on
-      ? `<div class="st-kids">`
-        + sectionHtml(`s:${g}:guide`, 'Hướng dẫn', 'ty-g', node.guides)
-        + sectionHtml(`s:${g}:howto`, 'Howto', 'ty-h', node.howtos)
-        + sectionHtml(`s:${g}:gfile`, 'File khác', 'ty-x', node.gfiles)
-        + repos.map(r => sectionHtml(`k:${g}:${r}`, r, 'ty-k', node.knowledgeByRepo.get(r) || [])).join('')
-        + `</div>`
-      : '';
-    return `<div class="st-group"><button class="st-gh" data-tw="${esc(key)}" aria-expanded="${on}">${B.car(on)}<span>${esc(g || 'Ngoài nhóm')}</span><span class="num">${total}</span></button>${inner}</div>`;
+    const kn = repos.map(r => {
+      const arr = node.knowledgeByRepo.get(r) || [];
+      const rk = `k:${g}:${r}`;
+      const ro = openSet.has(rk);
+      return `<button class="tg2 rp1" data-tw="${esc(rk)}" aria-expanded="${ro}">${B.car(ro)}<span class="el">${esc(r)}</span><span class="num">${arr.length}</span></button>${ro ? arr.map(fileRow).join('') : ''}`;
+    }).join('');
+    return `${head}<div class="tgb">`
+      + node.guides.map(fileRow).join('')
+      + sectionHtml('Howto', 'ty-h', node.howtos)
+      + (kn ? `<div class="ty-k"><div class="tg2 ty">Knowledge</div>${kn}</div>` : '')
+      + sectionHtml('File khác', 'ty-x', node.gfiles)
+      + `</div>`;
   }
 
   /** @param {any[]} list @param {number} total */
   function searchHtml(list, total) {
     const shown = list.slice(0, MAX_SHOWN);
     const head = shown.length ? `${total} file khớp${total > MAX_SHOWN ? `, hiện ${shown.length} file đầu` : ''}` : `Không có file nào khớp “${esc(q)}”.`;
-    return `<p class="none num">${head}</p>${shown.map(f => `<button class="fi2" data-f="${esc(f.path)}"${curAttr(f)}><b>${esc(fname(f))}</b><span>${esc(f.kind === 'knowledge' ? (f.repo === GLOBAL ? 'Dùng chung' : f.repo) : f.group || 'mọi nhóm')}</span><span>${esc(f.before || '')}${f.hit ? `<mark>${esc(f.hit)}</mark>` : ''}${esc(f.after || '')}</span></button>`).join('')}`;
+    return `<p class="none num">${head}</p>${shown.map(f => `<button class="hit" data-f="${esc(f.path)}"${curAttr(f)}><span class="hh1"><b>${esc(fname(f))}</b><span class="soft">${esc(f.kind === 'knowledge' && f.group ? f.repo : gLabel(f.kind === 'knowledge' ? GLOBAL : f.group || ''))}</span></span><span>${esc(f.before || '')}${f.hit ? `<mark>${esc(f.hit)}</mark>` : ''}${esc(f.after || '')}</span></button>`).join('')}`;
   }
 
   function renderFilter() {
@@ -105,7 +109,7 @@
     if (!sel) return;
     const { groups, globals } = buildTree(files);
     const names = [...groups.keys()].sort();
-    const opts = [['', 'Tất cả nhóm'], ...names.map(g => [g, g || 'Ngoài nhóm']), ...(globals.length ? [[GLOBAL, 'Dùng chung']] : [])];
+    const opts = [['', 'Tất cả nhóm'], ...names.map(g => [g, gLabel(g)]), ...(globals.length ? [[GLOBAL, gLabel(GLOBAL)]] : [])];
     sel.innerHTML = opts.map(([v, label]) => `<option value="${esc(v)}"${v === group ? ' selected' : ''}>${esc(label)}</option>`).join('');
   }
 
@@ -120,8 +124,9 @@
     }
     if ((!group || group === GLOBAL) && globals.length) {
       const key = `g:${GLOBAL}`;
-      const on = openSet.has(key);
-      parts.push(`<div class="st-group ty-k"><button class="st-gh" data-tw="${esc(key)}" aria-expanded="${on}">${B.car(on)}<span>Dùng chung</span><span class="num">${globals.length}</span></button>${on ? `<div class="st-kids">${globals.map(fileRow).join('')}</div>` : ''}</div>`);
+      const on = !!group || openSet.has(key);
+      const head = group ? '' : `<button class="tg1" data-tw="${esc(key)}" aria-expanded="${on}">${B.car(on)}<span class="el">${esc(gLabel(GLOBAL))}</span><span class="num">${globals.length}</span></button>`;
+      parts.push(`${head}${on ? `<div class="tgb">${globals.map(fileRow).join('')}</div>` : ''}`);
     }
     return parts.join('') || `<p class="none">${files.length ? 'Chưa có file nào ở đây.' : 'Bank chưa có file nào.'}</p>`;
   };
@@ -167,9 +172,11 @@
       if (!trimmed) {
         if (results) { results = null; changed = true; }
         lastQ = '';
-      } else if (force || changed || trimmed !== lastQ) {
-        results = await B.request('bankSearch', { q: trimmed });
+        lastGroup = group;
+      } else if (force || changed || trimmed !== lastQ || group !== lastGroup) {
+        results = await B.request('bankSearch', { q: trimmed, group });
         lastQ = trimmed;
+        lastGroup = group;
         changed = true;
       }
       if (changed) {
@@ -204,7 +211,8 @@
     if (e.target.id === 'sg') {
       group = e.target.value;
       persist();
-      B.render();
+      if (q.trim()) B.refresh(true);
+      else B.render();
     }
   });
 

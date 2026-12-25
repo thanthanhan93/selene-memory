@@ -88,7 +88,7 @@ test('sidebar escapes hostile file names and summaries and highlights search res
   listeners.get('click')[0]({ target: { closest: () => ({ dataset: { tw: 'g:global' } }) } });
   const html = B.sidebarHtml();
   assert.equal(/<img|<script/i.test(html), false);
-  assert.ok(html.includes('&lt;script&gt;alert(2)&lt;/script&gt;'));
+  assert.ok(html.includes('&lt;img src=x onerror=alert(1)&gt;'));
 
   B.setResults({
     total: 1,

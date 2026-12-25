@@ -108,6 +108,7 @@ try {
 
   deactivate();
   const report = {
+    note: 'redrawMs measures building the HTML string only, not browser layout or paint.',
     fileCount: filesRes.files.length,
     redrawMs: { median: +median(tRedraw).toFixed(2), max: +Math.max(...tRedraw).toFixed(2) },
     filesHandlerMs: { median: +median(tFiles).toFixed(2), max: +Math.max(...tFiles).toFixed(2) },

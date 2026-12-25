@@ -113,3 +113,35 @@ test('bankSearch finds text in names and bodies, shows a masked snippet, and cap
   assert.deepEqual((await f.handlers.bankSearch({ q: 'nothing-like-this' })).results, []);
   for (const q of [null, 5, '', '   ', 'x'.repeat(500)]) await assert.rejects(() => f.handlers.bankSearch({ q }), code);
 });
+
+test('bankSearch filters by group in the worker before capping results', async () => {
+  putGroup('team', ['/x/alpha']);
+  putGroup('other', ['/x/beta']);
+  put('groups/team/guide.md', '# Team guide\n\nShared keyword here.\n');
+  put('knowledge/alpha/a1.md', '# Alpha 1\n\nShared keyword here.\n');
+  put('knowledge/alpha/a2.md', '# Alpha 2\n\nShared keyword here.\n');
+  put('knowledge/beta/b1.md', '# Beta 1\n\nShared keyword here.\n');
+  put('knowledge/global/g1.md', '# Global 1\n\nShared keyword here.\n');
+  const prev = process.env.BANK_PLUGIN_SEARCH_RESULTS_MAX;
+  process.env.BANK_PLUGIN_SEARCH_RESULTS_MAX = '2';
+  try {
+    const f = start();
+    const team = await f.handlers.bankSearch({ q: 'Shared keyword', group: 'team' });
+    assert.equal(team.total, 3);
+    assert.equal(team.results.length, 2);
+    assert.equal(team.results.every(r => r.group === 'team'), true);
+
+    const other = await f.handlers.bankSearch({ q: 'Shared keyword', group: 'other' });
+    assert.equal(other.total, 1);
+    assert.deepEqual(other.results.map(r => r.path), ['knowledge/beta/b1.md']);
+
+    const glob = await f.handlers.bankSearch({ q: 'Shared keyword', group: 'global' });
+    assert.equal(glob.total, 1);
+    assert.deepEqual(glob.results.map(r => r.path), ['knowledge/global/g1.md']);
+
+    await assert.rejects(() => f.handlers.bankSearch({ q: 'Shared', group: 'a/b' }), code);
+  } finally {
+    if (prev === undefined) delete process.env.BANK_PLUGIN_SEARCH_RESULTS_MAX;
+    else process.env.BANK_PLUGIN_SEARCH_RESULTS_MAX = prev;
+  }
+});
