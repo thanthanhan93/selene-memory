@@ -525,7 +525,8 @@ test('broken transcript over three runs never brings back old messages on claude
     assert.ok(r1.seen.includes('first message'), `${cli} r1 first`);
     assert.equal(r1.res.issues.length, 1, `${cli} r1 issue`);
     assert.equal(r1.res.issues[0].sid, expectedSid, `${cli} r1 sid`);
-    assert.equal((r1.res.report.match(new RegExp(expectedSid.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'g')) || []).length, 1, `${cli} r1 report once`);
+    const issueLines = r1.res.report.split('\n').filter(l => l.startsWith(`- ${cli} ${expectedSid} `) || l.startsWith(`- ${cli} ${expectedSid}:`));
+    assert.equal(issueLines.length, 1, `${cli} r1 report once`);
 
     const r2 = await runPhase(2, T2);
     assert.ok(!r2.seen.includes('old message'), `${cli} r2 old`);

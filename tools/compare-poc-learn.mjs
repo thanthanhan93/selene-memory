@@ -182,6 +182,7 @@ function fileChecks(files, scenario) {
     { name: 'inbox.jsonl emptied', ok: files['inbox.jsonl'] === '', detail: files['inbox.jsonl'] },
     { name: `cursor runs ${scenario.runs + 1}`, ok: cursor?.runs === scenario.runs + 1, detail: files.cursor },
     { name: 'cursor lastRunAt', ok: cursor?.lastRunAt === NOW, detail: files.cursor },
+    { name: 'cursor seen hashes', ok: Array.isArray(cursor?.seen) && cursor.seen.every(h => typeof h === 'string' && /^[0-9a-f]{16}$/.test(h)), detail: files.cursor },
   ];
   if (!scenario.applies) {
     return [
@@ -198,6 +199,16 @@ function fileChecks(files, scenario) {
     { name: 'howto case active', ok: hasCase(HOWTO_LESSON, 'active'), detail: files['cases.jsonl'] },
     { name: 'dropped case kept', ok: hasCase(DROPPED_LESSON, 'dropped'), detail: files['cases.jsonl'] },
   ];
+}
+
+/** @param {string} newRaw @param {string} pocRaw @returns {boolean} */
+function sameCursor(newRaw, pocRaw) {
+  const newCur = parseJsonl(newRaw)[0];
+  const pocCur = parseJsonl(pocRaw)[0];
+  if (!newCur || !pocCur) return false;
+  const { seen, ...newRest } = newCur;
+  if (!Array.isArray(seen) || !seen.every(h => typeof h === 'string' && /^[0-9a-f]{16}$/.test(h))) return false;
+  return JSON.stringify(newRest) === JSON.stringify(pocCur);
 }
 
 /**
@@ -229,7 +240,8 @@ function compareScenario(pocRoot, newSide, pocSide, scenario, tally) {
   const newFiles = collectFiles(newSide);
   const pocFiles = collectFiles(pocSide);
   for (const key of Object.keys(newFiles)) {
-    if (newFiles[key] !== pocFiles[key]) {
+    const ok = key === 'cursor' ? sameCursor(newFiles[key], pocFiles[key]) : newFiles[key] === pocFiles[key];
+    if (!ok) {
       return fail(key, `--- new ${key} ---\n${newFiles[key]}\n--- poc ${key} ---\n${pocFiles[key]}`);
     }
     tally.total++; tally.passed++;
