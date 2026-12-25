@@ -14,9 +14,9 @@ import { basename, resolve } from 'node:path';
 const INERT = new Set(('echo printf cat head tail wc cut tr uniq sort grep rg sed awk jq diff ls rm mkdir touch cd pwd date sleep true false : test [ [[ exit gh gh-axi bank '
   + 'git-add git-branch git-checkout git-commit git-diff git-fetch git-grep git-log git-ls-files git-merge git-pull git-push git-reset git-restore git-rev-parse git-rm git-show git-stash git-status git-switch git-tag git-worktree').split(' '));
 const EXECUTES = new RegExp([
-  String.raw`^awk\b[^]*(?:system|>\s*"|[^|]\|[^|]|-f)`,
-  String.raw`^sed\b[^]*(?:\s-\w*i|[^\w\s]\w*e\w*(?:[\s;}]|$)|\se\s)`,
-  String.raw`^gh alias\b`,
+  String.raw`^awk\b[^]*(?:system|\b(?:while|for)\b|>\s*"|[^|]\|[^|]|-f)`,
+  String.raw`^sed\b[^]*(?:\s-\w*i|[^\w\s](?=\w*e)\w+(?:[\s;}]|$)|\se\s)`,
+  String.raw`^gh alias\b|^printf -v|\$\{\w+:?=`,
   String.raw`^(?:git|rg|sort)\b[^]*\s(?:-O|--(?:pre|compress-program|exec|upload-pack|receive-pack|open-files-in-pager)(?=[\s=]))`,
 ].join('|'));
 const KEYWORD = /(?:if|then|elif|else|fi|while(?!\s+(?:true|:)\s*;)|until|do|done|time|!|\{|\})(?=[\s;&|)]|$)|[\w-]+ ?\(\)(?=\s*\{)/y;
@@ -108,8 +108,9 @@ function split(line, cwd) {
         const { words } = command, used = before;
         command.text = line.slice(start, i).trimEnd();
         if (/^(?:command|env|nohup|timeout)$/.test(words[0])) words.splice(0, words.findIndex((w, k) => k > 0 && !/^-\w+$|^\w+=\S*$|^\d+[smh]?$/.test(w)));
-        if (words.length) words[0] = basename(words[0]);
-        if (/^(?:case|while)$/.test(words[0])) fail();
+        if (words[0]?.startsWith('/')) words[0] = basename(words[0]);
+        if (/^(?:case|while)$/.test(words[0]) || (write && words[0] === 'exec') || /^env\b[^]*\sNODE_OPTIONS=/.test(command.text)) fail();
+        if (![-1, words.length - 1].includes(words.indexOf(']]'))) fail();
         before = eat(/&&|\|\||\||[;&\n]/y)?.[0] ?? ';';
         if (before === '|') eat(/&/y);
         let at = dir;

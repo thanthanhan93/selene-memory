@@ -55,7 +55,7 @@ test('allows a command that only parses a script; blocks one that also runs it',
     'node --check burn.mjs', 'node --check ./burn.mjs && echo ok', 'node -c burn.mjs', 'timeout 5 node --check burn.mjs', 'bash -n burn.mjs', 'sh -n ./burn.mjs', 'python3 -m json.tool burn.mjs', 'python3 -m json.tool ./burn.mjs | head -3',
   ]) assert.equal(await fired(c), false, c);
   for (const c of [
-    'node burn.mjs --check', 'node --check ok.mjs; node burn.mjs', 'node --check burn.mjs && node burn.mjs', 'node --check --import ./burn.mjs ok.mjs', 'node -r ./burn.mjs --check ok.mjs', 'NODE_OPTIONS="--import ./burn.mjs" node --check ok.mjs',
+    'node burn.mjs --check', 'node --check ok.mjs; node burn.mjs', 'node --check burn.mjs && node burn.mjs', 'node --check --import ./burn.mjs ok.mjs', 'node -r ./burn.mjs --check ok.mjs', 'NODE_OPTIONS="--import ./burn.mjs" node --check ok.mjs', 'env NODE_OPTIONS=--import=./burn.mjs node --check ok.mjs',
     'node --check $FLAGS ./burn.mjs', 'bash burn.mjs -n', 'bash -n ok.mjs; bash burn.mjs', 'python3 burn.mjs -m json.tool', 'python3 -m runpy ./burn.mjs',
   ]) assert.equal(await fired(c), true, c);
 });
@@ -73,7 +73,8 @@ test('blocks a script or text that burns only when the command runs it', async (
     'node burn.mjs', 'python3 burn.py', 'python3 -u ./burn.py', 'bash burn.sh', '. burn.sh', './burn.sh',
     'timeout 5 node burn.mjs', 'nohup node burn.mjs &', 'A=1 node burn.mjs', 'ls\nnode burn.mjs', '(node burn.mjs)', 'for i in 1 2; do node burn.mjs & done',
     'node burn.mjs | tee log', 'cat ./burn.mjs | node', 'cp ./burn.mjs ./b.mjs && node ./b.mjs', 'cat ./burn.mjs > b.mjs; node b.mjs', 'f=./burn.mjs; node $f',
-    'for f in ./burn.mjs; do node $f; done', 'ls ./burn.mjs | xargs node', 'some-runner ./burn.mjs',
+    'for f in ./burn.mjs; do node $f; done', 'ls ./burn.mjs | xargs node', 'some-runner ./burn.mjs', 'script/test ./burn.mjs', 'if [[ -f ./burn.mjs ]] node ./burn.mjs',
+    `awk 'BEGIN { ${['while', '(1)', '{}'].join('')} }'`, `awk 'BEGIN { ${loop} }'`,
     `node -e "${loop}"`, `python3 -c "${pyLoop}"`, `node <<'EOF'\n${loop}\nEOF`, `bash -c '${shLoop}'`, `echo "${loop}" | node`, `echo "${loop}" > b.mjs && node b.mjs`,
     `echo "a" && ${shLoop}`, `timeout 9 bash -c '${shLoop}'`, `echo 'unclosed ${loop}`,
   ]) assert.equal(await fired(c), true, c);
@@ -84,5 +85,6 @@ test('blocks a script or text that burns only when the command runs it', async (
     'cat ./burn.mjs', 'git add ./burn.mjs', 'rm ./burn.mjs', 'cat ./burn.mjs | head -5', 'grep -n for ./burn.mjs', 'git add ./burn.mjs && git commit -m x', 'node ok.mjs; rm ./burn.mjs', 'node ok.mjs burn.mjs',
     `git commit -m "${loop}"`, `git commit -m "$(cat <<'EOF'\n${loop}\n${pyLoop}\nEOF\n)"`, `cat > notes.md <<'EOF'\n${loop}\nEOF\ngit add notes.md`, `echo "${shLoop}"`, `grep -n "${loop}" ok.mjs`,
   ]) assert.equal(await fired(c), false, c);
+  assert.equal(await fired(`sed -n '/${'e'.repeat(400_000)}/p' ok.mjs; node burn.mjs`), true, 'judged within the time limit of a check');
   assert.equal(await fired('cd d && node burn.mjs', dir), true, 'a directory that does not exist falls back to the working directory');
 });

@@ -108,7 +108,7 @@ test('a Bash command counts when it reads a file, not when it writes one, filter
   for (const c of [
     'cat file', 'grep x file', 'rg x', 'grep -rn x', 'cd d && cat file', 'ls\ncat file', '(cat file)', 'cat a b > c', 'cat < file', 'cat file | grep x', 'ls | grep x file',
     'ls | grep -e x file', 'ls | xargs grep x', 'ls | xargs cat', 'timeout 5 cat file', 'x=$(cat file)', 'echo "$(cat file)"', 'for f in a; do cat "$f"; done',
-    'find . -exec grep x {} +', 'git grep x', 'sudo cat file', 'ls | grep -c x -- -file', '/bin/cat file', "cat <<'EOF' | bash\nrg x\nEOF", "echo 'unclosed; cat file",
+    'find . -exec grep x {} +', 'git grep x', 'sudo cat file', 'ls | grep -c x -- -file', '/bin/cat file', 'if [[ -f f ]] cat f', "cat <<'EOF' | bash\nrg x\nEOF", "echo 'unclosed; cat file",
   ]) assert.equal(counts(c), true, c);
   for (const c of [
     'cat > file', "cat >> file <<'EOF'\ngrep x file\nEOF", "cat <<'EOF'\ntext\nEOF", 'ls | grep x', 'ls | grep -A 3 -i x', 'ls | grep -e x', 'ls | rg -g "*.js" x', 'ls | cat', 'grep x <<< "$v"',

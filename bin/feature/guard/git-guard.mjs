@@ -72,13 +72,13 @@ function stripHeredocs(cmd) {
   return out.join('\n');
 }
 
-/** The git commands a line runs; text that may run is matched as text.
+/** The git commands a line runs; text that may run is matched as text and judged in `cwd`.
  * @param {string} line @param {string} cwd @returns {GitCall[]} */
 const gitCalls = (line, cwd) => commandsIn(line, cwd).flatMap(({ words, text, dir, inert }) => {
   if (words[0] === 'git' && /^(?:checkout|switch|push|worktree)$/.test(words[1])) return [{ verb: words[1], args: words.slice(2), dir }];
   if (inert) return [];
   const switches = m => /checkout|switch/.test(m[1]);
-  return [...stripHeredocs(text).matchAll(GIT_TEXT)].filter((m, _, all) => !switches(m) || m === all.find(switches)).map(m => ({ source: m[2], verb: m[1], args: m[2].trim().split(/\s+/).filter(Boolean).map(a => a.replace(/^["']|["']$/g, '')), dir }));
+  return [...stripHeredocs(text).matchAll(GIT_TEXT)].filter((m, _, all) => !switches(m) || m === all.find(switches)).map(m => ({ source: m[2], verb: m[1], args: m[2].trim().split(/\s+/).filter(Boolean).map(a => a.replace(/^["']|["']$/g, '')), dir: cwd }));
 });
 
 /** The repo's default branch, from local refs only. @param {string} cwd */

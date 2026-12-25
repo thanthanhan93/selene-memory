@@ -352,6 +352,17 @@ test('git-guard: every git command in the line is judged in the checkout it runs
   ]) assert.equal(judge(command, cwd).denied, false, command);
 });
 
+test('git-guard: a git command found by matching text is judged in the directory the hook starts in', () => {
+  const { main, wt } = checkouts();
+  g(main, 'branch', 'other');
+  for (const [command, cwd] of [
+    [`cd ${wt} && git --no-pager -C ${main} checkout other`, main],
+    [`cd ${wt} && bash -c "cd ${main} && git switch other"`, main],
+    [`cd ${main} && git --no-pager -C ${wt} push`, wt],
+  ]) assert.ok(judge(command, cwd).denied, command);
+  assert.equal(judge(`cd ${wt} && git switch other`, main).denied, false);
+});
+
 test('git-guard: a worktree add is judged in its own checkout', () => {
   const { main } = checkouts();
   assert.match(judge(`cd ${main} && git worktree add ../b1 -b b1 && cd ../b1`, tmp()).context, /worktree b1 has no linked item/);
@@ -405,7 +416,8 @@ test('git-guard: text that may run stays denied, whatever runs it', () => {
     'echo "git switch other" | bash', 'echo "git switch other" | sudo sh', 'printf "git switch other" | tee log | bash -s',
     'for i in 1; do echo "git switch other"; done | bash', 'bash <(echo "git switch other")', 'bash <<< "git switch other"',
     'echo "git switch other" > x.sh; bash x.sh', 'echo "git switch other" | tee x.sh; sh x.sh', 'echo "git switch other" > x.sh && chmod +x x.sh && ./x.sh',
-    'X="git switch other"; $X', "node -e \"run('git switch other')\"", 'ssh host "git switch other"', 'some-tool "git switch other"',
+    'X="git switch other"; $X', 'printf -v X "git switch other"; $X', ': ${X:=git switch other}; $X', 'echo ${X=git switch other}; $X', 'exec 3>x.sh; echo "git switch other" >&3; bash x.sh',
+    'if [[ -d . ]] git switch other', 'while [[ -d . ]] git switch other', 'if [[ -d . && true ]] git switch other', "node -e \"run('git switch other')\"", 'ssh host "git switch other"', 'some-tool "git switch other"',
     "git -c alias.x='!git switch other' x", "git rebase -x 'git switch other' main", "git submodule foreach 'git switch other'",
     'case x in x) git switch other;; esac', 'f() { git switch other; }; f', "echo 'unclosed; git switch other", 'alias s="git switch other"; s',
     "find . -exec git switch other \\;", '[[ -f a && ( -f b || -f c ) ]] && git switch other', 'echo $((1 + 2)) && git switch other', 'echo "git switch other" > .git/hooks/post-commit; git commit -m x',
