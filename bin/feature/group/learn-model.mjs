@@ -9,7 +9,7 @@ import { repoRoot } from '../../infra/git.mjs';
 import { mePath } from '../../entity/group-memory.mjs';
 
 export const DEFAULT_PROMPTS_DIR = join(ROOT, 'prompts', 'learn');
-export const AGY_MAX_MESSAGE_BYTES = 191580;
+const AGY_MAX_MESSAGE_BYTES = 191580;
 
 const SCAN_PLACEHOLDERS = new Set();
 const SORT_PLACEHOLDERS = new Set(['group', 'guide_max_chars']);
