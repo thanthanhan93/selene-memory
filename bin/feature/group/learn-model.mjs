@@ -9,6 +9,7 @@ import { repoRoot } from '../../infra/git.mjs';
 import { mePath } from '../../entity/group-memory.mjs';
 
 export const DEFAULT_PROMPTS_DIR = join(ROOT, 'prompts', 'learn');
+export const AGY_MAX_MESSAGE_BYTES = 191580;
 
 const SCAN_PLACEHOLDERS = new Set();
 const SORT_PLACEHOLDERS = new Set(['group', 'guide_max_chars']);
@@ -126,6 +127,11 @@ function askClaude({ model, system, input }) {
 }
 
 export function askAgy({ model, system, input }) {
+  const content = `${system}\n\n${input}`;
+  const bytes = Buffer.byteLength(content, 'utf8');
+  if (bytes > AGY_MAX_MESSAGE_BYTES) {
+    throw new Error(`agy message is ${bytes} bytes (limit ${AGY_MAX_MESSAGE_BYTES})`);
+  }
   const cwd = mkdtempSync(join(tmpdir(), 'bank-group-ask-'));
   try {
     const env = {};
@@ -143,7 +149,7 @@ export function askAgy({ model, system, input }) {
       '--output-format', 'stream-json',
       '--print-timeout', `${timeoutSec}s`,
     ];
-    const payload = JSON.stringify({ event: 'user', message: { role: 'user', content: `${system}\n\n${input}` } }) + '\n';
+    const payload = JSON.stringify({ event: 'user', message: { role: 'user', content } }) + '\n';
     const r = spawnSync('agy', args, { cwd, env, input: payload, encoding: 'utf8', maxBuffer: 1 << 26, timeout: timeoutMs });
     if (r.error) throw new Error(`agy failed: ${r.error.message}`);
     if (r.status !== 0) throw new Error(`agy exit ${r.status}: ${clipText(r.stderr || r.stdout)}`);
@@ -423,19 +429,74 @@ export async function sortDirectives({ name, bank, group, messages, flags, inbox
   const mp = mePath(bank);
   const meText = existsSync(mp) ? readFileSync(mp, 'utf8').trim() : '';
   const botSections = readBotFiles(group).map(b => `# bot file ${b.path} (read only)\n${b.text.trim() || '(empty)'}`);
-  const sections = [
+  const fixedSections = [
     `# me.md\n${meText || '(empty)'}`,
     `# guide.md\n${files.get('guide').text.trim() || '(empty)'}`,
   ];
-  if (howtoBlocks.length) sections.push(`# howto files\n${howtoBlocks.join('\n\n')}`);
-  sections.push(`# dropped lines (never propose again)\n${droppedLines.length ? droppedLines.map(l => `- ${l}`).join('\n') : '(none)'}`);
-  sections.push(...botSections);
-  sections.push(`# flagged lines (n | owner words | lesson | repo | date | agent reply before, as a JSON string)\n${flaggedBlocks.length ? flaggedBlocks.join('\n') : '(none)'}`);
-  sections.push(`# inbox lines (id | text | text | group | at)\n${inboxBlocks.length ? inboxBlocks.join('\n') : '(none)'}`);
+  if (howtoBlocks.length) fixedSections.push(`# howto files\n${howtoBlocks.join('\n\n')}`);
+  fixedSections.push(`# dropped lines (never propose again)\n${droppedLines.length ? droppedLines.map(l => `- ${l}`).join('\n') : '(none)'}`);
+  fixedSections.push(...botSections);
+  const buildSortInput = (flaggedChunk, inboxChunk) => [
+    ...fixedSections,
+    `# flagged lines (n | owner words | lesson | repo | date | agent reply before, as a JSON string)\n${flaggedChunk.length ? flaggedChunk.join('\n') : '(none)'}`,
+    `# inbox lines (id | text | text | group | at)\n${inboxChunk.length ? inboxChunk.join('\n') : '(none)'}`,
+  ].join('\n\n');
   const max = cfg('group_memory.guide_max_chars');
-  const res = await ask({ cli: sortSpec.cli, model: sortSpec.model, system: sortSystem(sortProse, name, max, otherGroups), input: sections.join('\n\n') });
-  const cost = Number(res?.cost) || 0;
-  const tokens = res?.tokens ? addTokens(null, res.tokens) : null;
-  const hasCost = !res?.tokens || cost > 0;
-  return { directives: parseDirectives(res?.text, messages, inboxItems), cost, tokens, hasCost };
+  const system = sortSystem(sortProse, name, max, otherGroups);
+  const messageBytes = input => Buffer.byteLength(`${system}\n\n${input}`, 'utf8');
+  const fits = input => sortSpec.cli !== 'agy' || messageBytes(input) <= AGY_MAX_MESSAGE_BYTES;
+  const chunks = [];
+  if (sortSpec.cli !== 'agy' || (!flaggedBlocks.length && !inboxBlocks.length)) {
+    chunks.push({ flagged: flaggedBlocks, inbox: inboxBlocks });
+  } else {
+    let flaggedChunk = [];
+    let inboxChunk = [];
+    const flush = () => {
+      if (!flaggedChunk.length && !inboxChunk.length) return;
+      chunks.push({ flagged: flaggedChunk, inbox: inboxChunk });
+      flaggedChunk = [];
+      inboxChunk = [];
+    };
+    for (const line of flaggedBlocks) {
+      const next = [...flaggedChunk, line];
+      if (!fits(buildSortInput(next, inboxChunk))) {
+        flush();
+        const single = buildSortInput([line], []);
+        if (!fits(single)) {
+          throw new Error(`agy sort message is ${messageBytes(single)} bytes (limit ${AGY_MAX_MESSAGE_BYTES})`);
+        }
+        flaggedChunk = [line];
+      } else {
+        flaggedChunk = next;
+      }
+    }
+    for (const line of inboxBlocks) {
+      const next = [...inboxChunk, line];
+      if (!fits(buildSortInput(flaggedChunk, next))) {
+        flush();
+        const single = buildSortInput([], [line]);
+        if (!fits(single)) {
+          throw new Error(`agy sort message is ${messageBytes(single)} bytes (limit ${AGY_MAX_MESSAGE_BYTES})`);
+        }
+        inboxChunk = [line];
+      } else {
+        inboxChunk = next;
+      }
+    }
+    flush();
+  }
+  const directives = [];
+  let cost = 0;
+  let tokens = null;
+  let hasCost = false;
+  for (const chunk of chunks) {
+    const input = buildSortInput(chunk.flagged, chunk.inbox);
+    const res = await ask({ cli: sortSpec.cli, model: sortSpec.model, system, input });
+    const callCost = Number(res?.cost) || 0;
+    cost += callCost;
+    if (res?.tokens) tokens = addTokens(tokens, res.tokens);
+    if (!res?.tokens || callCost > 0) hasCost = true;
+    directives.push(...parseDirectives(res?.text, messages, inboxItems));
+  }
+  return { directives, cost, tokens, hasCost };
 }

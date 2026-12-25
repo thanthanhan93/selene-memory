@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { tmp, snapshotTree } from '../../testkit.mjs';
 import { cfg } from '../../infra/config.mjs';
 import { learnGroup } from './learn.mjs';
-import { parseModelSpec, askAgy, addTokens } from './learn-model.mjs';
+import { parseModelSpec, askAgy, addTokens, sortDirectives, loadLearnPrompts } from './learn-model.mjs';
 
 const scanModel = parseModelSpec(cfg('group_memory.learn_scan_model'), 'group_memory.learn_scan_model').model;
 const NOW = Date.parse('2026-12-23T20:00:00.000Z');
@@ -466,7 +466,7 @@ test('BANK_GROUP_LEARN_SCAN_BATCH_SIZE and BANK_GROUP_LEARN_SCAN_ATTEMPTS overri
   }
 });
 
-test('askAgy sends stream-json over stdin including >200KB input and extracts usage tokens', () => {
+test('askAgy sends stream-json over stdin at exact 191580-byte limit and extracts usage tokens', () => {
   const base = tmp('ask-agy-');
   const stubs = join(base, 'stubs');
   const recordPath = join(base, 'record.json');
@@ -485,9 +485,11 @@ test('askAgy sends stream-json over stdin including >200KB input and extracts us
   const savedTimeout = process.env.BANK_GROUP_LEARN_TIMEOUT_MS;
   process.env.PATH = `${stubs}:${savedPath || ''}`;
   process.env.BANK_GROUP_LEARN_TIMEOUT_MS = '12000';
-  const bigInput = 'X'.repeat(210 * 1024);
+  const system = 'SYSTEM RULES';
+  const limit = 191580;
+  const bigInput = 'X'.repeat(limit - Buffer.byteLength(`${system}\n\n`, 'utf8'));
   try {
-    const res = askAgy({ model: 'gemini-helium-medium', system: 'SYSTEM RULES', input: bigInput });
+    const res = askAgy({ model: 'gemini-helium-medium', system, input: bigInput });
     assert.equal(res.text, 'NONE');
     assert.equal(res.cost, 0);
     assert.deepEqual(res.tokens, { input: 120, output: 15, thinking: 4, cacheRead: 30, total: 169 });
@@ -508,5 +510,177 @@ test('askAgy sends stream-json over stdin including >200KB input and extracts us
   const payload = JSON.parse(rec.stdin.trim());
   assert.equal(payload.event, 'user');
   assert.equal(payload.message.role, 'user');
-  assert.equal(payload.message.content, `SYSTEM RULES\n\n${bigInput}`);
+  assert.equal(payload.message.content, `${system}\n\n${bigInput}`);
+});
+
+test('askAgy refuses a message over 191580 UTF-8 bytes before spawning agy', () => {
+  const base = tmp('ask-agy-over-');
+  const stubs = join(base, 'stubs');
+  const markerPath = join(base, 'called');
+  mkdirSync(stubs, { recursive: true });
+  const agy = join(stubs, 'agy');
+  writeFileSync(agy, [
+    `#!${process.execPath}`,
+    "const fs = require('node:fs');",
+    `fs.writeFileSync(${JSON.stringify(markerPath)}, 'yes');`,
+    "process.stdout.write(JSON.stringify({ event: 'result', result: { status: 'SUCCESS', response: 'NONE' } }) + '\\n');",
+  ].join('\n'));
+  chmodSync(agy, 0o755);
+  const savedPath = process.env.PATH;
+  process.env.PATH = `${stubs}:${savedPath || ''}`;
+  const system = 'SYS';
+  const limit = 191580;
+  const prefixBytes = Buffer.byteLength(`${system}\n\n`, 'utf8');
+  const targetInputBytes = limit + 1 - prefixBytes;
+  const pairs = Math.floor(targetInputBytes / 2);
+  const input = 'é'.repeat(pairs) + 'a'.repeat(targetInputBytes - pairs * 2);
+  assert.ok(`${system}\n\n${input}`.length < limit);
+  assert.equal(Buffer.byteLength(`${system}\n\n${input}`, 'utf8'), limit + 1);
+  try {
+    assert.throws(
+      () => askAgy({ model: 'gemini-helium-medium', system, input }),
+      err => {
+        assert.ok(err instanceof Error);
+        assert.ok(err.message.includes('191581'), `expected byte size 191581 in: ${err.message}`);
+        assert.ok(err.message.includes('191580'), `expected limit 191580 in: ${err.message}`);
+        return true;
+      },
+    );
+  } finally {
+    process.env.PATH = savedPath;
+  }
+  assert.throws(() => readFileSync(markerPath), { code: 'ENOENT' });
+});
+
+test('sortDirectives splits agy calls so every line is sent once within 191580 UTF-8 bytes and joins results', async () => {
+  const env = setup();
+  const limit = 191580;
+  const { sort: sortProse } = loadLearnPrompts();
+  const group = { repos: [env.repo], bots: [] };
+  const files = new Map([
+    ['guide', { target: 'guide', label: 'guide.md', text: '# Guide\n\n- Run the smoke test before opening a PR.\n' }],
+    ['howto:ops.md', { target: 'howto:ops.md', label: 'howto/ops.md', text: '# Ops\n\n- Check the queue before a deploy.\n' }],
+  ]);
+  const cases = [{ status: 'dropped', lesson: 'Do not use global flags.' }];
+  const pad = 'é'.repeat(15000);
+  const messages = Array.from({ length: 6 }, (_, i) => ({
+    ...msg(env.repo, `flagged rule ${i + 1} ${pad}`),
+    n: i + 1,
+    before: `reply ${i + 1}`,
+  }));
+  const flags = messages.map(m => ({ n: m.n, words: m.msg, lesson: `lesson ${m.n}` }));
+  const inboxItems = Array.from({ length: 5 }, (_, i) => ({
+    id: `i${i + 1}`,
+    text: `inbox rule ${i + 1} ${pad}`,
+    at: '2026-12-23T12:00:00Z',
+  }));
+  const calls = [];
+  const ask = async req => {
+    calls.push(req);
+    const flaggedIds = [...req.input.matchAll(/^(\d+) \| /gm)].map(m => m[1]);
+    const inboxIds = [...req.input.matchAll(/^(i\d+) \| /gm)].map(m => m[1]);
+    const lines = [...flaggedIds, ...inboxIds].map(id => `${id} | DROP`);
+    return {
+      text: lines.join('\n'),
+      cost: 0.1,
+      tokens: { input: 100, output: 10, thinking: 2, cacheRead: 5, total: 117 },
+    };
+  };
+  const res = await sortDirectives({
+    name: 'cds',
+    bank: env.bank,
+    group,
+    messages,
+    flags,
+    inboxItems,
+    files,
+    cases,
+    ask,
+    sortProse,
+    sortSpec: { cli: 'agy', model: 'gemini-helium-medium' },
+  });
+  assert.ok(calls.length > 1, `expected >1 sort calls, got ${calls.length}`);
+  const firstFixed = calls[0].input.split('\n\n# flagged lines')[0];
+  const seenFlagged = [];
+  const seenInbox = [];
+  for (const call of calls) {
+    assert.ok(Buffer.byteLength(`${call.system}\n\n${call.input}`, 'utf8') <= limit);
+    assert.equal(call.system, calls[0].system);
+    assert.equal(call.input.split('\n\n# flagged lines')[0], firstFixed);
+    assert.ok(firstFixed.includes('# me.md'));
+    assert.ok(firstFixed.includes('# guide.md'));
+    assert.ok(firstFixed.includes('# howto files'));
+    assert.ok(firstFixed.includes('# dropped lines (never propose again)'));
+    assert.ok(firstFixed.includes('Do not use global flags.'));
+    for (const m of call.input.matchAll(/^(\d+) \| /gm)) seenFlagged.push(Number(m[1]));
+    for (const m of call.input.matchAll(/^(i\d+) \| /gm)) seenInbox.push(m[1]);
+  }
+  assert.deepEqual(seenFlagged, messages.map(m => m.n));
+  assert.deepEqual(seenInbox, inboxItems.map(it => it.id));
+  assert.deepEqual(res.directives.map(d => d.id), [
+    ...messages.map(m => String(m.n)),
+    ...inboxItems.map(it => it.id),
+  ]);
+  assert.equal(res.cost, calls.length * 0.1);
+  assert.deepEqual(res.tokens, {
+    input: calls.length * 100,
+    output: calls.length * 10,
+    thinking: calls.length * 2,
+    cacheRead: calls.length * 5,
+    total: calls.length * 117,
+  });
+  assert.equal(res.hasCost, true);
+});
+
+test('sortDirectives throws naming byte size and limit when a single line exceeds 191580 UTF-8 bytes', async () => {
+  const env = setup();
+  const { sort: sortProse } = loadLearnPrompts();
+  const group = { repos: [env.repo], bots: [] };
+  const files = new Map([['guide', { target: 'guide', label: 'guide.md', text: '# Guide\n' }]]);
+  const huge = 'é'.repeat(100000);
+  let called = 0;
+  const ask = async () => { called++; return { text: '', cost: 0 }; };
+  await assert.rejects(
+    () => sortDirectives({
+      name: 'cds',
+      bank: env.bank,
+      group,
+      messages: [{ ...msg(env.repo, huge), n: 1 }],
+      flags: [{ n: 1, words: huge, lesson: 'l' }],
+      inboxItems: [],
+      files,
+      cases: [],
+      ask,
+      sortProse,
+      sortSpec: { cli: 'agy', model: 'gemini-helium-medium' },
+    }),
+    err => {
+      assert.ok(err instanceof Error);
+      assert.match(err.message, /\d{6,}/);
+      assert.ok(err.message.includes('191580'), `expected limit 191580 in: ${err.message}`);
+      return true;
+    },
+  );
+  await assert.rejects(
+    () => sortDirectives({
+      name: 'cds',
+      bank: env.bank,
+      group,
+      messages: [],
+      flags: [],
+      inboxItems: [{ id: 'i1', text: huge, at: '2026-12-23T12:00:00Z' }],
+      files,
+      cases: [],
+      ask,
+      sortProse,
+      sortSpec: { cli: 'agy', model: 'gemini-helium-medium' },
+    }),
+    err => {
+      assert.ok(err instanceof Error);
+      assert.match(err.message, /\d{6,}/);
+      assert.ok(err.message.includes('191580'), `expected limit 191580 in: ${err.message}`);
+      return true;
+    },
+  );
+  assert.equal(called, 0);
 });
