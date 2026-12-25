@@ -410,11 +410,17 @@ function cliEnv(home, bank, stubs) {
   return env;
 }
 
+const claudeModelEnv = {
+  BANK_GROUP_LEARN_SCAN_MODEL: 'claude:sonnet',
+  BANK_GROUP_LEARN_SORT_MODEL: 'claude:opus',
+};
+
 test('CLI without --group learns all groups with the stub claude model', async t => {
   const { home, bank, repo, stubs } = cliSetup('group-learn-cli-all-', ['cds', 'ops'], { autoApply: true });
   seedCursor(bank, 'cds', { runs: 3 });
   seedCursor(bank, 'ops', { runs: 3 });
-  const res = await spawnProc(process.execPath, [SCRIPT, 'group', 'learn', '--now', new Date(NOW).toISOString(), '--since', '2026-12-20T00:00:00.000Z'], { env: cliEnv(home, bank, stubs), cwd: repo, t }).done;
+  const env = { ...cliEnv(home, bank, stubs), ...claudeModelEnv };
+  const res = await spawnProc(process.execPath, [SCRIPT, 'group', 'learn', '--now', new Date(NOW).toISOString(), '--since', '2026-12-20T00:00:00.000Z'], { env, cwd: repo, t }).done;
   assert.equal(res.code, 0, res.err + res.out);
   assert.match(res.out, /# Group cds/);
   assert.match(res.out, /# Group ops/);
@@ -434,7 +440,8 @@ test('CLI --group with an unknown name exits 2', async t => {
 test('CLI --dry writes nothing', async t => {
   const { home, bank, repo, stubs } = cliSetup('group-learn-cli-dry-', ['cds']);
   const before = snapshotTree(bank);
-  const res = await spawnProc(process.execPath, [SCRIPT, 'group', 'learn', '--group', 'cds', '--dry', '--now', new Date(NOW).toISOString(), '--since', '2026-12-20T00:00:00.000Z'], { env: cliEnv(home, bank, stubs), cwd: repo, t }).done;
+  const env = { ...cliEnv(home, bank, stubs), ...claudeModelEnv };
+  const res = await spawnProc(process.execPath, [SCRIPT, 'group', 'learn', '--group', 'cds', '--dry', '--now', new Date(NOW).toISOString(), '--since', '2026-12-20T00:00:00.000Z'], { env, cwd: repo, t }).done;
   assert.equal(res.code, 0, res.err + res.out);
   assert.match(res.out, /\+ - Do the smoke test first\./);
   assert.match(res.out, /owner words: "check the smoke test first"/);
@@ -469,7 +476,8 @@ test('CLI whose stdout pipe closes during the model call exits non-zero and chan
     join(bank, '.cache', 'group-learn', 'cds.json'),
   ];
   const before = watched.map(f => readFileSync(f, 'utf8'));
-  const child = spawnProc(process.execPath, [SCRIPT, 'group', 'learn', '--group', 'cds', '--now', new Date(NOW).toISOString()], { env: cliEnv(home, bank, stubs), cwd: repo, t });
+  const env = { ...cliEnv(home, bank, stubs), ...claudeModelEnv };
+  const child = spawnProc(process.execPath, [SCRIPT, 'group', 'learn', '--group', 'cds', '--now', new Date(NOW).toISOString()], { env, cwd: repo, t });
   const header = new Promise(res => child.stdout.on('data', () => { if (child.out().includes('# Group cds\n')) res(true); }));
   assert.equal(await Promise.race([header, child.done.then(() => false)]), true, child.err());
   const closed = new Promise(res => child.stdout.once('close', res));
@@ -810,7 +818,7 @@ test('a shared-bot handoff nobody accepted carries the agent reply', async () =>
   assert.equal(replyEntryOf(lines, 'handoff words'), '  - agent reply: "handoff reply"');
 });
 
-test('CLI default config sends stub claude exact flags and input', async t => {
+test('CLI with claude model config sends stub claude exact flags and input', async t => {
   const { base, home, bank, repo, stubs } = cliSetup('group-learn-claude-args-', ['cds']);
   const log = join(base, 'claude-calls.jsonl');
   writeFileSync(join(stubs, 'claude'), [
@@ -821,7 +829,8 @@ test('CLI default config sends stub claude exact flags and input', async t => {
     "process.stdout.write(JSON.stringify({ result: 'i1 | ADD | guide | Do the smoke test first.', total_cost_usd: 0.12 }));",
   ].join('\n'));
   chmodSync(join(stubs, 'claude'), 0o755);
-  const res = await spawnProc(process.execPath, [SCRIPT, 'group', 'learn', '--group', 'cds', '--now', new Date(NOW).toISOString(), '--since', '2026-12-20T00:00:00.000Z'], { env: cliEnv(home, bank, stubs), cwd: repo, t }).done;
+  const env = { ...cliEnv(home, bank, stubs), ...claudeModelEnv };
+  const res = await spawnProc(process.execPath, [SCRIPT, 'group', 'learn', '--group', 'cds', '--now', new Date(NOW).toISOString(), '--since', '2026-12-20T00:00:00.000Z'], { env, cwd: repo, t }).done;
   assert.equal(res.code, 0, res.err + res.out);
   assert.match(res.out, /Cost: \$0\.1200/);
   assert.doesNotMatch(res.out, /Tokens:/);
@@ -895,14 +904,26 @@ test('CLI supports agy-only, mixed claude+agy, env overrides, and existing curso
   assert.equal(isolated[0].msg, 'real owner msg');
 
   const mixedMsgs = [];
-  const mixedRes = await runLearn(['--group', 'cds', '--now', new Date(NOW).toISOString(), '--since', '2026-12-20T00:00:00.000Z'], {
-    bank,
-    out: s => mixedMsgs.push(s),
-    reader: () => [msg(repo, 'always run the smoke test')],
-    ask: async req => req.model === 'sonnet'
-      ? { text: '1 | always run the smoke test | Rule.', cost: 0.03 }
-      : { text: '1 | DROP', cost: 0, tokens: { input: 50, output: 5, thinking: 1, cacheRead: 2, total: 58 } },
-  });
+  const savedScan = process.env.BANK_GROUP_LEARN_SCAN_MODEL;
+  const savedSort = process.env.BANK_GROUP_LEARN_SORT_MODEL;
+  process.env.BANK_GROUP_LEARN_SCAN_MODEL = 'claude:sonnet';
+  process.env.BANK_GROUP_LEARN_SORT_MODEL = 'agy:gemini-helium-medium';
+  let mixedRes;
+  try {
+    mixedRes = await runLearn(['--group', 'cds', '--now', new Date(NOW).toISOString(), '--since', '2026-12-20T00:00:00.000Z'], {
+      bank,
+      out: s => mixedMsgs.push(s),
+      reader: () => [msg(repo, 'always run the smoke test')],
+      ask: async req => req.model === 'sonnet'
+        ? { text: '1 | always run the smoke test | Rule.', cost: 0.03 }
+        : { text: '1 | DROP', cost: 0, tokens: { input: 50, output: 5, thinking: 1, cacheRead: 2, total: 58 } },
+    });
+  } finally {
+    if (savedScan === undefined) delete process.env.BANK_GROUP_LEARN_SCAN_MODEL;
+    else process.env.BANK_GROUP_LEARN_SCAN_MODEL = savedScan;
+    if (savedSort === undefined) delete process.env.BANK_GROUP_LEARN_SORT_MODEL;
+    else process.env.BANK_GROUP_LEARN_SORT_MODEL = savedSort;
+  }
   assert.equal(mixedRes, 0);
   const mixedOut = mixedMsgs.join('');
   assert.match(mixedOut, /Cost: \$0\.0300/);
@@ -927,6 +948,7 @@ test('CLI stub agy failures exit 1 without changing bank files or falling back t
     const before = snapshotTree(bank);
     const env = {
       ...cliEnv(home, bank, stubs),
+      BANK_GROUP_LEARN_SCAN_MODEL: 'claude:sonnet',
       BANK_GROUP_LEARN_SORT_MODEL: 'agy:gemini-helium-medium',
       ...(tc.timeoutMs ? { BANK_GROUP_LEARN_TIMEOUT_MS: tc.timeoutMs } : {}),
     };
