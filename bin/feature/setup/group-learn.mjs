@@ -612,12 +612,12 @@ export async function learnGroup({ name, bank = BANK, dry = false, nowMs = Date.
   const advanceLastRunAt = sinceMs === undefined || prevCursor === null || sinceMs <= prevCursor.lastRunAtMs;
   const prevRuns = prevCursor?.runs ?? 0;
   const runNumber = prevRuns + 1;
-  const proposeOnly = runNumber <= 3;
   const prevPending = prevCursor?.pending ?? [];
   const prevSeen = prevCursor?.seen ?? [];
   const prevSeenSet = new Set(prevSeen);
   const group = readGroups(bank).find(g => g.name === name);
   if (!group) throw new Error(missingGroupError(name, bank));
+  const proposeOnly = !group.autoApply;
   try {
     const snapshotRaw = snapshotInboxRaw(name, bank);
     const { items: inboxItems, malformed } = snapshotInboxItems(name, snapshotRaw);

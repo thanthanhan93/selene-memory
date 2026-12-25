@@ -13,12 +13,12 @@ test('resolveGroup: repo, git worktree, multi-group, none, bot dir, and repo out
   const repo = mkrepo('grp');
   const other = mkrepo('other');
   put(bank, 'groups/cds/group.json', JSON.stringify({ repos: [repo], bots: [] }));
-  assert.deepEqual(resolveGroup(repo, bank), { kind: 'group', group: { name: 'cds', repos: [repo], bots: [] } });
+  assert.deepEqual(resolveGroup(repo, bank), { kind: 'group', group: { name: 'cds', repos: [repo], bots: [], autoApply: false } });
   assert.deepEqual(resolveGroup(other, bank), { kind: 'none' });
 
   const wt = join(tmp('grp-wt-'), 'wt');
   g(repo, 'worktree', 'add', '-q', wt, '-b', 'x');
-  assert.deepEqual(resolveGroup(wt, bank), { kind: 'group', group: { name: 'cds', repos: [repo], bots: [] } });
+  assert.deepEqual(resolveGroup(wt, bank), { kind: 'group', group: { name: 'cds', repos: [repo], bots: [], autoApply: false } });
 
   put(bank, 'groups/ops/group.json', JSON.stringify({ repos: [repo], bots: [] }));
   assert.deepEqual(resolveGroup(repo, bank), { kind: 'multi', groups: ['cds', 'ops'] });
@@ -27,15 +27,15 @@ test('resolveGroup: repo, git worktree, multi-group, none, bot dir, and repo out
   mkdirSync(botDir, { recursive: true });
   const botBank = tmp('grp-bot-bank-');
   put(botBank, 'groups/cds/group.json', JSON.stringify({ repos: [], bots: [botDir] }));
-  assert.deepEqual(resolveGroup(botDir, botBank), { kind: 'group', group: { name: 'cds', repos: [], bots: [botDir] } });
-  assert.deepEqual(resolveGroup(join(botDir, 'sub'), botBank), { kind: 'group', group: { name: 'cds', repos: [], bots: [botDir] } });
+  assert.deepEqual(resolveGroup(botDir, botBank), { kind: 'group', group: { name: 'cds', repos: [], bots: [botDir], autoApply: false } });
+  assert.deepEqual(resolveGroup(join(botDir, 'sub'), botBank), { kind: 'group', group: { name: 'cds', repos: [], bots: [botDir], autoApply: false } });
 });
 
 test('resolveGroup keeps a group whose arrays mix strings and non-strings, using only the strings', () => {
   const bank = tmp('grp-mixed-');
   const repo = mkrepo('mixed');
   put(bank, 'groups/cds/group.json', JSON.stringify({ repos: [1, repo, null], bots: [{}, '/bot'] }));
-  assert.deepEqual(resolveGroup(repo, bank), { kind: 'group', group: { name: 'cds', repos: [repo], bots: ['/bot'] } });
+  assert.deepEqual(resolveGroup(repo, bank), { kind: 'group', group: { name: 'cds', repos: [repo], bots: ['/bot'], autoApply: false } });
 });
 
 test('readInbox skips malformed lines and leaves the file unchanged', () => {

@@ -13,14 +13,15 @@ import { learnGroup, runLearn } from './group-learn.mjs';
 const scanModel = cfg('group_memory.learn_scan_model');
 const NOW = Date.parse('2026-12-23T20:00:00.000Z');
 
-function setup() {
+function setup({ autoApply } = {}) {
   const base = tmp('group-learn-');
   const bank = join(base, 'bank');
   const repo = join(base, 'repo');
   const dir = join(bank, 'groups', 'cds');
   mkdirSync(repo, { recursive: true });
   mkdirSync(join(dir, 'howto'), { recursive: true });
-  writeFileSync(join(dir, 'group.json'), JSON.stringify({ repos: [repo], bots: [] }));
+  const group = { repos: [repo], bots: [], ...(autoApply !== undefined ? { autoApply } : {}) };
+  writeFileSync(join(dir, 'group.json'), JSON.stringify(group));
   writeFileSync(join(dir, 'guide.md'), '# Guide\n\n- Run the smoke test before opening a PR.\n');
   writeFileSync(join(dir, 'howto', 'ops.md'), '# Ops\n\n- Check the queue before a deploy.\n');
   writeFileSync(join(dir, 'cases.jsonl'), '');
@@ -57,7 +58,7 @@ const twoLineInbox = () => [
 ].join('\n') + '\n';
 
 test('successful run writes guide, howto, cases, clears processed inbox and writes cursor with report', async () => {
-  const { bank, repo, dir } = setup();
+  const { bank, repo, dir } = setup({ autoApply: true });
   writeFileSync(join(dir, 'inbox.jsonl'), twoLineInbox());
   seedCursor(bank, 'cds', { runs: 3 });
   const res = await learnGroup({
@@ -87,46 +88,124 @@ test('successful run writes guide, howto, cases, clears processed inbox and writ
   assert.match(res.report, /me\.md proposal \(not applied\): Keep replies short\./);
 });
 
-test('trial rule: run 3 proposes only, run 4 edits guide and howto and never me.md', async () => {
-  const propose = setup();
-  writeFileSync(join(propose.dir, 'inbox.jsonl'), twoLineInbox());
-  const guideBefore = readFileSync(join(propose.dir, 'guide.md'), 'utf8');
-  const howtoBefore = readFileSync(join(propose.dir, 'howto', 'ops.md'), 'utf8');
-  const meBefore = readFileSync(join(propose.bank, 'me.md'), 'utf8');
-  seedCursor(propose.bank, 'cds', { runs: 2 });
-  const res3 = await learnGroup({
-    name: 'cds', bank: propose.bank, nowMs: NOW, sinceMs: 0, ask: askAll,
-    reader: () => [msg(propose.repo, 'always run the smoke test')],
+test('autoApply missing stays propose-only even at runs >= 3 while advancing cursor, clearing inbox and recording cases', async () => {
+  const { bank, repo, dir } = setup();
+  writeFileSync(join(dir, 'inbox.jsonl'), twoLineInbox());
+  const guideBefore = readFileSync(join(dir, 'guide.md'), 'utf8');
+  const howtoBefore = readFileSync(join(dir, 'howto', 'ops.md'), 'utf8');
+  const meBefore = readFileSync(join(bank, 'me.md'), 'utf8');
+  seedCursor(bank, 'cds', { lastRunAt: '2026-12-23T00:00:00.000Z', runs: 3 });
+  const res = await learnGroup({
+    name: 'cds', bank, nowMs: NOW, sinceMs: 0, ask: askAll,
+    reader: () => [msg(repo, 'always run the smoke test')],
   });
-  assert.equal(res3.error, undefined);
-  assert.equal(readFileSync(join(propose.dir, 'guide.md'), 'utf8'), guideBefore);
-  assert.equal(readFileSync(join(propose.dir, 'howto', 'ops.md'), 'utf8'), howtoBefore);
-  assert.equal(readFileSync(join(propose.bank, 'me.md'), 'utf8'), meBefore);
-  assert.deepEqual(res3.changed, []);
-  assert.match(res3.report, /- guide\.md \(proposed, not applied\)/);
-  assert.match(res3.report, /- howto\/ops\.md \(proposed, not applied\)/);
-  assert.match(res3.report, /me\.md proposal \(not applied\): Keep replies short\./);
-  assert.equal(JSON.parse(readFileSync(join(propose.bank, '.cache', 'group-learn', 'cds.json'), 'utf8')).runs, 3);
+  assert.equal(res.error, undefined);
+  assert.equal(readFileSync(join(dir, 'guide.md'), 'utf8'), guideBefore);
+  assert.equal(readFileSync(join(dir, 'howto', 'ops.md'), 'utf8'), howtoBefore);
+  assert.equal(readFileSync(join(bank, 'me.md'), 'utf8'), meBefore);
+  assert.deepEqual(res.changed, []);
+  assert.match(res.report, /- guide\.md \(proposed, not applied\)/);
+  assert.match(res.report, /- howto\/ops\.md \(proposed, not applied\)/);
+  assert.match(res.report, /me\.md proposal \(not applied\): Keep replies short\./);
+  assert.equal(readFileSync(join(dir, 'inbox.jsonl'), 'utf8').trim(), '');
+  const cases = readCasesFile(join(dir, 'cases.jsonl'));
+  assert.ok(cases.some(c => c.text === 'always run the smoke test' && c.lesson === 'Run the smoke test first.'));
+  assert.ok(cases.some(c => c.text === 'keep replies short' && c.lesson === 'Keep replies short.'));
+  const cursor = JSON.parse(readFileSync(join(bank, '.cache', 'group-learn', 'cds.json'), 'utf8'));
+  assert.equal(cursor.lastRunAt, new Date(NOW).toISOString());
+  assert.equal(cursor.runs, 4);
+});
 
-  const apply = setup();
-  writeFileSync(join(apply.dir, 'inbox.jsonl'), twoLineInbox());
-  const meApplyBefore = readFileSync(join(apply.bank, 'me.md'), 'utf8');
-  seedCursor(apply.bank, 'cds', { runs: 3 });
-  const res4 = await learnGroup({
-    name: 'cds', bank: apply.bank, nowMs: NOW, sinceMs: 0, ask: askAll,
-    reader: () => [msg(apply.repo, 'always run the smoke test')],
+test('autoApply true edits guide and howto with no cursor or runs 3 and never edits me.md', async () => {
+  for (const seedRuns of [null, 3]) {
+    const { bank, repo, dir } = setup({ autoApply: true });
+    writeFileSync(join(dir, 'inbox.jsonl'), twoLineInbox());
+    const meBefore = readFileSync(join(bank, 'me.md'), 'utf8');
+    if (seedRuns !== null) seedCursor(bank, 'cds', { runs: seedRuns });
+    const res = await learnGroup({
+      name: 'cds', bank, nowMs: NOW, sinceMs: 0, ask: askAll,
+      reader: () => [msg(repo, 'always run the smoke test')],
+    });
+    assert.equal(res.error, undefined, `runs=${seedRuns}`);
+    assert.deepEqual(res.changed, ['guide.md', 'howto/ops.md'], `runs=${seedRuns}`);
+    assert.match(readFileSync(join(dir, 'guide.md'), 'utf8'), /- Run the smoke test first\./, `runs=${seedRuns}`);
+    assert.match(readFileSync(join(dir, 'howto', 'ops.md'), 'utf8'), /- Do the smoke test before opening a PR\./, `runs=${seedRuns}`);
+    assert.equal(readFileSync(join(bank, 'me.md'), 'utf8'), meBefore, `runs=${seedRuns}`);
+    assert.match(res.report, /- guide\.md\n/, `runs=${seedRuns}`);
+    assert.match(res.report, /me\.md proposal \(not applied\): Keep replies short\./, `runs=${seedRuns}`);
+    assert.equal(JSON.parse(readFileSync(join(bank, '.cache', 'group-learn', 'cds.json'), 'utf8')).runs, (seedRuns ?? 0) + 1);
+  }
+});
+
+test('autoApply is per-group: enabled group writes while missing and false groups stay propose-only', async () => {
+  const base = tmp('group-learn-per-group-');
+  const bank = join(base, 'bank');
+  const repo = join(base, 'repo');
+  mkdirSync(repo, { recursive: true });
+  const specs = [
+    { name: 'writer', group: { repos: [repo], bots: [], autoApply: true } },
+    { name: 'default-off', group: { repos: [repo], bots: [] } },
+    { name: 'explicit-off', group: { repos: [repo], bots: [], autoApply: false } },
+  ];
+  const guidesBefore = new Map();
+  for (const s of specs) {
+    const dir = join(bank, 'groups', s.name);
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, 'group.json'), JSON.stringify(s.group));
+    const guide = `# ${s.name}\n\n- Existing rule.\n`;
+    writeFileSync(join(dir, 'guide.md'), guide);
+    guidesBefore.set(s.name, guide);
+    writeFileSync(join(dir, 'cases.jsonl'), '');
+    writeFileSync(join(dir, 'inbox.jsonl'), JSON.stringify({ at: '2026-12-23T19:00:00.000Z', text: 'check the smoke test first' }) + '\n');
+    seedCursor(bank, s.name, { runs: 5 });
+  }
+  const printed = [];
+  const code = await runLearn(['--now', new Date(NOW).toISOString(), '--since', '2026-12-20T00:00:00.000Z'], {
+    bank,
+    out: s => printed.push(s),
+    reader: () => [],
+    ask: async () => ({ text: 'i1 | ADD | guide | Do the smoke test first.', cost: 0.1 }),
   });
-  assert.equal(res4.error, undefined);
-  assert.match(readFileSync(join(apply.dir, 'guide.md'), 'utf8'), /- Run the smoke test first\./);
-  assert.match(readFileSync(join(apply.dir, 'howto', 'ops.md'), 'utf8'), /- Do the smoke test before opening a PR\./);
-  assert.equal(readFileSync(join(apply.bank, 'me.md'), 'utf8'), meApplyBefore);
-  assert.match(res4.report, /- guide\.md\n/);
-  assert.match(res4.report, /me\.md proposal \(not applied\): Keep replies short\./);
-  assert.equal(JSON.parse(readFileSync(join(apply.bank, '.cache', 'group-learn', 'cds.json'), 'utf8')).runs, 4);
+  assert.equal(code, 0);
+  assert.match(readFileSync(join(bank, 'groups', 'writer', 'guide.md'), 'utf8'), /- Do the smoke test first\./);
+  assert.equal(readFileSync(join(bank, 'groups', 'default-off', 'guide.md'), 'utf8'), guidesBefore.get('default-off'));
+  assert.equal(readFileSync(join(bank, 'groups', 'explicit-off', 'guide.md'), 'utf8'), guidesBefore.get('explicit-off'));
+  const report = printed.join('');
+  assert.match(report, /# Group writer[\s\S]*?- guide\.md\n/);
+  assert.match(report, /# Group default-off[\s\S]*?- guide\.md \(proposed, not applied\)/);
+  assert.match(report, /# Group explicit-off[\s\S]*?- guide\.md \(proposed, not applied\)/);
+});
+
+test('invalid autoApply value warns on stderr and counts as off', async () => {
+  for (const badValue of ['yes', 1, null]) {
+    const { bank, repo, dir } = setup({ autoApply: badValue });
+    writeFileSync(join(dir, 'inbox.jsonl'), twoLineInbox());
+    const guideBefore = readFileSync(join(dir, 'guide.md'), 'utf8');
+    const howtoBefore = readFileSync(join(dir, 'howto', 'ops.md'), 'utf8');
+    seedCursor(bank, 'cds', { runs: 4 });
+    const warnings = [];
+    const origError = console.error;
+    console.error = (...args) => { warnings.push(args.join(' ')); };
+    let res;
+    try {
+      res = await learnGroup({
+        name: 'cds', bank, nowMs: NOW, sinceMs: 0, ask: askAll,
+        reader: () => [msg(repo, 'always run the smoke test')],
+      });
+    } finally {
+      console.error = origError;
+    }
+    assert.equal(res.error, undefined, `autoApply=${JSON.stringify(badValue)}`);
+    assert.deepEqual(res.changed, [], `autoApply=${JSON.stringify(badValue)}`);
+    assert.equal(readFileSync(join(dir, 'guide.md'), 'utf8'), guideBefore, `autoApply=${JSON.stringify(badValue)}`);
+    assert.equal(readFileSync(join(dir, 'howto', 'ops.md'), 'utf8'), howtoBefore, `autoApply=${JSON.stringify(badValue)}`);
+    assert.match(res.report, /- guide\.md \(proposed, not applied\)/, `autoApply=${JSON.stringify(badValue)}`);
+    assert.ok(warnings.some(w => /invalid autoApply/i.test(w)), `expected stderr warning for autoApply=${JSON.stringify(badValue)}, got: ${warnings.join(' | ')}`);
+  }
 });
 
 test('lines added during the run survive while processed lines clear, and the report carries the change', async () => {
-  const { bank, dir } = setup();
+  const { bank, dir } = setup({ autoApply: true });
   writeFileSync(join(dir, 'inbox.jsonl'), twoLineInbox());
   seedCursor(bank, 'cds', { lastRunAt: '2026-12-23T00:00:00.000Z', runs: 3 });
   const requests = [];
@@ -160,7 +239,7 @@ test('lines added during the run survive while processed lines clear, and the re
 });
 
 test('guide changed during the run aborts with error and keeps inbox and cursor unchanged', async () => {
-  const { bank, repo, dir } = setup();
+  const { bank, repo, dir } = setup({ autoApply: true });
   const guideFile = join(dir, 'guide.md');
   const lesson = 'Run the smoke test before opening a PR.';
   const words = 'always run the smoke test before opening a PR';
@@ -216,7 +295,7 @@ test('failed model call leaves inbox, guide, cases and cursor bytes unchanged', 
 });
 
 test('report write failure leaves inbox, guide, howto, cases and cursor bytes unchanged', async () => {
-  const { bank, dir } = setup();
+  const { bank, dir } = setup({ autoApply: true });
   writeFileSync(join(dir, 'inbox.jsonl'), twoLineInbox());
   seedCursor(bank, 'cds', { runs: 3 });
   const watched = [
@@ -247,7 +326,7 @@ test('runLearn returns 1 when its output fails at the header, the error line or 
     { failAt: /Learning report/, args: ['--dry'], asked: true },
   ];
   for (const { failAt, args, asked } of cases) {
-    const { bank, dir } = setup();
+    const { bank, dir } = setup({ autoApply: true });
     writeFileSync(join(dir, 'inbox.jsonl'), twoLineInbox());
     seedCursor(bank, 'cds', { runs: 3 });
     const watched = [
@@ -284,7 +363,7 @@ test('first run with no cursor and failing ask leaves no cursor file', async () 
   assert.equal(existsSync(join(bank, '.cache', 'group-learn', 'cds.json')), false);
 });
 
-function cliSetup(prefix, names) {
+function cliSetup(prefix, names, { autoApply } = {}) {
   const base = tmp(prefix);
   const home = join(base, 'home');
   const bank = join(base, 'bank');
@@ -294,7 +373,8 @@ function cliSetup(prefix, names) {
   for (const name of names) {
     const dir = join(bank, 'groups', name);
     mkdirSync(dir, { recursive: true });
-    writeFileSync(join(dir, 'group.json'), JSON.stringify({ repos: [repo], bots: [] }));
+    const group = { repos: [repo], bots: [], ...(autoApply !== undefined ? { autoApply } : {}) };
+    writeFileSync(join(dir, 'group.json'), JSON.stringify(group));
     writeFileSync(join(dir, 'guide.md'), '# Guide\n\n- Run the smoke test before opening a PR.\n');
     writeFileSync(join(dir, 'cases.jsonl'), '');
     writeFileSync(join(dir, 'inbox.jsonl'), JSON.stringify({ at: '2026-12-23T19:00:00.000Z', text: 'check the smoke test first' }) + '\n');
@@ -325,7 +405,7 @@ function cliEnv(home, bank, stubs) {
 }
 
 test('CLI without --group learns all groups with the stub claude model', async t => {
-  const { home, bank, repo, stubs } = cliSetup('group-learn-cli-all-', ['cds', 'ops']);
+  const { home, bank, repo, stubs } = cliSetup('group-learn-cli-all-', ['cds', 'ops'], { autoApply: true });
   seedCursor(bank, 'cds', { runs: 3 });
   seedCursor(bank, 'ops', { runs: 3 });
   const res = await spawnProc(process.execPath, [SCRIPT, 'group', 'learn', '--now', new Date(NOW).toISOString(), '--since', '2026-12-20T00:00:00.000Z'], { env: cliEnv(home, bank, stubs), cwd: repo, t }).done;
@@ -544,7 +624,7 @@ test('broken transcript over three runs never brings back old messages on claude
 });
 
 test('half-processed run records processed message in seen and does not repeat it on the next run', async () => {
-  const { bank, repo, dir } = setup();
+  const { bank, repo, dir } = setup({ autoApply: true });
   seedCursor(bank, 'cds', { runs: 3 });
   const m1 = { n: 1, ms: NOW - 2000, d: '2026-12-23T19:59', cli: 'claude', cwd: repo, before: '', msg: 'first rule' };
   const m2 = { n: 2, ms: NOW - 1000, d: '2026-12-23T19:59', cli: 'claude', cwd: repo, before: '', msg: 'second rule' };
@@ -630,7 +710,7 @@ test('shared-bot routing: handoff applies only to target, shared applies to both
   for (const name of ['alpha', 'beta']) {
     const dir = join(bank, 'groups', name);
     mkdirSync(dir, { recursive: true });
-    writeFileSync(join(dir, 'group.json'), JSON.stringify({ repos: [], bots: [bot] }));
+    writeFileSync(join(dir, 'group.json'), JSON.stringify({ repos: [], bots: [bot], autoApply: true }));
     writeFileSync(join(dir, 'guide.md'), `# ${name}\n`);
     writeFileSync(join(dir, 'cases.jsonl'), '');
     writeFileSync(join(dir, 'inbox.jsonl'), '');

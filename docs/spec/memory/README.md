@@ -319,8 +319,8 @@ When `--since` is later than the cursor `lastRunAt`, `lastRunAt` is not advanced
 | Input | Condition | Observable result | On failure |
 |---|---|---|---|
 | group | normal | report on stdout under `# Group <name>`, then `Cost: $<n>`; exit 0 | - |
-| run | first three counted runs (type `runs` below 3; a counted run has flagged messages or inbox items and processed all input) | guide and howto changes are marked `(proposed, not applied)`; guide and howto files are not written | - |
-| run | run 4 on | guide and howto files are edited; `me.md` is never edited, its proposals appear only in the report | - |
+| run | `autoApply` missing, `false`, or invalid in `group.json` (default off; invalid value warns on stderr and counts as off) | guide and howto changes are marked `(proposed, not applied)`; guide and howto files are not written, while cursor, processed inbox removal and cases still update | - |
+| run | `"autoApply": true` in `group.json` | guide and howto files are edited regardless of `runs`; `me.md` is never edited, its proposals appear only in the report | - |
 | run | half-processed | processed message fingerprints, `pending` and `cost` are saved to the cursor; `lastRunAt` and `runs` do not advance | next run skips already-processed messages and retries unprocessed ones |
 | inbox line | processed or dropped-line refusal | removed from `inbox.jsonl` after the report is built and files are written; lines added during the run stay | unprocessed lines stay with a warning and hold the cursor; malformed lines stay with a warning and do not hold the cursor |
 | broken transcript | retried with `pending[].since` | old messages before `since` are excluded; readable messages are processed once; completed lines are read once; each file is named once | - |
