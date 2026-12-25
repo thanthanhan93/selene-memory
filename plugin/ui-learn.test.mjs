@@ -205,7 +205,7 @@ test('sidebar Học tab handles neverRun, 30-day cap with Xem thêm, Theo file u
 });
 
 test('sidebar Học tab searches via worker learnSearch and opens via openLearn', async () => {
-  const { B, calls, listeners } = loadSidebar(async (name, input) => {
+  const { B, calls, listeners } = loadSidebar(async (name) => {
     if (name === 'files') return { rev: '1', pollMs: 60000, files: [] };
     if (name === 'learnDays') return { unchanged: false, rev: 'l1', pollMs: 60000, totalWaiting: 1, neverRun: false, days: [{ day: '2026-12-25', count: 1, waiting: 1, state: 'waiting' }], files: [{ target: 'groups/alpha/guide.md', count: 1, unapproved: 0 }] };
     if (name === 'learnSearch') {
