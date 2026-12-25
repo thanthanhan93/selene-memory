@@ -5,7 +5,7 @@ import { syncBuiltinESMExports } from 'node:module';
 import { join } from 'node:path';
 import { g, mkrepo, put, snapshotTree, tmp } from '../testkit.mjs';
 import {
-  appendInbox, resolveGroup, readCases, readInbox, snapshotInboxItems, dropLesson, meDroppedSectionsText, recordCase,
+  appendInbox, resolveGroup, readCases, readInbox, snapshotInboxItems, dropLesson, meDroppedSectionsText, recordCase, isDroppedLine, findDroppedCase,
 } from './group-memory.mjs';
 
 test('resolveGroup: repo, git worktree, multi-group, none, bot dir, and repo outside every group', () => {
@@ -62,6 +62,9 @@ test('dropLesson removes guide and howto lines and records the dropped case', ()
   const cases = readCases('cds', bank);
   const dropped = cases.find(c => c.status === 'dropped');
   assert.ok(dropped);
+  assert.equal(findDroppedCase(cases, 'old lesson')?.status, 'dropped');
+  assert.equal(isDroppedLine(cases, 'old lesson'), true);
+  assert.equal(isDroppedLine(cases, 'unrelated line'), false);
   assert.equal(dropped.text, 'old lesson');
   assert.equal(dropped.lesson, 'old lesson');
   const after = snapshotTree(dir);
