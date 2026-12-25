@@ -35,7 +35,7 @@ function collectTests(dir, rel, out) {
 function main() {
   /** @type {string[]} */
   const tests = [];
-  for (const top of ['bin', 'tools', 'guards', 'adapters']) collectTests(join(ROOT, top), top, tests);
+  for (const top of ['bin', 'tools', 'guards', 'adapters', 'plugin']) collectTests(join(ROOT, top), top, tests);
   const home = mkdtempSync(join(tmpdir(), 'selene-test-home-'));
   const bank = mkdtempSync(join(tmpdir(), 'selene-test-bank-'));
   const env = buildTestEnv({ baseEnv: process.env, home, bank });
@@ -45,7 +45,7 @@ function main() {
       return 0;
     }
     if (!tests.length) {
-      console.error('test-run: no *.test.mjs files under bin/, tools/, guards/ or adapters/');
+      console.error('test-run: no *.test.mjs files under bin/, tools/, guards/, adapters/ or plugin/');
       return 1;
     }
     const r = spawnSync(process.execPath, ['--test', ...tests], { cwd: ROOT, env, stdio: 'inherit' });

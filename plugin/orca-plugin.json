@@ -1,0 +1,28 @@
+{
+  "manifestVersion": 2,
+  "id": "bank",
+  "name": "Bank",
+  "version": "0.1.0",
+  "icon": "icon.png",
+  "description": "Bảng kanban và các file của bank trong một tab Orca. Phần chạy nền đọc ticket trong bank để đếm và trả dữ liệu cho tab.",
+  "engines": { "orca": ">=1.4.300" },
+  "execution": "trusted-worker",
+  "main": "worker.mjs",
+  "pluginApi": 1,
+  "capabilities": [
+    { "kind": "storage:own" },
+    { "kind": "workspace:read" },
+    { "kind": "workspace:write" }
+  ],
+  "contributes": {
+    "statusBarItems": [
+      { "id": "bank", "text": "☾ Bank", "tone": "neutral", "tooltip": "Mở Bank", "command": "bank.open" }
+    ],
+    "commands": [
+      { "id": "bank.open", "title": "Mở Bank" }
+    ],
+    "customEditors": [
+      { "id": "board", "frame": "isolated", "title": "Bank", "extensions": [".bankboard"], "entry": "ui/tab.html" }
+    ]
+  }
+}
