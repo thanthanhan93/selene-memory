@@ -272,7 +272,7 @@ function readClaudeFile(file, inGroup, sinceMs, retryClaude = new Set(), onIssue
     }
     const text = textOf(r.message?.content);
     if (!text) continue;
-    if (r.type === 'assistant') { before = text; continue; }
+    if (r.type === 'assistant') { if (text.trim() !== 'NO_REPLY') before = text; continue; }
     if (r.type !== 'user') continue;
     out.push({ ms: Date.parse(r.timestamp), cli: 'claude', sid: file, cwd, before, msg: text, ...claudeMeta(r) });
   }
@@ -348,7 +348,7 @@ function readOpencodeRows(dbPath, inGroup, sinceMs, retryOpencode = new Set(), o
         catch (e) { onIssue({ cli: 'opencode', sid: s.id, cwd: s.directory, reason: `message parse failed: ${/** @type {Error} */ (e).message}` }); continue; }
         const text = j?.text ?? textOf(j?.content);
         if (!text) continue;
-        if (m.type === 'assistant') { before = String(text); continue; }
+        if (m.type === 'assistant') { if (String(text).trim() !== 'NO_REPLY') before = String(text); continue; }
         out.push({ ms: Number(m.ms), cli: 'opencode', sid: s.id, cwd: s.directory, before, msg: String(text) });
       }
     }
@@ -438,7 +438,7 @@ function readAgyRows(agyPath, inGroup, sinceMs, retrySids = new Set(), onIssue =
       let before = '';
       for (const rec of readJsonl(file, reason => onIssue({ cli: 'agy', sid: c.conversation_id, cwd, reason }))) {
         const text = textOf(rec.content);
-        if (rec.type === 'PLANNER_RESPONSE') { if (text) before = text; continue; }
+        if (rec.type === 'PLANNER_RESPONSE') { if (text && text.trim() !== 'NO_REPLY') before = text; continue; }
         if (rec.type !== 'USER_INPUT' || !text) continue;
         const m = text.match(/<USER_REQUEST>([\s\S]*?)<\/USER_REQUEST>/);
         out.push({ ms: Date.parse(rec.created_at), cli: 'agy', sid: c.conversation_id, cwd, before, msg: m ? m[1] : text });
