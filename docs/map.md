@@ -6,6 +6,8 @@ In a worktree run `node bin/bank.mjs`; the installed `bank` runs the linked chec
 
 ## Start here by task
 
+Run one test: `HOME=$(mktemp -d) MEMORY_BANK=$(mktemp -d) node --test <file>`. Full suite: `npm test`.
+
 | task | start at | verify |
 | --- | --- | --- |
 | Add a CLI command or flag | `bin/registry.mjs` (`COMMANDS`) | `bin/help.test.mjs` |
@@ -21,6 +23,20 @@ In a worktree run `node bin/bank.mjs`; the installed `bank` runs the linked chec
 | pstack playbook | `prompts/pstack/bank.md` | the check in [pstack standards](policies/pstack-integration-standards.md) |
 | Orca plugin | `plugin/README.md` | `plugin/worker.test.mjs` |
 | Model, preset or role | `prompts/pstack/models.md` | `bin/agents.test.mjs` |
+
+## Change recipes
+
+### Add a CLI command or flag
+1. Add the entry to `COMMANDS` in `bin/registry.mjs`.
+2. Add `bin/cmd/<name>.mjs`; the flow goes in one `bin/feature/` domain.
+3. Update `bin/help.test.mjs`; add the name to `BANK_SUBCOMMANDS` in `bin/prompt-refs.test.mjs` only when docs or prompts mention it.
+4. Verify: `bin/help.test.mjs`, `bin/prompt-refs.test.mjs`, `bin/layers.test.mjs`.
+
+### Add or change a role or model
+`prompts/pstack/models.md` → `prompts/protocol/dispatch.md` → `ROLE_MODES` in `bin/entity/role-map.mjs` → `.claude-plugin/plugin.json` → `bin/agents.test.mjs`.
+
+### Add or change a guard
+`prompts/protocol/guard.md` → `guards/global/<id>/` with fixtures → `node bin/bank.mjs check`.
 
 ## Mental model and main flows
 
