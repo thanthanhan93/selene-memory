@@ -165,11 +165,12 @@ test('sidebar Học tab shows badge when totalWaiting > 0 and hides at 0', async
   assert.equal(el('#lbdg').textContent, '');
 });
 
-test('sidebar Học tab handles neverRun, 30-day cap with Xem thêm, Theo file unapproved marker, and XSS escaping', async () => {
+test('sidebar Học tab handles neverRun, 30-day cap with Xem thêm, no chưa duyệt in Theo ngày/Theo file, and XSS escaping', async () => {
   const days = Array.from({ length: 35 }, (_, i) => ({
     day: `2026-11-${String(35 - i).padStart(2, '0')}`,
     count: 2,
     waiting: i === 0 ? 1 : 0,
+    unapprovedCount: i === 0 ? 3 : 0,
     state: i === 0 ? 'partly' : 'done',
   }));
   const { B, listeners } = loadSidebar();
@@ -192,6 +193,7 @@ test('sidebar Học tab handles neverRun, 30-day cap with Xem thêm, Theo file u
   const dayHtml = B.sidebarHtml();
   assert.equal(countButtons(dayHtml, 'data-learn-day='), 30);
   assert.ok(dayHtml.includes('Xem thêm (5)'));
+  assert.equal(dayHtml.includes('chưa duyệt'), false);
 
   const click = listeners.get('click')[0];
   click({ target: { closest: () => ({ dataset: { learnMoreDays: '1' } }) } });
@@ -199,7 +201,7 @@ test('sidebar Học tab handles neverRun, 30-day cap with Xem thêm, Theo file u
 
   click({ target: { closest: () => ({ dataset: { lmode: 'files' } }) } });
   const fileHtml = B.sidebarHtml();
-  assert.ok(fileHtml.includes('2 chưa duyệt'));
+  assert.equal(fileHtml.includes('chưa duyệt'), false);
   assert.equal(/<script>/i.test(fileHtml), false);
   assert.ok(fileHtml.includes('&lt;script&gt;x&lt;/script&gt;'));
 });
@@ -247,6 +249,19 @@ test('learn-reader day view renders all 6 states, enforces 2 actions on waiting 
   const emptyHtml = B.learnDayHtml(makeDay({ state: 'empty', count: 0, waiting: 0, recommendedCount: 0, lines: [] }), { expanded: new Set(), busy: false });
   assert.ok(emptyHtml.includes('Ngày này trống'));
 
+  // empty with outside edits
+  const emptyOutsideHtml = B.learnDayHtml(makeDay({
+    state: 'empty',
+    count: 0,
+    waiting: 0,
+    recommendedCount: 0,
+    lines: [],
+    unapproved: [{ target: 'groups/alpha/guide.md', sha: 'abcdef1234', shortSha: 'abcdef1', at: '2026-12-25T10:00:00Z', lines: [{ sign: '+', text: '- outside' }] }],
+  }), { expanded: new Set(), busy: false });
+  assert.ok(emptyOutsideHtml.includes('Sửa ngoài tab Học'));
+  assert.equal(emptyOutsideHtml.includes('Thay đổi chưa duyệt'), false);
+  assert.equal(emptyOutsideHtml.includes('Chưa duyệt'), false);
+
   // waiting
   const waitHtml = B.learnDayHtml(makeDay(), { expanded: new Set(), busy: false });
   assert.ok(waitHtml.includes('Làm theo gợi ý (1)'));
@@ -282,7 +297,8 @@ test('learn-reader day view renders all 6 states, enforces 2 actions on waiting 
   const partlyHtml = B.learnDayHtml(partlyData, { expanded: new Set([2]), busy: false });
   assert.equal(countButtons(partlyHtml, 'data-learn-decide='), 2);
   assert.ok(partlyHtml.includes('Đã nhận'));
-  assert.ok(partlyHtml.includes('Thay đổi chưa duyệt'));
+  assert.ok(partlyHtml.includes('Sửa ngoài tab Học'));
+  assert.equal(partlyHtml.includes('Thay đổi chưa duyệt'), false);
   assert.equal(/<script>/i.test(partlyHtml), false);
   assert.ok(partlyHtml.includes('&lt;script&gt;bad&lt;/script&gt;'));
 
@@ -315,7 +331,7 @@ test('learn-reader day view renders all 6 states, enforces 2 actions on waiting 
   assert.ok(failedHtml.includes('permission denied'));
 });
 
-test('learn-reader file view renders me.md privacy note, pagination, git history with Chưa duyệt, and escapes XSS', async () => {
+test('learn-reader file view renders me.md privacy note, pagination, git history with Sửa ngoài tab Học, and escapes XSS', async () => {
   const { B } = loadReader();
   await B.ready;
   const html = B.learnFileHtml({
@@ -330,7 +346,8 @@ test('learn-reader file view renders me.md privacy note, pagination, git history
 
   assert.ok(html.includes('không hiện phần còn lại của me.md'));
   assert.ok(html.includes('data-learn-more="me.md"'));
-  assert.ok(html.includes('Chưa duyệt'));
+  assert.ok(html.includes('Sửa ngoài tab Học'));
+  assert.equal(html.includes('Chưa duyệt'), false);
   assert.equal(/<img/i.test(html), false);
   assert.equal(countButtons(html, 'data-learn-decide='), 0);
 });

@@ -131,12 +131,14 @@ async function runModelPasses({ name, bank, group, messages, inboxItems, files, 
   let tokens = null;
   let hasCost = false;
   const flags = [];
+  const unprocessedScan = [];
   if (messages.length) {
     const scan = await scanMessages({ messages, group, ask, scanProse: prompts.scan, scanSpec });
     cost += scan.cost;
     tokens = addTokens(tokens, scan.tokens);
     hasCost ||= Boolean(scan.hasCost);
     flags.push(...scan.flags);
+    unprocessedScan.push(...(scan.unprocessed ?? []));
   }
   const cases = readCases(name, bank);
   let directives = [];
@@ -147,10 +149,10 @@ async function runModelPasses({ name, bank, group, messages, inboxItems, files, 
     hasCost ||= Boolean(sorted.hasCost);
     directives = sorted.directives;
   }
-  return { flags, cases, directives, cost, tokens, hasCost };
+  return { flags, unprocessedScan, cases, directives, cost, tokens, hasCost };
 }
 
-function summarizeRun({ name, untilMs, dry, proposeOnly, files, messages, flags, inboxItems, malformed, snapshotRaw, applied, pendingIssues, prevSeen, cost, tokens, hasCost }) {
+function summarizeRun({ name, untilMs, dry, proposeOnly, files, messages, flags, unprocessedScan = [], inboxItems, malformed, snapshotRaw, applied, pendingIssues, prevSeen, cost, tokens, hasCost }) {
   const processedIds = applied.processedIds;
   const byN = new Map(messages.map(m => [m.n, m]));
   const handoffIds = new Set(applied.handoffs.map(h => h.id));
@@ -159,9 +161,11 @@ function summarizeRun({ name, untilMs, dry, proposeOnly, files, messages, flags,
     return { ...h, msgKey: m ? messageFingerprint(m) : '' };
   });
   const flaggedNs = new Set(flags.map(f => f.n));
+  const unprocessedScanNs = new Set(unprocessedScan.map(u => u.n));
   const newlySeen = [];
   const acceptedMsgKeys = [];
   for (const m of messages) {
+    if (unprocessedScanNs.has(m.n)) continue;
     const id = String(m.n);
     const fp = messageFingerprint(m);
     if (!flaggedNs.has(m.n)) {
@@ -178,6 +182,11 @@ function summarizeRun({ name, untilMs, dry, proposeOnly, files, messages, flags,
     ...keptInbox.map(it => ({ text: 'unprocessed inbox line kept', words: it.text, reply: '' })),
     ...malformed.map(m => ({ text: 'malformed inbox line kept', words: clipText(m.line, 200), reply: '' })),
     ...unprocessedFlags.map(f => ({ text: 'unprocessed flagged line; cursor not advanced', words: f.words, reply: byN.get(f.n)?.before ?? '' })),
+    ...unprocessedScan.map(u => ({
+      text: 'unprocessed scan line; cursor not advanced',
+      words: clipText(byN.get(u.n)?.msg ?? u.words ?? '', 200),
+      reply: byN.get(u.n)?.before ?? '',
+    })),
   ];
   const unsure = [...applied.unsure, ...warnings];
   const mutatedFiles = [...files.values()].filter(e => e.text !== e.before);
@@ -197,7 +206,7 @@ function summarizeRun({ name, untilMs, dry, proposeOnly, files, messages, flags,
     const it = inboxItems.find(i => i.idx === idx);
     return !!it && processedIds.has(it.id);
   });
-  const allInputProcessed = keptInbox.length === 0 && unprocessedFlags.length === 0;
+  const allInputProcessed = keptInbox.length === 0 && unprocessedFlags.length === 0 && unprocessedScan.length === 0;
   return { result, writtenFiles, processedRaw, nextSeen, allInputProcessed };
 }
 
@@ -294,6 +303,7 @@ export async function learnGroup({ name, bank = BANK, dry = false, nowMs = Date.
     const summary = summarizeRun({
       name, untilMs: ctx.untilMs, dry, proposeOnly: ctx.proposeOnly,
       files: inputs.files, messages: inputs.messages, flags: model.flags,
+      unprocessedScan: model.unprocessedScan,
       inboxItems: inputs.inboxItems, malformed: inputs.malformed,
       snapshotRaw: inputs.snapshotRaw, applied, pendingIssues,
       prevSeen: ctx.prevSeen, cost, tokens, hasCost,

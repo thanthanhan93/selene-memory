@@ -5,7 +5,7 @@
   const MAX_SHOWN = 60;
   const DAY_PAGE = 30;
   const RETRY_MS = 5000;
-  const DAY_STATE = { waiting: 'chờ', partly: 'một phần', done: 'xong', empty: 'trống', failed: 'lỗi', unapproved: 'chưa duyệt' };
+  const DAY_STATE = { waiting: 'chờ', partly: 'một phần', done: 'xong', empty: 'trống', failed: 'lỗi' };
   const DEFAULTS = {
     tab: 'bank',
     learnMode: 'days',
@@ -162,9 +162,9 @@
     const remain = allDays.length - shown.length;
     const rows = shown.map((/** @type {any} */ d) => {
       const stateLabel = DAY_STATE[/** @type {'waiting'} */ (d.state)] || d.state || '';
-      const hot = d.state === 'waiting' || d.state === 'partly' || d.state === 'unapproved';
+      const hot = d.state === 'waiting' || d.state === 'partly';
       const err = d.state === 'failed';
-      const rightLabel = d.count === 0 && d.unapprovedCount > 0 ? `${d.unapprovedCount} chưa duyệt` : `${d.waiting}/${d.count}`;
+      const rightLabel = `${d.waiting}/${d.count}`;
       return `<button class="nv lr-day${hot ? ' hot' : ''}${err ? ' err' : ''}" data-learn-day="${esc(d.day)}"${curLearnAttr('day', d.day)}>`
         + `<b><span class="el num">${esc(dmy(d.day))}</span><span class="num">${esc(rightLabel)}</span></b>`
         + `<div class="lr-meta"><span class="st">${esc(stateLabel)}</span></div>`
@@ -178,10 +178,8 @@
     const filtered = group ? allFiles.filter((/** @type {any} */ f) => groupOfTarget(f.target) === group) : allFiles;
     if (!filtered.length) return '<p class="none">Chưa có file nào.</p>';
     return filtered.map((/** @type {any} */ f) => {
-      const odd = f.unapproved > 0 ? `<span class="odd num">${esc(f.unapproved)} chưa duyệt</span>` : '';
       return `<button class="nv lr-file" data-learn-file="${esc(f.target)}"${curLearnAttr('file', f.target)} title="${esc(f.target)}">`
         + `<b><span class="el">${esc(f.target)}</span><span class="num">${esc(f.count)}</span></b>`
-        + (odd ? `<div class="lr-meta">${odd}</div>` : '')
         + `</button>`;
     }).join('');
   }

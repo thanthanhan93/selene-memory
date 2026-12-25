@@ -9,6 +9,7 @@ import { repoRoot } from '../../infra/git.mjs';
 import { mePath } from '../../entity/group-memory.mjs';
 
 export const DEFAULT_PROMPTS_DIR = join(ROOT, 'prompts', 'learn');
+const AGY_MAX_MESSAGE_BYTES = 191580;
 
 const SCAN_PLACEHOLDERS = new Set();
 const SORT_PLACEHOLDERS = new Set(['group', 'guide_max_chars']);
@@ -70,9 +71,8 @@ export function loadLearnPrompts(promptsDir = DEFAULT_PROMPTS_DIR) {
   return { scan, sort };
 }
 
-function scanSystem(scanProse, retry = false) {
-  const base = `${scanProse}\n${SCAN_FORMAT}`;
-  return retry ? `${base}\n${SCAN_RETRY_REMINDER}` : base;
+function scanSystem(scanProse) {
+  return `${scanProse}\n${SCAN_FORMAT}`;
 }
 
 function renderSortProse(sortProse, name, max) {
@@ -127,6 +127,11 @@ function askClaude({ model, system, input }) {
 }
 
 export function askAgy({ model, system, input }) {
+  const content = `${system}\n\n${input}`;
+  const bytes = Buffer.byteLength(content, 'utf8');
+  if (bytes > AGY_MAX_MESSAGE_BYTES) {
+    throw new Error(`agy message is ${bytes} bytes (limit ${AGY_MAX_MESSAGE_BYTES})`);
+  }
   const cwd = mkdtempSync(join(tmpdir(), 'bank-group-ask-'));
   try {
     const env = {};
@@ -144,7 +149,7 @@ export function askAgy({ model, system, input }) {
       '--output-format', 'stream-json',
       '--print-timeout', `${timeoutSec}s`,
     ];
-    const payload = JSON.stringify({ event: 'user', message: { role: 'user', content: `${system}\n\n${input}` } }) + '\n';
+    const payload = JSON.stringify({ event: 'user', message: { role: 'user', content } }) + '\n';
     const r = spawnSync('agy', args, { cwd, env, input: payload, encoding: 'utf8', maxBuffer: 1 << 26, timeout: timeoutMs });
     if (r.error) throw new Error(`agy failed: ${r.error.message}`);
     if (r.status !== 0) throw new Error(`agy exit ${r.status}: ${clipText(r.stderr || r.stdout)}`);
@@ -203,24 +208,61 @@ function makeRepoLabel(group) {
   };
 }
 
-function parseScanOutput(text, known, seen, batchNo) {
+function parseScanBatch(text, known) {
   const lines = String(text ?? '').split('\n').map(l => l.trim()).filter(Boolean);
-  if (!lines.length) throw new Error(`scan returned no output for batch ${batchNo}`);
-  if (lines.length === 1 && /^NONE$/i.test(lines[0])) return [];
-  const out = [];
-  const local = new Set();
+  if (!lines.length) return { validCount: 0, allNone: false, flags: [], resolvedNs: new Set(), invalidNs: new Set(), reason: 'scan returned no output' };
+  if (lines.length === 1 && /^NONE$/i.test(lines[0])) {
+    return { validCount: 0, allNone: true, flags: [], resolvedNs: new Set(), invalidNs: new Set(), reason: '' };
+  }
+  const flagsByN = new Map();
+  const resolvedNs = new Set();
+  const invalidNs = new Set();
+  let validCount = 0;
+  let lastReason = '';
   for (const line of lines) {
     const m = /^(\d+)\s*\|\s*(.*?)\s*\|\s*(.*)$/.exec(line);
-    if (!m) throw new Error(`invalid scan output: ${clipText(line, 160)}`);
-    const n = Number(m[1]);
-    if (!known.has(n)) throw new Error(`scan output names unknown line ${n}`);
-    if (seen.has(n) || local.has(n)) throw new Error(`scan output repeats line ${n}`);
-    const lesson = m[3].trim();
-    if (!lesson) throw new Error(`scan output has empty lesson for line ${n}`);
-    local.add(n);
-    out.push({ n, words: m[2].trim(), lesson });
+    if (m) {
+      const n = Number(m[1]);
+      const words = m[2].trim();
+      const lesson = m[3].trim();
+      if (!known.has(n)) {
+        console.error(`bank: group learn: scan output names unknown line ${n}`);
+        lastReason = `scan output names unknown line ${n}`;
+        continue;
+      }
+      if (!lesson) {
+        invalidNs.add(n);
+        lastReason = `scan output has empty lesson for line ${n}`;
+        continue;
+      }
+      validCount++;
+      resolvedNs.add(n);
+      if (/^NONE$/i.test(lesson)) continue;
+      const existing = flagsByN.get(n);
+      if (existing) {
+        existing.lesson = `${existing.lesson}; ${lesson}`;
+        if (!existing.words && words) existing.words = words;
+      } else {
+        flagsByN.set(n, { n, words, lesson });
+      }
+      continue;
+    }
+    const lead = /^(\d+)\s*\|/.exec(line);
+    if (lead) {
+      const n = Number(lead[1]);
+      if (!known.has(n)) {
+        console.error(`bank: group learn: scan output names unknown line ${n}`);
+        lastReason = `scan output names unknown line ${n}`;
+      } else {
+        invalidNs.add(n);
+        lastReason = `invalid scan output for line ${n}`;
+      }
+      continue;
+    }
+    lastReason = `invalid scan output: ${clipText(line, 160)}`;
   }
-  return out;
+  for (const n of resolvedNs) invalidNs.delete(n);
+  return { validCount, allNone: false, flags: [...flagsByN.values()], resolvedNs, invalidNs, reason: lastReason || 'invalid scan output' };
 }
 
 export async function scanMessages({ messages, group, ask, scanProse, scanSpec = parseModelSpec(cfg('group_memory.learn_scan_model'), 'group_memory.learn_scan_model') }) {
@@ -228,37 +270,56 @@ export async function scanMessages({ messages, group, ask, scanProse, scanSpec =
   const batchSize = cfg('group_memory.learn_scan_batch_size');
   const attempts = cfg('group_memory.learn_scan_attempts');
   const flags = [];
+  const unprocessed = [];
   const seen = new Set();
+  const system = scanSystem(scanProse);
   let cost = 0;
   let tokens = null;
   let hasCost = false;
   for (let i = 0; i < messages.length; i += batchSize) {
-    const batch = messages.slice(i, i + batchSize);
-    const input = batch.map(m => JSON.stringify({ n: m.n, repo: repoLabel(m.cwd), before: oneLine(m.before), msg: oneLine(m.msg) })).join('\n');
-    const known = new Set(batch.map(m => m.n));
-    let batchFlags;
-    let lastError;
-    for (let attempt = 0; attempt < attempts; attempt++) {
-      const system = scanSystem(scanProse, attempt > 0);
+    let pending = messages.slice(i, i + batchSize);
+    const batchFlags = new Map();
+    let lastReason = 'invalid scan output';
+    for (let attempt = 0; attempt < attempts && pending.length; attempt++) {
+      const baseInput = pending.map(m => JSON.stringify({ n: m.n, repo: repoLabel(m.cwd), before: oneLine(m.before), msg: oneLine(m.msg) })).join('\n');
+      const input = attempt > 0 ? `${baseInput}\n\n${SCAN_RETRY_REMINDER}` : baseInput;
+      const known = new Set(pending.map(m => m.n));
       const res = await ask({ cli: scanSpec.cli, model: scanSpec.model, system, input });
       const callCost = Number(res?.cost) || 0;
       cost += callCost;
       if (res?.tokens) tokens = addTokens(tokens, res.tokens);
       if (!res?.tokens || callCost > 0) hasCost = true;
-      try {
-        batchFlags = parseScanOutput(res?.text, known, seen, i / batchSize + 1);
+      const parsed = parseScanBatch(res?.text, known);
+      if (parsed.allNone) {
+        pending = [];
         break;
-      } catch (e) {
-        lastError = e;
       }
+      if (parsed.validCount === 0) {
+        lastReason = parsed.reason;
+        continue;
+      }
+      for (const f of parsed.flags) {
+        const existing = batchFlags.get(f.n);
+        if (existing) {
+          existing.lesson = `${existing.lesson}; ${f.lesson}`;
+          if (!existing.words && f.words) existing.words = f.words;
+        } else {
+          batchFlags.set(f.n, f);
+        }
+      }
+      lastReason = parsed.reason;
+      pending = pending.filter(m => parsed.invalidNs.has(m.n));
     }
-    if (!batchFlags) throw lastError;
-    for (const f of batchFlags) {
+    for (const f of batchFlags.values()) {
+      if (seen.has(f.n)) continue;
       seen.add(f.n);
       flags.push(f);
     }
+    for (const m of pending) {
+      unprocessed.push({ n: m.n, words: m.msg, reason: lastReason });
+    }
   }
-  return { flags, cost, tokens, hasCost };
+  return { flags, unprocessed, cost, tokens, hasCost };
 }
 
 function parseDirectives(text, messages, inboxItems) {
@@ -368,19 +429,74 @@ export async function sortDirectives({ name, bank, group, messages, flags, inbox
   const mp = mePath(bank);
   const meText = existsSync(mp) ? readFileSync(mp, 'utf8').trim() : '';
   const botSections = readBotFiles(group).map(b => `# bot file ${b.path} (read only)\n${b.text.trim() || '(empty)'}`);
-  const sections = [
+  const fixedSections = [
     `# me.md\n${meText || '(empty)'}`,
     `# guide.md\n${files.get('guide').text.trim() || '(empty)'}`,
   ];
-  if (howtoBlocks.length) sections.push(`# howto files\n${howtoBlocks.join('\n\n')}`);
-  sections.push(`# dropped lines (never propose again)\n${droppedLines.length ? droppedLines.map(l => `- ${l}`).join('\n') : '(none)'}`);
-  sections.push(...botSections);
-  sections.push(`# flagged lines (n | owner words | lesson | repo | date | agent reply before, as a JSON string)\n${flaggedBlocks.length ? flaggedBlocks.join('\n') : '(none)'}`);
-  sections.push(`# inbox lines (id | text | text | group | at)\n${inboxBlocks.length ? inboxBlocks.join('\n') : '(none)'}`);
+  if (howtoBlocks.length) fixedSections.push(`# howto files\n${howtoBlocks.join('\n\n')}`);
+  fixedSections.push(`# dropped lines (never propose again)\n${droppedLines.length ? droppedLines.map(l => `- ${l}`).join('\n') : '(none)'}`);
+  fixedSections.push(...botSections);
+  const buildSortInput = (flaggedChunk, inboxChunk) => [
+    ...fixedSections,
+    `# flagged lines (n | owner words | lesson | repo | date | agent reply before, as a JSON string)\n${flaggedChunk.length ? flaggedChunk.join('\n') : '(none)'}`,
+    `# inbox lines (id | text | text | group | at)\n${inboxChunk.length ? inboxChunk.join('\n') : '(none)'}`,
+  ].join('\n\n');
   const max = cfg('group_memory.guide_max_chars');
-  const res = await ask({ cli: sortSpec.cli, model: sortSpec.model, system: sortSystem(sortProse, name, max, otherGroups), input: sections.join('\n\n') });
-  const cost = Number(res?.cost) || 0;
-  const tokens = res?.tokens ? addTokens(null, res.tokens) : null;
-  const hasCost = !res?.tokens || cost > 0;
-  return { directives: parseDirectives(res?.text, messages, inboxItems), cost, tokens, hasCost };
+  const system = sortSystem(sortProse, name, max, otherGroups);
+  const messageBytes = input => Buffer.byteLength(`${system}\n\n${input}`, 'utf8');
+  const fits = input => sortSpec.cli !== 'agy' || messageBytes(input) <= AGY_MAX_MESSAGE_BYTES;
+  const chunks = [];
+  if (sortSpec.cli !== 'agy' || (!flaggedBlocks.length && !inboxBlocks.length)) {
+    chunks.push({ flagged: flaggedBlocks, inbox: inboxBlocks });
+  } else {
+    let flaggedChunk = [];
+    let inboxChunk = [];
+    const flush = () => {
+      if (!flaggedChunk.length && !inboxChunk.length) return;
+      chunks.push({ flagged: flaggedChunk, inbox: inboxChunk });
+      flaggedChunk = [];
+      inboxChunk = [];
+    };
+    for (const line of flaggedBlocks) {
+      const next = [...flaggedChunk, line];
+      if (!fits(buildSortInput(next, inboxChunk))) {
+        flush();
+        const single = buildSortInput([line], []);
+        if (!fits(single)) {
+          throw new Error(`agy sort message is ${messageBytes(single)} bytes (limit ${AGY_MAX_MESSAGE_BYTES})`);
+        }
+        flaggedChunk = [line];
+      } else {
+        flaggedChunk = next;
+      }
+    }
+    for (const line of inboxBlocks) {
+      const next = [...inboxChunk, line];
+      if (!fits(buildSortInput(flaggedChunk, next))) {
+        flush();
+        const single = buildSortInput([], [line]);
+        if (!fits(single)) {
+          throw new Error(`agy sort message is ${messageBytes(single)} bytes (limit ${AGY_MAX_MESSAGE_BYTES})`);
+        }
+        inboxChunk = [line];
+      } else {
+        inboxChunk = next;
+      }
+    }
+    flush();
+  }
+  const directives = [];
+  let cost = 0;
+  let tokens = null;
+  let hasCost = false;
+  for (const chunk of chunks) {
+    const input = buildSortInput(chunk.flagged, chunk.inbox);
+    const res = await ask({ cli: sortSpec.cli, model: sortSpec.model, system, input });
+    const callCost = Number(res?.cost) || 0;
+    cost += callCost;
+    if (res?.tokens) tokens = addTokens(tokens, res.tokens);
+    if (!res?.tokens || callCost > 0) hasCost = true;
+    directives.push(...parseDirectives(res?.text, messages, inboxItems));
+  }
+  return { directives, cost, tokens, hasCost };
 }
