@@ -1,0 +1,334 @@
+import { existsSync, readFileSync, readdirSync } from 'node:fs';
+import { join } from 'node:path';
+import { BANK } from '../infra/roots.mjs';
+import { cfg } from '../infra/config.mjs';
+import { writeAtomic } from '../infra/fs.mjs';
+import { withLock } from '../infra/lock.mjs';
+import { DATE_RE } from '../infra/time.mjs';
+import { cacheRoot, initCacheDir } from './cache.mjs';
+import { groupsRoot } from './group-memory.mjs';
+
+export const LEARN_DIR_NAME = 'learn';
+export const PROPOSAL_STATUSES = ['waiting', 'accepted', 'rejected', 'failed'];
+export const PROPOSAL_OPS = ['add', 'edit', 'delete'];
+
+const INDEX_VERSION = 1;
+const DAY_FILE_RE = /^(\d{4}-\d{2}-\d{2})\.jsonl$/;
+const EXPLAIN_FIELDS = ['title', 'situation', 'rule', 'reason', 'recommendation'];
+
+export const learnProposalsDir = (bank = BANK) => join(groupsRoot(bank), LEARN_DIR_NAME);
+export const proposalDayPath = (day, bank = BANK) => join(learnProposalsDir(bank), `${day}.jsonl`);
+export const learnIndexPath = (bank = BANK) => join(cacheRoot(bank), 'learn-index.json');
+
+/** @param {string} day */
+function assertDay(day) {
+  if (typeof day !== 'string' || !DATE_RE.test(day)) {
+    throw new Error(`invalid day ${String(day)} (expected YYYY-MM-DD)`);
+  }
+}
+
+/** @param {string} text */
+function normRuleText(text) {
+  return String(text ?? '').trim().replace(/^-\s+/, '').trim().replace(/\s+/g, ' ').toLowerCase();
+}
+
+/** @param {string} op @param {string} text */
+export function ruleDedupKey(op, text) {
+  return `${op}\0${normRuleText(text)}`;
+}
+
+/** @param {{ op: string, text?: string, before?: string }} item */
+function dedupTextFor(item) {
+  return item.op === 'delete' && !String(item.text ?? '').trim() ? String(item.before ?? '') : String(item.text ?? '');
+}
+
+/** @param {Record<string, any>} proposal @returns {string[]} */
+function proposalTargets(proposal) {
+  const out = new Set();
+  if (typeof proposal.target === 'string' && proposal.target) out.add(proposal.target);
+  if (Array.isArray(proposal.targets)) {
+    for (const t of proposal.targets) if (typeof t === 'string' && t) out.add(t);
+  }
+  return [...out];
+}
+
+/** @param {string} bank @param {() => any} fn */
+function withProposalsLock(bank, fn) {
+  initCacheDir(bank);
+  return withLock(join(cacheRoot(bank), 'learn-proposals'), fn, {
+    waitMs: cfg('group_memory.inbox_lock_wait_ms'),
+    staleMs: cfg('timeouts.lock_stale_ms'),
+    pollMs: cfg('group_memory.inbox_lock_poll_ms'),
+    label: 'learn proposals',
+  });
+}
+
+/** @param {string} file @param {string} day @returns {Array<Record<string, any>>} */
+function readDayFile(file, day) {
+  const raw = readFileSync(file, 'utf8');
+  const out = [];
+  const lines = raw.split('\n');
+  for (let i = 0; i < lines.length; i++) {
+    const s = lines[i].trim();
+    if (!s) continue;
+    let obj;
+    try { obj = JSON.parse(s); }
+    catch (e) { throw new Error(`groups/${LEARN_DIR_NAME}/${day}.jsonl:${i + 1}: invalid JSON: ${/** @type {Error} */ (e).message}`); }
+    if (!obj || typeof obj !== 'object' || Array.isArray(obj)) {
+      throw new Error(`groups/${LEARN_DIR_NAME}/${day}.jsonl:${i + 1}: expected JSON object`);
+    }
+    out.push(obj);
+  }
+  return out;
+}
+
+/** @param {string} file @param {Array<Record<string, any>>} proposals */
+function writeDayFile(file, proposals) {
+  const content = proposals.length ? proposals.map(p => JSON.stringify(p)).join('\n') + '\n' : '';
+  writeAtomic(file, content);
+}
+
+/** @param {string} bank @returns {string[]} */
+function listDayFiles(bank) {
+  const dir = learnProposalsDir(bank);
+  if (!existsSync(dir)) return [];
+  return readdirSync(dir)
+    .map(f => DAY_FILE_RE.exec(f)?.[1])
+    .filter(/** @returns {d is string} */ (d) => Boolean(d))
+    .sort();
+}
+
+/** @param {unknown} v @returns {v is Record<string, any>} */
+const isPlainObject = v => Boolean(v) && typeof v === 'object' && !Array.isArray(v);
+
+/** @param {string[]} a @param {string[]} b */
+const sameStringList = (a, b) => a.length === b.length && a.every((v, i) => v === b[i]);
+
+/** @param {string} bank @returns {Record<string, any> | null} */
+function tryReadRawIndex(bank) {
+  const file = learnIndexPath(bank);
+  if (!existsSync(file)) return null;
+  try {
+    const parsed = JSON.parse(readFileSync(file, 'utf8'));
+    if (!isPlainObject(parsed) || parsed.version !== INDEX_VERSION) return null;
+    if (!isPlainObject(parsed.days) || !isPlainObject(parsed.byFile)) return null;
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
+/** @param {string} day @param {Array<Record<string, any>>} proposals @param {string} bank */
+function updateIndexForDay(day, proposals, bank) {
+  const idx = tryReadRawIndex(bank);
+  if (!idx) return rebuildLearnIndex({ bank });
+  const expectedDays = listDayFiles(bank);
+  const idxDays = Object.keys(idx.days).filter(d => d !== day).sort();
+  const otherExpected = expectedDays.filter(d => d !== day);
+  if (!sameStringList(idxDays, otherExpected)) return rebuildLearnIndex({ bank });
+
+  idx.days[day] = {
+    count: proposals.length,
+    waiting: proposals.filter(p => p.decision?.status === 'waiting').length,
+  };
+  for (const [target, refs] of Object.entries(idx.byFile)) {
+    if (!Array.isArray(refs)) continue;
+    const kept = refs.filter(r => r && r.day !== day);
+    if (kept.length) idx.byFile[target] = kept;
+    else delete idx.byFile[target];
+  }
+  for (const p of proposals) {
+    for (const target of proposalTargets(p)) {
+      if (!Array.isArray(idx.byFile[target])) idx.byFile[target] = [];
+      idx.byFile[target].push({ day, number: p.number });
+    }
+  }
+  initCacheDir(bank);
+  writeAtomic(learnIndexPath(bank), JSON.stringify(idx) + '\n');
+  return idx;
+}
+
+/** @param {string} day @param {{ bank?: string }} [opts] */
+export function readDayProposals(day, { bank = BANK } = {}) {
+  assertDay(day);
+  const file = proposalDayPath(day, bank);
+  if (!existsSync(file)) throw new Error(`no proposals for day ${day}`);
+  return readDayFile(file, day);
+}
+
+/** @param {{ bank?: string }} [opts] */
+export function rebuildLearnIndex({ bank = BANK } = {}) {
+  /** @type {{ version: number, days: Record<string, { count: number, waiting: number }>, byFile: Record<string, Array<{ day: string, number: number }>> }} */
+  const idx = { version: INDEX_VERSION, days: {}, byFile: {} };
+  for (const day of listDayFiles(bank)) {
+    const proposals = readDayFile(proposalDayPath(day, bank), day);
+    idx.days[day] = {
+      count: proposals.length,
+      waiting: proposals.filter(p => p.decision?.status === 'waiting').length,
+    };
+    for (const p of proposals) {
+      for (const target of proposalTargets(p)) {
+        if (!Array.isArray(idx.byFile[target])) idx.byFile[target] = [];
+        idx.byFile[target].push({ day, number: p.number });
+      }
+    }
+  }
+  initCacheDir(bank);
+  writeAtomic(learnIndexPath(bank), JSON.stringify(idx) + '\n');
+  return idx;
+}
+
+/** @param {{ bank?: string }} [opts] */
+export function readLearnIndex({ bank = BANK } = {}) {
+  const dirDays = listDayFiles(bank);
+  const idx = tryReadRawIndex(bank);
+  if (idx && sameStringList(Object.keys(idx.days).sort(), dirDays)) return idx;
+  return rebuildLearnIndex({ bank });
+}
+
+/** @param {{ bank?: string }} [opts] */
+export function listProposalDays({ bank = BANK } = {}) {
+  const idx = readLearnIndex({ bank });
+  return Object.entries(idx.days)
+    .map(([day, info]) => ({ day, count: Number(info?.count) || 0, waiting: Number(info?.waiting) || 0 }))
+    .sort((a, b) => b.day.localeCompare(a.day));
+}
+
+/** @param {string} target @param {{ bank?: string }} [opts] */
+export function listProposalsByFile(target, { bank = BANK } = {}) {
+  if (typeof target !== 'string' || !target) throw new Error('target file is required');
+  const idx = readLearnIndex({ bank });
+  const refs = Array.isArray(idx.byFile[target]) ? idx.byFile[target] : [];
+  /** @type {Map<string, Set<number>>} */
+  const wantedByDay = new Map();
+  for (const ref of refs) {
+    if (!ref || typeof ref.day !== 'string' || !Number.isInteger(ref.number)) continue;
+    let set = wantedByDay.get(ref.day);
+    if (!set) { set = new Set(); wantedByDay.set(ref.day, set); }
+    set.add(ref.number);
+  }
+  const out = [];
+  for (const [day, nums] of wantedByDay) {
+    const file = proposalDayPath(day, bank);
+    if (!existsSync(file)) continue;
+    for (const p of readDayFile(file, day)) {
+      if (nums.has(p.number)) out.push(p);
+    }
+  }
+  return out.sort((a, b) => b.day.localeCompare(a.day) || (Number(a.number) || 0) - (Number(b.number) || 0));
+}
+
+/** @param {string} day @param {Array<Record<string, any>>} items @param {{ bank?: string, now?: string }} [opts] */
+export function recordProposals(day, items, { bank = BANK, now = new Date().toISOString() } = {}) {
+  assertDay(day);
+  if (!Array.isArray(items)) throw new Error('proposals items must be an array');
+  for (const item of items) {
+    if (!isPlainObject(item)) throw new Error('proposal item must be an object');
+    if (!PROPOSAL_OPS.includes(item.op)) throw new Error(`invalid proposal op ${String(item.op)}`);
+    if (typeof item.group !== 'string' || !item.group) throw new Error('proposal group is required');
+    if (typeof item.target !== 'string' || !item.target) throw new Error('proposal target is required');
+  }
+  return withProposalsLock(bank, () => {
+    const file = proposalDayPath(day, bank);
+    const existing = existsSync(file) ? readDayFile(file, day) : [];
+    const byKey = new Map();
+    let nextNumber = 1;
+    for (const p of existing) {
+      byKey.set(ruleDedupKey(p.op, dedupTextFor(p)), p);
+      if (Number.isInteger(p.number) && p.number >= nextNumber) nextNumber = p.number + 1;
+    }
+    for (const item of items) {
+      const key = ruleDedupKey(item.op, dedupTextFor(item));
+      const match = byKey.get(key);
+      if (match) {
+        const groups = [...new Set([...(Array.isArray(match.groups) ? match.groups : [match.group]), item.group])];
+        if (groups.length > 1) match.groups = groups;
+        const targets = [...new Set([...(Array.isArray(match.targets) ? match.targets : [match.target]), item.target])];
+        if (targets.length > 1) match.targets = targets;
+        continue;
+      }
+      const record = {
+        day,
+        number: nextNumber++,
+        group: item.group,
+        op: item.op,
+        target: item.target,
+        before: String(item.before ?? ''),
+        text: String(item.text ?? ''),
+        ownerWords: String(item.ownerWords ?? ''),
+        agentReply: String(item.agentReply ?? ''),
+        title: null,
+        situation: null,
+        rule: null,
+        reason: null,
+        recommendation: null,
+        decision: { status: 'waiting', at: now },
+      };
+      existing.push(record);
+      byKey.set(key, record);
+    }
+    writeDayFile(file, existing);
+    updateIndexForDay(day, existing, bank);
+    return existing;
+  });
+}
+
+/** @param {string} day @param {Array<Record<string, any>>} entries @param {{ bank?: string }} [opts] */
+export function explainProposals(day, entries, { bank = BANK } = {}) {
+  assertDay(day);
+  if (!Array.isArray(entries)) throw new Error('explain entries must be an array');
+  return withProposalsLock(bank, () => {
+    const file = proposalDayPath(day, bank);
+    if (!existsSync(file)) throw new Error(`no proposals for day ${day}`);
+    const proposals = readDayFile(file, day);
+    const byNumber = new Map(proposals.map(p => [p.number, p]));
+    for (const entry of entries) {
+      if (!isPlainObject(entry)) throw new Error('explain entry must be an object');
+      if (!Number.isInteger(entry.number) || !byNumber.has(entry.number)) {
+        throw new Error(`unknown proposal number ${String(entry.number)} for day ${day}`);
+      }
+      for (const field of EXPLAIN_FIELDS) {
+        if (typeof entry[field] !== 'string') {
+          throw new Error(`proposal ${entry.number}: ${field} must be a string`);
+        }
+      }
+    }
+    for (const entry of entries) {
+      const target = byNumber.get(entry.number);
+      for (const field of EXPLAIN_FIELDS) target[field] = entry[field];
+    }
+    writeDayFile(file, proposals);
+    return proposals;
+  });
+}
+
+/** @param {string} day @param {{ numbers: number[], status: string, reason?: string, at?: string }} opts @param {{ bank?: string }} [ctx] */
+export function decideProposals(day, { numbers, status, reason, at = new Date().toISOString() }, { bank = BANK } = {}) {
+  assertDay(day);
+  if (!PROPOSAL_STATUSES.includes(status)) {
+    throw new Error(`invalid status ${String(status)} (expected ${PROPOSAL_STATUSES.join('|')})`);
+  }
+  if (!Array.isArray(numbers) || numbers.length === 0 || !numbers.every(n => Number.isInteger(n) && n >= 1)) {
+    throw new Error('numbers must be a non-empty list of positive integers');
+  }
+  if (reason !== undefined && typeof reason !== 'string') {
+    throw new Error('reason must be a string');
+  }
+  if (typeof at !== 'string' || !Number.isFinite(Date.parse(at))) {
+    throw new Error(`invalid timestamp ${String(at)}`);
+  }
+  return withProposalsLock(bank, () => {
+    const file = proposalDayPath(day, bank);
+    if (!existsSync(file)) throw new Error(`no proposals for day ${day}`);
+    const proposals = readDayFile(file, day);
+    const byNumber = new Map(proposals.map(p => [p.number, p]));
+    for (const n of numbers) {
+      if (!byNumber.has(n)) throw new Error(`unknown proposal number ${n} for day ${day}`);
+    }
+    const decision = { status, at, ...(reason ? { reason } : {}) };
+    for (const n of numbers) byNumber.get(n).decision = decision;
+    writeDayFile(file, proposals);
+    updateIndexForDay(day, proposals, bank);
+    return proposals;
+  });
+}
