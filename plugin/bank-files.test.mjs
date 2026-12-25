@@ -1,0 +1,115 @@
+import { test, afterEach } from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { tmp } from '../bin/testkit.mjs';
+import { bank, fakeOrca, put, putGroup, resetBank } from './testkit.mjs';
+
+const { default: activate, deactivate } = await import('./worker.mjs');
+
+afterEach(() => { deactivate(); resetBank(); rmSync(join(bank, 'me.md'), { force: true }); });
+
+const start = () => { const f = fakeOrca(); activate(f.orca); return f; };
+const code = { code: 'invalid_params' };
+
+function seed() {
+  putGroup('team', ['/x/alpha', '/x/beta']);
+  put('groups/team/guide.md', '# Guide of team\n\n- When you plan work, read `planning.md` first.\n- When you ship, read `shipping.md` first.\n');
+  put('groups/team/howto/planning.md', '# Planning\n\nPlan in small steps, see `shipping.md`.\n');
+  put('groups/team/howto/shipping.md', '# Shipping\n\nShip it.\n');
+  put('groups/team/inbox.jsonl', '{"at":"2026-01-02","text":"remember the milk"}\n');
+  put('knowledge/alpha/overview.md', '---\nsummary: What alpha is\ncreated: 2026-01-01\nsource: x\n---\n# Alpha overview\n\nAlpha stores widgets. password=hunter2hunter2\n');
+  put('knowledge/alpha/old-fact.md', '---\nsummary: An old fact\ncreated: 2026-01-01\ninvalid_at: 2026-02-03\n---\n# Old fact\n\nNo longer true.\n');
+  put('knowledge/global/style.md', '---\nsummary: House style\ncreated: 2026-01-01\n---\n# Style\n\nWrite short sentences about widgets.\n');
+  put('me.md', '# Me\n\nPrivate preferences.\n');
+}
+
+test('files lists only groups/ and knowledge/ with kind, group, repo, summary, when and dead flag', async () => {
+  seed();
+  const f = start();
+  const out = await f.handlers.files({});
+  const by = Object.fromEntries(out.files.map(x => [x.path, x]));
+  assert.deepEqual(Object.keys(by).sort(), [
+    'groups/team/group.json', 'groups/team/guide.md', 'groups/team/howto/planning.md', 'groups/team/howto/shipping.md', 'groups/team/inbox.jsonl',
+    'knowledge/alpha/old-fact.md', 'knowledge/alpha/overview.md', 'knowledge/global/style.md',
+  ]);
+  assert.deepEqual([by['groups/team/guide.md'].kind, by['groups/team/guide.md'].group], ['guide', 'team']);
+  assert.deepEqual([by['groups/team/howto/planning.md'].kind, by['groups/team/howto/planning.md'].summary], ['howto', 'When you plan work']);
+  assert.equal(by['groups/team/inbox.jsonl'].kind, 'gfile');
+  assert.deepEqual([by['knowledge/alpha/overview.md'].kind, by['knowledge/alpha/overview.md'].repo, by['knowledge/alpha/overview.md'].group, by['knowledge/alpha/overview.md'].summary, by['knowledge/alpha/overview.md'].dead], ['knowledge', 'alpha', 'team', 'What alpha is', false]);
+  assert.equal(by['knowledge/alpha/old-fact.md'].dead, true);
+  assert.deepEqual([by['knowledge/global/style.md'].repo, by['knowledge/global/style.md'].group], ['global', '']);
+  assert.match(by['knowledge/alpha/overview.md'].date, /^\d{4}-\d{2}-\d{2}$/);
+  assert.equal(JSON.stringify(out).includes('Private preferences'), false);
+});
+
+test('files answers unchanged for its rev until a file changes', async () => {
+  seed();
+  const f = start();
+  const first = await f.handlers.files({});
+  assert.deepEqual(await f.handlers.files({ rev: first.rev }), { unchanged: true });
+  put('knowledge/alpha/new-note.md', '---\nsummary: New\n---\n# New\n');
+  const next = await f.handlers.files({ rev: first.rev });
+  assert.notEqual(next.rev, first.rev);
+  assert.equal(next.files.some(x => x.path === 'knowledge/alpha/new-note.md'), true);
+});
+
+test('file serves a guide, a knowledge note and a data file, masked and without frontmatter', async () => {
+  seed();
+  const f = start();
+  const note = await f.handlers.file({ path: 'knowledge/alpha/overview.md' });
+  assert.deepEqual([note.path, note.kind, note.repo, note.format, note.title, note.summary], ['knowledge/alpha/overview.md', 'knowledge', 'alpha', 'md', 'Alpha overview', 'What alpha is']);
+  assert.match(note.body, /Alpha stores widgets/);
+  assert.equal(note.body.includes('hunter2'), false);
+  assert.equal(note.body.includes('summary:'), false);
+  const dead = await f.handlers.file({ path: 'knowledge/alpha/old-fact.md' });
+  assert.equal(dead.invalidAt, '2026-02-03');
+  const inbox = await f.handlers.file({ path: 'groups/team/inbox.jsonl' });
+  assert.deepEqual([inbox.format, inbox.body.includes('remember the milk')], ['jsonl', true]);
+  const group = await f.handlers.file({ path: 'groups/team/group.json' });
+  assert.equal(group.format, 'json');
+});
+
+test('file refuses .., absolute paths, other folders, odd names and links that leave the served folders', async () => {
+  seed();
+  const outside = tmp('outside-');
+  writeFileSync(join(outside, 'secret.md'), '# Outside secret\n');
+  mkdirSync(join(bank, 'knowledge', 'alpha'), { recursive: true });
+  symlinkSync(join(outside, 'secret.md'), join(bank, 'knowledge', 'alpha', 'link-out.md'));
+  symlinkSync(join(bank, 'me.md'), join(bank, 'knowledge', 'alpha', 'link-me.md'));
+  symlinkSync(outside, join(bank, 'knowledge', 'linked-dir'));
+  mkdirSync(dirname(join(bank, 'work', 'alpha', 'backlog', 'x.md')), { recursive: true });
+  writeFileSync(join(bank, 'work', 'alpha', 'backlog', 'x.md'), '# ticket\n');
+  symlinkSync(join(bank, 'work', 'alpha', 'backlog', 'x.md'), join(bank, 'groups', 'team', 'link-ticket.md'));
+  const f = start();
+  const bad = [
+    '../me.md', 'knowledge/../me.md', 'groups/team/../../me.md', join(bank, 'me.md'), '/etc/hosts', '', 'me.md', 'work/alpha/backlog/x.md', '.cache/backlog-sync.json',
+    'knowledge', 'groups', 'groups/team', 'knowledge/alpha', 'knowledge/alpha/missing.md', 'knowledge/alpha/link-out.md', 'knowledge/alpha/link-me.md',
+    'knowledge/linked-dir/secret.md', 'groups/team/link-ticket.md', 'knowledge/alpha/overview.md\0.png', 'knowledge\\alpha\\..\\..\\me.md', 'knowledge/alpha/overview.txt',
+    null, 7, {}, [], 'x'.repeat(5000),
+  ];
+  for (const path of bad) await assert.rejects(() => f.handlers.file({ path }), code, `path ${JSON.stringify(path)}`);
+  await assert.rejects(() => f.handlers.file(), code);
+  const listed = (await f.handlers.files({})).files.map(x => x.path);
+  assert.deepEqual(listed.filter(p => /link-|linked-dir/.test(p)), []);
+  assert.equal((await f.handlers.file({ path: 'knowledge/alpha/overview.md' })).kind, 'knowledge');
+});
+
+test('bankSearch finds text in names and bodies, shows a masked snippet, and caps the results', async () => {
+  seed();
+  for (let i = 0; i < 70; i++) put(`knowledge/beta/note-${i}.md`, `---\nsummary: Note ${i}\n---\n# Note ${i}\n\nAbout gadgets number ${i}.\n`);
+  const f = start();
+  const widgets = await f.handlers.bankSearch({ q: 'WIDGETS' });
+  assert.deepEqual(widgets.results.map(r => r.path).sort(), ['knowledge/alpha/overview.md', 'knowledge/global/style.md']);
+  assert.equal(widgets.total, 2);
+  const hit = widgets.results.find(r => r.path === 'knowledge/global/style.md');
+  assert.deepEqual([hit.before.endsWith('short sentences about '), hit.hit, hit.after], [true, 'widgets', '.']);
+  const secret = await f.handlers.bankSearch({ q: 'password' });
+  assert.equal(JSON.stringify(secret).includes('hunter2'), false);
+  const many = await f.handlers.bankSearch({ q: 'gadgets' });
+  assert.deepEqual([many.total, many.results.length], [70, 60]);
+  const byName = await f.handlers.bankSearch({ q: 'planning' });
+  assert.equal(byName.results[0].path, 'groups/team/howto/planning.md');
+  assert.deepEqual((await f.handlers.bankSearch({ q: 'nothing-like-this' })).results, []);
+  for (const q of [null, 5, '', '   ', 'x'.repeat(500)]) await assert.rejects(() => f.handlers.bankSearch({ q }), code);
+});

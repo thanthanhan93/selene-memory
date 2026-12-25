@@ -5,7 +5,7 @@
   const THEMES = [['indigo', 'Indigo'], ['light', 'Sáng'], ['dark', 'Tối'], ['terminal', 'Terminal'], ['orca', 'Theo Orca']];
 
   B.data = { cards: [], done: [], groups: [], total: 0, lanes: [], keys: {}, parentLabel: '' };
-  B.views = { kanban: { name: 'Kanban', html: () => B.kanbanHtml(), scrollers: () => B.kanbanScrollers } };
+  B.views = { kanban: { name: 'Kanban', html: () => B.kanbanHtml(), scrollers: () => B.kanbanScrollers }, bank: B.bankView };
   B.draws = 0;
   let rev = '', pollMs = 0, timer = 0, loaded = false, busy = false, theme = 'indigo';
 
@@ -51,7 +51,7 @@
   };
 
   function request() {
-    return { rev, scope: S.r, parent: S.pa, q: S.q, doneMore: S.doneMore };
+    return { rev, scope: S.r, parent: S.pa, q: S.v === 'kanban' ? S.q : '', doneMore: S.doneMore };
   }
 
   B.refresh = async (force = false) => {
@@ -60,14 +60,19 @@
     try {
       const out = await B.request('board', { ...request(), rev: force ? '' : rev });
       if (out.schema !== undefined && out.schema !== B.SCHEMA) throw Object.assign(new Error('Tab và worker khác phiên bản. Nạp lại plugin.'), { code: 'schema' });
+      let changed = false;
       if (!out.unchanged) {
         rev = out.rev;
         pollMs = out.pollMs;
         B.data = out;
         B.refs.keys = out.keys;
         loaded = true;
+        changed = true;
+      }
+      if (await B.refreshBank(force)) changed = true;
+      if (changed) {
         B.render();
-        if (S.t) await B.loadPanel().catch((/** @type {any} */ e) => { if (e && e.code === 'invalid_params') B.closePanel(); else throw e; });
+        if (S.t || (S.f && S.f.kind === 'file')) await B.loadPanel().catch((/** @type {any} */ e) => { if (e && e.code === 'invalid_params') B.closePanel(); else throw e; });
       }
       B.clearFail();
     } catch (e) { B.fail(e); } finally { busy = false; }

@@ -106,7 +106,7 @@
   /** @param {any} data */
   function panelBody(data) {
     if (!data) return '';
-    return data.kind === 'log' ? B.logHtml(data.log) : B.ticketHtml(data.ticket);
+    return data.kind === 'log' ? B.logHtml(data.log) : data.kind === 'file' ? B.fileHtml(data.file) : B.ticketHtml(data.ticket);
   }
 
   let lastHtml = '';
@@ -137,6 +137,13 @@
   };
 
   B.loadPanel = async () => {
+    if (S.f && S.f.kind === 'file') {
+      const want = S.f;
+      const file = await B.request('file', { path: want.path });
+      if (S.f === want) B.panelData = { kind: 'file', file, stamp: `f:${want.path}` };
+      B.renderPanel();
+      return;
+    }
     if (!S.t) return;
     const want = S.t;
     if (S.f && S.f.kind === 'log') {

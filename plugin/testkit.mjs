@@ -13,7 +13,7 @@ export function put(rel, text) {
 }
 
 export function resetBank() {
-  for (const d of ['work', 'groups', '.cache']) rmSync(join(bank, d), { recursive: true, force: true });
+  for (const d of ['work', 'groups', 'knowledge', '.cache']) rmSync(join(bank, d), { recursive: true, force: true });
 }
 
 /** @param {{ key: string, title?: string, status?: string, kind?: string, waitsOn?: string, parent?: string, intent?: string, body?: string, color?: string, touched?: string, assignee?: string, comments?: string[] }} t */
