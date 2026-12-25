@@ -680,3 +680,39 @@ test('shared-bot routing: handoff applies only to target, shared applies to both
   assert.ok(betaGuide.includes('Both rule.'));
   assert.match(printed.join(''), /unsure:.*nobody wants this/);
 });
+
+test('OTHER_GROUP on an inbox item keeps the inbox line and emits a warning', async () => {
+  const base = tmp('group-learn-other-group-inbox-');
+  const bank = join(base, 'bank');
+  const bot = join(base, 'bot');
+  mkdirSync(bot, { recursive: true });
+  for (const name of ['alpha', 'beta']) {
+    const dir = join(bank, 'groups', name);
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, 'group.json'), JSON.stringify({ repos: [], bots: [bot] }));
+    writeFileSync(join(dir, 'guide.md'), `# ${name}\n`);
+    writeFileSync(join(dir, 'cases.jsonl'), '');
+    writeFileSync(join(dir, 'inbox.jsonl'), '');
+    seedCursor(bank, name, { runs: 3 });
+  }
+  const inboxLine = JSON.stringify({ at: '2026-12-23T19:59:00.000Z', text: 'belongs to beta only' }) + '\n';
+  writeFileSync(join(bank, 'groups', 'alpha', 'inbox.jsonl'), inboxLine);
+  const printed = [];
+  let sortSystemSeen = '';
+  const code = await runLearn(['--group', 'alpha', '--now', new Date(NOW).toISOString(), '--since', new Date(NOW - 60_000).toISOString()], {
+    bank,
+    out: s => printed.push(s),
+    reader: () => [],
+    ask: async req => {
+      sortSystemSeen = req.system;
+      return { text: 'i1 | OTHER_GROUP | beta | belongs to beta', cost: 0.1 };
+    },
+  });
+  assert.equal(code, 0);
+  const afterInbox = readFileSync(join(bank, 'groups', 'alpha', 'inbox.jsonl'), 'utf8');
+  assert.equal(afterInbox, inboxLine);
+  const report = printed.join('');
+  assert.match(report, /not applied: OTHER_GROUP is only allowed for transcript lines, not inbox item i1/);
+  assert.match(report, /unsure:.*unprocessed inbox line kept.*belongs to beta only/);
+  assert.match(sortSystemSeen, /flagged transcript line \(not an inbox line\).*OTHER_GROUP/);
+});

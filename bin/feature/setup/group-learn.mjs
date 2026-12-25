@@ -291,7 +291,7 @@ function sortSystem(name, max, otherGroups = []) {
     'Use FACT for a fact the owner states about a system, table, tool or process (for example "table X now refreshes at 6h"); facts are listed for the group\'s bot to verify, never turned into guide lines or knowledge.',
   ];
   if (otherGroups.length) {
-    lines.push(`This group shares a bot with other group(s): ${otherGroups.join(', ')}. If a message belongs specifically to one of those other groups, use OTHER_GROUP. If it applies to all of them, apply it normally in this group.`);
+    lines.push(`This group shares a bot with other group(s): ${otherGroups.join(', ')}. If a flagged transcript line (not an inbox line) belongs specifically to one of those other groups, use OTHER_GROUP. If it applies to all of them, apply it normally in this group.`);
   }
   lines.push(
     'Output EXACTLY one directive per input line, in the order of the input lines, using only these forms:',
@@ -465,6 +465,7 @@ function applyDirectives({ directives, files, cases, name, bank, at, otherGroups
     }
     if (d.kind === 'DROP') { processedIds.add(d.id); continue; }
     if (d.kind === 'OTHER_GROUP') {
+      if (/^i\d+$/.test(d.id)) { fail(d, `OTHER_GROUP is only allowed for transcript lines, not inbox item ${d.id}`); continue; }
       if (!otherGroups.includes(d.target)) { fail(d, `unknown other group for ${d.id}: ${clipText(d.target, 80)}`); continue; }
       processedIds.add(d.id);
       handoffs.push({ id: d.id, toGroup: d.target, reason: d.text, words: d.words });
