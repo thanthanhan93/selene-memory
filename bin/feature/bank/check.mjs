@@ -13,6 +13,7 @@ import { readGuards, guardFoldersWithoutDecl } from '../../entity/guard.mjs';
 import { guardProblems, folderProblems } from '../../entity/guard-lint.mjs';
 import { runFixtures } from '../guard/guard-check.mjs';
 import { isStrictGroupJson, groupsRoot, groupDir, guidePath, inboxPath, casesPath, howtoDir, mePath, groupNotebook } from '../../entity/group-memory.mjs';
+import { LEARN_DIR_NAME } from '../../entity/learn-proposals.mjs';
 import { registryProblems, versionProblems, PSTACK_MODELS_REL } from '../../entity/pstack-models.mjs';
 import { groupProtocol } from '../session/context.mjs';
 
@@ -155,7 +156,7 @@ function groupNames() {
   if (!existsSync(root)) return [];
   let entries;
   try { entries = readdirSync(root, { withFileTypes: true }); } catch { return []; }
-  return entries.filter(e => e.isDirectory()).map(e => e.name).sort((a, b) => a.localeCompare(b));
+  return entries.filter(e => e.isDirectory() && e.name !== LEARN_DIR_NAME).map(e => e.name).sort((a, b) => a.localeCompare(b));
 }
 
 const HOWTO_REF = /howto\/([A-Za-z0-9][A-Za-z0-9._-]*\.md)/g;

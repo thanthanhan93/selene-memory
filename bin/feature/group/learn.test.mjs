@@ -6,7 +6,10 @@ import { DatabaseSync } from 'node:sqlite';
 import { tmp, SCRIPT, snapshotTree } from '../../testkit.mjs';
 import { spawnProc } from '../../testkit/proc.mjs';
 import { cfg } from '../../infra/config.mjs';
-import { appendInbox, dropLesson } from '../../entity/group-memory.mjs';
+import { appendInbox, dropLesson, readGroups } from '../../entity/group-memory.mjs';
+import { proposalDayPath, readDayProposals } from '../../entity/learn-proposals.mjs';
+import { today } from '../../infra/time.mjs';
+import { checkData } from '../bank/check.mjs';
 import { readOwnerMessages } from '../../entity/owner-messages.mjs';
 import { learnGroup, runLearn } from './learn.mjs';
 import { parseModelSpec } from './learn-model.mjs';
@@ -933,5 +936,40 @@ test('CLI stub agy failures exit 1 without changing bank files or falling back t
     if (tc.match) assert.match(res.err + res.out, tc.match, tc.name);
     assert.equal(existsSync(claudeMarker), false, `${tc.name}: must not fall back to claude`);
     assert.deepEqual(snapshotTree(bank), before, `${tc.name}: bank files must not change`);
+  }
+});
+
+test('learn writes proposals to groups/learn/<day>.jsonl and --dry writes none', async () => {
+  const { bank, repo, dir } = setup();
+  writeFileSync(join(dir, 'inbox.jsonl'), twoLineInbox());
+  seedCursor(bank, 'cds', { runs: 3 });
+  const day = today(new Date(NOW));
+
+  const dryRes = await learnGroup({
+    name: 'cds', bank, dry: true, nowMs: NOW, sinceMs: 0, ask: askAll,
+    reader: () => [msg(repo, 'always run the smoke test')],
+  });
+  assert.equal(dryRes.error, undefined);
+  assert.equal(existsSync(proposalDayPath(day, bank)), false);
+
+  const realRes = await learnGroup({
+    name: 'cds', bank, dry: false, nowMs: NOW, sinceMs: 0, ask: askAll,
+    reader: () => [msg(repo, 'always run the smoke test')],
+  });
+  assert.equal(realRes.error, undefined);
+  const proposals = readDayProposals(day, { bank });
+  assert.equal(proposals.length, 3);
+  assert.deepEqual(proposals.map(p => p.target), ['groups/cds/guide.md', 'groups/cds/howto/ops.md', 'me.md']);
+  assert.ok(proposals.every(p => p.op === 'add' && p.decision.status === 'waiting'));
+  assert.equal(proposals[0].ownerWords, 'always run the smoke test');
+
+  assert.deepEqual(readGroups(bank).map(g => g.name), ['cds']);
+  const origBank = process.env.MEMORY_BANK;
+  process.env.MEMORY_BANK = bank;
+  try {
+    const check = checkData();
+    assert.ok(!check.bad.some(e => e.includes('groups/learn')), check.bad.join('\n'));
+  } finally {
+    process.env.MEMORY_BANK = origBank;
   }
 });

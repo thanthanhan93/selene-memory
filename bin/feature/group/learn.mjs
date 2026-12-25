@@ -15,6 +15,7 @@ import {
   mergeSeen, messageFingerprint,
 } from '../../entity/learn-cursor.mjs';
 import { readOwnerMessages } from '../../entity/owner-messages.mjs';
+import { recordProposals } from '../../entity/learn-proposals.mjs';
 import {
   DEFAULT_PROMPTS_DIR, loadLearnPrompts, askModel, parseModelSpec, addTokens,
   buildInGroup, scanMessages, sortDirectives, clipText, oneLine,
@@ -198,7 +199,35 @@ function summarizeRun({ name, untilMs, dry, proposeOnly, files, messages, flags,
   return { result, writtenFiles, processedRaw, nextSeen, allInputProcessed };
 }
 
-function commitGroupRun({ name, bank, files, casesBefore, writtenFiles, plannedCases, processedRaw, shouldAdvance, at, prevCursor, resolvedSince, cost, tokens, flags, inboxItems, runNumber, prevRuns, pendingIssues, nextSeen, result, writeReport }) {
+function buildProposals({ name, changes, meProposals }) {
+  const out = [];
+  for (const ch of changes) {
+    const op = ch.after === '(removed)' ? 'delete' : ch.before !== '(none)' ? 'edit' : 'add';
+    out.push({
+      group: name,
+      op,
+      target: `groups/${name}/${ch.file}`,
+      before: ch.before === '(none)' ? '' : String(ch.before ?? ''),
+      text: ch.after === '(removed)' ? '' : String(ch.after ?? ''),
+      ownerWords: String(ch.words ?? ''),
+      agentReply: String(ch.reply ?? ''),
+    });
+  }
+  for (const p of meProposals) {
+    out.push({
+      group: name,
+      op: 'add',
+      target: 'me.md',
+      before: '',
+      text: String(p.line ?? ''),
+      ownerWords: String(p.words ?? ''),
+      agentReply: String(p.reply ?? ''),
+    });
+  }
+  return out;
+}
+
+function commitGroupRun({ name, bank, files, casesBefore, writtenFiles, plannedCases, proposals, day, processedRaw, shouldAdvance, at, prevCursor, resolvedSince, cost, tokens, flags, inboxItems, runNumber, prevRuns, pendingIssues, nextSeen, result, writeReport }) {
   return withGroupWriteLock(name, bank, () => {
     snapshotInboxRaw(name, bank);
     for (const e of files.values()) {
@@ -210,6 +239,7 @@ function commitGroupRun({ name, bank, files, casesBefore, writtenFiles, plannedC
     writeReport?.(result);
     for (const e of writtenFiles) writeAtomic(e.path, e.text);
     for (const spec of plannedCases) recordCase(name, spec, bank);
+    if (proposals.length) recordProposals(day, proposals, { bank, now: at });
     if (processedRaw.length) clearProcessedInbox(name, processedRaw, bank);
     const nextRuns = shouldAdvance && (flags.length || inboxItems.length) ? runNumber : prevRuns;
     const nextLastRunAt = shouldAdvance ? at : new Date(prevCursor ? prevCursor.lastRunAtMs : resolvedSince).toISOString();
@@ -266,9 +296,12 @@ export async function learnGroup({ name, bank = BANK, dry = false, nowMs = Date.
     });
     if (dry) return summary.result;
     const shouldAdvance = summary.allInputProcessed && ctx.advanceLastRunAt;
+    const proposals = buildProposals({ name, changes: applied.changes, meProposals: applied.meProposals });
+    const day = today(new Date(ctx.untilMs));
     const commit = commitGroupRun({
       name, bank, files: inputs.files, casesBefore,
       writtenFiles: summary.writtenFiles, plannedCases: applied.plannedCases,
+      proposals, day,
       processedRaw: summary.processedRaw, shouldAdvance, at: ctx.at,
       prevCursor: ctx.prevCursor, resolvedSince: ctx.resolvedSince, cost, tokens,
       flags: model.flags, inboxItems: inputs.inboxItems,
