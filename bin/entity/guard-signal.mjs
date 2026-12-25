@@ -11,7 +11,6 @@ import { cacheRoot, initCacheDir } from './cache.mjs';
 
 const GUARD_KINDS = ['run', 'fire', 'error', 'dispatcher'];
 export const SIGNAL_KINDS = [...GUARD_KINDS, 'latency'];
-export const SIGNAL_EFFECTS = ['block', 'inject'];
 const PLATFORM_OF_CLI = /** @type {Readonly<Record<string, string>>} */ (Object.freeze({ claude: 'claude-code', opencode: 'opencode', agy: 'agy' }));
 /** The audit platform of a signal, from the record's own `cli`; null for a record without a known `cli` (written before 2026-12-07, when writers began to pass it). @param {{ cli?: unknown }} rec */
 export const signalPlatform = rec => (typeof rec.cli === 'string' && Object.hasOwn(PLATFORM_OF_CLI, rec.cli) ? PLATFORM_OF_CLI[rec.cli] : null);
