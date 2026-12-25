@@ -303,19 +303,24 @@ export function recordCase(name, { text = '', lesson = '', at, status = 'active'
 }
 
 const normLine = s => normText(String(s).replace(/^-\s+/, ''));
-export function isDroppedLine(cases, line) {
+/** @param {Array<Record<string, any>>} cases @param {string} line */
+export function findDroppedCase(cases, line) {
   const n = normLine(line);
-  if (!n) return false;
+  if (!n) return null;
   for (const c of cases || []) {
     if (!c || c.status !== 'dropped') continue;
     for (const field of [c.lesson, c.text]) {
       const t = normText(field);
       if (!t) continue;
-      if (n === t) return true;
-      if (Math.min(n.length, t.length) >= 12 && (n.includes(t) || t.includes(n))) return true;
+      if (n === t) return c;
+      if (Math.min(n.length, t.length) >= 12 && (n.includes(t) || t.includes(n))) return c;
     }
   }
-  return false;
+  return null;
+}
+
+export function isDroppedLine(cases, line) {
+  return Boolean(findDroppedCase(cases, line));
 }
 
 function readDropTarget(path, rel) {

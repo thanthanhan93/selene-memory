@@ -4,7 +4,8 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmp } from '../../testkit.mjs';
 import { cfg } from '../../infra/config.mjs';
-import { dropLesson } from '../../entity/group-memory.mjs';
+import { dropLesson, readCases } from '../../entity/group-memory.mjs';
+import { readIncidents } from '../../entity/learn-incidents.mjs';
 import { readDayProposals, recordProposalsWithRefs, resolveDecisionHistory } from '../../entity/learn-proposals.mjs';
 import { readReceipt } from '../../entity/learn-receipt.mjs';
 import { today } from '../../infra/time.mjs';
@@ -412,4 +413,109 @@ test('shared-bot other_group handoff warns when unaccepted and rejects inbox han
   assert.equal(inboxCode, 1);
   assert.equal(readFileSync(join(bank, 'groups', 'alpha', 'inbox.jsonl'), 'utf8'), inboxLine);
   assert.match(inboxOut.join(''), /unprocessed inbox line kept.*belongs to beta only/);
+});
+
+test('applyPoints gates dropped/rejected adds by original event time vs rejection time and marks reconsideration', () => {
+  const { bank, repo } = setup();
+  const files = loadFiles('cds', bank);
+  const droppedAt = '2026-12-22T10:00:00.000Z';
+  const cases = [{ at: droppedAt, droppedAt, text: 'Skip lint.', lesson: 'Skip lint.', count: 1, status: 'dropped' }];
+  const messages = [
+    { n: 1, cli: 'claude', cwd: repo, msg: 'Skip lint before drop', before: '', sourceId: 'claude:s:1', evidenceRef: 'ev:1', at: '2026-12-21T09:00:00.000Z' },
+    { n: 2, cli: 'claude', cwd: repo, msg: 'Skip lint same time', before: '', sourceId: 'claude:s:2', evidenceRef: 'ev:2', at: droppedAt },
+    { n: 3, cli: 'claude', cwd: repo, msg: 'Skip lint missing time', before: '', sourceId: 'claude:s:3', evidenceRef: 'ev:3', at: '' },
+    { n: 4, cli: 'claude', cwd: repo, msg: 'Skip lint after drop', before: '', sourceId: 'claude:s:4', evidenceRef: 'ev:4', at: '2026-12-23T09:00:00.000Z' },
+  ];
+  const res = applyPoints({
+    points: [
+      prop({ id: 'pBefore', eventIds: ['1'], text: 'Skip lint.' }),
+      prop({ id: 'pEqual', eventIds: ['2'], text: 'Skip lint.' }),
+      prop({ id: 'pMissing', eventIds: ['3'], text: 'Skip lint.' }),
+      prop({ id: 'pAfter', eventIds: ['4'], text: 'Skip lint.' }),
+    ],
+    events: [
+      { id: '1', pointIds: ['pBefore'] },
+      { id: '2', pointIds: ['pEqual'] },
+      { id: '3', pointIds: ['pMissing'] },
+      { id: '4', pointIds: ['pAfter'] },
+    ],
+    messages,
+    inboxItems: [],
+    files,
+    cases,
+    name: 'cds',
+    bank,
+    at: '2026-12-25T12:00:00.000Z',
+  });
+  assert.equal(res.unsure.filter(u => u.text === 'skipped dropped line: event time is not after rejection').length, 3);
+  assert.equal(res.proposalItems.length, 1);
+  assert.equal(res.proposalItems[0].reconsideration, true);
+  assert.equal(res.proposalItems[0].status, 'waiting');
+  assert.deepEqual(res.proposalItems[0].priorDecision, {
+    status: 'rejected',
+    at: droppedAt,
+    source: 'cases.jsonl',
+  });
+});
+
+test('learnGroup stops emitting raw active cases and records only eligible correction incidents', async () => {
+  const { bank, repo } = setup();
+  recordProposalsWithRefs('2026-12-20', [{
+    op: 'add',
+    group: 'cds',
+    target: 'groups/cds/guide.md',
+    before: '',
+    text: '- Run the smoke test before opening a PR.',
+    ownerWords: 'always run smoke test',
+    agentReply: '',
+    status: 'accepted',
+  }], { bank, now: '2026-12-20T09:00:00.000Z' });
+
+  const msgs = [{
+    n: 1,
+    cli: 'claude',
+    session: 's1',
+    sourceEventId: 'ev-inc-1',
+    cwd: repo,
+    at: '2026-12-21T10:00:00.000Z',
+    ms: Date.parse('2026-12-21T10:00:00.000Z'),
+    d: '2026-12-21T10:00:00.000Z',
+    before: 'I opened the PR without smoke test.',
+    msg: 'You forgot the smoke test again.',
+  }];
+  const res = await learnGroup({
+    name: 'cds',
+    bank,
+    nowMs: NOW,
+    sinceMs: Date.parse('2026-12-21T00:00:00.000Z'),
+    reader: () => msgs,
+    ask: async req => {
+      if (req.model === scanModel) return { text: JSON.stringify({ id: '1', result: 'keep', reason: 'repeat smoke test' }), cost: 0 };
+      return {
+        text: JSON.stringify({
+          events: [{ id: '1', pointIds: ['r1'] }],
+          points: [{
+            id: 'r1',
+            kind: 'repeat',
+            signal: 'correction',
+            existingRuleId: null,
+            eventIds: ['1'],
+            evidenceIds: [],
+            reason: 'Run the smoke test before opening a PR.',
+          }],
+          requests: [],
+        }),
+        cost: 0,
+      };
+    },
+  });
+  assert.equal(res.error, undefined);
+  assert.deepEqual(readCases('cds', bank), []);
+  const incidents = readIncidents(bank);
+  assert.equal(incidents.length, 1);
+  assert.equal(incidents[0].group, 'cds');
+  assert.equal(incidents[0].target, 'groups/cds/guide.md');
+  assert.equal(incidents[0].ruleRevision, '2026-12-20#1');
+  assert.equal(incidents[0].kind, 'correction');
+  assert.equal(incidents[0].violationConfirmed, false);
 });

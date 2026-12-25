@@ -1,6 +1,7 @@
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
-import { guidePath, howtoDir, isDroppedLine, mePath } from '../../entity/group-memory.mjs';
+import { guidePath, howtoDir, findDroppedCase, mePath } from '../../entity/group-memory.mjs';
+import { compareEventToRejection } from '../../entity/learn-incidents.mjs';
 import { appendLine, findLineIndex, hasLine, replaceLine, stripDash } from '../../entity/rule-text.mjs';
 import { clipText } from './learn-model.mjs';
 
@@ -160,7 +161,7 @@ export function applyPoints({
   const facts = [];
   const unsure = [];
   const unsureBy = new Map();
-  const plannedCases = [];
+  const plannedIncidents = [];
   const processedIds = new Set();
   const failedEventIds = new Set();
   const handoffs = [];
@@ -206,7 +207,20 @@ export function applyPoints({
       continue;
     }
     if (p.kind === 'repeat') {
-      plannedCases.push({ text: '', lesson: p.reason, at, ...(primarySource.evidenceRef ? { evidenceRef: primarySource.evidenceRef } : {}) });
+      const repeatText = stripDash(String(p.reason ?? '').trim());
+      const repeatTarget = `groups/${name}/guide.md`;
+      const repeatKind = p.signal === 'correction' || p.signal === 'reminder' ? p.signal : 'other';
+      plannedIncidents.push({
+        lessonKey: `${repeatTarget}\0${repeatText.toLowerCase()}`,
+        group: name,
+        target: repeatTarget,
+        text: repeatText,
+        sourceId: primarySource.sourceId ?? null,
+        evidenceRef: primarySource.evidenceRef ?? null,
+        eventAt: primarySource.at ?? null,
+        kind: repeatKind,
+        cause: p.cause ?? 'unknown',
+      });
       continue;
     }
     if (p.kind === 'proposal') {
@@ -217,6 +231,8 @@ export function applyPoints({
       }
 
       const priorDecision = findPriorDecision(p.evidenceIds, priorDecisionsById);
+      let effectivePriorDecision = priorDecision;
+      let reconsideration = false;
       let beforeLine = '';
       let afterLine = '';
 
@@ -226,12 +242,37 @@ export function applyPoints({
           failPoint(p, `empty add proposal for ${p.id}`, sources);
           continue;
         }
-        if (isDroppedLine(cases, line) && !priorDecision) {
-          unsure.push({ text: 'skipped dropped line', words: primarySource.ownerWords, reply: primarySource.agentReply });
-          continue;
+        const droppedCase = findDroppedCase(cases, line);
+        if (priorDecision?.status === 'rejected' || droppedCase) {
+          const rejectionAt = priorDecision?.status === 'rejected'
+            ? priorDecision.at
+            : (droppedCase?.droppedAt || droppedCase?.at || null);
+          if (compareEventToRejection(primarySource.at, rejectionAt) !== 'after') {
+            unsure.push({
+              text: 'skipped dropped line: event time is not after rejection',
+              words: primarySource.ownerWords,
+              reply: primarySource.agentReply,
+            });
+            continue;
+          }
+          reconsideration = true;
+          if (!effectivePriorDecision) {
+            effectivePriorDecision = { status: 'rejected', at: rejectionAt, source: 'cases.jsonl' };
+          }
         }
         if (info.target !== 'me' && !info.isNew && hasLine(info.before, line)) {
-          plannedCases.push({ text: '', lesson: stripDash(line), at, ...(primarySource.evidenceRef ? { evidenceRef: primarySource.evidenceRef } : {}) });
+          const cleanLine = stripDash(line);
+          plannedIncidents.push({
+            lessonKey: `${info.targetPath}\0${cleanLine.toLowerCase()}`,
+            group: name,
+            target: info.targetPath,
+            text: cleanLine,
+            sourceId: primarySource.sourceId ?? null,
+            evidenceRef: primarySource.evidenceRef ?? null,
+            eventAt: primarySource.at ?? null,
+            kind: 'correction',
+            cause: 'unknown',
+          });
           continue;
         }
         beforeLine = '';
@@ -270,12 +311,12 @@ export function applyPoints({
         continue;
       }
 
-      pendingProposals.push({ p, info, sources, beforeLine, afterLine, priorDecision });
+      pendingProposals.push({ p, info, sources, beforeLine, afterLine, priorDecision: effectivePriorDecision, reconsideration });
     }
   }
 
   for (const cand of pendingProposals) {
-    const { p, info, beforeLine, afterLine, priorDecision } = cand;
+    const { p, info, beforeLine, afterLine, priorDecision, reconsideration } = cand;
     const rawEventIds = p.eventIds ?? [];
     const survivingSources = cand.sources.filter(s => !failedEventIds.has(s.eventId));
     if (rawEventIds.length > 0 && survivingSources.length === 0) continue;
@@ -315,6 +356,7 @@ export function applyPoints({
       sources: formattedSources,
       ...(notChecked.length ? { notChecked } : {}),
       ...(priorDecision ? { priorDecision } : {}),
+      ...(reconsideration ? { reconsideration: true } : {}),
       ...(info.isNew && p.guidePointer ? { guidePointer: p.guidePointer } : {}),
       status: 'waiting',
     };
@@ -346,12 +388,11 @@ export function applyPoints({
         ...(info.isNew && p.guidePointer ? { guidePointer: p.guidePointer } : {}),
       });
     }
-    plannedCases.push({ text: '', lesson: stripDash(afterLine || beforeLine), at, ...(primarySource.evidenceRef ? { evidenceRef: primarySource.evidenceRef } : {}) });
   }
 
   for (const ev of events ?? []) {
     if (!failedEventIds.has(ev.id)) processedIds.add(ev.id);
   }
 
-  return { changes, meProposals, proposalItems, facts, unsure, unsureBy, plannedCases, processedIds, handoffs };
+  return { changes, meProposals, proposalItems, facts, unsure, unsureBy, plannedIncidents, processedIds, handoffs };
 }
