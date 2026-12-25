@@ -11,6 +11,7 @@
 
   B.pickerShown = () => shown;
   B.pickerPinned = () => pinned;
+  B.setPinned = (/** @type {boolean} */ on) => { pinned = !!on; shown = false; };
 
   /** @param {string} x @param {string} h @param {number} n @param {string} c */
   const item = (x, h, n, c) => `<button class="pi ${c}" data-r="${esc(x)}"${S.r === x ? ' aria-current="true"' : ''}>${h}<span class="num">${n}</span></button>`;

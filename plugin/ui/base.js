@@ -92,4 +92,16 @@
     toastTimer = window.setTimeout(() => t.classList.remove('on'), 6000);
   };
   B.hideToast = () => B.$('#toast').classList.remove('on');
+
+  /** @param {() => any[]} getFiles */
+  B.fileRefResolver = getFiles => (/** @type {string} */ name, /** @type {string} */ ctx) => {
+    const files = getFiles();
+    const n = name.replace(/^~\/bank\//, '');
+    const hit = files.find((/** @type {any} */ f) => f.path === n || f.path.endsWith(`/${n}`));
+    if (hit) return hit.path;
+    const g = ctx && ctx.startsWith('groups/') ? ctx.split('/')[1] : '';
+    const base = n.split('/').pop();
+    const how = files.find((/** @type {any} */ f) => f.kind === 'howto' && f.group === g && f.path.endsWith(`/${base}`));
+    return how ? how.path : null;
+  };
 })();

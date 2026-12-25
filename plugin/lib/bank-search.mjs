@@ -4,15 +4,25 @@ import { mask } from './mask.mjs';
 import { listBankFiles, readBankFile } from './bank-list.mjs';
 
 const MAX_QUERY = 200;
+const MAX_GROUP = 100;
 const CONTEXT = 35;
 const AFTER = 90;
+const GLOBAL = 'global';
 
 /** Files whose path, name or text hold the query (case-insensitive, on masked text); name hits come first. */
 export function bankSearch(/** @type {unknown} */ input) {
   const a = /** @type {Record<string, unknown>} */ (input && typeof input === 'object' ? input : {});
   const q = typeof a.q === 'string' ? a.q.trim().toLowerCase() : '';
   if (!q || q.length > MAX_QUERY) throw invalid('bankSearch: bad q');
-  const hits = listBankFiles().flatMap(f => {
+  const rawGroup = a.group === undefined || a.group === null ? '' : a.group;
+  if (typeof rawGroup !== 'string' || rawGroup.length > MAX_GROUP || /[/\\\0]/.test(rawGroup)) throw invalid('bankSearch: bad group');
+  const group = rawGroup.trim();
+  const candidates = listBankFiles().filter(f => {
+    if (!group) return true;
+    if (group === GLOBAL) return f.kind === 'knowledge' && (f.repo === GLOBAL || !f.group);
+    return f.group === group;
+  });
+  const hits = candidates.flatMap(f => {
     const { fm, body } = readBankFile(f.path);
     const text = mask(body).replace(/\s+/g, ' ').trim();
     const summary = mask(typeof fm.summary === 'string' ? fm.summary : '');
