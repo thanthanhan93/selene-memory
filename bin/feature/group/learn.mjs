@@ -7,7 +7,7 @@ import { realOrSelf, writeAtomic } from '../../infra/fs.mjs';
 import { today } from '../../infra/time.mjs';
 import { usageError } from '../../infra/help.mjs';
 import {
-  readGroups, readCases, casesPath, recordCase,
+  readGroups, readCases, casesPath,
   snapshotInboxRaw, snapshotInboxItems, clearProcessedInbox,
   withGroupWriteLock, missingGroupError, groupNames,
 } from '../../entity/group-memory.mjs';
@@ -17,7 +17,8 @@ import {
 } from '../../entity/learn-cursor.mjs';
 import { readOwnerMessages } from '../../entity/owner-messages.mjs';
 import { buildOwnerEvent, evRefFor, storeEvidence, updateEventGroupState } from '../../entity/owner-events.mjs';
-import { listAllProposals, recordProposalsWithRefs, orderDayProposals } from '../../entity/learn-proposals.mjs';
+import { listAllProposals, recordProposalsWithRefs, orderDayProposals, resolveDecisionHistory } from '../../entity/learn-proposals.mjs';
+import { classifyCorrectionIncident, recordCorrectionIncident } from '../../entity/learn-incidents.mjs';
 import { LEARN_RECEIPT_VERSION, writeReceipt } from '../../entity/learn-receipt.mjs';
 import {
   DEFAULT_PROMPTS_DIR, loadLearnPrompts, askModel, parseModelSpec, addTokens,
@@ -308,7 +309,7 @@ function summarizeRun({ name, untilMs, dry, proposeOnly, files, messages, flags,
   return { result, writtenFiles, processedRaw, nextSeen, allInputProcessed };
 }
 
-function commitGroupRun({ name, bank, files, casesBefore, writtenFiles, plannedCases, proposals, day, processedRaw, shouldAdvance, at, prevCursor, resolvedSince, cost, tokens, flags, inboxItems, runNumber, prevRuns, pendingIssues, nextSeen, result, writeReport }) {
+function commitGroupRun({ name, bank, files, casesBefore, writtenFiles, plannedIncidents, allProposals, proposals, day, processedRaw, shouldAdvance, at, prevCursor, resolvedSince, cost, tokens, flags, inboxItems, runNumber, prevRuns, pendingIssues, nextSeen, result, writeReport }) {
   return withGroupWriteLock(name, bank, () => {
     snapshotInboxRaw(name, bank);
     for (const e of files.values()) {
@@ -319,7 +320,26 @@ function commitGroupRun({ name, bank, files, casesBefore, writtenFiles, plannedC
     if (casesNow !== casesBefore) return { error: 'file changed during the run; retry' };
     writeReport?.(result);
     for (const e of writtenFiles) writeAtomic(e.path, e.text);
-    for (const spec of plannedCases) recordCase(name, spec, bank);
+    for (const inc of plannedIncidents) {
+      const history = resolveDecisionHistory(allProposals, {
+        target: inc.target,
+        text: inc.text,
+        incidentAt: inc.eventAt,
+      });
+      const classified = classifyCorrectionIncident({
+        lessonKey: inc.lessonKey,
+        group: name,
+        target: inc.target,
+        sourceId: inc.sourceId,
+        evidenceRef: inc.evidenceRef,
+        eventAt: inc.eventAt,
+        kind: inc.kind,
+        cause: inc.cause,
+        history,
+        recordedAt: at,
+      });
+      if (classified.eligible) recordCorrectionIncident(bank, classified.record);
+    }
     let created = [];
     let updated = [];
     if (proposals.length) {
@@ -495,7 +515,7 @@ export async function learnGroup({ name, bank = BANK, dry = false, nowMs = Date.
       points: model.points, events: model.events,
       messages: messagesWithRefs, inboxItems: inboxWithRefs,
       files: inputs.files, cases: model.cases,
-      name, bank, at: ctx.at, otherGroups, priorDecisions, clipReply,
+      name, bank, otherGroups, priorDecisions, clipReply,
     });
     const summary = summarizeRun({
       name, untilMs: ctx.untilMs, dry, proposeOnly: ctx.proposeOnly,
@@ -513,7 +533,7 @@ export async function learnGroup({ name, bank = BANK, dry = false, nowMs = Date.
     const day = today(new Date(ctx.untilMs));
     const commit = commitGroupRun({
       name, bank, files: inputs.files, casesBefore,
-      writtenFiles: summary.writtenFiles, plannedCases: applied.plannedCases,
+      writtenFiles: summary.writtenFiles, plannedIncidents: applied.plannedIncidents, allProposals,
       proposals, day,
       processedRaw: summary.processedRaw, shouldAdvance, at: ctx.at,
       prevCursor: ctx.prevCursor, resolvedSince: ctx.resolvedSince, cost, tokens,

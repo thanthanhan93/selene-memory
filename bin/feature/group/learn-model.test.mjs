@@ -594,3 +594,34 @@ test('repo docs catalog includes deduplicated AGENTS.md/CLAUDE.md and rejects sy
   // Symlink pointing outside repo root is rejected
   assert.equal(sortInput.includes('OUTSIDE_SYMLINK_SECRET'), false);
 });
+
+test('parseSortResponse validates optional repeat cause and preserves valid value', () => {
+  const ctx = {
+    eventIds: ['1'],
+    evidenceIds: new Set(),
+    catalogIds: new Set(),
+    ruleIds: new Set(['guide#L3']),
+    targetIds: new Set(['me', 'guide']),
+    group: 'cds',
+    otherGroups: [],
+    inboxEventIds: new Set(),
+    allowFollowup: false,
+  };
+  const makeRepeat = extra => JSON.stringify({
+    events: [{ id: '1', pointIds: ['r1'] }],
+    points: [{ id: 'r1', kind: 'repeat', signal: 'correction', existingRuleId: 'guide#L3', evidenceIds: [], reason: 'repeated', ...extra }],
+    requests: [],
+  });
+
+  assert.equal(parseSortResponse(makeRepeat({}), ctx).ok, true);
+  assert.equal(parseSortResponse(makeRepeat({ cause: null }), ctx).ok, true);
+  const valid = parseSortResponse(makeRepeat({ cause: 'violation' }), ctx);
+  assert.equal(valid.ok, true);
+  assert.equal(valid.points[0].cause, 'violation');
+  assert.equal(parseSortResponse(makeRepeat({ cause: 'not_applicable' }), ctx).ok, true);
+  assert.equal(parseSortResponse(makeRepeat({ cause: 'unknown' }), ctx).ok, true);
+
+  const invalid = parseSortResponse(makeRepeat({ cause: 'guess' }), ctx);
+  assert.equal(invalid.ok, false);
+  assert.ok(invalid.errors.some(e => e.includes('repeat cause must be violation|unknown|not_applicable')));
+});

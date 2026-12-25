@@ -1,0 +1,210 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdirSync } from 'node:fs';
+import { join } from 'node:path';
+import { tmp } from '../../testkit.mjs';
+import { recordProposalsWithRefs, decideProposals } from '../../entity/learn-proposals.mjs';
+import { classifyCorrectionIncident, recordCorrectionIncident } from '../../entity/learn-incidents.mjs';
+import { updateEventGroupState } from '../../entity/owner-events.mjs';
+import { LEARN_RECEIPT_VERSION, writeReceipt } from '../../entity/learn-receipt.mjs';
+import { buildLearnReport, runReport } from './report.mjs';
+
+const NOW = Date.parse('2026-12-25T12:00:00.000Z');
+
+test('buildLearnReport computes proposal counts, oldest pending age, errorStatus, and improvement denominators', () => {
+  const proposals = [
+    {
+      day: '2026-12-20',
+      number: 1,
+      targets: [{ group: 'alpha', target: 'groups/alpha/guide.md', text: '- Old waiting' }],
+      decision: { status: 'waiting', at: '2026-12-20T12:00:00.000Z' },
+    },
+    {
+      day: '2026-12-24',
+      number: 1,
+      targets: [{ group: 'alpha', target: 'groups/alpha/guide.md', text: '- Accepted' }],
+      decision: { status: 'accepted', at: '2026-12-24T12:00:00.000Z' },
+    },
+    {
+      day: '2026-12-24',
+      number: 2,
+      targets: [{ group: 'alpha', target: 'groups/alpha/guide.md', text: '- Rejected' }],
+      decision: { status: 'rejected', at: '2026-12-24T13:00:00.000Z' },
+    },
+    {
+      day: '2026-12-24',
+      number: 3,
+      targets: [{ group: 'alpha', target: 'groups/alpha/guide.md', text: '- Failed' }],
+      decision: { status: 'failed', at: '2026-12-24T14:00:00.000Z' },
+    },
+  ];
+
+  const rNoOpps = buildLearnReport({ proposals, incidents: [], nowMs: NOW });
+  assert.equal(rNoOpps.proposals.waitingCount, 1);
+  assert.equal(rNoOpps.proposals.decidedCount, 3);
+  assert.equal(rNoOpps.proposals.acceptedCount, 1);
+  assert.equal(rNoOpps.proposals.rejectedCount, 1);
+  assert.equal(rNoOpps.proposals.failedCount, 1);
+  assert.equal(rNoOpps.proposals.oldestPendingAt, '2026-12-20T12:00:00.000Z');
+  assert.equal(rNoOpps.proposals.oldestPendingAgeDays, 5);
+  assert.equal(rNoOpps.errorStatus, 'no_opportunities');
+  assert.deepEqual(rNoOpps.improvement, { comparable: false, status: 'insufficient_denominator', delta: null });
+
+  const rNoErrors = buildLearnReport({ proposals, incidents: [], opportunities: 10, nowMs: NOW });
+  assert.equal(rNoErrors.errorStatus, 'no_observed_errors');
+  assert.deepEqual(rNoErrors.improvement, { comparable: false, status: 'insufficient_denominator', delta: null });
+
+  const incidents = [{
+    lessonKey: 'k1',
+    group: 'alpha',
+    target: 'groups/alpha/guide.md',
+    kind: 'correction',
+    violationConfirmed: true,
+    eventAt: '2026-12-25T10:00:00.000Z',
+  }];
+  const rObserved = buildLearnReport({
+    proposals,
+    incidents,
+    opportunities: 10,
+    baseline: { opportunities: 10, confirmedViolations: 2 },
+    nowMs: NOW,
+  });
+  assert.equal(rObserved.errorStatus, 'errors_observed');
+  assert.equal(rObserved.improvement.comparable, true);
+  assert.equal(rObserved.improvement.status, 'compared');
+  assert.equal(rObserved.improvement.delta, -0.1);
+});
+
+test('runReport reads bank stores, covers sources, and emits no raw owner words or replies', () => {
+  const bank = join(tmp('group-report-'), 'bank');
+  mkdirSync(bank, { recursive: true });
+  const canary = 'SECRET_OWNER_PHRASE_XYZ';
+
+  recordProposalsWithRefs('2026-12-20', [{
+    op: 'add',
+    group: 'alpha',
+    target: 'groups/alpha/guide.md',
+    before: '',
+    text: '- Check setting.',
+    ownerWords: canary,
+    agentReply: 'PRIVATE_REPLY_XYZ',
+  }], { bank, now: '2026-12-20T09:00:00.000Z' });
+  decideProposals('2026-12-20', { numbers: [1], status: 'accepted', at: '2026-12-20T10:00:00.000Z' }, { bank });
+
+  const inc = classifyCorrectionIncident({
+    lessonKey: 'groups/alpha/guide.md\0check setting',
+    group: 'alpha',
+    target: 'groups/alpha/guide.md',
+    sourceId: 'claude:s1:ev1',
+    eventAt: '2026-12-21T09:00:00.000Z',
+    kind: 'correction',
+    cause: 'unknown',
+    history: {
+      ruleRevision: '2026-12-20#1',
+      scope: 'group:alpha',
+      effectiveAt: '2026-12-20T10:00:00.000Z',
+      priorDecision: { status: 'accepted', at: '2026-12-20T10:00:00.000Z' },
+    },
+  });
+  assert.equal(inc.eligible, true);
+  recordCorrectionIncident(bank, inc.record);
+
+  updateEventGroupState(bank, 'claude:s1:ev1', { group: 'alpha', state: 'applied', at: '2026-12-21T09:00:00.000Z' });
+  updateEventGroupState(bank, 'opencode:s2:ev2', { group: 'alpha', state: 'scanned', at: '2026-12-22T09:00:00.000Z' });
+  updateEventGroupState(bank, 'agy:s3:ev3', { group: 'alpha', state: 'scanned', at: '2026-12-23T09:00:00.000Z' });
+  updateEventGroupState(bank, 'inbox:alpha:i1', { group: 'alpha', state: 'applied', at: '2026-12-24T09:00:00.000Z' });
+
+  writeReceipt({
+    version: LEARN_RECEIPT_VERSION,
+    date: '2026-12-25',
+    runId: 'run1',
+    startedAt: '2026-12-25T11:59:00.000Z',
+    finishedAt: '2026-12-25T12:00:00.000Z',
+    ok: true,
+    groups: [{ group: 'alpha', status: 'empty', created: [], updated: [], previouslyCommitted: [], errors: [] }],
+  }, bank);
+
+  const output = [];
+  const code = runReport(['--group', 'alpha', '--now', '2026-12-25T12:00:00.000Z', '--json'], {
+    bank,
+    out: s => output.push(s),
+  });
+  assert.equal(code, 0);
+  const raw = output.join('\n');
+  assert.equal(raw.includes(canary), false);
+  assert.equal(raw.includes('PRIVATE_REPLY_XYZ'), false);
+
+  const parsed = JSON.parse(raw);
+  assert.equal(parsed.group, 'alpha');
+  assert.equal(parsed.proposals.acceptedCount, 1);
+  assert.equal(parsed.incidents.corrections, 1);
+  assert.equal(parsed.incidents.unresolvedCauses, 1);
+  assert.deepEqual(parsed.sourceCoverage, {
+    sources: { claude: 1, opencode: 1, agy: 1, inbox: 1 },
+    eventsSeen: 4,
+    receiptsCount: 1,
+  });
+
+  const textOut = [];
+  assert.equal(runReport(['--group', 'alpha', '--now', '2026-12-25T12:00:00.000Z'], { bank, out: s => textOut.push(s) }), 0);
+  assert.equal(textOut.join('\n').includes(canary), false);
+  assert.match(textOut.join('\n'), /Error status: no_opportunities/);
+});
+
+test('buildLearnReport does not mix confirmedViolations with corrections, filters global sourceCoverage, and separates created/decided windows', () => {
+  const sinceMs = Date.parse('2026-12-23T00:00:00.000Z');
+  const proposals = [
+    {
+      day: '2026-12-20',
+      createdAt: '2026-12-20T10:00:00.000Z',
+      number: 1,
+      targets: [{ group: 'alpha', target: 'groups/alpha/guide.md', text: '- Old created, recently accepted' }],
+      decision: { status: 'accepted', at: '2026-12-24T10:00:00.000Z' },
+    },
+    {
+      day: '2026-12-24',
+      createdAt: '2026-12-24T10:00:00.000Z',
+      number: 1,
+      targets: [{ group: 'alpha', target: 'groups/alpha/guide.md', text: '- New waiting' }],
+      decision: { status: 'waiting', at: '2026-12-24T10:00:00.000Z' },
+    },
+  ];
+  const incidents = [{
+    lessonKey: 'k1',
+    group: 'alpha',
+    target: 'groups/alpha/guide.md',
+    kind: 'correction',
+    violationConfirmed: false,
+    eventAt: '2026-12-24T11:00:00.000Z',
+  }];
+  const eventsState = {
+    events: {
+      'claude:old:1': { groups: { alpha: { at: '2026-12-20T09:00:00.000Z' } } },
+      'opencode:in:2': { groups: { beta: { at: '2026-12-24T09:00:00.000Z' } } },
+      'agy:notime:3': { groups: { gamma: {} } },
+    },
+  };
+  const r = buildLearnReport({
+    proposals,
+    incidents,
+    eventsState,
+    sinceMs,
+    nowMs: NOW,
+    opportunities: 10,
+    baseline: { opportunities: 10, confirmedViolations: 1 },
+  });
+
+  // improvement compares confirmedViolations (0/10) vs baseline.confirmedViolations (1/10) -> -0.1, NOT corrections (1/10)
+  assert.equal(r.improvement.comparable, true);
+  assert.equal(r.improvement.delta, -0.1);
+
+  // global sourceCoverage filters out claude:old:1, keeps opencode:in:2 and timeless agy:notime:3
+  assert.deepEqual(r.sourceCoverage.sources, { claude: 0, opencode: 1, agy: 1, inbox: 0 });
+  assert.equal(r.sourceCoverage.eventsSeen, 2);
+
+  // creation window counts only the 2026-12-24 proposal; decision window counts the 2026-12-20 proposal accepted on 2026-12-24
+  assert.equal(r.proposals.newCount, 1);
+  assert.equal(r.proposals.waitingCount, 1);
+  assert.equal(r.proposals.decidedCount, 1);
+  assert.equal(r.proposals.acceptedCount, 1);
+});

@@ -22,6 +22,7 @@ const HOWTO_TARGET_RE = /^howto:([a-z0-9]+(?:-[a-z0-9]+)*\.md)$/;
 const POINT_KINDS = new Set(['other_group', 'fact', 'drop', 'repeat', 'unclear', 'proposal']);
 const PROPOSAL_OPS = new Set(['add', 'edit', 'delete']);
 const REPEAT_SIGNALS = new Set(['correction', 'reminder', 'unknown']);
+const REPEAT_CAUSES = new Set(['violation', 'unknown', 'not_applicable']);
 const ANSWER_VALUES = new Set(['yes', 'no', 'unknown']);
 
 const SORT_FOLLOWUP_PROMPT = [
@@ -495,6 +496,9 @@ export function parseSortResponse(text, ctx) {
     } else if (p.kind === 'repeat') {
       if (!REPEAT_SIGNALS.has(p.signal)) {
         errors.push(`point ${p.id}: repeat signal must be correction|reminder|unknown`);
+      }
+      if (p.cause !== undefined && p.cause !== null && !REPEAT_CAUSES.has(p.cause)) {
+        errors.push(`point ${p.id}: repeat cause must be violation|unknown|not_applicable`);
       }
       if (p.existingRuleId !== null && (typeof p.existingRuleId !== 'string' || !ctx.ruleIds.has(p.existingRuleId))) {
         errors.push(`point ${p.id}: repeat existingRuleId must be a supplied rule id or null`);

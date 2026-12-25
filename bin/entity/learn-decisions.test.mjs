@@ -77,8 +77,13 @@ test('multi-target accept is all-or-nothing and returns proposal to waiting with
   writeFileSync(guideB, '# Beta\n- Something else.\n');
 
   recordProposals(DAY, [
-    { group: 'alpha', op: 'edit', target: 'groups/alpha/guide.md', before: '- Shared old.', text: '- Shared new.' },
-    { group: 'beta', op: 'edit', target: 'groups/beta/guide.md', before: '- Shared old.', text: '- Shared new.' },
+    {
+      op: 'edit',
+      targets: [
+        { group: 'alpha', target: 'groups/alpha/guide.md', before: '- Shared old.', text: '- Shared new.' },
+        { group: 'beta', target: 'groups/beta/guide.md', before: '- Shared old.', text: '- Shared new.' },
+      ],
+    },
   ], { bank, now: AT });
 
   assert.throws(
