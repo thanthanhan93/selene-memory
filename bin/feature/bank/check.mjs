@@ -7,7 +7,7 @@ import { cfg } from '../../infra/config.mjs';
 import { git, gitMs, project } from '../../infra/git.mjs';
 import { mds, mdsDeep, dirs, load2 } from '../../infra/fs.mjs';
 import { parse } from '../../infra/frontmatter.mjs';
-import { secretHits, scanExempt } from '../../infra/secrets.mjs';
+import { secretHits } from '../../infra/secrets.mjs';
 import { noteProblems, summaryWarns, isInvalid, isInvalidFactLine, extractFactSource, isOverview, notesRoot, noteRel } from '../../entity/note.mjs';
 import { readGuards, guardFoldersWithoutDecl } from '../../entity/guard.mjs';
 import { guardProblems, folderProblems } from '../../entity/guard-lint.mjs';
@@ -139,7 +139,6 @@ function secretProblems() {
   const bad = /** @type {string[]} */ ([]);
   for (const rel of mdsDeep(BANK, { soft: true })) {
     if (rel === '.git' || rel.startsWith('.git/')) continue;
-    if (scanExempt(rel)) continue;
     let text;
     try { text = readFileSync(join(BANK, rel), 'utf8'); }
     catch { bad.push(`${rel}: unreadable`); continue; }

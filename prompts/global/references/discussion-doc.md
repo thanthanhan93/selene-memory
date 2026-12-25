@@ -9,7 +9,7 @@ Goal: the owner follows the topic by reading one file that stays current, not by
 
 ## File
 
-- Save it as a bank `Work doc` (glossary): type `decision` when the topic ends in an owner choice, `audit` when it investigates a problem; one file per topic.
+- Save it as one temporary Markdown file per topic, outside the bank. Once the topic is settled, record the outcome where `knowledge.md` or the ticket's Notes says it belongs.
 - On each later round, update the same file; never start a new one.
 
 ## Shape
