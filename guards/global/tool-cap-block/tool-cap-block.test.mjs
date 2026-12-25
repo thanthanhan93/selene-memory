@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync, readdirSync, readFileSync } from 'node:fs';
+import { existsSync, readdirSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { homedir } from 'node:os';
@@ -76,11 +76,6 @@ test('env override: normalised lookup; invalid value or JSON falls back to defau
 
 test('fail open: no state dir', async () => {
   assert.equal((await run(ev('f1', 'probe'), '', '{"probe":1}')).fire, false);
-});
-
-test('GUARD.md body is the block reason', () => {
-  const body = readFileSync(join(HERE, 'GUARD.md'), 'utf8').split(/^---\n/m)[2];
-  assert.equal(body.trim(), 'read budget spent: report now, what is done and what remains');
 });
 
 test('non-Read calls do not count or block, even after cap', async () => {

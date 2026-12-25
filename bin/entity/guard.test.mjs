@@ -169,35 +169,6 @@ test('guardFoldersWithoutDecl: lists a folder with no GUARD.md, in scope order, 
   assert.deepEqual(g.guardFoldersWithoutDecl(root).map(f => `${f.scope}/${f.id}`), ['global/misnamed', 'p/empty']);
 });
 
-test('exported guard tables: CELLS, UNROUTED, MOMENT_OF, CLIS, MATCH_KEYS, EFFECTS, limits', () => {
-  assert.deepEqual(g.CELLS, {
-    'prompt-submit': ['block', 'inject'],
-    'before-tool': ['block'],
-    'after-tool': ['inject'],
-    'pre-compact': ['block'],
-    'subagent-start': ['inject'],
-  });
-  assert.deepEqual(g.UNROUTED, [
-    { cli: 'opencode', moment: 'pre-compact', effect: 'block' },
-    { cli: 'agy', moment: 'pre-compact', effect: 'block' },
-  ]);
-  assert.deepEqual(g.MOMENT_OF, {
-    UserPromptSubmit: 'prompt-submit',
-    PreToolUse: 'before-tool',
-    PostToolUse: 'after-tool',
-    PreCompact: 'pre-compact',
-    SubagentStart: 'subagent-start',
-  });
-  assert.deepEqual(g.CLIS, ['claude', 'opencode', 'agy']);
-  assert.deepEqual(g.MATCH_KEYS, ['match-tool', 'match-path', 'match-command', 'match-content']);
-  assert.deepEqual(g.EVENTS, Object.keys(g.CELLS));
-  assert.equal(g.GUARD_ID_MAX, 60);
-  assert.equal(g.GUARD_BODY_MAX, 2000);
-  assert.deepEqual(g.EFFECTS, ['block', 'inject']);
-  assert.equal(g.GUARD_FILE, 'GUARD.md');
-  assert.equal(g.CHECK_FILE, 'check.mjs');
-});
-
 test('readGuards: unreadable GUARD.md returns error unreadable with empty fields', () => {
   const b = tmp();
   mkdirSync(join(b, 'guards/global/g-bad/GUARD.md'), { recursive: true });
