@@ -64,9 +64,17 @@ export function readCursor(name, bank) {
       return null;
     }
     const iso = new Date(t).toISOString();
+    const tokens = j?.tokens && typeof j.tokens === 'object' ? {
+      input: Number(j.tokens.input) || 0,
+      output: Number(j.tokens.output) || 0,
+      thinking: Number(j.tokens.thinking) || 0,
+      cacheRead: Number(j.tokens.cacheRead) || 0,
+      total: Number(j.tokens.total) || 0,
+    } : null;
     return {
       lastRunAtMs: t,
       cost: Number(j.cost) || 0,
+      tokens,
       runs: Number.isInteger(j.runs) && j.runs >= 0 ? j.runs : 0,
       pending: dedupeIssues(j?.pending, iso),
       seen: Array.isArray(j?.seen) ? j.seen.filter(h => typeof h === 'string' && h) : [],

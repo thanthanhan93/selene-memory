@@ -9,8 +9,9 @@ import { cfg } from '../../infra/config.mjs';
 import { appendInbox, dropLesson } from '../../entity/group-memory.mjs';
 import { readOwnerMessages } from '../../entity/owner-messages.mjs';
 import { learnGroup, runLearn } from './learn.mjs';
+import { parseModelSpec } from './learn-model.mjs';
 
-const scanModel = cfg('group_memory.learn_scan_model');
+const scanModel = parseModelSpec(cfg('group_memory.learn_scan_model'), 'group_memory.learn_scan_model').model;
 const NOW = Date.parse('2026-12-23T20:00:00.000Z');
 
 /** @param {{ autoApply?: unknown }} [opts] */
@@ -804,4 +805,132 @@ test('a shared-bot handoff nobody accepted carries the agent reply', async () =>
   });
   const lines = printed.join('').split('\n');
   assert.equal(replyEntryOf(lines, 'handoff words'), '  - agent reply: "handoff reply"');
+});
+
+test('CLI default config sends stub claude exact flags and input', async t => {
+  const { base, home, bank, repo, stubs } = cliSetup('group-learn-claude-args-', ['cds']);
+  const log = join(base, 'claude-calls.jsonl');
+  writeFileSync(join(stubs, 'claude'), [
+    `#!${process.execPath}`,
+    "const fs = require('node:fs');",
+    "const stdin = fs.readFileSync(0, 'utf8');",
+    `fs.appendFileSync(${JSON.stringify(log)}, JSON.stringify({ argv: process.argv.slice(2), stdin }) + '\\n');`,
+    "process.stdout.write(JSON.stringify({ result: 'i1 | ADD | guide | Do the smoke test first.', total_cost_usd: 0.12 }));",
+  ].join('\n'));
+  chmodSync(join(stubs, 'claude'), 0o755);
+  const res = await spawnProc(process.execPath, [SCRIPT, 'group', 'learn', '--group', 'cds', '--now', new Date(NOW).toISOString(), '--since', '2026-12-20T00:00:00.000Z'], { env: cliEnv(home, bank, stubs), cwd: repo, t }).done;
+  assert.equal(res.code, 0, res.err + res.out);
+  assert.match(res.out, /Cost: \$0\.1200/);
+  assert.doesNotMatch(res.out, /Tokens:/);
+  const calls = readFileSync(log, 'utf8').trim().split('\n').map(l => JSON.parse(l));
+  assert.equal(calls.length, 1);
+  assert.deepEqual(calls[0].argv.slice(0, 12), [
+    '-p', '--model', 'opus', '--setting-sources', '', '--tools', '',
+    '--strict-mcp-config', '--no-session-persistence', '--output-format', 'json', '--system-prompt',
+  ]);
+  assert.equal(calls[0].argv.length, 13);
+  assert.match(calls[0].stdin, /# inbox lines/);
+  assert.match(calls[0].stdin, /check the smoke test first/);
+});
+
+test('CLI supports agy-only, mixed claude+agy, env overrides, and existing cursor without tokens', async t => {
+  const { base, home, bank, repo, stubs } = cliSetup('group-learn-cli-agy-', ['cds'], { autoApply: true });
+  seedCursor(bank, 'cds', { runs: 3, cost: 0.2 });
+  const claudeLog = join(base, 'claude.jsonl');
+  const agyLog = join(base, 'agy.jsonl');
+  writeFileSync(join(stubs, 'claude'), [
+    `#!${process.execPath}`,
+    "const fs = require('node:fs');",
+    "const stdin = fs.readFileSync(0, 'utf8');",
+    `fs.appendFileSync(${JSON.stringify(claudeLog)}, JSON.stringify({ argv: process.argv.slice(2), stdin }) + '\\n');`,
+    "process.stdout.write(JSON.stringify({ result: '1 | always run the smoke test | Do the smoke test first.', total_cost_usd: 0.05 }));",
+  ].join('\n'));
+  chmodSync(join(stubs, 'claude'), 0o755);
+  writeFileSync(join(stubs, 'agy'), [
+    `#!${process.execPath}`,
+    "const fs = require('node:fs');",
+    "const stdin = fs.readFileSync(0, 'utf8');",
+    `fs.appendFileSync(${JSON.stringify(agyLog)}, JSON.stringify({ argv: process.argv.slice(2), stdin }) + '\\n');`,
+    "process.stdout.write(JSON.stringify({ event: 'result', status: 'SUCCESS', response: 'i1 | ADD | guide | Do the smoke test first.', usage: { input_tokens: 100, output_tokens: 20, thinking_tokens: 5, cache_read_tokens: 10, total_tokens: 135 } }) + '\\n');",
+  ].join('\n'));
+  chmodSync(join(stubs, 'agy'), 0o755);
+
+  const envAgyOnly = {
+    ...cliEnv(home, bank, stubs),
+    BANK_GROUP_LEARN_SCAN_MODEL: 'agy:gemini-helium-low',
+    BANK_GROUP_LEARN_SORT_MODEL: 'agy:gemini-helium-medium',
+  };
+  const r1 = await spawnProc(process.execPath, [SCRIPT, 'group', 'learn', '--group', 'cds', '--now', new Date(NOW).toISOString(), '--since', '2026-12-20T00:00:00.000Z'], { env: envAgyOnly, cwd: repo, t }).done;
+  assert.equal(r1.code, 0, r1.err + r1.out);
+  assert.doesNotMatch(r1.out, /Cost:/);
+  assert.match(r1.out, /Tokens: 100 in, 20 out, 5 thinking, 10 cache read, 135 total/);
+  assert.equal(existsSync(claudeLog), false);
+  const savedCursor = JSON.parse(readFileSync(join(bank, '.cache', 'group-learn', 'cds.json'), 'utf8'));
+  assert.deepEqual(savedCursor.tokens, { input: 100, output: 20, thinking: 5, cacheRead: 10, total: 135 });
+
+  const agyDir = join(base, 'agy-home');
+  mkdirSync(agyDir, { recursive: true });
+  const db = new DatabaseSync(join(agyDir, 'conversation_summaries.db'));
+  db.exec('create table conversation_summaries (conversation_id text primary key, workspace_uris text, parent_conversation_id text)');
+  db.prepare('insert into conversation_summaries values (?,?,?)').run('tmp_conv', JSON.stringify([join(base, 'outside-temp-dir')]), '');
+  db.prepare('insert into conversation_summaries values (?,?,?)').run('repo_conv', JSON.stringify([repo]), '');
+  db.close();
+  for (const [cid, text] of [['tmp_conv', 'temp prompt leak'], ['repo_conv', 'real owner msg']]) {
+    const logs = join(agyDir, 'brain', cid, '.system_generated', 'logs');
+    mkdirSync(logs, { recursive: true });
+    writeFileSync(join(logs, 'transcript.jsonl'), JSON.stringify({ type: 'USER_INPUT', created_at: new Date(NOW - 1000).toISOString(), content: `<USER_REQUEST>${text}</USER_REQUEST>` }) + '\n');
+  }
+  const isolated = readOwnerMessages({
+    inGroup: cwd => cwd === repo,
+    sinceMs: NOW - 60_000,
+    untilMs: NOW + 1,
+    claudeRoots: [],
+    opencodeDb: join(base, 'none.db'),
+    agyDirPath: agyDir,
+  });
+  assert.equal(isolated.length, 1);
+  assert.equal(isolated[0].msg, 'real owner msg');
+
+  const mixedMsgs = [];
+  const mixedRes = await runLearn(['--group', 'cds', '--now', new Date(NOW).toISOString(), '--since', '2026-12-20T00:00:00.000Z'], {
+    bank,
+    out: s => mixedMsgs.push(s),
+    reader: () => [msg(repo, 'always run the smoke test')],
+    ask: async req => req.model === 'sonnet'
+      ? { text: '1 | always run the smoke test | Rule.', cost: 0.03 }
+      : { text: '1 | DROP', cost: 0, tokens: { input: 50, output: 5, thinking: 1, cacheRead: 2, total: 58 } },
+  });
+  assert.equal(mixedRes, 0);
+  const mixedOut = mixedMsgs.join('');
+  assert.match(mixedOut, /Cost: \$0\.0300/);
+  assert.match(mixedOut, /Tokens: 50 in, 5 out, 1 thinking, 2 cache read, 58 total/);
+});
+
+test('CLI stub agy failures exit 1 without changing bank files or falling back to claude', async t => {
+  const cases = [
+    { name: 'non-zero exit', script: 'process.stderr.write("boom"); process.exit(2);' },
+    { name: 'timeout', script: 'setTimeout(() => {}, 5000);', timeoutMs: '200' },
+    { name: 'non-JSON stdout', script: 'process.stdout.write("not json\\n");' },
+    { name: 'missing result event', script: 'process.stdout.write(JSON.stringify({ event: "progress" }) + "\\n");' },
+    { name: 'ERROR status with exit 0', script: 'process.stdout.write(JSON.stringify({ event: "result", status: "ERROR", response: "bad model" }) + "\\n");' },
+  ];
+  for (const tc of cases) {
+    const { base, home, bank, repo, stubs } = cliSetup('group-learn-agy-fail-', ['cds'], { autoApply: true });
+    const claudeMarker = join(base, 'claude-called');
+    writeFileSync(join(stubs, 'claude'), `#!/bin/sh\ntouch ${JSON.stringify(claudeMarker)}\nexit 99\n`);
+    chmodSync(join(stubs, 'claude'), 0o755);
+    writeFileSync(join(stubs, 'agy'), `#!${process.execPath}\nconst fs=require('node:fs');fs.readFileSync(0);\n${tc.script}\n`);
+    chmodSync(join(stubs, 'agy'), 0o755);
+    const before = snapshotTree(bank);
+    const env = {
+      ...cliEnv(home, bank, stubs),
+      BANK_GROUP_LEARN_SORT_MODEL: 'agy:gemini-helium-medium',
+      ...(tc.timeoutMs ? { BANK_GROUP_LEARN_TIMEOUT_MS: tc.timeoutMs } : {}),
+    };
+    const res = await spawnProc(process.execPath, [SCRIPT, 'group', 'learn', '--group', 'cds', '--now', new Date(NOW).toISOString(), '--since', '2026-12-20T00:00:00.000Z'], { env, cwd: repo, t }).done;
+    assert.equal(res.code, 1, `${tc.name}: ${res.err} ${res.out}`);
+    assert.match(res.err + res.out, /agy/i, tc.name);
+    assert.equal(existsSync(claudeMarker), false, `${tc.name}: must not fall back to claude`);
+    assert.deepEqual(snapshotTree(bank), before, `${tc.name}: bank files must not change`);
+  }
 });

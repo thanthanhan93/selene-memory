@@ -20,8 +20,31 @@ const SCAN_FORMAT = [
   'Output only those lines, or NONE.',
 ].join('\n');
 
-const SCAN_ATTEMPTS = 3;
+const ALLOWED_CLIS = new Set(['claude', 'agy']);
 const SCAN_RETRY_REMINDER = 'Your previous output for this batch was malformed. Output exactly one line per flagged n, never repeating an n; if a message has several points, put them on that one line. Each flagged line must be exactly `<n> | <owner words> | <narrowest lesson>` on one line, or output `NONE` when nothing is flagged.';
+
+export function parseModelSpec(raw, key) {
+  const value = String(raw ?? '').trim();
+  const colon = value.indexOf(':');
+  const cli = colon < 0 ? 'claude' : value.slice(0, colon).trim();
+  const model = colon < 0 ? value : value.slice(colon + 1).trim();
+  if (!ALLOWED_CLIS.has(cli)) throw new Error(`${key}: unknown CLI "${cli}" (expected claude or agy)`);
+  if (!model) throw new Error(`${key}: empty model`);
+  return { cli, model };
+}
+
+export function addTokens(acc, add) {
+  if (!acc && !add) return null;
+  const a = acc || {};
+  const b = add || {};
+  return {
+    input: (Number(a.input) || 0) + (Number(b.input) || 0),
+    output: (Number(a.output) || 0) + (Number(b.output) || 0),
+    thinking: (Number(a.thinking) || 0) + (Number(b.thinking) || 0),
+    cacheRead: (Number(a.cacheRead) || 0) + (Number(b.cacheRead) || 0),
+    total: (Number(a.total) || 0) + (Number(b.total) || 0),
+  };
+}
 
 export const clipText = (s, n = 300) => String(s ?? '').replace(/\s+/g, ' ').trim().slice(0, n);
 export const oneLine = s => String(s ?? '').replace(/\s+/g, ' ').trim();
@@ -103,6 +126,61 @@ export function askClaude({ model, system, input }) {
   }
 }
 
+export function askAgy({ model, system, input }) {
+  const cwd = mkdtempSync(join(tmpdir(), 'bank-group-ask-'));
+  try {
+    const env = {};
+    for (const [k, v] of Object.entries(process.env)) {
+      if (/^(ORCA|BANK|CLAUDE)/.test(k)) continue;
+      env[k] = v;
+    }
+    const timeoutMs = cfg('group_memory.learn_timeout_ms');
+    const timeoutSec = Math.max(1, Math.ceil(timeoutMs / 1000));
+    const args = [
+      '--model', model,
+      '--sandbox',
+      '--disable-slash-commands',
+      '--input-format', 'stream-json',
+      '--output-format', 'stream-json',
+      '--print-timeout', `${timeoutSec}s`,
+    ];
+    const payload = JSON.stringify({ event: 'user', message: { role: 'user', content: `${system}\n\n${input}` } }) + '\n';
+    const r = spawnSync('agy', args, { cwd, env, input: payload, encoding: 'utf8', maxBuffer: 1 << 26, timeout: timeoutMs });
+    if (r.error) throw new Error(`agy failed: ${r.error.message}`);
+    if (r.status !== 0) throw new Error(`agy exit ${r.status}: ${clipText(r.stderr || r.stdout)}`);
+    let result = null;
+    for (const rawLine of String(r.stdout ?? '').split('\n')) {
+      const line = rawLine.trim();
+      if (!line) continue;
+      let ev;
+      try { ev = JSON.parse(line); }
+      catch (e) { throw new Error(`agy invalid JSON: ${clipText(line)} (${/** @type {Error} */ (e).message})`); }
+      if (ev?.event === 'result') result = ev;
+    }
+    if (!result) throw new Error(`agy missing result event: ${clipText(r.stdout)}`);
+    if (result.status !== 'SUCCESS') throw new Error(`agy error (${result.status}): ${clipText(result.response ?? r.stdout)}`);
+    const u = result.usage || {};
+    const tokens = {
+      input: Number(u.input_tokens) || 0,
+      output: Number(u.output_tokens) || 0,
+      thinking: Number(u.thinking_tokens) || 0,
+      cacheRead: Number(u.cache_read_tokens) || 0,
+      total: Number(u.total_tokens) || 0,
+    };
+    return { text: String(result.response ?? ''), cost: 0, tokens };
+  } finally {
+    try { rmSync(cwd, { recursive: true, force: true }); }
+    catch (e) { console.error(`bank: group learn: rm ${cwd}: ${/** @type {Error} */ (e).message}`); }
+  }
+}
+
+const ASK_BY_CLI = { claude: askClaude, agy: askAgy };
+
+export function askModel({ cli, model, system, input }) {
+  if (!Object.hasOwn(ASK_BY_CLI, cli)) throw new Error(`unknown CLI "${cli}" (expected claude or agy)`);
+  return ASK_BY_CLI[cli]({ model, system, input });
+}
+
 export function buildInGroup(group) {
   const repos = group.repos.map(r => realOrSelf(resolve(r)));
   const bots = group.bots.map(b => realOrSelf(resolve(b)));
@@ -145,23 +223,30 @@ export function parseScanOutput(text, known, seen, batchNo) {
   return out;
 }
 
-export async function scanMessages({ messages, group, ask, scanProse }) {
+export async function scanMessages({ messages, group, ask, scanProse, scanSpec = parseModelSpec(cfg('group_memory.learn_scan_model'), 'group_memory.learn_scan_model') }) {
   const repoLabel = makeRepoLabel(group);
+  const batchSize = cfg('group_memory.learn_scan_batch_size');
+  const attempts = cfg('group_memory.learn_scan_attempts');
   const flags = [];
   const seen = new Set();
   let cost = 0;
-  for (let i = 0; i < messages.length; i += 40) {
-    const batch = messages.slice(i, i + 40);
+  let tokens = null;
+  let hasCost = false;
+  for (let i = 0; i < messages.length; i += batchSize) {
+    const batch = messages.slice(i, i + batchSize);
     const input = batch.map(m => JSON.stringify({ n: m.n, repo: repoLabel(m.cwd), before: oneLine(m.before), msg: oneLine(m.msg) })).join('\n');
     const known = new Set(batch.map(m => m.n));
     let batchFlags;
     let lastError;
-    for (let attempt = 0; attempt < SCAN_ATTEMPTS; attempt++) {
+    for (let attempt = 0; attempt < attempts; attempt++) {
       const system = scanSystem(scanProse, attempt > 0);
-      const res = await ask({ model: cfg('group_memory.learn_scan_model'), system, input });
-      cost += Number(res?.cost) || 0;
+      const res = await ask({ cli: scanSpec.cli, model: scanSpec.model, system, input });
+      const callCost = Number(res?.cost) || 0;
+      cost += callCost;
+      if (res?.tokens) tokens = addTokens(tokens, res.tokens);
+      if (!res?.tokens || callCost > 0) hasCost = true;
       try {
-        batchFlags = parseScanOutput(res?.text, known, seen, i / 40 + 1);
+        batchFlags = parseScanOutput(res?.text, known, seen, i / batchSize + 1);
         break;
       } catch (e) {
         lastError = e;
@@ -173,7 +258,7 @@ export async function scanMessages({ messages, group, ask, scanProse }) {
       flags.push(f);
     }
   }
-  return { flags, cost };
+  return { flags, cost, tokens, hasCost };
 }
 
 export function parseDirectives(text, messages, inboxItems) {
@@ -258,7 +343,7 @@ export function readBotFiles(group) {
   return out;
 }
 
-export async function sortDirectives({ name, bank, group, messages, flags, inboxItems, files, cases, ask, otherGroups = [], sortProse }) {
+export async function sortDirectives({ name, bank, group, messages, flags, inboxItems, files, cases, ask, otherGroups = [], sortProse, sortSpec = parseModelSpec(cfg('group_memory.learn_sort_model'), 'group_memory.learn_sort_model') }) {
   const byN = new Map(messages.map(m => [m.n, m]));
   const repoLabel = makeRepoLabel(group);
   const howtoBlocks = [...files.values()].filter(e => e.target !== 'guide').map(e => `# ${e.label}\n${e.text.trim() || '(empty)'}`);
@@ -293,6 +378,9 @@ export async function sortDirectives({ name, bank, group, messages, flags, inbox
   sections.push(`# flagged lines (n | owner words | lesson | repo | date | agent reply before, as a JSON string)\n${flaggedBlocks.length ? flaggedBlocks.join('\n') : '(none)'}`);
   sections.push(`# inbox lines (id | text | text | group | at)\n${inboxBlocks.length ? inboxBlocks.join('\n') : '(none)'}`);
   const max = cfg('group_memory.guide_max_chars');
-  const res = await ask({ model: cfg('group_memory.learn_sort_model'), system: sortSystem(sortProse, name, max, otherGroups), input: sections.join('\n\n') });
-  return { directives: parseDirectives(res?.text, messages, inboxItems), cost: Number(res?.cost) || 0 };
+  const res = await ask({ cli: sortSpec.cli, model: sortSpec.model, system: sortSystem(sortProse, name, max, otherGroups), input: sections.join('\n\n') });
+  const cost = Number(res?.cost) || 0;
+  const tokens = res?.tokens ? addTokens(null, res.tokens) : null;
+  const hasCost = !res?.tokens || cost > 0;
+  return { directives: parseDirectives(res?.text, messages, inboxItems), cost, tokens, hasCost };
 }

@@ -6,8 +6,9 @@ import { tmp } from '../../testkit.mjs';
 import { cfg } from '../../infra/config.mjs';
 import { dropLesson } from '../../entity/group-memory.mjs';
 import { learnGroup, runLearn } from './learn.mjs';
+import { parseModelSpec } from './learn-model.mjs';
 
-const scanModel = cfg('group_memory.learn_scan_model');
+const scanModel = parseModelSpec(cfg('group_memory.learn_scan_model'), 'group_memory.learn_scan_model').model;
 const NOW = Date.parse('2026-12-23T20:00:00.000Z');
 
 /** @param {{ autoApply?: unknown }} [opts] */

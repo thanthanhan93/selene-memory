@@ -1,12 +1,13 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmp, snapshotTree } from '../../testkit.mjs';
 import { cfg } from '../../infra/config.mjs';
 import { learnGroup } from './learn.mjs';
+import { parseModelSpec, askAgy, addTokens } from './learn-model.mjs';
 
-const scanModel = cfg('group_memory.learn_scan_model');
+const scanModel = parseModelSpec(cfg('group_memory.learn_scan_model'), 'group_memory.learn_scan_model').model;
 const NOW = Date.parse('2026-12-23T20:00:00.000Z');
 
 /** @param {{ autoApply?: unknown }} [opts] */
@@ -221,3 +222,145 @@ for (const tc of promptValidationCases) {
     assert.deepEqual(snapshotTree(env.bank), before);
   });
 }
+
+test('parseModelSpec parses claude, agy, bare model names, and rejects invalid specs', () => {
+  assert.deepEqual(parseModelSpec('claude:sonnet', 'group_memory.learn_scan_model'), { cli: 'claude', model: 'sonnet' });
+  assert.deepEqual(parseModelSpec('agy:gemini-helium-medium', 'group_memory.learn_sort_model'), { cli: 'agy', model: 'gemini-helium-medium' });
+  assert.deepEqual(parseModelSpec('sonnet', 'group_memory.learn_scan_model'), { cli: 'claude', model: 'sonnet' });
+  assert.deepEqual(parseModelSpec('  agy:model:v2  ', 'group_memory.learn_scan_model'), { cli: 'agy', model: 'model:v2' });
+  assert.throws(() => parseModelSpec('bogus:x', 'group_memory.learn_scan_model'), /group_memory\.learn_scan_model.*unknown CLI "bogus"/);
+  assert.throws(() => parseModelSpec('claude:', 'group_memory.learn_sort_model'), /group_memory\.learn_sort_model.*empty model/);
+  assert.throws(() => parseModelSpec('   ', 'group_memory.learn_scan_model'), /group_memory\.learn_scan_model.*empty model/);
+});
+
+test('addTokens returns null when both missing and sums all token fields', () => {
+  assert.equal(addTokens(null, null), null);
+  assert.deepEqual(
+    addTokens({ input: 10, output: 2, thinking: 3, cacheRead: 4, total: 19 }, { input: 5, output: 1, thinking: 0, cacheRead: 6, total: 12 }),
+    { input: 15, output: 3, thinking: 3, cacheRead: 10, total: 31 },
+  );
+  assert.deepEqual(
+    addTokens(null, { input: 5, output: 1, thinking: 2, cacheRead: 0, total: 8 }),
+    { input: 5, output: 1, thinking: 2, cacheRead: 0, total: 8 },
+  );
+});
+
+const invalidModelEnvCases = [
+  { name: 'unknown scan CLI', env: { BANK_GROUP_LEARN_SCAN_MODEL: 'bogus:x' }, key: 'group_memory.learn_scan_model' },
+  { name: 'empty scan model', env: { BANK_GROUP_LEARN_SCAN_MODEL: 'claude:' }, key: 'group_memory.learn_scan_model' },
+  { name: 'whitespace scan model', env: { BANK_GROUP_LEARN_SCAN_MODEL: '   ' }, key: 'group_memory.learn_scan_model' },
+  { name: 'unknown sort CLI', env: { BANK_GROUP_LEARN_SORT_MODEL: 'bogus:x' }, key: 'group_memory.learn_sort_model' },
+  { name: 'empty sort model', env: { BANK_GROUP_LEARN_SORT_MODEL: 'agy:' }, key: 'group_memory.learn_sort_model' },
+];
+
+for (const tc of invalidModelEnvCases) {
+  test(`invalid model config rejects ${tc.name} before any model call or write`, async () => {
+    const env = setup({ autoApply: true });
+    const before = snapshotTree(env.bank);
+    const saved = {};
+    for (const k of Object.keys(tc.env)) { saved[k] = process.env[k]; process.env[k] = tc.env[k]; }
+    let modelCalls = 0;
+    try {
+      await assert.rejects(
+        () => learnGroup({
+          name: 'cds', bank: env.bank, nowMs: NOW, sinceMs: 0,
+          ask: async () => { modelCalls++; return { text: 'NONE', cost: 0 }; },
+          reader: () => [msg(env.repo, 'owner rule')],
+        }),
+        err => {
+          assert.ok(err instanceof Error);
+          assert.ok(err.message.includes(tc.key), `expected ${tc.key} in: ${err.message}`);
+          return true;
+        },
+      );
+    } finally {
+      for (const [k, v] of Object.entries(saved)) {
+        if (v === undefined) delete process.env[k];
+        else process.env[k] = v;
+      }
+    }
+    assert.equal(modelCalls, 0);
+    assert.deepEqual(snapshotTree(env.bank), before);
+  });
+}
+
+test('BANK_GROUP_LEARN_SCAN_BATCH_SIZE and BANK_GROUP_LEARN_SCAN_ATTEMPTS override defaults', async () => {
+  const { repo, bank } = setup();
+  const savedBatch = process.env.BANK_GROUP_LEARN_SCAN_BATCH_SIZE;
+  const savedAttempts = process.env.BANK_GROUP_LEARN_SCAN_ATTEMPTS;
+  process.env.BANK_GROUP_LEARN_SCAN_BATCH_SIZE = '2';
+  process.env.BANK_GROUP_LEARN_SCAN_ATTEMPTS = '2';
+  const messages = [1, 2, 3].map(n => ({ ...msg(repo, `rule ${n}`), n }));
+  const batchSizes = [];
+  let attemptsSeen = 0;
+  try {
+    const res1 = await learnGroup({
+      name: 'cds', bank, nowMs: NOW, sinceMs: 0,
+      reader: () => messages,
+      ask: async req => {
+        batchSizes.push(req.input.split('\n').length);
+        return { text: 'NONE', cost: 0 };
+      },
+    });
+    assert.equal(res1.error, undefined);
+    assert.deepEqual(batchSizes, [2, 1]);
+
+    const res2 = await learnGroup({
+      name: 'cds', bank, nowMs: NOW + 1000, sinceMs: 0,
+      reader: () => [msg(repo, 'rule')],
+      ask: async () => { attemptsSeen++; return { text: 'garbage', cost: 0 }; },
+    });
+    assert.match(res2.error ?? '', /invalid scan output/);
+    assert.equal(attemptsSeen, 2);
+  } finally {
+    if (savedBatch === undefined) delete process.env.BANK_GROUP_LEARN_SCAN_BATCH_SIZE;
+    else process.env.BANK_GROUP_LEARN_SCAN_BATCH_SIZE = savedBatch;
+    if (savedAttempts === undefined) delete process.env.BANK_GROUP_LEARN_SCAN_ATTEMPTS;
+    else process.env.BANK_GROUP_LEARN_SCAN_ATTEMPTS = savedAttempts;
+  }
+});
+
+test('askAgy sends stream-json over stdin including >200KB input and extracts usage tokens', () => {
+  const base = tmp('ask-agy-');
+  const stubs = join(base, 'stubs');
+  const recordPath = join(base, 'record.json');
+  mkdirSync(stubs, { recursive: true });
+  const agy = join(stubs, 'agy');
+  writeFileSync(agy, [
+    `#!${process.execPath}`,
+    "const fs = require('node:fs');",
+    "const stdin = fs.readFileSync(0, 'utf8');",
+    `fs.writeFileSync(${JSON.stringify(recordPath)}, JSON.stringify({ argv: process.argv.slice(2), cwd: process.cwd(), stdin }));`,
+    "process.stdout.write(JSON.stringify({ event: 'progress', text: 'thinking' }) + '\\n');",
+    "process.stdout.write(JSON.stringify({ event: 'result', status: 'SUCCESS', response: 'NONE', usage: { input_tokens: 120, output_tokens: 15, thinking_tokens: 4, cache_read_tokens: 30, total_tokens: 169 } }) + '\\n');",
+  ].join('\n'));
+  chmodSync(agy, 0o755);
+  const savedPath = process.env.PATH;
+  const savedTimeout = process.env.BANK_GROUP_LEARN_TIMEOUT_MS;
+  process.env.PATH = `${stubs}:${savedPath || ''}`;
+  process.env.BANK_GROUP_LEARN_TIMEOUT_MS = '12000';
+  const bigInput = 'X'.repeat(210 * 1024);
+  try {
+    const res = askAgy({ model: 'gemini-helium-medium', system: 'SYSTEM RULES', input: bigInput });
+    assert.equal(res.text, 'NONE');
+    assert.equal(res.cost, 0);
+    assert.deepEqual(res.tokens, { input: 120, output: 15, thinking: 4, cacheRead: 30, total: 169 });
+  } finally {
+    process.env.PATH = savedPath;
+    if (savedTimeout === undefined) delete process.env.BANK_GROUP_LEARN_TIMEOUT_MS;
+    else process.env.BANK_GROUP_LEARN_TIMEOUT_MS = savedTimeout;
+  }
+  const rec = JSON.parse(readFileSync(recordPath, 'utf8'));
+  assert.deepEqual(rec.argv, [
+    '--model', 'gemini-helium-medium',
+    '--sandbox',
+    '--disable-slash-commands',
+    '--input-format', 'stream-json',
+    '--output-format', 'stream-json',
+    '--print-timeout', '12s',
+  ]);
+  const payload = JSON.parse(rec.stdin.trim());
+  assert.equal(payload.event, 'user');
+  assert.equal(payload.message.role, 'user');
+  assert.equal(payload.message.content, `SYSTEM RULES\n\n${bigInput}`);
+});
