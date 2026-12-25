@@ -11,15 +11,10 @@ import { mePath } from '../../entity/group-memory.mjs';
 export const DEFAULT_PROMPTS_DIR = join(ROOT, 'prompts', 'learn');
 const AGY_MAX_MESSAGE_BYTES = 191580;
 
-const SCAN_PLACEHOLDERS = new Set();
-const SORT_PLACEHOLDERS = new Set(['group', 'guide_max_chars']);
+const LESSON_PLACEHOLDERS = new Set();
+const SCAN_PLACEHOLDERS = new Set(['lesson']);
+const SORT_PLACEHOLDERS = new Set(['group', 'guide_max_chars', 'lesson']);
 const PLACEHOLDER_RE = /\{([a-zA-Z0-9_]+)\}/g;
-
-const SCAN_FORMAT = [
-  'For each flagged line output exactly one line: <n> | <owner words> | <narrowest lesson>',
-  'Never output the same n more than once; if a message has several points, put them on that one line.',
-  'Output only those lines, or NONE.',
-].join('\n');
 
 const ALLOWED_CLIS = new Set(['claude', 'agy']);
 const SCAN_RETRY_REMINDER = 'Your previous output for this batch was malformed. Output exactly one line per flagged n, never repeating an n; if a message has several points, put them on that one line. Each flagged line must be exactly `<n> | <owner words> | <narrowest lesson>` on one line, or output `NONE` when nothing is flagged.';
@@ -66,13 +61,14 @@ function readPromptFile(file, allowed) {
 }
 
 export function loadLearnPrompts(promptsDir = DEFAULT_PROMPTS_DIR) {
-  const scan = readPromptFile(join(promptsDir, 'scan.md'), SCAN_PLACEHOLDERS);
-  const sort = readPromptFile(join(promptsDir, 'sort.md'), SORT_PLACEHOLDERS);
+  const lesson = readPromptFile(join(promptsDir, 'lesson.md'), LESSON_PLACEHOLDERS);
+  const scan = readPromptFile(join(promptsDir, 'scan.md'), SCAN_PLACEHOLDERS).replaceAll('{lesson}', () => lesson);
+  const sort = readPromptFile(join(promptsDir, 'sort.md'), SORT_PLACEHOLDERS).replaceAll('{lesson}', () => lesson);
   return { scan, sort };
 }
 
 function scanSystem(scanProse) {
-  return `${scanProse}\n${SCAN_FORMAT}`;
+  return scanProse;
 }
 
 function renderSortProse(sortProse, name, max) {
@@ -83,23 +79,11 @@ function renderSortProse(sortProse, name, max) {
 function sortSystem(sortProse, name, max, otherGroups = []) {
   const lines = [renderSortProse(sortProse, name, max)];
   if (otherGroups.length) {
-    lines.push(`This group shares a bot with other group(s): ${otherGroups.join(', ')}. If a flagged transcript line (not an inbox line) belongs specifically to one of those other groups, use OTHER_GROUP. If it applies to all of them, apply it normally in this group.`);
+    lines.push(
+      `This group shares a bot with other group(s): ${otherGroups.join(', ')}. If a flagged transcript line (not an inbox line) belongs specifically to one of those other groups, use OTHER_GROUP. If it applies to all of them, apply it normally in this group.`,
+      '- `n | OTHER_GROUP | <group-name> | <reason>`',
+    );
   }
-  lines.push(
-    'Output EXACTLY one directive per input line, in the order of the input lines, using only these forms:',
-    'n | ADD | guide | <line>',
-    'n | ADD | howto:<kebab-name>.md | <line>',
-    'n | EDIT | guide | <old line> => <new line>',
-    'n | EDIT | howto:<file>.md | <old line> => <new line>',
-    'n | DELETE | guide | <line>',
-    'n | DELETE | howto:<file>.md | <line>',
-    'n | REPEAT | <existing line or lesson>',
-    'n | ME | <line to propose for me.md>',
-    'n | FACT | <fact the owner stated>',
-    'n | UNSURE | <text the words do not settle>',
-    ...(otherGroups.length ? ['n | OTHER_GROUP | <group-name> | <reason>'] : []),
-    'n | DROP',
-  );
   return lines.join('\n');
 }
 

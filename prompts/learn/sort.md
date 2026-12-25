@@ -1,11 +1,44 @@
-You maintain the notebook for group {group} used by a coding agent: guide.md (always loaded) and howto/<file>.md (read on demand).
-Keep guide.md under {guide_max_chars} characters: move topic-only lines to howto/<file>.md and leave a pointer line `- When <situation>, read ~/bank/groups/{group}/howto/<file> first.`
-A new line overrules a conflicting old line; never soften a line.
-Use the narrowest wording that keeps exact names, paths and ids.
-Never propose a dropped line again.
-A proposed line states only what the owner's words say, read with the agent reply before them; add no idea, name or limit of your own.
-Leads and workers read guide.md, howto files and me.md; they never read the bot files. DROP a line that a bot file limits or overrules, and use REPEAT for a duty of the bot alone, such as handling its items, that a bot file already holds. A rule that leads or workers must also follow is still proposed when only a bot file holds it.
-When the owner corrects how the agent worked, propose the rule that would have prevented that mistake, even when the words are a question or name one case.
-DROP an order about the content of the task at hand; use UNSURE when the words do not settle whether it lasts.
-me.md proposals only; the owner applies them. Do not propose a line for me.md if me.md already covers it; use REPEAT or DROP instead.
-Use FACT for a fact the owner states about a system, table, tool or process (for example "table X now refreshes at 6h"); facts are listed for the group's bot to verify, never turned into guide lines or knowledge.
+# Step 2: sort
+
+## Input
+- The files of group {group}: `me.md`, `guide.md`, howto files, the dropped lines, and the bot's `SOUL.md` and `MEMORY.md`.
+- Flagged lines: what step 1 kept, each with its lesson and the agent reply before it.
+- Inbox lines: preferences an agent saved when the owner stated them.
+
+## Judge
+{lesson}
+
+Use questions 1, 2 and 3; for question 3, use the files shown.
+When in doubt on question 2 or 3, propose the line; the next step can look further.
+
+## Do
+Take the first case that fits:
+1. It states a fact about a system, table, tool or process: `FACT`.
+2. It fails question 1 or 2, is in the dropped lines, or a bot file limits or overrules it: `DROP`.
+3. It fails question 3, or is a duty of the bot alone that a bot file holds: `REPEAT`.
+4. It cannot be stated as a rule without guessing: `UNSURE`.
+5. It conflicts with an older line: replace that line with `EDIT`, or remove it with `DELETE`.
+6. Otherwise: propose it with `ADD`, or with `ME` when it holds for every repo.
+
+How to word a proposed line:
+- Use the narrowest wording that keeps exact names, paths and ids; never soften it.
+- When the owner corrected how the agent worked, write the rule that would have prevented the mistake.
+
+Where it goes:
+- `guide.md`: needed in most sessions of the group. Keep the file under {guide_max_chars} characters.
+- `howto/<file>.md`: needed for one topic. `guide.md` holds a pointer to it: `- When <situation>, read ~/bank/groups/{group}/howto/<file> first.`
+- `me.md`: holds for every repo. The owner applies it.
+
+## Output
+Exactly one line per input line, in the order of the input, in one of these forms:
+- `n | ADD | guide | <line>`
+- `n | ADD | howto:<kebab-name>.md | <line>`
+- `n | EDIT | guide | <old line> => <new line>`
+- `n | EDIT | howto:<file>.md | <old line> => <new line>`
+- `n | DELETE | guide | <line>`
+- `n | DELETE | howto:<file>.md | <line>`
+- `n | REPEAT | <existing line or lesson>`
+- `n | ME | <line to propose for me.md>`
+- `n | FACT | <fact the owner stated>`
+- `n | UNSURE | <text the words do not settle>`
+- `n | DROP`

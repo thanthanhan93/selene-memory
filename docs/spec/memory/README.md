@@ -338,6 +338,28 @@ When `agy` is selected, it runs in a fresh temp directory outside every group wi
 | report entry | quotes owner words (guide or howto change, `me.md` proposal, fact, `unsure` line, shared-bot handoff nobody accepted) | carries the line `agent reply: "<reply>"`, the agent reply just before those words (skipping `NO_REPLY`) collapsed to one line, its last `group_memory.report_reply_max_chars` characters; a change entry puts it between `after:` and `owner words:`, any other entry follows it as `  - agent reply: ...` | an inbox line or an empty reply reads `agent reply: none` |
 | run | `--group` omitted | every listed group in turn | one group failing sets exit 1 and the rest still run |
 
+#### Learning prompts and judgment bar
+
+`prompts/learn/lesson.md` is the single owner of the four questions that define a lesson worth recording:
+
+1. Did the owner really say this?
+   The line holds only what the words say, read with the agent reply before them.
+2. Does it still hold for later work?
+   An order for one job, the choice of an option, and a plain question do not.
+   A question that corrects how the agent worked does.
+3. Is it new to the agents that need it?
+   It is not new when a file those agents read already holds it, or when the system or a prompt was already changed because of it.
+   Leads and workers read `me.md`, `guide.md`, howto files and the repo's docs; only the bot reads its `SOUL.md` and `MEMORY.md`.
+4. Without this line, would an agent get it wrong next time?
+   Name what it would do differently.
+
+- `prompts/learn/scan.md` embeds `prompts/learn/lesson.md` via `{lesson}` (a missing or empty `lesson.md` fails before model calls), uses `Input`, `Judge`, `Do`, and `Output` sections, holds its own output format, sees only each owner message with its preceding agent reply, and applies questions 1 and 2, flagging when in doubt.
+- `prompts/learn/sort.md` embeds `prompts/learn/lesson.md` via `{lesson}` (a missing or empty `lesson.md` fails before model calls), uses `Input`, `Judge`, `Do`, and `Output` sections, holds its own output forms (`OTHER_GROUP` is still appended by `learn-model.mjs` only when shared bots exist), sees `me.md`, `guide.md`, `howto/*.md`, dropped lines, and bot `SOUL.md`/`MEMORY.md` files, and applies questions 1, 2, and 3 on the files shown, proposing when in doubt on question 2 or 3.
+- `prompts/learn/cron.md` reads `lesson.md` in the same folder, uses `Input`, `Judge`, `Do`, `Output`, and `Safety` sections, applies all four questions, reads recent `bank group proposals` decisions as hints rather than proof, and recommends `accept` only when all four pass.
+- On a successful scheduled run, the owner decides in the Học tab: the run keeps facts and unsure lines in the report file and ends with one short Vietnamese line.
+- On a failed scheduled run (including a proposal in the report that is missing from the stored list), it reports the error in chat and creates one Needs you item.
+- When the owner asks in chat to accept, reject, or undo a line, `prompts/learn/cron.md` points to `prompts/learn/decide.md`.
+
 ### Group learn proposals
 
 **Trigger/Input**: `bank group learn` writes proposals; `bank group explain`, `bank group decide`, and `bank group proposals` enrich, decide, and list them.
