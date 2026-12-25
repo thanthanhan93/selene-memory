@@ -111,17 +111,17 @@ Every Markdown page under `groups/<group>/howto/` must be named, and every named
 
 | Input | Condition | Observable result | On failure |
 |---|---|---|---|
-| `add` | normal | item written by exclusive create under the project key lock with `key: <PREFIX>-<n>` (initials or overview `## Aliases` `Key prefix:`, 1 + max across open and `done/`), `created:`, `kind:`, derived `status:`; prints the id | - |
+| `add` | normal | item written by exclusive create under the project key lock with `key: <PREFIX>-<n>` (initials or overview `## Aliases` `Key prefix:`, 1 + max across open, `done/`, and `backlog:add`/`backlog:drop` ledger rows so dropped keys are never reused), `created:`, `kind:`, derived `status:`; prints the id | - |
 | `add`, `status --parent` | parent lacks color | assigns an unused palette color under the project lock, including groups with open children of done parents | palette exhausted: exit 2, no new child or child unchanged |
 | `add` | no `--kind`, empty or over-5-word title, bad id or over 60 chars, `--parent` not a key or id of an open or done item (or missing value), `--waits-on` invalid or without `--intent` | stderr, exit 2 | no file |
 | `add` | id exists, also by a race | `<id> exists; pick another --id`, exit 2 | no file |
 | `add` | derived or overview `Key prefix:` outside 2–6 uppercase letters | stderr naming `Key prefix:` in overview, exit 2 | no file |
 | `tag add\|rm` | valid lowercase slug | adds or removes one tag; duplicate add and absent removal leave the item unchanged | invalid input: exit 2 |
 | `tag add\|rm` | key or id shared by open and done items | a key changes only its own item file; an id names the open item, else the latest done file | unknown ref: exit 2 |
-| `list` | normal | one line per open item (`- <key> <title>` when keyed, `- <id>` when unkeyed) with kind, status, waits-on, drift, flags (`gh as of <age>`, plus Orca worker flags `[lead stopped]`, `[N worker dead]`, `[no live worker]` on `running` items), assignee, owner, PR; `[idle <n>d]` suffix when the idle age reaches `idle.amber_days` (7); `parent:` and `blocked:` sub-lines; uncapped `Cleanup` block (idle links, parents whose children are all done, open Todo lines of items done in the configured recent-done window) | - |
+| `list` | normal | one line per open item (`- <key> <title>` when keyed, `- <id>` when unkeyed) with kind, status, waits-on, drift, flags (`gh as of <age>`, `PR <n> merged, <count> open todo(s)`, plus Orca worker flags `[lead stopped]` only when no lead is live, `[N worker dead]`, `[no live worker]` on `running` items), assignee, owner, PR; `[idle <n>d]` suffix when the idle age reaches `idle.amber_days` (7); `parent:` and `blocked:` sub-lines; uncapped `Cleanup` block (idle links, parents whose children are all done, open Todo lines of items done in the configured recent-done window) | - |
 | `list` | done dir unreadable | cleanup block dropped | items still listed |
 | `show` | normal | bounded view: frontmatter, `# <key> <title>` (or `# <title>` without key), Intent, Parent, Plan, numbered open Todo, Notes, latest comments with an older-count line | - |
-| any id verb (`show`, `status`, `assign`, `comment`, `todo`, `claim`, `release`, `drop`, `done`) | item key given (case-insensitive) | resolves key to slug before running; unknown key fails `unknown item <key>; run backlog list`, exit 2; `--waits-on` stays slug-only, `--parent` accepts a key or full id as in `add` | - |
+| any id verb (`show`, `status`, `assign`, `comment`, `todo`, `claim`, `release`, `drop`, `done`) | item key given (case-insensitive) | resolves key to slug before running; unknown key fails `unknown item <key>; run backlog list`, exit 2; `--waits-on` and `--parent` accept a key or full id and `--waits-on` resolves to the full id | - |
 | `status` | normal | lane set per item fields; optional comment appended | - |
 | `status` | `--parent <key\|id\|none>` | sets, replaces or removes (`none`) `Parent:` without changing the lane (triage included); parent assigned an unused palette color when it lacks one | self, descendant (open or done) or unknown parent: stderr, exit 2; item unchanged |
 | `status` | `done`, invalid lane, missing Intent, assignee, waits-on or comment | stderr, exit 2 | item unchanged |
@@ -135,12 +135,13 @@ Every Markdown page under `groups/<group>/howto/` must be named, and every named
 | `start` | item unknown, without `Intent:`, waiting on an open item, or linked to another branch; `--assignee` missing | exit 2 before anything changes | item, link and git state unchanged |
 | `start` | rerun after a partial or full start | finished steps kept, same path printed, no second claim or assign comment, exit 0 | existing `.worktrees/<id>` on another branch or a checked-out branch `<id>`: exit non-zero, never reset or deleted |
 | `release`, `drop`, `done` | link held by another branch, no `--force` | stdout `<id> taken by <owner>`, exit 1 | unchanged |
+| `drop` | open children exist, no `--force` | stdout `<id> has open children: <ids>; close them first or --force`, exit 1 | unchanged |
 | `done` | normal | `status: done`, `waits-on:` cleared, Notes and Comments kept, `Done:` line, moved to `done/`, link removed, log reminder printed | - |
 | `done` | `kind: fix` without `Cause:` or `catchable:` | stderr warning; still closes | - |
 | `done` | `--evidence` without a path | stderr, exit 2 | not done |
 | `done` | today's done file exists | `<id> already marked done`, exit 2 | item stays open |
 | verb | missing, unknown or removed (`migrate-colors`, `backfill-keys`) | usage, exit 2 | files untouched |
-| any verb | `--measure` | stderr, exit 2 | unchanged |
+| any verb | unknown flag (including `--flag=value`) or `--measure` | stderr naming the unknown flag, exit 2 | unchanged |
 | any write | concurrent writers | every update kept, no torn file | - |
 | `status`, `assign`, `comment`, `todo` | normal | every item change writes a `touched:` ISO frontmatter stamp; unknown frontmatter keys and body lines of an existing ticket are kept | - |
 | bank | missing | missing-bank message, exit 2 (`sync --bg`: silent exit 0) | none |
@@ -152,7 +153,7 @@ Every Markdown page under `groups/<group>/howto/` must be named, and every named
 | Input | Condition | Observable result | On failure |
 |---|---|---|---|
 | linked item | landing PR merged after link time | item closed as in step 3 `done` with `Done: PR <n> merged <date>, branch <b>`; cache entry dropped; prints `moved <id>: ...`; writes one `merge` ledger row | - |
-| linked item | landing PR merged and the body has open `- [ ]` Todo lines | item stays in the backlog with its link; cache entry dropped; prints `not moved <id>: PR <n> merged <date>; <count> open Todo lines left` (`backlog done` by hand still closes) | - |
+| linked item | landing PR merged and the body has open `- [ ]` Todo lines | item stays in the backlog with its link in `merged` state (flagged `PR <n> merged, <count> open todo(s)`, no `release` suggestion); cache entry dropped/updated with `openTodos`; prints `not moved <id>: PR <n> merged <date>; <count> open Todo lines left` (`backlog done` by hand still closes) | - |
 | linked item | open landing PR | cache records OPEN, PR number and CI state | - |
 | linked item | PR merged before link time, or into a non-default base | not closed | - |
 | `todo` item | its `waits-on:` item is done | lane derived again, `waits-on:` cleared, prints `<id>: todo -> <lane>` | - |
@@ -173,9 +174,9 @@ Every Markdown page under `groups/<group>/howto/` must be named, and every named
 | Input | Condition | Observable result | On failure |
 |---|---|---|---|
 | `bank ledger` | normal | prints matching rows in time order (`t`, cli, session prefix, actor, role, item, action, detail), joining a `commit` row's PR from `gh` | `gh` fails: rows print without the PR |
-| `bank ledger` | filters | `--item`, `--since <YYYY-MM-DD\|Nd\|ISO>`, `--actor`, `--session <prefix>`, `--project`; default project from cwd repo else session project list; empty prints `no ledger events` | invalid flag or `--since`: stderr, exit 2; missing bank or no project: exit 2 |
-| `bank ledger add` | normal | appends one row with action, item, detail, branch, cli, session, actor, role from flags or env and role map | invalid flags or missing action: stderr naming `bank ledger --help`, exit 2; missing bank: exit 0, nothing written |
-| `bank ledger-hook` | hook JSON | records kept rows: `dispatch` (subagent Agent/SubagentStart, orca worker-start, failed worker-start), `unit:done`, `review`, `pr:open`; writes the role-map spawning marker on PreToolUse worker-start; a failing dispatch stage is recorded from PostToolUseFailure | empty or invalid stdin: silent exit 0 |
+| `bank ledger` | filters | `--item <id\|key>` (keys resolve via open/done items, falling back for dropped tickets to exact id, `meta.key`, or `<key>-` prefix), `--action <action>`, `--role <role>`, `--since <YYYY-MM-DD\|Nd\|ISO>`, `--actor`, `--session <prefix>`, `--project`; default project from cwd repo else session project list; empty prints `no ledger events` | invalid flag or `--since`: stderr, exit 2; missing bank or no project: exit 2 |
+| `bank ledger add` | normal | appends one row with action, item, detail, branch, cli, session, actor, role from flags or env and role map | invalid flags, missing action, outside a git repo with no `--project`, or invalid project name: stderr naming `bank ledger --help`, exit 2; missing bank: silent exit 0, nothing written |
+| `bank ledger-hook` | hook JSON | records kept rows: `dispatch` (subagent Agent/SubagentStart, orca worker-start, failed worker-start), `unit:done`, `review`, `pr:open` (when run outside a git repo, `pr:open` uses the repo name from the GitHub PR URL; agy `PostToolUse` carries no command stdout and its transcript `GENERIC` records carry no `tool_name` or `call_id` to reliably pair with `run_command`, so no `pr:open` row is recorded for agy); writes the role-map spawning marker on PreToolUse worker-start; a failing dispatch stage is recorded from PostToolUseFailure | empty or invalid stdin: silent exit 0 |
 | `unit:done` | subagent path | written once per finished unit only when it matches a `dispatch` row (child session match, or legacy null-child_session match by parent session/actor); a repeated Stop of the same child keeps first role and item and writes no second `unit:done`; a Stop with no matching dispatch row (e.g. a Claude internal fork) writes no `unit:done` | - |
 | `unit:done` | orca `worker_done` path | `--dispatch-id` must match a `dispatch` row's `meta.dispatch_id` and no earlier `unit:done` for that dispatch may exist; otherwise no `unit:done` is written, also when the dispatch row arrives later; repeated `worker_done` events add no second `unit:done` | - |
 | `review` | subagent reviewer | on SubagentStop, with or without a matching dispatch row or an earlier `unit:done`, writes a `review` row with `meta.via: subagent`, child session, verdict/verdict_raw, range, findings and findings_by_kind; no VERDICT line writes no row; repeat of the child's latest verdict, verdict_raw and range writes no row; a new verdict or range is a new review round | - |
@@ -312,14 +313,19 @@ Every Markdown page under `groups/<group>/howto/` must be named, and every named
 ### Group learn
 
 **Trigger/Input**: `bank group learn [--group <name>] [--dry] [--since <iso|Nd|Nh>] [--now <iso>]`; owner messages from Claude, opencode and agy transcripts, group `inbox.jsonl`, `guide.md`, `howto/*.md`, `me.md` and `cases.jsonl`; cursor at `<bank>/.cache/group-learn/<name>.json`.
+The cursor holds `lastRunAt`, `cost`, `runs`, `pending` (each with `since`) and bounded `seen` (SHA-256 prefixes of processed messages, no message text).
 The reader window starts at the cursor `lastRunAt`, else `now - group_memory.first_run_window_ms`, or at `--since` when given.
+When `--since` is later than the cursor `lastRunAt`, `lastRunAt` is not advanced.
 
 | Input | Condition | Observable result | On failure |
 |---|---|---|---|
 | group | normal | report on stdout under `# Group <name>`, then `Cost: $<n>`; exit 0 | - |
 | run | first three counted runs (type `runs` below 3; a counted run has flagged messages or inbox items and processed all input) | guide and howto changes are marked `(proposed, not applied)`; guide and howto files are not written | - |
 | run | run 4 on | guide and howto files are edited; `me.md` is never edited, its proposals appear only in the report | - |
-| inbox line | processed | removed from `inbox.jsonl` after the report is built and files are written; lines added during the run stay | unprocessed or malformed lines stay with a warning; cursor not advanced |
+| run | half-processed | processed message fingerprints, `pending` and `cost` are saved to the cursor; `lastRunAt` and `runs` do not advance | next run skips already-processed messages and retries unprocessed ones |
+| inbox line | processed or dropped-line refusal | removed from `inbox.jsonl` after the report is built and files are written; lines added during the run stay | unprocessed lines stay with a warning and hold the cursor; malformed lines stay with a warning and do not hold the cursor |
+| broken transcript | retried with `pending[].since` | old messages before `since` are excluded; readable messages are processed once; completed lines are read once; each file is named once | - |
+| shared bot | multiple groups share a bot path | sort may emit `OTHER_GROUP` to hand off a message belonging to another group | if no group accepts a handed-off message (target did not flag it, handed it on, did not run, or failed), report emits an `unsure` line |
 | run | model call, scan parse, reader or concurrent guide, howto or cases change fails | no writes; inbox, guide, howto, cases and cursor stay as they were | error line, exit 1 |
 | `--dry` | normal | prints diff and report; writes no file, cursor or cache dir | - |
 | `--group` | unknown name, bad flag or value | usage or unknown-group message on stderr | exit 2 |

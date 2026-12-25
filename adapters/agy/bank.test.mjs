@@ -116,3 +116,20 @@ test('SessionStart: a child session runs subagent-start guards and injects the r
   assert.match(text, /read-call budget/i);
   assert.match(text, /Budget: 50 read calls .*subagent type research/);
 });
+
+test('PostToolUse for gh pr create carries no stdout and writes no false pr:open row', async () => {
+  const { bank, wt, proj, env } = ledgerSandbox('agy-pr-open-');
+  const event = {
+    hookEventName: 'PostToolUse',
+    conversationId: 'conv-agy-pr-1',
+    cwd: wt,
+    toolCall: {
+      name: 'run_command',
+      args: { CommandLine: 'gh pr create --title "feat: demo" --body "ok"' },
+    },
+  };
+  const out = await invoke(bank, event, env, wt);
+  assert.equal(out, '{}');
+  const prRows = readLedger(bank, proj).filter(r => r.action === 'pr:open');
+  assert.equal(prRows.length, 0);
+});
