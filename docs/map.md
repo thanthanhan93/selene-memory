@@ -5,23 +5,23 @@ How to write code: [coding standards](policies/coding-standards.md).
 
 ## Start here by task
 
-Run one test file as `HOME=$(mktemp -d) MEMORY_BANK=$(mktemp -d) node --test <file>`; CI runs the three commands in `CLAUDE.md`.
+Run one test file as `HOME=$(mktemp -d) MEMORY_BANK=$(mktemp -d) node --test <file>`.
 In a worktree run `node bin/bank.mjs`; the installed `bank` runs the linked checkout.
 
 | task | read first | verify |
 | --- | --- | --- |
-| Add a CLI command or flag | `bin/registry.mjs`, one `bin/cmd/` descriptor; also update the lists in `bin/help.test.mjs` and, for a command, `BANK_SUBCOMMANDS` in `bin/prompt-refs.test.mjs` | those two tests, `bin/layers.test.mjs` |
-| Backlog verbs or PR sync | `bin/feature/work/backlog.mjs`, `backlog-sync.mjs`, `bin/entity/backlog.mjs`; spec "Backlog verbs", "Backlog sync" | `bin/feature/work/backlog.test.mjs`, `backlog-sync.test.mjs` |
-| Ledger rows, roles | `bin/feature/work/ledger-hook.mjs`, `bin/entity/action-ledger.mjs`, `role-map.mjs`; spec "Ledger, roles and hooks" | `bin/feature/work/ledger-hook.test.mjs`, `bin/entity/action-ledger.test.mjs` |
+| Add a CLI command or flag | `bin/registry.mjs`, one `bin/cmd/` descriptor | `bin/help.test.mjs`, `bin/prompt-refs.test.mjs`, `bin/layers.test.mjs` |
+| Backlog verbs or PR sync | `bin/feature/work/backlog.mjs`, `bin/feature/work/backlog-sync.mjs`, `bin/entity/backlog.mjs`; [spec](spec/memory/README.md#3-backlog-verbs), [sync](spec/memory/README.md#4-backlog-sync) | `bin/feature/work/backlog.test.mjs`, `bin/feature/work/backlog-sync.test.mjs` |
+| Ledger rows, roles | `bin/feature/work/ledger-hook.mjs`, `bin/entity/action-ledger.mjs`, `bin/entity/role-map.mjs`; [spec](spec/memory/README.md#5-ledger-roles-and-hooks) | `bin/feature/work/ledger-hook.test.mjs`, `bin/entity/action-ledger.test.mjs` |
 | Session context text | `bin/feature/session/context.mjs`, `bin/entity/group-memory.mjs`, `prompts/group-protocol.md` | `bin/feature/session/context.test.mjs` |
 | Hook or adapter wiring | [hook standards](policies/hook-standards.md), `hooks/hooks.json`, `adapters/` | `adapters/claude/hooks.test.mjs`, `adapters/opencode/bank.test.mjs`, `adapters/agy/bank.test.mjs` |
 | Add or change a guard | [guard format](../prompts/protocol/guard.md), `guards/global/` | `node bin/bank.mjs check` (runs fixtures), the guard's `*.test.mjs` |
-| Group learn, proposals | `bin/feature/group/`, `bin/entity/learn-*.mjs`, `prompts/learn/`; spec "Group learn" | `bin/feature/group/*.test.mjs`, `bin/entity/learn-*.test.mjs` |
-| Search, sync, check | `bin/feature/bank/`; spec "Search", "Sync", "Check" | the matching `*.test.mjs` there |
+| Group learn, proposals | `bin/feature/group/`, `bin/entity/learn-*.mjs`, `prompts/learn/`; [spec](spec/memory/README.md#group-learn) | `bin/feature/group/*.test.mjs`, `bin/entity/learn-*.test.mjs` |
+| Search, sync, check | `bin/feature/bank/`; [search](spec/memory/README.md#8-search), [sync](spec/memory/README.md#9-sync), [check](spec/memory/README.md#10-check) | the matching `bin/feature/bank/*.test.mjs` |
 | Setup, uninstall | `bin/feature/setup/setup.mjs` and `uninstall.mjs` (no spec section) | `bin/feature/setup/*.test.mjs` |
-| Orca plugin | [plugin README](../plugin/README.md), [plugin spec](spec/plugin/README.md) | `plugin/*.test.mjs`; for sidebar speed `node tools/perf-bank.mjs` |
+| Orca plugin | [plugin README](../plugin/README.md), [plugin spec](spec/plugin/README.md) | `plugin/*.test.mjs`; for sidebar speed `node tools/perf-bank.mjs` (benchmark on a temporary bank) |
 | Model, preset or role | `prompts/pstack/models.md`, `prompts/protocol/dispatch.md`; a role also needs `ROLE_MODES` in `bin/entity/role-map.mjs`, `.claude-plugin/plugin.json`, `bin/agents.test.mjs` | `node bin/bank.mjs check`, `bin/agents.test.mjs` |
-| pstack playbook | [pstack standards](policies/pstack-integration-standards.md), `prompts/pstack/bank.md` | installed `check-playbooks.mjs` |
+| pstack playbook | [pstack standards](policies/pstack-integration-standards.md), `prompts/pstack/bank.md` | the check in [pstack standards](policies/pstack-integration-standards.md) |
 
 ## Mental model and main flows
 
@@ -65,7 +65,7 @@ prompts/      text agents read: agents/ roles, commands/ slash skills, skills/ u
               protocol/ on-demand rules, global/ user CLAUDE.md, bots/, learn/, pstack/
 plugin/       Orca plugin: worker.mjs, lib/ (worker), ui/ (classic scripts, load order in each .html)
 config/       defaults.json: tunables and their env variable names
-tools/        dev scripts the bank never loads; compare-poc-* and switch-check need an older checkout
+tools/        compare-poc-* and switch-check need an older checkout
 docs/         see Docs map
 ```
 
@@ -77,14 +77,14 @@ Command list: `bank --help --all`.
 ## Boundaries and conventions
 
 - Layer and import rules: [coding standards](policies/coding-standards.md) "Imports & layering"; a test-only export needs an `EXPORT_ALLOWLIST` entry in `bin/layers.test.mjs`.
-- Usage errors go through `usageError` (`bin/infra/help.mjs`) and exit 2 (`bank context` exits 0, `sync --msg` without a path exits 1); a hook command that fails on its event exits 0.
+- Usage errors go through `usageError` (`bin/infra/help.mjs`) and exit 2 (`bank context` exits 0, `sync --msg` without a path exits 1); a hook command that fails while handling its event exits 0, bad arguments still exit 2.
 - Tests sit beside their module; `npm test` (`tools/test-run.mjs`) collects `*.test.mjs` only from `bin`, `tools`, `guards`, `adapters`, `plugin`.
 
 ## Invariants and gotchas
 
 - Hooks run the code behind `~/.config/luna-bank/framework`, so an edit in the linked checkout is live at once.
 - Changes to `hooks/hooks.json` and `prompts/agents/` (Claude Code reads a staged plugin copy), model sheets, bot `SOUL.md`, agy hooks, and new skills or commands reach a machine only after `bank setup`. The plugin copy of `prompts/commands/` also stays old until then, although the linked skills are live.
-- `bank setup` run from a worktree with the real HOME relinks the whole install to that worktree.
+- `bank setup` run from a worktree with the real HOME relinks the install's framework links to that worktree.
 - A link or generated file added to `setup` needs its removal in `uninstall.mjs`; the pstack plugin and bot `SOUL.md` are kept on purpose.
 - A hook added for one CLI does not reach the other two; the session context list is repeated in `hooks.json` and both adapters.
 - `bank sync` commits every file in `<bank>` except secret hits and ignored paths; put local state under `.cache/` through `initCacheDir`.
