@@ -109,15 +109,49 @@ function ownWords(text) {
   return s.trim();
 }
 
+const MACHINE_ORIGIN_KINDS = new Set([
+  'system', 'task-notification', 'coordinator', 'automation', 'dispatch', 'peer', 'agent', 'bot', 'cron', 'hook', 'tool',
+]);
+
+/** @param {any} row @param {string} cleanedMsg */
+function classifyProvenance(row, cleanedMsg) {
+  if (row.isMeta === true) return { provenance: 'machine', provenanceReason: 'is_meta' };
+  if (row.isSidechain === true) return { provenance: 'machine', provenanceReason: 'is_sidechain' };
+  const originKind = typeof row.originKind === 'string' ? row.originKind : '';
+  if (originKind) {
+    const k = originKind.toLowerCase();
+    if (k === 'human' || k === 'user') return { provenance: 'owner', provenanceReason: 'human_origin' };
+    return { provenance: 'machine', provenanceReason: 'origin_non_human' };
+  }
+  const turnOrigin = typeof row.turnOrigin === 'string' ? row.turnOrigin : '';
+  if (turnOrigin) {
+    const t = turnOrigin.toLowerCase();
+    if (t === 'user' || t === 'human') return { provenance: 'owner', provenanceReason: 'turn_origin_human' };
+    if (MACHINE_ORIGIN_KINDS.has(t)) return { provenance: 'machine', provenanceReason: 'turn_origin_machine' };
+  }
+  if (HARD_SYSTEM.test(cleanedMsg)) return { provenance: 'machine', provenanceReason: 'dispatch_header' };
+  if (row.promptSource === 'user' || row.promptSource === 'human') return { provenance: 'owner', provenanceReason: 'prompt_source_user' };
+  if (row.cli === 'claude' || row.cli === 'opencode' || row.cli === 'agy') {
+    return { provenance: 'owner', provenanceReason: 'transcript_user' };
+  }
+  return { provenance: 'unknown', provenanceReason: 'unknown' };
+}
+
 /** @param {unknown} rows */
 function filterOwnerMessages(rows) {
   const list = [];
+  let rowIndex = 0;
   for (const r of Array.isArray(rows) ? rows : []) {
+    rowIndex++;
     if (!r || typeof r.msg !== 'string') continue;
     const msg = ownWords(r.msg);
     if (!msg) continue;
-    if (HARD_SYSTEM.test(msg)) continue;
-    list.push({ ...r, msg });
+    const { provenance, provenanceReason } = classifyProvenance(r, msg);
+    if (provenance === 'machine') continue;
+    const session = typeof r.session === 'string' && r.session ? r.session : (typeof r.sid === 'string' && r.sid ? r.sid : null);
+    const sourceEventId = typeof r.sourceEventId === 'string' && r.sourceEventId ? r.sourceEventId : `row:${rowIndex}`;
+    const sourceId = `${r.cli}:${session ?? 'unknown'}:${sourceEventId}`;
+    list.push({ ...r, msg, session, sourceEventId, sourceId, provenance, provenanceReason });
   }
   const openings = new Map();
   for (const r of list) {
@@ -133,22 +167,29 @@ function filterOwnerMessages(rows) {
   const kept = [];
   for (const r of list) {
     if (r.msg.length >= 80 && templated.has(r.msg.slice(0, 80))) continue;
-    const ms = Number(r.ms) || 0;
-    const key = `${r.msg}\0${Math.floor(ms / 60000)}`;
-    if (seen.has(key)) continue;
-    seen.add(key);
-    kept.push({ ...r, ms });
+    if (seen.has(r.sourceId)) continue;
+    seen.add(r.sourceId);
+    const hasTime = Number.isFinite(r.ms);
+    const ms = hasTime ? Number(r.ms) : 0;
+    const at = hasTime ? new Date(ms).toISOString() : null;
+    kept.push({ ...r, ms, at, d: hasTime ? at.slice(0, 16) : '' });
   }
   kept.sort((a, b) => a.ms - b.ms);
   return kept.map((r, i) => ({
     n: i + 1,
     ms: r.ms,
-    d: new Date(r.ms).toISOString().slice(0, 16),
+    d: r.d,
     cli: r.cli,
     cwd: r.cwd,
     before: String(r.before || '').slice(-2500),
     msg: r.msg,
     sid: r.sid,
+    sourceId: r.sourceId,
+    sourceEventId: r.sourceEventId,
+    session: r.session,
+    provenance: r.provenance,
+    provenanceReason: r.provenanceReason,
+    at: r.at,
   }));
 }
 
@@ -196,7 +237,7 @@ function readJsonl(file, onLineIssue = () => {}) {
     try { o = JSON.parse(line); }
     catch (e) { onLineIssue(`line ${i + 1}: ${/** @type {Error} */ (e).message}`); continue; }
     if (!o || typeof o !== 'object' || Array.isArray(o)) { onLineIssue(`line ${i + 1}: malformed JSONL record`); continue; }
-    out.push(o);
+    out.push({ rec: o, lineIndex: i + 1 });
   }
   return out;
 }
@@ -224,12 +265,14 @@ function orcaProjectsDirs(home) {
   return out;
 }
 
-/** @param {any} r */
-function claudeMeta(r) {
+/** @param {any} r @param {string} [originKind] */
+function claudeMeta(r, originKind) {
+  const kind = originKind ?? (typeof r.origin?.kind === 'string' ? r.origin.kind : undefined);
   return {
     ...(typeof r.promptSource === 'string' ? { promptSource: r.promptSource } : {}),
     ...(typeof r.turnOrigin === 'string' ? { turnOrigin: r.turnOrigin } : {}),
     ...(typeof r.entrypoint === 'string' ? { entrypoint: r.entrypoint } : {}),
+    ...(typeof kind === 'string' && kind ? { originKind: kind } : {}),
   };
 }
 
@@ -248,33 +291,37 @@ function readClaudeFile(file, inGroup, sinceMs, retryClaude = new Set(), onIssue
   if (!st.isFile() || (!retried && st.mtimeMs < sinceMs)) return [];
   /** @type {string[]} */
   const lineIssues = [];
-  const recs = readJsonl(file, reason => lineIssues.push(reason));
-  const cwd = (recs.find(r => typeof r.cwd === 'string') || {}).cwd || '';
+  const entries = readJsonl(file, reason => lineIssues.push(reason));
+  const cwd = (entries.find(e => typeof e.rec.cwd === 'string') || {}).rec?.cwd || '';
   if (!cwd || !inGroup(cwd)) return [];
   for (const reason of lineIssues) onIssue({ cli: 'claude', sid: file, cwd, reason });
   const userOwned = new Set();
-  for (const r of recs) {
+  for (const { rec: r } of entries) {
     if (r.type !== 'user' || r.isSidechain === true || r.isMeta === true) continue;
     const own = ownWords(textOf(r.message?.content));
     if (own && !HARD_SYSTEM.test(own)) userOwned.add(own);
   }
   const out = [];
   let before = '';
-  for (const r of recs) {
+  for (const { rec: r, lineIndex } of entries) {
     if (r.isSidechain === true || r.isMeta === true) continue;
+    const sourceEventId = typeof r.uuid === 'string' && r.uuid
+      ? r.uuid
+      : (typeof r.id === 'string' && r.id ? r.id : `line:${lineIndex}`);
+    const session = typeof r.sessionId === 'string' && r.sessionId ? r.sessionId : file;
     if (r.type === 'attachment') {
       const a = r.attachment;
       if (a?.type !== 'queued_command' || a.origin?.kind !== 'human') continue;
       const text = textOf(a.prompt);
       if (!text || userOwned.has(ownWords(text))) continue;
-      out.push({ ms: Date.parse(r.timestamp), cli: 'claude', sid: file, cwd, before, msg: text, ...claudeMeta(r) });
+      out.push({ ms: Date.parse(r.timestamp), cli: 'claude', sid: file, session, sourceEventId, cwd, before, msg: text, ...claudeMeta(r, a.origin?.kind) });
       continue;
     }
     const text = textOf(r.message?.content);
     if (!text) continue;
     if (r.type === 'assistant') { if (text.trim() !== 'NO_REPLY') before = text; continue; }
     if (r.type !== 'user') continue;
-    out.push({ ms: Date.parse(r.timestamp), cli: 'claude', sid: file, cwd, before, msg: text, ...claudeMeta(r) });
+    out.push({ ms: Date.parse(r.timestamp), cli: 'claude', sid: file, session, sourceEventId, cwd, before, msg: text, ...claudeMeta(r) });
   }
   return out;
 }
@@ -340,7 +387,7 @@ function readOpencodeRows(dbPath, inGroup, sinceMs, retryOpencode = new Set(), o
     }
     for (const s of sessions) {
       if (!s.directory || !inGroup(s.directory)) continue;
-      const msgs = db.prepare("select type, time_created as ms, data from session_message where session_id = ? and type in ('user','assistant') order by time_created, id").all(s.id);
+      const msgs = db.prepare("select id, type, time_created as ms, data from session_message where session_id = ? and type in ('user','assistant') order by time_created, id").all(s.id);
       let before = '';
       for (const m of msgs) {
         let j;
@@ -349,7 +396,17 @@ function readOpencodeRows(dbPath, inGroup, sinceMs, retryOpencode = new Set(), o
         const text = j?.text ?? textOf(j?.content);
         if (!text) continue;
         if (m.type === 'assistant') { if (String(text).trim() !== 'NO_REPLY') before = String(text); continue; }
-        out.push({ ms: Number(m.ms), cli: 'opencode', sid: s.id, cwd: s.directory, before, msg: String(text) });
+        const rawMs = m.ms == null || m.ms === '' ? NaN : Number(m.ms);
+        out.push({
+          ms: rawMs,
+          cli: 'opencode',
+          sid: s.id,
+          session: s.id,
+          sourceEventId: String(m.id ?? ''),
+          cwd: s.directory,
+          before,
+          msg: String(text),
+        });
       }
     }
   } catch (e) {
@@ -436,12 +493,26 @@ function readAgyRows(agyPath, inGroup, sinceMs, retrySids = new Set(), onIssue =
       catch (e) { throw new Error(`transcript ${file}: ${/** @type {Error} */ (e).message}`); }
       if (!retried && st.mtimeMs < sinceMs) continue;
       let before = '';
-      for (const rec of readJsonl(file, reason => onIssue({ cli: 'agy', sid: c.conversation_id, cwd, reason }))) {
+      for (const { rec, lineIndex } of readJsonl(file, reason => onIssue({ cli: 'agy', sid: c.conversation_id, cwd, reason }))) {
         const text = textOf(rec.content);
         if (rec.type === 'PLANNER_RESPONSE') { if (text && text.trim() !== 'NO_REPLY') before = text; continue; }
         if (rec.type !== 'USER_INPUT' || !text) continue;
         const m = text.match(/<USER_REQUEST>([\s\S]*?)<\/USER_REQUEST>/);
-        out.push({ ms: Date.parse(rec.created_at), cli: 'agy', sid: c.conversation_id, cwd, before, msg: m ? m[1] : text });
+        const sourceEventId = typeof rec.id === 'string' && rec.id
+          ? rec.id
+          : (typeof rec.event_id === 'string' && rec.event_id
+            ? rec.event_id
+            : (rec.step_index != null ? `step:${rec.step_index}` : `line:${lineIndex}`));
+        out.push({
+          ms: Date.parse(rec.created_at),
+          cli: 'agy',
+          sid: c.conversation_id,
+          session: c.conversation_id,
+          sourceEventId,
+          cwd,
+          before,
+          msg: m ? m[1] : text,
+        });
       }
     }
   } catch (e) {
@@ -488,9 +559,12 @@ export function readOwnerMessages({ inGroup, sinceMs = 0, untilMs = Date.now() +
     ...readAgyRows(agy, inGroup, sinceMs, retryAgy, onIssue),
   ];
   const inWindow = rows.filter(r => {
-    if (!Number.isFinite(r.ms) || r.ms > untilMs) return false;
-    if (r.ms >= sinceMs) return true;
     const key = `${r.cli}\0${r.sid}`;
+    if (!Number.isFinite(r.ms)) {
+      return true;
+    }
+    if (r.ms > untilMs) return false;
+    if (r.ms >= sinceMs) return true;
     if (!retryKeys.has(key)) return false;
     const floor = retrySince.get(key);
     return floor === null || floor === undefined ? true : r.ms >= floor;

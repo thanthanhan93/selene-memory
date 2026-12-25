@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, writeFileSync, appendFileSync, renameSync, realpathSync, rmSync } from 'node:fs';
 import { basename, dirname, join, resolve, sep } from 'node:path';
 import { BANK } from '../infra/roots.mjs';
@@ -108,9 +109,37 @@ export const withGroupWriteLock = (name, bank, fn) => {
   });
 };
 
-/** @param {string} name @param {string} text @param {{ bank?: string, now?: number }} [opts] */
-export function appendInbox(name, text, { bank = BANK, now = Date.now() } = {}) {
-  const entry = { at: new Date(now).toISOString(), text };
+/** @param {unknown} value */
+function normalizeSourceLink(value) {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
+  const v = /** @type {Record<string, unknown>} */ (value);
+  const sourceId = typeof v.sourceId === 'string' && v.sourceId.trim() ? v.sourceId.trim() : '';
+  const session = typeof v.session === 'string' && v.session.trim() ? v.session.trim() : '';
+  const sourceEventId = typeof v.sourceEventId === 'string' && v.sourceEventId.trim() ? v.sourceEventId.trim() : '';
+  if (sourceId || (session && sourceEventId)) {
+    return {
+      ...(sourceId ? { sourceId } : {}),
+      ...(session ? { session } : {}),
+      ...(sourceEventId ? { sourceEventId } : {}),
+    };
+  }
+  return null;
+}
+
+/** @param {string} name @param {string} text @param {{ bank?: string, now?: number, meta?: { sourceEventId?: string, session?: string, repo?: string, sourceLink?: { sourceId?: string, session?: string, sourceEventId?: string } } }} [opts] */
+export function appendInbox(name, text, { bank = BANK, now = Date.now(), meta } = {}) {
+  const entry = /** @type {Record<string, any>} */ ({ at: new Date(now).toISOString(), text });
+  if (meta && typeof meta === 'object') {
+    entry.source = 'inbox';
+    entry.sourceEventId = typeof meta.sourceEventId === 'string' && meta.sourceEventId.trim()
+      ? meta.sourceEventId.trim()
+      : `inbox:${randomUUID()}`;
+    entry.provenance = 'owner';
+    if (typeof meta.session === 'string' && meta.session.trim()) entry.session = meta.session.trim();
+    if (typeof meta.repo === 'string' && meta.repo.trim()) entry.repo = meta.repo.trim();
+    const link = normalizeSourceLink(meta.sourceLink);
+    if (link) entry.sourceLink = link;
+  }
   withInboxLock(name, bank, () => {
     const f = inboxPath(name, bank);
     let sep = '';
@@ -479,7 +508,19 @@ export function snapshotInboxItems(name, raw) {
       return;
     }
     if (o && typeof o === 'object' && typeof o.text === 'string') {
-      items.push({ id: `i${items.length + 1}`, at: typeof o.at === 'string' ? o.at : '', text: o.text, line, idx });
+      items.push({
+        id: `i${items.length + 1}`,
+        at: typeof o.at === 'string' ? o.at : '',
+        text: o.text,
+        line,
+        idx,
+        source: typeof o.source === 'string' && o.source ? o.source : 'inbox',
+        sourceEventId: typeof o.sourceEventId === 'string' && o.sourceEventId ? o.sourceEventId : null,
+        session: typeof o.session === 'string' && o.session ? o.session : null,
+        repo: typeof o.repo === 'string' && o.repo ? o.repo : null,
+        sourceLink: normalizeSourceLink(o.sourceLink),
+        provenance: typeof o.provenance === 'string' && o.provenance ? o.provenance : null,
+      });
     } else {
       console.error(`bank: group learn: inbox ${name} line ${idx + 1}: malformed entry`);
       malformed.push({ line, idx });
