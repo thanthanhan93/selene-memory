@@ -109,12 +109,6 @@ export function ownWords(text) {
   return s.trim();
 }
 
-/** @param {unknown} text */
-export function isOwnerMessage(text) {
-  const w = ownWords(text);
-  return w !== '' && !HARD_SYSTEM.test(w);
-}
-
 /** @param {unknown} rows */
 export function filterOwnerMessages(rows) {
   const list = [];

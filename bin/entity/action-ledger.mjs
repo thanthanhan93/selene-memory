@@ -42,7 +42,7 @@ export function detectCli(env = process.env) {
 }
 
 /** @param {string} cli @param {Record<string, string | undefined>} [env] */
-export function detectSession(cli, env = process.env) {
+function detectSession(cli, env = process.env) {
   if (cli === 'agy') return cleanToken(env?.ANTIGRAVITY_CONVERSATION_ID);
   if (cli === 'opencode') return cleanToken(env?.OPENCODE_SESSION_ID);
   if (cli === 'claude') return cleanToken(env?.CLAUDE_CODE_SESSION_ID);
@@ -62,23 +62,12 @@ export const GENERIC_ROLE = 'subagent';
 
 /** Validated ledger role: a bank role (`ROLES`) or `GENERIC_ROLE`, lower-cased, `?` for any other string.
  * @param {unknown} raw */
-export const ledgerRole = raw => {
+const ledgerRole = raw => {
   const role = cleanToken(raw).toLowerCase();
   return roleMode(role) || role === GENERIC_ROLE ? role : '?';
 };
 
-const PR_MERGE_RE = /^PR\s+(\d+)\b/i;
-
 export const FINDING_KINDS = Object.freeze(['spec', 'bug', 'silent-failure', 'test', 'inventory', 'standards', 'docs']);
-
-/** @param {unknown} detail */
-export function parsePrMerge(detail) {
-  const m = String(detail ?? '').trim().match(PR_MERGE_RE);
-  return m ? Number(m[1]) : null;
-}
-
-/** @param {Record<string, unknown>} e */
-export const isPrMerge = e => e?.action === 'merge' && parsePrMerge(e.detail) !== null;
 
 /**
  * @param {{ project?: string, action?: string, branch?: string, actor?: string, role?: string, cli?: string, session?: string, item?: string, detail?: string, meta?: Record<string, unknown> }} [event]

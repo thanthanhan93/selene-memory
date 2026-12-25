@@ -139,7 +139,6 @@ const MAIN_COMMANDS = [
   ['context', 'protocol', '--part', '2'],
   ['context', 'rules'],
   ['context', 'rules', '--global'],
-  ['context', 'skills'],
   ['context', 'group', 'cds'],
   ['context', 'group', 'ops'],
   ['context', 'role'],
@@ -189,7 +188,6 @@ const CHECKS = {
     'protocol --part 2': check([GUIDE_CDS, FIX.guideCds], [PROTOCOL, ME]),
     'rules': EMPTY,
     'rules --global': EMPTY,
-    'skills': EMPTY,
     'group cds': check([GUIDE_CDS, FIX.guideCds, SAID, FIX.inboxCds]),
     'group ops': check([GUIDE_OPS, FIX.guideOps, SAID, FIX.inboxOps]),
     'role': check(['"role":"bot"']),
@@ -203,7 +201,6 @@ const CHECKS = {
     'protocol --part 2': EMPTY,
     'rules': EMPTY,
     'rules --global': EMPTY,
-    'skills': EMPTY,
     'group cds': check([GUIDE_CDS, FIX.guideCds, SAID, FIX.inboxCds]),
     'group ops': check([GUIDE_OPS, FIX.guideOps, SAID, FIX.inboxOps]),
     'role': check(['"role":"bot"']),
@@ -217,7 +214,6 @@ const CHECKS = {
     'protocol --part 2': check([GUIDE_CDS, FIX.guideCds], [PROTOCOL, ME]),
     'rules': EMPTY,
     'rules --global': EMPTY,
-    'skills': EMPTY,
     'group cds': check([GUIDE_CDS, FIX.guideCds, SAID, FIX.inboxCds]),
     'group ops': check([GUIDE_OPS, FIX.guideOps, SAID, FIX.inboxOps]),
     'role': check(['"hit":false']),
@@ -231,7 +227,6 @@ const CHECKS = {
     'protocol --part 2': EMPTY,
     'rules': EMPTY,
     'rules --global': EMPTY,
-    'skills': EMPTY,
     'group cds': check([GUIDE_CDS, FIX.guideCds, SAID, FIX.inboxCds]),
     'group ops': check([GUIDE_OPS, FIX.guideOps, SAID, FIX.inboxOps]),
     'role': check(['"hit":false']),
@@ -245,7 +240,6 @@ const CHECKS = {
     'protocol --part 2': check([GUIDE_CDS, FIX.guideCds], [PROTOCOL, ME]),
     'rules': check([ME, FIX.meBefore], [FIX.meReply, FIX.meDecision, GUIDE_CDS, SAID]),
     'rules --global': check([ME, FIX.meBefore], [FIX.meReply, FIX.meDecision]),
-    'skills': EMPTY,
     'group cds': check([GUIDE_CDS, FIX.guideCds, SAID, FIX.inboxCds]),
     'group ops': check([GUIDE_OPS, FIX.guideOps, SAID, FIX.inboxOps]),
     'role': check(['"mode":"worker"']),
@@ -271,7 +265,6 @@ const CHECKS = {
     'protocol --part 2': check([GUIDE_CDS, FIX.guideCds], [PROTOCOL]),
     'rules': EMPTY,
     'rules --global': EMPTY,
-    'skills': EMPTY,
     'group cds': check([GUIDE_CDS, FIX.guideCds]),
     'group ops': check([GUIDE_OPS, FIX.guideOps]),
   },
@@ -348,6 +341,24 @@ export function stripProtocol(text, protocol) {
 }
 
 /**
+ * @param {string} pocStdout
+ * @param {string} newStdout
+ */
+function stripPocRoleSkills(pocStdout, newStdout) {
+  try {
+    const p = JSON.parse(pocStdout);
+    const n = JSON.parse(newStdout);
+    if (Array.isArray(p?.context) && Array.isArray(n?.context) && p.context.includes('skills') && !n.context.includes('skills')) {
+      p.context = p.context.filter(x => x !== 'skills');
+      return JSON.stringify(p) + (pocStdout.endsWith('\n') ? '\n' : '');
+    }
+  } catch {
+    return pocStdout;
+  }
+  return pocStdout;
+}
+
+/**
  * @param {{ status: number | null, stdout: string, stderr: string }} pocRun
  * @param {{ status: number | null, stdout: string, stderr: string }} newRun
  * @param {{ kind: { name: string }, cmdKey: string }} meta
@@ -361,8 +372,9 @@ export function compareRun(pocRun, newRun, meta, ctx) {
     if (pc !== nc) protocol.push(`protocol occurrences in ${stream}: poc=${pc} new=${nc}`);
   }
   const expectProblems = problemsFor(meta.kind, meta.cmdKey, normalize(pocRun.stdout, ctx.roots));
-  const pStdout = normalize(stripProtocol(pocRun.stdout, ctx.pocProtocol), ctx.roots);
+  const rawPStdout = normalize(stripProtocol(pocRun.stdout, ctx.pocProtocol), ctx.roots);
   const nStdout = normalize(stripProtocol(newRun.stdout, ctx.newProtocol), ctx.roots);
+  const pStdout = meta.cmdKey === 'role' ? stripPocRoleSkills(rawPStdout, nStdout) : rawPStdout;
   const pStderr = normalize(stripProtocol(pocRun.stderr, ctx.pocProtocol), ctx.roots);
   const nStderr = normalize(stripProtocol(newRun.stderr, ctx.newProtocol), ctx.roots);
   const statusDiff = pocRun.status !== newRun.status;

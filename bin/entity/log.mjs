@@ -1,7 +1,7 @@
 import { readFileSync, writeFileSync, existsSync } from 'node:fs';
 import { parse, setFm } from '../infra/frontmatter.mjs';
 
-export const LOG_NAME_HEAD = String.raw`\d{4}-\d\d-\d\d-\d{4}-`;
+const LOG_NAME_HEAD = String.raw`\d{4}-\d\d-\d\d-\d{4}-`;
 export const LOG_NAME_HEAD_RE = new RegExp('^' + LOG_NAME_HEAD);
 /** @param {string} f */
 export const logSlug = f => f.replace(LOG_NAME_HEAD_RE, '').replace(/\.md$/, '');

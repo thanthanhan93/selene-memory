@@ -185,12 +185,12 @@ const HANDLERS = {
     }
     const role = (process.env.ORCA_TERMINAL_HANDLE || process.env.ORCA_AGENT_SESSION_ID) ? parse(await run('context', 'role', '--session', input.conversationId)) : null;
     const worker = role?.mode === 'worker';
-    const baseNames = worker ? ['rules', 'protocol', 'skills'] : (Array.isArray(role?.context) ? role.context : ['glossary', 'glossary --inbox', 'protocol', 'rules', 'skills']);
+    const baseNames = worker ? ['rules', 'protocol'] : (Array.isArray(role?.context) ? role.context : ['glossary', 'glossary --inbox', 'protocol', 'rules']);
     const ctxNames = baseNames.includes('glossary') && !baseNames.includes('glossary --inbox')
       ? baseNames.flatMap(name => name === 'glossary' ? [name, 'glossary --inbox'] : [name])
       : baseNames;
     const parts = await Promise.all([
-      ...ctxNames.map(name => run('context', ...name.split(' '), ...(name === 'rules' ? ['--global'] : []))),
+      ...ctxNames.map(name => run('context', ...name.split(' '))),
       run('backlog', 'sync', '--bg'),
     ]);
     return inject(parts.slice(0, ctxNames.length).filter(Boolean));

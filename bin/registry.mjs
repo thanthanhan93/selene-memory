@@ -1,7 +1,3 @@
-export const ALIASES = {
-  'context-guard': 'context-check',
-};
-
 /** @typedef {import('./infra/help.mjs').CommandHelp} CommandHelp */
 
 /** @type {CommandHelp[]} */
@@ -128,19 +124,16 @@ export const COMMANDS = [
     summary: 'session context blocks',
     description: 'Print session context blocks for agents and hooks.',
     subcommands: [
-      { usage: 'rules [--global]', description: 'print the group rules' },
-      { usage: 'skills', description: 'print the skill list' },
-      { usage: 'glossary [--inbox] [--group]', description: 'print the group glossary, inbox or group list' },
-      { usage: 'protocol [--part 1|2] [--group]', description: 'print the group protocol or guide' },
+      { usage: 'rules', description: 'print the group rules' },
+      { usage: 'glossary [--inbox]', description: 'print the group glossary, inbox or group list' },
+      { usage: 'protocol [--part 1|2]', description: 'print the group protocol or guide' },
       { usage: 'lead', description: 'print the lead session context' },
       { usage: 'group <name>', description: 'print a group guide and inbox' },
       { usage: 'role [--session <id>]', description: 'print the session role as JSON' },
       { usage: 'subagent --cli <claude|opencode|agy> [--worker]', description: 'print subagent context for a CLI' },
     ],
     flags: [
-      { flag: '--global', description: 'print global rules' },
       { flag: '--inbox', description: 'print the group inbox' },
-      { flag: '--group', description: 'print group glossary or protocol' },
       { flag: '--part 1|2', description: 'print one protocol part' },
       { flag: '--session <id>', description: 'session id for role lookup' },
       { flag: '--cli <cli>', description: 'CLI to build subagent context for' },

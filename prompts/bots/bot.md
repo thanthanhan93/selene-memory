@@ -1,5 +1,5 @@
 ---
-context: [rules, skills, protocol, glossary]
+context: [rules, protocol, glossary]
 ---
 # {{NAME}}
 
