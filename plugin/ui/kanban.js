@@ -36,7 +36,7 @@
     const todo = t.todoTotal && !kids.length;
     const foot = repo || pr || todo;
     return `<div class="card${B.hc(t.family)}${me ? ' par' : ''}${sel ? ' on' : ''}${t.pend ? ' pend' : ''}"${B.hs(t.family, t.familyColor)} tabindex="0" role="button" draggable="true" data-t="${esc(ref)}" data-lane="${esc(t.lane)}">`
-      + `<div class="m num">${t.key ? `<b class="key">${esc(t.key)}</b>` : ''}${B.kindTag(t.kind)}<span class="sp"></span><span>${esc(age)}</span></div>`
+      + `<div class="m num">${t.key ? `<b class="key" title="${esc(t.key)}">${esc(t.key)}</b>` : ''}${B.kindTag(t.kind)}<span class="sp"></span><span>${esc(age)}</span></div>`
       + `<div class="t">${plain(t.title)}</div>`
       + (t.parent ? `<button class="pchip" data-pa="${esc(t.parent)}" title="Chỉ xem ticket cha này và các con">Thuộc ${esc(t.parentLabel || t.parent)}</button>` : '')
       + (t.waitsOn ? `<div class="w" title="${esc(t.waitsOn)}">Chờ: ${plain(t.waitsOn)}</div>` : '')
