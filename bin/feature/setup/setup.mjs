@@ -178,9 +178,13 @@ function link(path, target, isDir = false) {
   try { st = lstatSync(path); } catch {}
   if (st) {
     let same = false;
-    try { same = st.isSymbolicLink() && realpathSync(path) === realpathSync(target); } catch {}
-    if (same) return say('ok', path, target);
-    if (st.isSymbolicLink() && ownedFrameworkLink(path)) {
+    let rawMatches = false;
+    try {
+      same = st.isSymbolicLink() && realpathSync(path) === realpathSync(target);
+      rawMatches = same && readlinkSync(path) === target;
+    } catch {}
+    if (rawMatches) return say('ok', path, target);
+    if (st.isSymbolicLink() && (same || ownedFrameworkLink(path))) {
       if (dryMode) return say('would relink', path, target);
       unlinkSync(path);
       symlinkSync(target, path, process.platform === 'win32' && isDir ? 'junction' : undefined);

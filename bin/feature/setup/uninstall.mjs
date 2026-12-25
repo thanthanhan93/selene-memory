@@ -2,18 +2,28 @@ import { existsSync, lstatSync, readdirSync, readFileSync, readlinkSync, realpat
 import { basename, join, resolve, sep } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { BANK, HOME, CFG, ROOT } from '../../infra/roots.mjs';
+import { cfg } from '../../infra/config.mjs';
 import { tryJson } from '../../infra/util.mjs';
 import { AGY_HOOK_KEY, agyHooksFile } from '../../entity/agy-hooks.mjs';
+import { GENERATED_LINE } from '../../entity/pstack-models.mjs';
 import { pluginSourceDir } from './setup-plugin.mjs';
 import { claudeRulesSheet, opencodeJson, opencodeSheet, pstackSheets, orcaClaudeProfileHomes, ORCA_PROFILE_SHEET_TARGET, PSTACK_RULES_LINK_TARGET } from './setup-pstack.mjs';
 import { commandLinkName, frameworkSkills, opencodeAgentLinks, opencodeCommandLinks, setupLockDir, skillsHome } from './setup.mjs';
 import { usageError } from '../../infra/help.mjs';
 
 const OPENCODE_SESSION_HANDLE_PLUGIN = './bank-session-handle';
+const PSTACK_OC_PLUGIN_RE = /^github:michael-denyer\/pstack-claude(?:$|#)/;
 let dryMode = false;
+let failures = 0;
 
 /** @param {string} st @param {string} p */
 const say = (st, p) => console.log(`${st} ${p}`);
+
+/** @param {string} verb @param {string} path @param {unknown} e */
+function failRemove(verb, path, e) {
+  failures++;
+  console.error(`bank uninstall: failed to ${verb} ${path}: ${/** @type {Error} */ (e).message}`);
+}
 
 /** @param {string} path */
 function linkText(path) {
@@ -31,7 +41,7 @@ function removeLink(path, target) {
     unlinkSync(path);
     say('removed', path);
   } catch (e) {
-    console.error(`bank uninstall: failed to remove ${path}: ${/** @type {Error} */ (e).message}`);
+    failRemove('remove', path, e);
   }
 }
 
@@ -64,7 +74,7 @@ function removeOpencodeCliPlugin(oc) {
     writeFileSync(file, JSON.stringify(cfg, null, 2) + '\n');
     say('removed', `${file} ${OPENCODE_SESSION_HANDLE_PLUGIN}`);
   } catch (e) {
-    console.error(`bank uninstall: failed to update ${file}: ${/** @type {Error} */ (e).message}`);
+    failRemove('update', file, e);
   }
 }
 
@@ -88,7 +98,7 @@ function removeAgyHooks() {
     writeFileSync(file, JSON.stringify(hooks, null, 2) + '\n');
     say('removed', `${file} ${AGY_HOOK_KEY}`);
   } catch (e) {
-    console.error(`bank uninstall: failed to update ${file}: ${/** @type {Error} */ (e).message}`);
+    failRemove('update', file, e);
   }
 }
 
@@ -98,21 +108,21 @@ function removeGlobalInstructionLinks() {
   removeLink(join(HOME, '.gemini', 'GEMINI.md'), target);
 }
 
-/** @param {string} path @param {string} content @returns {boolean} true when the sheet is (or would be) gone */
-function removeSheet(path, content) {
+/** @param {string} path @returns {boolean} true when the sheet is (or would be) gone */
+function removeSheet(path) {
   let st = null;
   try { st = lstatSync(path); } catch {}
   if (!st) return true;
   let current = null;
   try { if (st.isFile()) current = readFileSync(path, 'utf8'); } catch {}
-  if (current !== content) { say('skip', path); return false; }
+  if (current === null || !current.includes(GENERATED_LINE)) { say('skip', path); return false; }
   if (dryMode) { say('would remove', path); return true; }
   try {
     unlinkSync(path);
     say('removed', path);
     return true;
   } catch (e) {
-    console.error(`bank uninstall: failed to remove ${path}: ${/** @type {Error} */ (e).message}`);
+    failRemove('remove', path, e);
     return false;
   }
 }
@@ -128,13 +138,13 @@ function removeOpencodeSheetInstruction() {
     writeFileSync(file, JSON.stringify(obj, null, 2) + '\n');
     say('removed', `${file} ${sheet}`);
   } catch (e) {
-    console.error(`bank uninstall: failed to update ${file}: ${/** @type {Error} */ (e).message}`);
+    failRemove('update', file, e);
   }
 }
 
 function removePstackSheets() {
-  for (const { path, content } of pstackSheets()) {
-    const gone = removeSheet(path, content);
+  for (const { path } of pstackSheets()) {
+    const gone = removeSheet(path);
     if (gone && path === opencodeSheet()) removeOpencodeSheetInstruction();
   }
   removeLink(claudeRulesSheet(), PSTACK_RULES_LINK_TARGET);
@@ -145,8 +155,38 @@ function removePluginSource() {
   const dir = pluginSourceDir();
   if (!existsSync(dir)) return;
   if (dryMode) return say('would remove', dir);
-  rmSync(dir, { recursive: true, force: true });
-  say('removed', dir);
+  try {
+    rmSync(dir, { recursive: true, force: true });
+    say('removed', dir);
+  } catch (e) {
+    failRemove('remove', dir, e);
+  }
+}
+
+function reportKeptPstack() {
+  const claudeDir = cfg('paths.claude_config_dir') || join(HOME, '.claude');
+  const installed = tryJson(join(claudeDir, 'plugins', 'installed_plugins.json'));
+  const pstackEntries = installed?.plugins?.['pstack@pstack-claude'];
+  if (Array.isArray(pstackEntries) && pstackEntries.length) {
+    const ver = pstackEntries.find(x => x?.scope === 'user')?.version || pstackEntries[0]?.version || '';
+    say('kept', ver ? `pstack plugin (claude): pstack@pstack-claude ${ver}` : 'pstack plugin (claude): pstack@pstack-claude');
+  }
+  const mkts = tryJson(join(claudeDir, 'plugins', 'known_marketplaces.json'));
+  if (mkts?.['pstack-claude']) {
+    say('kept', 'pstack marketplace (claude): pstack-claude');
+  }
+  const agyPstack = join(HOME, '.gemini', 'config', 'plugins', 'pstack');
+  if (existsSync(agyPstack)) {
+    say('kept', `pstack plugin (agy): ${agyPstack}`);
+  }
+  const ocFile = opencodeJson();
+  const ocCfg = tryJson(ocFile);
+  const ocPstack = Array.isArray(ocCfg?.plugins)
+    ? ocCfg.plugins.filter((/** @type {unknown} */ x) => typeof x === 'string' && PSTACK_OC_PLUGIN_RE.test(x))
+    : [];
+  for (const entry of ocPstack) {
+    say('kept', `pstack plugin (opencode): ${ocFile} ${entry}`);
+  }
 }
 
 function removeEmptyConfigDir() {
@@ -196,6 +236,7 @@ export function uninstall(args = []) {
   const extra = args.filter(a => a !== '--dry');
   if (extra.length) { console.error(usageError('uninstall', `bank: uninstall: unknown argument ${extra[0]}`)); return 2; }
   dryMode = args.includes('--dry');
+  failures = 0;
   removeLink(join(HOME, '.local', 'bin', 'bank'), join(ROOT, 'bin', 'bank.mjs'));
   removeLink(join(CFG, 'framework'), ROOT);
   const bankTarget = existsSync(BANK) ? realpathSync(BANK) : resolve(BANK);
@@ -209,7 +250,9 @@ export function uninstall(args = []) {
   removeAgyHooks();
   removeSkillLinks(join(HOME, '.gemini', 'config', 'skills'));
   const { failed, confirmed } = removePlugin();
+  failures += failed;
   if (confirmed) removePluginSource();
   removeEmptyConfigDir();
-  return failed ? 1 : 0;
+  reportKeptPstack();
+  return failures ? 1 : 0;
 }
