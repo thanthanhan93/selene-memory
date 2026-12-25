@@ -237,11 +237,11 @@ test('git-guard: a heredoc fed to a shell is matched as commands; << inside quot
   ]) assert.equal(decision(c), '', c);
 });
 
-/** Runs the hook with a `gh` stub that reports one merged PR for every branch and logs its calls.
- * @param {string} command @param {string} cwd */
-function judge(command, cwd) {
+/** Runs the hook with a `gh` stub that reports one PR for every branch, merged unless `state` says otherwise, and logs its calls.
+ * @param {string} command @param {string} cwd @param {string} [state] */
+function judge(command, cwd, state = 'MERGED') {
   const shim = tmp('ghshim-'), log = join(shim, 'calls.log');
-  const prs = JSON.stringify([{ number: 1, state: 'MERGED', baseRefName: 'main', mergedAt: '2026-01-01T00:00:00Z' }]);
+  const prs = JSON.stringify([{ number: 1, state, baseRefName: 'main', mergedAt: state === 'MERGED' ? '2026-01-01T00:00:00Z' : null }]);
   writeFileSync(join(shim, 'gh'), `#!/bin/sh\necho "$@" >> "${log}"\nprintf '%s' '${prs}'\n`, { mode: 0o755 });
   const r = spawnSync('node', [SCRIPT, 'git-guard'], {
     input: JSON.stringify({ hook_event_name: 'PreToolUse', tool_name: 'Bash', tool_input: { command }, cwd }),
@@ -280,6 +280,29 @@ test('git-guard: the default branch comes from origin/HEAD, else a local main, e
     const left = judge('git switch other', main);
     assert.ok(left.reason.includes(`main checkout is on left; switch back to ${def} first (git switch ${def})`), `${name}: ${left.reason}`);
   }
+});
+
+test('git-guard: an origin/HEAD that names a missing ref does not trap the main checkout on another branch', () => {
+  for (const [stale, def] of [['master', 'main'], ['main', 'master'], ['trunk', 'trunk']]) {
+    const { main, wt } = checkouts(def);
+    g(main, 'symbolic-ref', 'refs/remotes/origin/HEAD', `refs/remotes/origin/${stale}`);
+    const name = `origin/HEAD on missing ${stale}, local ${def}`;
+    assert.ok(judge('git switch other', main).reason.includes(`main checkout stays on ${def} `), name);
+    assert.ok(judge('git push', wt).reason.includes(`from updated ${def} (`), name);
+    g(main, 'checkout', '-q', '-b', 'left');
+    assert.equal(judge(`git switch ${def}`, main).denied, false, name);
+    assert.ok(judge('git switch other', main).reason.includes(`switch back to ${def} first`), name);
+  }
+});
+
+test('git-guard: a line asks gh once per directory and branch it pushes from', () => {
+  const { main, wt } = checkouts();
+  const wt2 = join(tmp(), 'wt2');
+  g(main, 'worktree', 'add', '-q', wt2, '-b', 'feat2');
+  const lookups = command => judge(command, wt, 'OPEN').ghCalls.split('\n').filter(Boolean).length;
+  assert.equal(lookups('git push; git push; for i in 1 2; do git push; done; bash -c "git push"'), 1);
+  assert.equal(lookups(`git push && git -C ${wt2} push && git push && cd ${wt2} && git push`), 2);
+  assert.ok(judge(`git push origin --delete old; git -C ${main} push; git push`, wt).denied, 'a push that needs no lookup does not stand in for one that does');
 });
 
 test('git-guard: every git command in the line is judged in the checkout it runs in', () => {
@@ -351,6 +374,14 @@ test('git-guard: text that no command runs is not a git command', () => {
   ]) assert.equal(judge(command, main).denied, false, command);
 });
 
+test('git-guard: the heredoc of a script the line writes and then runs is not judged', () => {
+  const { main } = checkouts();
+  for (const command of [
+    "if true; then bash; fi <<'EOF'\ncat <<'EOF' > w.sh && bash w.sh\ngit switch other\nEOF\nEOF",
+    "cat > s.sh <<'EOF'\ngit clone -q \"$1\" \"$D/repo\"; cd \"$D/repo\"; git checkout -q \"$2\"\nEOF\nbash s.sh a b",
+  ]) assert.equal(judge(command, main).denied, false, command);
+});
+
 test('git-guard: text that may run stays denied, whatever runs it', () => {
   const { main } = checkouts();
   for (const command of [
@@ -370,6 +401,6 @@ test('git-guard: text that may run stays denied, whatever runs it', () => {
     'case x in x) git switch other;; esac', 'f() { git switch other; }; f', "echo 'unclosed; git switch other", 'alias s="git switch other"; s',
     "find . -exec git switch other \\;", '[[ -f a && ( -f b || -f c ) ]] && git switch other', 'echo $((1 + 2)) && git switch other', 'echo "git switch other" > .git/hooks/post-commit; git commit -m x',
     "nohup bash -c \"cat <(cat <<'EOF' > w.sh && bash w.sh\ngit switch other\nEOF)\"",
-    "command bash -c \"cat <<'EOF' > w.sh && bash w.sh\ncat <<'EOF' > w.sh && bash w.sh\ngit switch other\nEOF\nEOF\"", "if true; then bash; fi <<'EOF'\ncat <<'EOF' > w.sh && bash w.sh\ngit switch other\nEOF\nEOF",
+    "command bash -c \"cat <<'EOF' > w.sh && bash w.sh\ncat <<'EOF' > w.sh && bash w.sh\ngit switch other\nEOF\nEOF\"",
   ]) assert.ok(judge(command, main).denied, command);
 });

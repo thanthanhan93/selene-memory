@@ -22,9 +22,11 @@ const gitCalls = (line, cwd) => commandsIn(line, cwd).flatMap(command => {
 
 /** The repo's default branch, from local refs only. @param {string} cwd */
 function defaultBranch(cwd) {
-  const head = git('symbolic-ref', '--short', 'refs/remotes/origin/HEAD', { cwd });
-  if (head.startsWith('origin/')) return head.slice('origin/'.length);
-  return ['main', 'master'].find(b => git('rev-parse', '--verify', '-q', `refs/heads/${b}`, { cwd })) || 'main';
+  /** @param {string} ref */
+  const exists = ref => git('rev-parse', '--verify', '-q', ref, { cwd });
+  const named = git('symbolic-ref', '--short', 'refs/remotes/origin/HEAD', { cwd }).replace(/^origin\//, '');
+  if (named && exists(`refs/remotes/origin/${named}`)) return named;
+  return ['main', 'master'].find(b => exists(`refs/heads/${b}`)) || named || 'main';
 }
 
 /** @param {GitCall} call @returns {string} why the switch is denied, '' when it is allowed */
@@ -51,13 +53,15 @@ function deletesOnly(args) {
   return args.includes('--delete') || args.includes('-d') || (refspecs.length > 0 && refspecs.every(r => /^:./.test(r)));
 }
 
-/** @param {GitCall} call @returns {string} why the push is denied, '' when it is allowed */
-function pushDenial({ args, dir, text }) {
+/** @param {GitCall} call @param {Set<string>} allowed directory and branch pairs already allowed in this line @returns {string} why the push is denied, '' when it is allowed */
+function pushDenial({ args, dir, text }, allowed) {
   if (!text && deletesOnly(args)) return '';
   const branch = git('rev-parse', '--abbrev-ref', 'HEAD', { cwd: dir });
   if (!branch || ['main', 'master', 'HEAD'].includes(branch)) return '';
   const def = defaultBranch(dir);
-  if (branch === def) return '';
+  const pair = `${dir}\n${branch}`;
+  if (branch === def || allowed.has(pair)) return '';
+  allowed.add(pair);
   const { ok, prs } = prsByHead(dir, branch);
   if (!ok || !prs.some(p => p.state === 'MERGED') || prs.some(p => p.state === 'OPEN')) return '';
   return `git-guard: PR for ${branch} is merged; branch a new one from updated ${def} (git fetch && git worktree add .worktrees/<new> -b <new> origin/${def}).`;
@@ -79,8 +83,9 @@ function gitGuard(input) {
   const line = String(h.tool_input.command);
   if (!JUDGED.test(line)) return;
   const calls = gitCalls(line, h.cwd || process.cwd());
+  const allowed = new Set();
   for (const call of calls) {
-    const reason = ['checkout', 'switch'].includes(call.verb) ? switchDenial(call) : call.verb === 'push' ? pushDenial(call) : '';
+    const reason = ['checkout', 'switch'].includes(call.verb) ? switchDenial(call) : call.verb === 'push' ? pushDenial(call, allowed) : '';
     if (!reason) continue;
     process.stdout.write(JSON.stringify({
       hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'deny', permissionDecisionReason: reason }

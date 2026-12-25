@@ -346,11 +346,7 @@ const texts = x => {
 export function commandsIn(line, cwd) {
   /** @type {Command[]} */
   const found = [];
-  /** @type {{ name: string, docs: string[] }[]} */
-  const written = [];
-  /** `at` is set when a shell executes the file. @type {{ name: string, at: At | null }[]} */
-  const ran = [];
-  let traced = true;
+  let traced = true, writesFile = false, runsProgram = false;
 
   /** @param {Partial<Command>} c */
   const emit = c => { found.push({ head: '', verb: '', args: [], raw: '', here: '', dir: null, inert: false, stdin: '', scripts: [], ...c }); };
@@ -396,16 +392,16 @@ export function commandsIn(line, cwd) {
     if (!last) return at.stdin;
     return last.op.startsWith('<<') ? { kind: 'text', from: [], texts: [last.body] } : { kind: 'file', from: [], file: last.target, texts: [] };
   };
-  /** @param {string} path @param {Node} node @param {At} at */
-  const writes = (path, node, at) => {
+  /** @param {string} path */
+  const writes = path => {
     if (RUN_LATER.test(path)) traced = false;
-    written.push({ name: basename(path), docs: texts([node.redirs, at.stdin.from]) });
+    writesFile = true;
   };
 
   /** Records what a node does and returns the directory after it. @param {Node} node @param {At} at @returns {string | null} */
   const visit = (node, at) => {
     substitutions([...node.assigns, ...node.words, ...node.redirs.map(r => r.target), ...node.redirs], node, at);
-    for (const { op, target } of node.redirs) if (op.includes('>') && !(op === '>&' && /^(?:\d+|-)$/.test(target.text))) writes(target.text, node, at);
+    for (const { op, target } of node.redirs) if (op.includes('>') && !(op === '>&' && /^(?:\d+|-)$/.test(target.text))) writes(target.text);
     const inner = { ...at, stdin: stdinOf(node, at) };
     if (node.kind === 'simple') {
       for (const a of node.assigns) emit({ raw: a.raw, dir: at.dir, inert: !node.words.length });
@@ -427,10 +423,10 @@ export function commandsIn(line, cwd) {
   /** @param {Item} item */
   const idle = item => item.stages.length === 1 && item.stages[0].words.length === 1 && ['true', ':'].includes(item.stages[0].words[0].raw);
 
-  /** Records a program that executes `scripts`; `shell` when it reads them as shell text. @param {Call} call @param {string[]} scripts @param {boolean} shell */
-  const executes = ({ base, at }, scripts, shell) => {
+  /** Records a program that executes `scripts`. @param {Call} call @param {string[]} scripts */
+  const executes = ({ base, at }, scripts) => {
     emit({ ...base, scripts });
-    for (const s of new Set([...scripts, ...base.args])) ran.push({ name: basename(s), at: shell && scripts.includes(s) ? at : null });
+    runsProgram = true;
     return at.dir;
   };
   /** @param {Call} call @param {{ values?: string[], operands?: number }} options */
@@ -446,7 +442,7 @@ export function commandsIn(line, cwd) {
   };
   /** @param {Call} call */
   const runShell = call => {
-    const { words, node, at, base, fed, dynamic } = call, { args } = base, { stdin } = at, rest = words.slice(1);
+    const { words, at, base, fed, dynamic } = call, { args } = base, { stdin } = at, rest = words.slice(1);
     let k = 0, code = false, reads = false;
     for (; k < args.length && /^[-+]./.test(args[k]); k++) {
       if (args[k].startsWith('--')) { if (/^--(?:rcfile|init-file)$/.test(args[k])) k++; continue; }
@@ -458,13 +454,13 @@ export function commandsIn(line, cwd) {
     texts([stdin.from, rest]).concat(stdin.texts).forEach(t => shellText(t, { ...at, stdin: TERMINAL }));
     if (code && operand) {
       if (stdin.kind === 'args') traced = false;
-      if (rest[k + 1]) keep(node.src.slice(rest[k + 1].start, node.end), at.dir);
+      keep(base.raw, at.dir);
       shellText(operand.text, at);
       return at.dir;
     }
     if (fed || dynamic) traced = false;
-    if (operand && !reads && operand.text !== '-') return executes(call, [operand.text], true);
-    return executes(call, stdin.file ? [stdin.file.text] : [], true);
+    if (operand && !reads && operand.text !== '-') return executes(call, [operand.text]);
+    return executes(call, stdin.file ? [stdin.file.text] : []);
   };
   /** Records an interpreter or a program this module does not know. @param {Call} call */
   const runProgram = call => {
@@ -472,10 +468,10 @@ export function commandsIn(line, cwd) {
     const interpreter = INTERPRETER.test(head), inline = interpreter && args.some(a => INLINE_CODE.test(a));
     if (dynamic || node.redirs.some(r => r.op.startsWith('<') && r.vars)) traced = false;
     if (stdin.kind === 'args' || (fed && (!inline || RUNS_PROGRAMS.test(raw)))) traced = false;
-    if (!interpreter) return executes(call, words[0].text.includes('/') ? [words[0].text] : [], true);
+    if (!interpreter) return executes(call, words[0].text.includes('/') ? [words[0].text] : []);
     const operand = args.findIndex((a, k) => !a.startsWith('-') && !args[k - 1]?.startsWith('-'));
     const files = operand < 0 || args.includes('--test') ? args : args.slice(0, operand + 1);
-    return executes(call, [...files.filter(a => !a.startsWith('-')), ...(stdin.file ? [stdin.file.text] : [])], false);
+    return executes(call, [...files.filter(a => !a.startsWith('-')), ...(stdin.file ? [stdin.file.text] : [])]);
   };
   /** Classifies one command by its first word and returns the directory after it. @param {Word[]} words @param {Node} node @param {At} at @returns {string | null} */
   const run = (words, node, at) => {
@@ -499,12 +495,12 @@ export function commandsIn(line, cwd) {
     if (head === 'source' || head === '.') {
       if (call.dynamic) traced = false;
       texts(rest).forEach(t => shellText(t, at));
-      return executes(call, args.slice(0, 1), true);
+      return executes(call, args.slice(0, 1));
     }
     if (SHELLS.has(head)) return runShell(call);
     if (head === 'git') { emit({ ...base, ...gitCall(args, dir) }); return dir; }
     if (!isInert(head, args)) return runProgram(call);
-    if (WRITERS.has(head)) args.forEach(a => writes(a, node, at));
+    if (WRITERS.has(head)) args.forEach(writes);
     emit({ ...base, inert: true });
     return dir;
   };
@@ -516,17 +512,7 @@ export function commandsIn(line, cwd) {
     emit({ raw: line });
     return found;
   }
-  const followed = new Set();
-  for (const { name, at } of ran) {
-    for (const file of written.filter(w => w.name === name)) {
-      traced = false;
-      if (!at) continue;
-      for (const doc of file.docs) {
-        const key = `${at.dir}\n${doc}`;
-        if (!followed.has(key)) { followed.add(key); shellText(doc, at); }
-      }
-    }
-  }
+  if (writesFile && runsProgram) traced = false;
   return traced ? found : found.map(c => ({ ...c, inert: c.inert && c.head === 'git' && GIT_REFS.has(c.verb) }));
 }
 

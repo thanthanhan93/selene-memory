@@ -14,6 +14,7 @@ const BURNERS = [
   /(?:^|[\s;&|(])yes\s*>\s*\/dev\/null/,
 ];
 const SCRIPT = /(?:^|[\s'"=])((?:~|\.{0,2}\/|[\w.-]+\/)[\w./~-]*\.(?:mjs|cjs|js|sh|py))(?=$|[\s'";&|)])/g;
+const PARSES_ONLY = /^(?:node (?:--check|-c)|(?:ba|z)?sh -n|python3? -m json\.tool) [\w./~][\w./~-]*$/;
 const MAX_BYTES = 512 * 1024;
 
 const burns = text => BURNERS.some(re => re.test(text));
@@ -31,7 +32,7 @@ export default event => {
     const cmd = String(event?.tool_input?.command || '');
     if (!cmd) return { fire: false };
     const cwd = String(event.cwd || process.cwd());
-    const running = commandsIn(cmd, cwd).filter(c => !c.inert);
+    const running = commandsIn(cmd, cwd).filter(c => !c.inert && !PARSES_ONLY.test([c.head, ...c.args].join(' ')));
     if (running.some(c => c.head === 'while' || burns(c.raw) || burns(c.here))) return { fire: true, detail: 'busy loop in the command' };
     for (const c of running) {
       const dir = c.dir ?? cwd;

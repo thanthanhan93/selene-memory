@@ -32,6 +32,34 @@ test('blocks a command that runs a script file holding a busy loop, directly or 
   assert.equal((await decide(guard, ev('node ./ok.mjs'))).fire, false);
 });
 
+test('blocks a line that writes a burning file and then runs a program, whatever name the program finds the file by', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'host-load-block-'));
+  const loop = ['for', '(;;)', '{}'].join(''), shLoop = ['while true', 'do :', 'done'].join('; ');
+  writeFileSync(join(dir, 'burn.mjs'), `${loop}\n`);
+  const fired = async command => (await decide(guard, { hook_event_name: 'PreToolUse', session_id: 's1', cwd: dir, tool_name: 'Bash', tool_input: { command } })).fire;
+  const write = (file, text) => `cat > ${file} <<'EOF'\n${text}\nEOF\n`;
+  for (const c of [
+    write('b.test.mjs', loop) + 'node --test', write('b.test.mjs', loop) + 'npm test', write('index.js', loop) + 'node .', write('b.js', loop) + 'node b',
+    write('b.js', loop) + 'node -e "require(\'./b.js\')"', write('d/b.sh', shLoop) + 'bash d/*.sh', write('Makefile', `x:\n\t${shLoop}`) + 'make x', write('Makefile', `x:\n\t${shLoop}`) + 'make',
+    'cp ./burn.mjs index.js && node .',
+  ]) assert.equal(await fired(c), true, c);
+  assert.equal(await fired(write('ok.mjs', 'console.log(1);') + 'node ok.mjs'), false);
+});
+
+test('allows a command that only parses a script; blocks one that also runs it', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'host-load-block-'));
+  writeFileSync(join(dir, 'burn.mjs'), `${['for', '(;;)', '{}'].join('')}\n`);
+  writeFileSync(join(dir, 'ok.mjs'), 'console.log(1);\n');
+  const fired = async command => (await decide(guard, { hook_event_name: 'PreToolUse', session_id: 's1', cwd: dir, tool_name: 'Bash', tool_input: { command } })).fire;
+  for (const c of [
+    'node --check burn.mjs', 'node --check ./burn.mjs && echo ok', 'node -c burn.mjs', 'timeout 5 node --check burn.mjs', 'bash -n burn.mjs', 'sh -n ./burn.mjs', 'python3 -m json.tool burn.mjs', 'python3 -m json.tool ./burn.mjs | head -3',
+  ]) assert.equal(await fired(c), false, c);
+  for (const c of [
+    'node burn.mjs --check', 'node --check ok.mjs; node burn.mjs', 'node --check burn.mjs && node burn.mjs', 'node --check --import ./burn.mjs ok.mjs', 'node -r ./burn.mjs --check ok.mjs', 'NODE_OPTIONS="--import ./burn.mjs" node --check ok.mjs',
+    'node --check $FLAGS ./burn.mjs', 'bash burn.mjs -n', 'bash -n +n burn.mjs', 'bash -n ok.mjs; bash burn.mjs', 'python3 burn.mjs -m json.tool', 'python3 -m runpy ./burn.mjs', 'bash -n ok.mjs <(node burn.mjs)',
+  ]) assert.equal(await fired(c), true, c);
+});
+
 test('blocks a script or text that burns only when the command runs it', async () => {
   const root = mkdtempSync(join(tmpdir(), 'host-load-block-')), dir = join(root, 'd');
   mkdirSync(dir);
