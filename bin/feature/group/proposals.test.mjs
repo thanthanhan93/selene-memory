@@ -119,3 +119,31 @@ test('CLI error cases exit 2', () => {
     assert.equal(r.status, 2, `${args.join(' ')}: expected 2, got ${r.status} (${r.stderr})`);
   }
 });
+
+test('CLI decide --numbers continues past failure, prints one result per number, and exits 2', () => {
+  const { bank, env } = setup();
+  const guide = join(bank, 'groups', 'alpha', 'guide.md');
+  mkdirSync(join(bank, 'groups', 'alpha'), { recursive: true });
+  writeFileSync(guide, '# Alpha\n');
+
+  recordProposals(DAY, [
+    { group: 'alpha', op: 'edit', target: 'groups/alpha/guide.md', before: '- Missing line.', text: '- Won t apply.' },
+  ], { bank, now: AT });
+
+  const r = spawnBank([
+    'group', 'decide',
+    '--day', DAY,
+    '--status', 'accepted',
+    '--numbers', '1,3,2',
+    '--at', AT,
+  ], { env });
+  assert.equal(r.status, 2);
+  assert.match(r.stdout, /#1: accepted/);
+  assert.match(r.stdout, /#2: accepted/);
+  assert.match(r.stderr, /#3: error:/);
+
+  const stored = readDayProposals(DAY, { bank });
+  assert.equal(stored[0].decision.status, 'accepted');
+  assert.equal(stored[1].decision.status, 'accepted');
+  assert.equal(stored[2].decision.status, 'waiting');
+});

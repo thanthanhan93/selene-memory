@@ -5,6 +5,7 @@ import { BANK } from '../../bin/infra/roots.mjs';
 import { bdir } from '../../bin/entity/backlog.mjs';
 import { syncCachePath } from '../../bin/entity/cache.mjs';
 import { groupsRoot } from '../../bin/entity/group-memory.mjs';
+import { learnIndexPath, learnProposalsDir } from '../../bin/entity/learn-proposals.mjs';
 import { backlogProjects } from './tickets.mjs';
 
 /** @param {string} path */
@@ -35,6 +36,12 @@ function groupStamps() {
 
 /** Cheap fingerprint of every file the board reads: stat only, no file is opened. */
 export function bankFingerprint() {
-  const parts = [...backlogProjects().flatMap(projectStamps), ...groupStamps(), stamp(syncCachePath(BANK))];
+  const parts = [
+    ...backlogProjects().flatMap(projectStamps),
+    ...groupStamps(),
+    stamp(syncCachePath(BANK)),
+    stamp(learnIndexPath(BANK)),
+    stamp(learnProposalsDir(BANK)),
+  ];
   return createHash('sha1').update(parts.join('\n')).digest('hex').slice(0, 16);
 }
