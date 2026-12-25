@@ -71,7 +71,6 @@ test('workerStates with lead stopped yields lead stopped and no live worker flag
     bank,
     orca: fakeOrca([leadWorker('stopped', 'dead')]),
     items: LEAD_ITEMS,
-    now: 5000,
   });
   assert.ok(ws);
   assert.equal(ws.get('item-1')?.leads.length, 1);
@@ -86,7 +85,6 @@ test('workerStates with a dead child reports N worker dead while a live lead sta
     bank,
     orca: fakeOrca(workers),
     items: LEAD_ITEMS,
-    now: 5000,
   });
   assert.ok(ws);
   const lead = ws.get('item-1')?.leads[0];
@@ -102,7 +100,6 @@ test('workerStates with a succeeded lead and no live workers reports no live wor
     bank,
     orca: fakeOrca([leadWorker('succeeded', 'dead')]),
     items: LEAD_ITEMS,
-    now: 5000,
   });
   assert.ok(ws);
   assert.equal(ws.get('item-1')?.leads[0].state, 'succeeded');
@@ -115,13 +112,12 @@ test('workerStates with a live lead yields no flags; missing orca and non-runnin
     bank,
     orca: fakeOrca([leadWorker('running', 'live')]),
     items: LEAD_ITEMS,
-    now: 5000,
   });
   assert.ok(ws);
   assert.deepEqual(workerFlags(ws.get('item-1'), 'running'), []);
   assert.deepEqual(workerFlags(ws.get('item-1'), 'ready'), []);
   assert.deepEqual(workerFlags(null, 'running'), []);
-  const none = await workerStates('p', { bank, orca: async () => null, items: LEAD_ITEMS, now: 5000 });
+  const none = await workerStates('p', { bank, orca: async () => null, items: LEAD_ITEMS });
   assert.equal(none, null);
 });
 

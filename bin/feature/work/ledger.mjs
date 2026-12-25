@@ -89,8 +89,8 @@ export function formatLedgerLines(rows, { cwd = process.cwd(), lookupPrs = prsBy
   });
 }
 
-/** @param {string[]} args @param {{ bank?: string, cwd?: string, env?: NodeJS.ProcessEnv, lookupPrs?: typeof prsByHead }} [opts] */
-function readSubcommand(args, { bank = BANK, cwd = process.cwd(), env = process.env, lookupPrs = prsByHead } = {}) {
+/** @param {string[]} args @param {{ bank?: string, cwd?: string, lookupPrs?: typeof prsByHead }} [opts] */
+function readSubcommand(args, { bank = BANK, cwd = process.cwd(), lookupPrs = prsByHead } = {}) {
   if (!existsSync(bank)) { console.error(NO_BANK); return 2; }
   const parsed = parseFlags(args);
   if (!parsed.ok) { console.error(usageError('ledger', `bank: ledger: ${/** @type {{ ok: false, error: string }} */ (parsed).error}\n${USAGE}`)); return 2; }
