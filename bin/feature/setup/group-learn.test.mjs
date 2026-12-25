@@ -872,6 +872,7 @@ test('shared-bot handoff warns as unsure when running only --group alpha', async
 
 const sortInputOf = async (setupOpts, messages, prepare) => {
   const env = setup(setupOpts);
+  if (typeof messages === 'function') messages = messages(env);
   prepare?.(env);
   const calls = [];
   const ask = async req => {
@@ -907,7 +908,7 @@ test('sort system tells the model to state only what the owner words say', async
 });
 
 test('sort input carries each agent reply beside its own flagged line', async () => {
-  const { env } = { env: setup() };
+  const env = setup();
   const messages = [
     { ...msg(env.repo, 'first words'), n: 1, before: 'reply one' },
     { ...msg(env.repo, 'second words'), n: 2, before: 'reply two' },
@@ -951,7 +952,7 @@ const withBots = (env, bots) => {
 };
 
 test('SOUL.md and MEMORY.md of each bot reach the sort input before the flagged lines', async () => {
-  const { env, sort } = await sortInputOf(undefined, [msg(setup().repo, 'x words')], e => {
+  const { env, sort } = await sortInputOf(undefined, e => [msg(e.repo, 'x words')], e => {
     const a = join(e.base, 'bot-a'), b = join(e.base, 'bot-b');
     for (const [d, tag] of [[a, 'a'], [b, 'b']]) {
       mkdirSync(d, { recursive: true });
