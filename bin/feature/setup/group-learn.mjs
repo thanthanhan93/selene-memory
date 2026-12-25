@@ -220,6 +220,7 @@ const SCAN_SYS = [
   'You read lines a coding agent overheard from the owner of a repo, each with the assistant reply just before it.',
   'Judge every line on its own.',
   'Flag a line only when the owner corrects the agent, states a constraint, gives a recommendation, or repeats a point.',
+  'Do not flag a message that only asks for information; a question that also corrects the agent, states a constraint, gives a recommendation, or repeats a point is still flagged.',
   'For each flagged line output exactly one line: <n> | <owner words> | <narrowest lesson>',
   'Never output the same n more than once; if a message has several points, put them on that one line.',
   'Output only those lines, or NONE.',
@@ -286,6 +287,8 @@ function sortSystem(name, max, otherGroups = []) {
     'A new line overrules a conflicting old line; never soften a line.',
     'Use the narrowest wording that keeps exact names, paths and ids.',
     'Never propose a dropped line again.',
+    "A proposed line states only what the owner's words say, read with the agent reply before them; add no idea, name or limit of your own.",
+    'Do not propose what the bot files already hold or limit; use REPEAT or DROP instead.',
     'DROP an order that covers only the task at hand; use UNSURE when the words do not settle whether it lasts.',
     'me.md proposals only; the owner applies them. Do not propose a line for me.md if me.md already covers it; use REPEAT or DROP instead.',
     'Use FACT for a fact the owner states about a system, table, tool or process (for example "table X now refreshes at 6h"); facts are listed for the group\'s bot to verify, never turned into guide lines or knowledge.',
@@ -377,6 +380,21 @@ function parseDirectives(text, messages, inboxItems) {
   return out;
 }
 
+function readBotFiles(group) {
+  const out = [];
+  for (const bot of group.bots) {
+    for (const file of ['SOUL.md', 'MEMORY.md']) {
+      const path = join(resolve(bot), file);
+      try { out.push({ path, text: readFileSync(path, 'utf8') }); }
+      catch (e) {
+        if (absentCode(/** @type {NodeJS.ErrnoException} */ (e)?.code)) continue;
+        console.error(`bank: group learn: ${path}: ${/** @type {Error} */ (e).message}`);
+      }
+    }
+  }
+  return out;
+}
+
 async function sortDirectives({ name, bank, group, messages, flags, inboxItems, files, cases, ask, otherGroups = [] }) {
   const byN = new Map(messages.map(m => [m.n, m]));
   const repoLabel = makeRepoLabel(group);
@@ -395,18 +413,21 @@ async function sortDirectives({ name, bank, group, messages, flags, inboxItems, 
   }
   const flaggedBlocks = flags.map(f => {
     const msg = byN.get(f.n) || {};
-    return `${f.n} | ${oneLine(f.words)} | ${oneLine(f.lesson)} | ${repoLabel(msg.cwd)} | ${msg.d || ''}`;
+    const reply = JSON.stringify(oneLine(msg.before)).replaceAll('|', '\\u007c');
+    return `${f.n} | ${oneLine(f.words)} | ${oneLine(f.lesson)} | ${repoLabel(msg.cwd)} | ${msg.d || ''} | ${reply}`;
   });
   const inboxBlocks = inboxItems.map(it => `${it.id} | ${oneLine(it.text)} | ${oneLine(it.text)} | ${name} | ${it.at}`);
   const mp = mePath(bank);
   const meText = existsSync(mp) ? readFileSync(mp, 'utf8').trim() : '';
+  const botSections = readBotFiles(group).map(b => `# bot file ${b.path} (read only)\n${b.text.trim() || '(empty)'}`);
   const sections = [
     `# me.md\n${meText || '(empty)'}`,
     `# guide.md\n${files.get('guide').text.trim() || '(empty)'}`,
   ];
   if (howtoBlocks.length) sections.push(`# howto files\n${howtoBlocks.join('\n\n')}`);
   sections.push(`# dropped lines (never propose again)\n${droppedLines.length ? droppedLines.map(l => `- ${l}`).join('\n') : '(none)'}`);
-  sections.push(`# flagged lines (n | owner words | lesson | repo | date)\n${flaggedBlocks.length ? flaggedBlocks.join('\n') : '(none)'}`);
+  sections.push(...botSections);
+  sections.push(`# flagged lines (n | owner words | lesson | repo | date | agent reply before, as a JSON string)\n${flaggedBlocks.length ? flaggedBlocks.join('\n') : '(none)'}`);
   sections.push(`# inbox lines (id | text | text | group | at)\n${inboxBlocks.length ? inboxBlocks.join('\n') : '(none)'}`);
   const max = cfg('group_memory.guide_max_chars');
   const res = await ask({ model: cfg('group_memory.learn_sort_model'), system: sortSystem(name, max, otherGroups), input: sections.join('\n\n') });
