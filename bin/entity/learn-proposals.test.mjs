@@ -10,6 +10,8 @@ import {
   learnIndexPath,
   ruleDedupKey,
   recordProposals,
+  recordProposalsWithRefs,
+  resolveDecisionHistory,
   explainProposals,
   decideProposals,
   orderDayProposals,
@@ -458,4 +460,134 @@ test('index rereads only day files whose size or mtimeMs changed', () => {
   writeFileSync(file, rows.map(r => JSON.stringify(r)).join('\n') + '\n');
 
   assert.deepEqual(listProposalDays({ bank }), [{ day: DAY, count: 1, waiting: 0 }]);
+});
+
+test('recordProposalsWithRefs persists explanations and merges sources idempotently on retry', () => {
+  const bank = makeBank();
+  const first = recordProposalsWithRefs(DAY, [{
+    group: 'alpha',
+    op: 'add',
+    target: 'groups/alpha/guide.md',
+    before: '',
+    text: '- Check setting first.',
+    ownerWords: 'Check setting before asking.',
+    agentReply: 'Should I turn it on?',
+    title: 'Kiểm tra cài đặt',
+    situation: 'Agent hỏi khi chưa kiểm tra.',
+    rule: 'Kiểm tra trước khi hỏi.',
+    reason: 'Tránh hỏi thừa.',
+    recommendation: 'accept',
+    answers: ['yes', 'yes', 'yes', 'yes'],
+    evidenceIds: ['ev:1111111111111111'],
+    sources: [{ sourceId: 'claude:s1:m1', evidenceRef: 'ev:1111111111111111', ownerWords: 'Check setting before asking.', agentReply: 'Should I turn it on?', at: AT }],
+    notChecked: [],
+    guidePointer: '',
+  }], { bank, now: AT });
+  assert.deepEqual(first.created, [{ day: DAY, number: 1 }]);
+  assert.deepEqual(first.updated, []);
+
+  const retrySame = recordProposalsWithRefs(DAY, [{
+    group: 'alpha',
+    op: 'add',
+    target: 'groups/alpha/guide.md',
+    before: '',
+    text: '- Check setting first.',
+    ownerWords: 'Check setting before asking.',
+    agentReply: 'Should I turn it on?',
+    title: 'Kiểm tra cài đặt',
+    situation: 'Agent hỏi khi chưa kiểm tra.',
+    rule: 'Kiểm tra trước khi hỏi.',
+    reason: 'Tránh hỏi thừa.',
+    recommendation: 'accept',
+    answers: ['yes', 'yes', 'yes', 'yes'],
+    evidenceIds: ['ev:1111111111111111'],
+    sources: [{ sourceId: 'claude:s1:m1', evidenceRef: 'ev:1111111111111111', ownerWords: 'Check setting before asking.', agentReply: 'Should I turn it on?', at: AT }],
+  }], { bank, now: AT });
+  assert.equal(retrySame.proposals.length, 1);
+  assert.deepEqual(retrySame.created, []);
+  assert.deepEqual(retrySame.updated, []);
+
+  const merged = recordProposalsWithRefs(DAY, [{
+    group: 'alpha',
+    op: 'add',
+    target: 'groups/alpha/guide.md',
+    before: '',
+    text: '- Check setting first.',
+    ownerWords: 'Always check setting first.',
+    agentReply: '',
+    evidenceIds: ['ev:2222222222222222'],
+    sources: [{ sourceId: 'claude:s2:m2', evidenceRef: 'ev:2222222222222222', ownerWords: 'Always check setting first.', agentReply: '', at: AT2 }],
+  }], { bank, now: AT2 });
+  assert.equal(merged.proposals.length, 1);
+  assert.deepEqual(merged.created, []);
+  assert.deepEqual(merged.updated, [{ day: DAY, number: 1 }]);
+  const p = merged.proposals[0];
+  assert.equal(p.title, 'Kiểm tra cài đặt');
+  assert.equal(p.recommendation, 'accept');
+  assert.deepEqual(p.answers, ['yes', 'yes', 'yes', 'yes']);
+  assert.deepEqual(p.evidenceIds, ['ev:1111111111111111', 'ev:2222222222222222']);
+  assert.equal(p.sources.length, 2);
+});
+
+test('resolveDecisionHistory resolves explicit decisions and returns unknown when history is missing', () => {
+  const proposals = [
+    {
+      day: '2026-12-10',
+      number: 2,
+      op: 'add',
+      targets: [{ group: 'alpha', target: 'groups/alpha/guide.md', before: '', text: '- Run tests before push.' }],
+      decision: { status: 'accepted', at: '2026-12-10T09:00:00.000Z' },
+    },
+    {
+      day: '2026-12-15',
+      number: 1,
+      op: 'add',
+      targets: [{ group: 'alpha', target: 'groups/alpha/guide.md', before: '', text: '- Skip lint.' }],
+      decision: { status: 'rejected', at: '2026-12-15T10:00:00.000Z', reason: 'Owner wants lint.' },
+    },
+  ];
+
+  const atIncidentAfter = resolveDecisionHistory(proposals, {
+    target: 'groups/alpha/guide.md',
+    text: '- Run tests before push.',
+    incidentAt: '2026-12-12T00:00:00.000Z',
+  });
+  assert.deepEqual(atIncidentAfter, {
+    ruleRevision: '2026-12-10#2',
+    scope: 'group:alpha',
+    effectiveAt: '2026-12-10T09:00:00.000Z',
+    priorDecision: { day: '2026-12-10', number: 2, status: 'accepted', at: '2026-12-10T09:00:00.000Z' },
+  });
+
+  const beforeAccepted = resolveDecisionHistory(proposals, {
+    target: 'groups/alpha/guide.md',
+    text: '- Run tests before push.',
+    incidentAt: '2026-12-09T00:00:00.000Z',
+  });
+  assert.deepEqual(beforeAccepted, {
+    ruleRevision: 'unknown',
+    scope: 'unknown',
+    effectiveAt: 'unknown',
+    priorDecision: null,
+  });
+
+  const rejected = resolveDecisionHistory(proposals, {
+    target: 'groups/alpha/guide.md',
+    text: '- Skip lint.',
+    incidentAt: '2026-12-20T00:00:00.000Z',
+  });
+  assert.equal(rejected.ruleRevision, '2026-12-15#1');
+  assert.equal(rejected.priorDecision.status, 'rejected');
+  assert.equal(rejected.priorDecision.reason, 'Owner wants lint.');
+
+  const missing = resolveDecisionHistory(proposals, {
+    target: 'groups/alpha/guide.md',
+    text: '- Rule never decided.',
+  });
+  assert.deepEqual(missing, {
+    ruleRevision: 'unknown',
+    scope: 'unknown',
+    effectiveAt: 'unknown',
+    priorDecision: null,
+  });
 });

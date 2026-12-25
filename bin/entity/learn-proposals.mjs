@@ -278,15 +278,112 @@ export function listProposalsByFile(target, { bank = BANK } = {}) {
   return out.sort((a, b) => b.day.localeCompare(a.day) || (Number(a.number) || 0) - (Number(b.number) || 0));
 }
 
+/** @param {string} target */
+function normTargetPath(target) {
+  return String(target ?? '').trim();
+}
+
+/** @param {Record<string, any>} item */
+function normalizeSourceEntry(item) {
+  if (!item || typeof item !== 'object') return null;
+  const out = {
+    ...(typeof item.sourceId === 'string' && item.sourceId ? { sourceId: item.sourceId } : {}),
+    ...(typeof item.evidenceRef === 'string' && item.evidenceRef ? { evidenceRef: item.evidenceRef } : {}),
+    ...(typeof item.ownerWords === 'string' ? { ownerWords: redact(item.ownerWords) } : {}),
+    ...(typeof item.agentReply === 'string' ? { agentReply: redact(item.agentReply) } : {}),
+    ...(typeof item.at === 'string' && item.at ? { at: item.at } : {}),
+    ...(typeof item.repo === 'string' && item.repo ? { repo: item.repo } : {}),
+    ...(typeof item.session === 'string' && item.session ? { session: item.session } : {}),
+  };
+  return Object.keys(out).length ? out : null;
+}
+
+/** @param {Record<string, any>} s */
+function sourceKey(s) {
+  if (s.sourceId) return `id:${s.sourceId}`;
+  if (s.evidenceRef) return `ev:${s.evidenceRef}`;
+  return `txt:${normRuleText(s.ownerWords)}:${s.at ?? ''}`;
+}
+
+/** @param {string[]} existing @param {string[]} incoming */
+function mergeUniqueStrings(existing, incoming) {
+  const out = Array.isArray(existing) ? [...existing] : [];
+  const seen = new Set(out);
+  let changed = false;
+  for (const v of incoming ?? []) {
+    if (typeof v !== 'string' || !v || seen.has(v)) continue;
+    seen.add(v);
+    out.push(v);
+    changed = true;
+  }
+  return { list: out, changed };
+}
+
+/** @param {Array<Record<string, any>>} existing @param {Array<Record<string, any>>} incoming */
+function mergeUniqueSources(existing, incoming) {
+  const out = Array.isArray(existing) ? [...existing] : [];
+  const seen = new Set(out.map(sourceKey));
+  let changed = false;
+  for (const raw of incoming ?? []) {
+    const norm = normalizeSourceEntry(raw);
+    if (!norm) continue;
+    const key = sourceKey(norm);
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push(norm);
+    changed = true;
+  }
+  return { list: out, changed };
+}
+
+/** @param {Record<string, any>} item */
+function normalizeTargetEntries(item) {
+  if (Array.isArray(item.targets) && item.targets.length > 0) {
+    return item.targets.map(t => ({
+      group: String(t.group ?? item.group),
+      target: String(t.target ?? ''),
+      before: String(t.before ?? ''),
+      text: String(t.text ?? ''),
+      ownerWords: redact(String(t.ownerWords ?? item.ownerWords ?? '')),
+      agentReply: redact(String(t.agentReply ?? item.agentReply ?? '')),
+    }));
+  }
+  return [{
+    group: String(item.group),
+    target: String(item.target),
+    before: String(item.before ?? ''),
+    text: String(item.text ?? ''),
+    ownerWords: redact(String(item.ownerWords ?? '')),
+    agentReply: redact(String(item.agentReply ?? '')),
+  }];
+}
+
+/** @param {Record<string, any>} item */
+function itemDedupKey(item, primaryEntry) {
+  const base = ruleDedupKey(item.op, primaryEntry.text, primaryEntry.before);
+  if (typeof item.guidePointer === 'string' && item.guidePointer.trim()) {
+    return `${base}\0ptr:${normRuleText(item.guidePointer)}`;
+  }
+  return base;
+}
+
 /** @param {string} day @param {Array<Record<string, any>>} items @param {{ bank?: string, now?: string }} [opts] */
-export function recordProposals(day, items, { bank = BANK, now = new Date().toISOString() } = {}) {
+export function recordProposalsWithRefs(day, items, { bank = BANK, now = new Date().toISOString() } = {}) {
   assertDay(day);
   if (!Array.isArray(items)) throw new Error('proposals items must be an array');
   for (const item of items) {
     if (!isPlainObject(item)) throw new Error('proposal item must be an object');
     if (!PROPOSAL_OPS.includes(item.op)) throw new Error(`invalid proposal op ${String(item.op)}`);
-    if (typeof item.group !== 'string' || !item.group) throw new Error('proposal group is required');
-    if (typeof item.target !== 'string' || !item.target) throw new Error('proposal target is required');
+    if (Array.isArray(item.targets) && item.targets.length > 0) {
+      for (const t of item.targets) {
+        if (!isPlainObject(t) || typeof t.group !== 'string' || !t.group || typeof t.target !== 'string' || !t.target) {
+          throw new Error('proposal target entry requires group and target');
+        }
+      }
+    } else {
+      if (typeof item.group !== 'string' || !item.group) throw new Error('proposal group is required');
+      if (typeof item.target !== 'string' || !item.target) throw new Error('proposal target is required');
+    }
     if (item.status !== undefined && !RECORD_STATUSES.includes(item.status)) {
       throw new Error(`invalid proposal status ${String(item.status)} (expected ${RECORD_STATUSES.join('|')})`);
     }
@@ -300,62 +397,173 @@ export function recordProposals(day, items, { bank = BANK, now = new Date().toIS
     for (const p of existing) {
       if (p.decision?.status === 'waiting') {
         const first = p.targets?.[0] ?? {};
-        byKey.set(ruleDedupKey(p.op, first.text, first.before), p);
+        byKey.set(itemDedupKey(p, first), p);
       }
       if (Number.isInteger(p.number) && p.number >= nextNumber) nextNumber = p.number + 1;
     }
     let changed = false;
+    /** @type {Array<{ day: string, number: number }>} */
+    const created = [];
+    /** @type {Array<{ day: string, number: number }>} */
+    const updated = [];
+    const seenUpdated = new Set();
+
     for (const item of items) {
-      const before = String(item.before ?? '');
-      const text = String(item.text ?? '');
-      const hits = [...secretHits(text), ...secretHits(before)];
+      const targetEntries = normalizeTargetEntries(item);
+      const hits = [];
+      for (const t of targetEntries) {
+        hits.push(...secretHits(t.text), ...secretHits(t.before));
+      }
       if (hits.length > 0) {
         const names = [...new Set(hits.map(h => h.name))];
-        console.error(`learn-proposals: skipped ${item.op} for ${item.group} (${item.target}): secret pattern ${names.join(', ')}`);
+        const first = targetEntries[0];
+        console.error(`learn-proposals: skipped ${item.op} for ${first.group} (${first.target}): secret pattern ${names.join(', ')}`);
         continue;
       }
       const status = item.status ?? 'waiting';
-      const entry = {
-        group: item.group,
-        target: item.target,
-        before,
-        text,
-        ownerWords: redact(String(item.ownerWords ?? '')),
-        agentReply: redact(String(item.agentReply ?? '')),
-      };
-      const key = ruleDedupKey(item.op, text, before);
+      const primary = targetEntries[0];
+      const key = itemDedupKey(item, primary);
+      const incomingEvidenceIds = Array.isArray(item.evidenceIds) ? item.evidenceIds.filter(x => typeof x === 'string' && x) : [];
+      const incomingNotChecked = Array.isArray(item.notChecked) ? item.notChecked.filter(x => typeof x === 'string' && x) : [];
+      const incomingSources = Array.isArray(item.sources) ? item.sources : [];
+
       if (status === 'waiting') {
         const match = byKey.get(key);
         if (match) {
-          const dup = match.targets.some(t => t.group === entry.group && t.target === entry.target && t.before === entry.before && t.text === entry.text);
-          if (!dup) {
-            match.targets.push(entry);
+          let recordChanged = false;
+          for (const entry of targetEntries) {
+            const dup = match.targets.some(t => t.group === entry.group && t.target === entry.target && t.before === entry.before && t.text === entry.text);
+            if (!dup) {
+              match.targets.push(entry);
+              recordChanged = true;
+            }
+          }
+          if (incomingEvidenceIds.length) {
+            const m = mergeUniqueStrings(match.evidenceIds, incomingEvidenceIds);
+            if (m.changed) { match.evidenceIds = m.list; recordChanged = true; }
+          }
+          if (incomingNotChecked.length) {
+            const m = mergeUniqueStrings(match.notChecked, incomingNotChecked);
+            if (m.changed) { match.notChecked = m.list; recordChanged = true; }
+          }
+          if (incomingSources.length) {
+            const m = mergeUniqueSources(match.sources, incomingSources);
+            if (m.changed) { match.sources = m.list; recordChanged = true; }
+          }
+          if (recordChanged) {
             changed = true;
+            if (!seenUpdated.has(match.number)) {
+              seenUpdated.add(match.number);
+              updated.push({ day, number: match.number });
+            }
           }
           continue;
         }
       }
+
       const record = {
         day,
         number: nextNumber++,
         op: item.op,
-        targets: [entry],
-        title: null,
-        situation: null,
-        rule: null,
-        reason: null,
-        recommendation: null,
+        targets: targetEntries,
+        title: typeof item.title === 'string' ? item.title : null,
+        situation: typeof item.situation === 'string' ? item.situation : null,
+        rule: typeof item.rule === 'string' ? item.rule : null,
+        reason: typeof item.reason === 'string' ? item.reason : null,
+        recommendation: (item.recommendation === 'accept' || item.recommendation === 'reject') ? item.recommendation : null,
+        ...(Array.isArray(item.answers) ? { answers: item.answers.slice(0, 4) } : {}),
+        ...(incomingEvidenceIds.length ? { evidenceIds: mergeUniqueStrings([], incomingEvidenceIds).list } : {}),
+        ...(incomingSources.length ? { sources: mergeUniqueSources([], incomingSources).list } : {}),
+        ...(incomingNotChecked.length ? { notChecked: mergeUniqueStrings([], incomingNotChecked).list } : {}),
+        ...(item.priorDecision && typeof item.priorDecision === 'object' ? { priorDecision: item.priorDecision } : {}),
+        ...(typeof item.guidePointer === 'string' && item.guidePointer.trim() ? { guidePointer: item.guidePointer.trim() } : {}),
         decision: { status, at: now },
       };
       existing.push(record);
+      created.push({ day, number: record.number });
       if (status === 'waiting') byKey.set(key, record);
       changed = true;
     }
-    if (!changed) return existing;
+    if (!changed) return { proposals: existing, created, updated };
     writeDayFile(file, existing);
     updateIndexForDay(day, existing, bank);
-    return existing;
+    return { proposals: existing, created, updated };
   });
+}
+
+/** @param {string} day @param {Array<Record<string, any>>} items @param {{ bank?: string, now?: string }} [opts] */
+export function recordProposals(day, items, opts = {}) {
+  return recordProposalsWithRefs(day, items, opts).proposals;
+}
+
+/** @param {{ bank?: string }} [opts] */
+export function listAllProposals({ bank = BANK } = {}) {
+  const out = [];
+  for (const day of listDayFiles(bank)) {
+    const file = proposalDayPath(day, bank);
+    if (!existsSync(file)) continue;
+    for (const p of readDayFile(file, day)) out.push(p);
+  }
+  return out;
+}
+
+/**
+ * Resolves rule revision, scope, effective time, and prior decision strictly from explicit proposal history.
+ * Returns `'unknown'` for missing history; never infers timing from file mtime, ingestion, or rule presence.
+ * @param {Array<Record<string, any>>} proposals
+ * @param {{ target: string, text?: string, before?: string, incidentAt?: string | null }} query
+ */
+export function resolveDecisionHistory(proposals, { target, text = '', before = '', incidentAt = null } = { target: '' }) {
+  const unknown = { ruleRevision: 'unknown', scope: 'unknown', effectiveAt: 'unknown', priorDecision: null };
+  if (!Array.isArray(proposals) || !target) return unknown;
+  const wantTarget = normTargetPath(target);
+  const wantText = normRuleText(text);
+  const wantBefore = normRuleText(before);
+  const incidentMs = typeof incidentAt === 'string' && Number.isFinite(Date.parse(incidentAt))
+    ? Date.parse(incidentAt)
+    : null;
+
+  const matches = [];
+  for (const p of proposals) {
+    if (!p || typeof p !== 'object') continue;
+    const status = p.decision?.status;
+    if (status !== 'accepted' && status !== 'rejected') continue;
+    const decidedAt = typeof p.decision?.at === 'string' && Number.isFinite(Date.parse(p.decision.at))
+      ? p.decision.at
+      : null;
+    if (!decidedAt) continue;
+    if (incidentMs !== null && Date.parse(decidedAt) > incidentMs) continue;
+    const targets = Array.isArray(p.targets) ? p.targets : [];
+    const hit = targets.find(t => {
+      if (!t || normTargetPath(t.target) !== wantTarget) return false;
+      const tText = normRuleText(t.text);
+      const tBefore = normRuleText(t.before);
+      if (wantText && tText === wantText) return true;
+      if (wantBefore && (tText === wantBefore || tBefore === wantBefore)) return true;
+      if (!wantText && !wantBefore) return true;
+      return false;
+    });
+    if (!hit) continue;
+    matches.push({ proposal: p, hit, decidedAt, decidedMs: Date.parse(decidedAt) });
+  }
+
+  if (!matches.length) return unknown;
+  matches.sort((a, b) => b.decidedMs - a.decidedMs || (Number(b.proposal.number) || 0) - (Number(a.proposal.number) || 0));
+  const best = matches[0];
+  const p = best.proposal;
+  const scope = wantTarget === 'me.md' ? 'global' : (best.hit.group ? `group:${best.hit.group}` : 'unknown');
+  return {
+    ruleRevision: `${p.day}#${p.number}`,
+    scope,
+    effectiveAt: best.decidedAt,
+    priorDecision: {
+      day: p.day,
+      number: p.number,
+      status: p.decision.status,
+      at: best.decidedAt,
+      ...(typeof p.decision.reason === 'string' && p.decision.reason ? { reason: p.decision.reason } : {}),
+    },
+  };
 }
 
 /** @param {string} day @param {{ bank?: string }} [opts] */

@@ -425,3 +425,55 @@ test('applyDecisionsBatch acquires group write lock and does not overwrite while
     assert.equal(readDayProposals(DAY, { bank })[0].decision.status, 'waiting');
   });
 });
+
+test('paired new howto page and guide pointer share one proposal and apply or revert together', () => {
+  const { bank } = makeBank();
+  const guide = join(bank, 'groups', 'alpha', 'guide.md');
+  const howto = join(bank, 'groups', 'alpha', 'howto', 'deploy-check.md');
+  writeFileSync(guide, '# Alpha\n');
+
+  recordProposals(DAY, [{
+    op: 'add',
+    targets: [
+      { group: 'alpha', target: 'groups/alpha/howto/deploy-check.md', before: '', text: '- Verify staging health before prod.' },
+      { group: 'alpha', target: 'groups/alpha/guide.md', before: '', text: '- When deploying, read ~/bank/groups/alpha/howto/deploy-check.md first.' },
+    ],
+    guidePointer: '- When deploying, read ~/bank/groups/alpha/howto/deploy-check.md first.',
+  }], { bank, now: AT });
+
+  assert.equal(existsSync(howto), false);
+  const acceptRes = applyDecisionsBatch(DAY, { numbers: [1], status: 'accepted', at: AT }, { bank });
+  assert.equal(acceptRes.ok, true);
+  assert.equal(readFileSync(howto, 'utf8'), '- Verify staging health before prod.\n');
+  assert.equal(readFileSync(guide, 'utf8'), '# Alpha\n- When deploying, read ~/bank/groups/alpha/howto/deploy-check.md first.\n');
+
+  const revertRes = applyDecisionsBatch(DAY, { numbers: [1], status: 'waiting', at: AT }, { bank });
+  assert.equal(revertRes.ok, true);
+  assert.equal(readFileSync(howto, 'utf8'), '');
+  assert.equal(readFileSync(guide, 'utf8'), '# Alpha\n');
+});
+
+test('paired howto and guide pointer write neither file when one target fails validation', () => {
+  const { bank } = makeBank();
+  const guide = join(bank, 'groups', 'alpha', 'guide.md');
+  const howto = join(bank, 'groups', 'alpha', 'howto', 'bad-secret.md');
+  writeFileSync(guide, '# Alpha\n');
+
+  recordProposals(DAY, [{
+    op: 'add',
+    targets: [
+      { group: 'alpha', target: 'groups/alpha/howto/bad-secret.md', before: '', text: '- Safe howto rule.' },
+      { group: 'alpha', target: 'groups/alpha/guide.md', before: '', text: '../escape.md' },
+    ],
+  }], { bank, now: AT });
+
+  const stored = readDayProposals(DAY, { bank });
+  stored[0].targets[1].target = 'groups/alpha/../../outside.md';
+  writeFileSync(join(bank, 'groups', 'learn', `${DAY}.jsonl`), JSON.stringify(stored[0]) + '\n');
+
+  const res = applyDecisionsBatch(DAY, { numbers: [1], status: 'accepted', at: AT }, { bank });
+  assert.equal(res.ok, false);
+  assert.equal(existsSync(howto), false);
+  assert.equal(readFileSync(guide, 'utf8'), '# Alpha\n');
+  assert.equal(readDayProposals(DAY, { bank })[0].decision.status, 'waiting');
+});
