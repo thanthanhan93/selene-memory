@@ -14,7 +14,7 @@ const BANK_REF = fileURLToPath(new URL('../../../prompts/protocol', import.meta.
 /** @param {string} t */
 const resolve = t => t.trim().replaceAll('${MEMORY_BANK:-$HOME/bank}', BANK).replaceAll('${BANK_BIN}', BANK_BIN).replaceAll('${BANK_REF}', BANK_REF);
 export const groupProtocol = () => resolve(load2(GROUP_PROTOCOL));
-export const PROTOCOL_PART_LIMIT = 10000;
+const PROTOCOL_PART_LIMIT = 10000;
 
 const CLIS = ['claude', 'opencode', 'agy'];
 const WORKER_SUBS = ['rules', 'protocol'];

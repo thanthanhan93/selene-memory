@@ -14,7 +14,7 @@ import { readStdin } from '../../infra/stdin.mjs';
 const REVIEWER_ROLES = new Set(['reviewer']);
 const GENERIC_WORKER_TYPES = new Set(['poteto-agent']);
 /** Role a later dispatch row cannot beat: unknown, the generic subagent role, or a generic worker type. @param {unknown} role */
-export const isRefinableRole = role => role === '?' || role === GENERIC_ROLE || GENERIC_WORKER_TYPES.has(/** @type {string} */ (role));
+const isRefinableRole = role => role === '?' || role === GENERIC_ROLE || GENERIC_WORKER_TYPES.has(/** @type {string} */ (role));
 const AGENT_TYPE_ROLES = /** @type {Record<string, string>} */ ({
   'thermo-nuclear-code-quality-review-subagent': 'reviewer',
   'thermo-nuclear-review-subagent': 'reviewer',
@@ -49,7 +49,7 @@ const ROLE_MARKER_RE = /prompts\/commands\/lead\/SKILL\.md|^[ \t]*\/lead[ \t]+[a
 
 /** Role a worker task spec names: its first lead marker (lead skill path, `/lead <id>`) or valid `prompts/agents/<role>.md`; `?` when none.
  * @param {unknown} specText */
-export function roleFromSpec(specText) {
+function roleFromSpec(specText) {
   for (const m of String(specText ?? '').matchAll(ROLE_MARKER_RE)) {
     if (m[1] === undefined) return 'lead';
     const role = normalizeRole(m[1]);
@@ -59,7 +59,7 @@ export function roleFromSpec(specText) {
 }
 
 /** @param {unknown} text */
-export function parseReportFields(text) {
+function parseReportFields(text) {
   const s = String(text ?? '').replace(/\\r\\n|\\n/g, '\n');
   const stripBold = (/** @type {string} */ v) => v.trim().replace(/^\*{1,2}|\*{1,2}$/g, '').trim();
   const commitMatch = s.match(/^\*{0,2}COMMIT\*{0,2}:\*{0,2}\s*\*{0,2}([0-9a-f]{7,40})\b/mi);
@@ -810,7 +810,7 @@ const readCliFlag = (tokens, name, assignments) => {
  * @param {Record<string, unknown>} event
  * @param {{ cli?: string, bank?: string, env?: NodeJS.ProcessEnv }} [opts]
  */
-export function processLedgerHook(event, { cli: cliArg, bank = BANK, env = process.env } = {}) {
+function processLedgerHook(event, { cli: cliArg, bank = BANK, env = process.env } = {}) {
   if (!event || typeof event !== 'object' || Array.isArray(event) || !existsSync(bank)) return;
   const cli = /** @type {string} */ (cliArg || event.cli || '?');
   const cwd = /** @type {string} */ (event.cwd || process.cwd());

@@ -8,7 +8,7 @@ import { tryJson, writeJson } from '../infra/util.mjs';
 import { cacheRoot, initCacheDir } from './cache.mjs';
 import { BOTS, BOT_CONFIG_FILE, orcaBotsDir } from './bot.mjs';
 
-export const ROLE_MODES = /** @type {Record<string, 'main' | 'worker'>} */ ({
+const ROLE_MODES = /** @type {Record<string, 'main' | 'worker'>} */ ({
   lead: 'main',
   bot: 'main',
   dispatcher: 'main',
@@ -26,11 +26,11 @@ export const roleMode = role => (typeof role === 'string' && Object.hasOwn(ROLE_
 /** @param {any} role */
 export const isWorkerRole = role => roleMode(role) === 'worker';
 
-export const HANDLE_RE = /^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$/;
+const HANDLE_RE = /^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$/;
 /** @param {any} h */
 export const isValidHandle = h => typeof h === 'string' && HANDLE_RE.test(h);
 export const orcaTerminalHandle = (env = process.env) => String(env.ORCA_TERMINAL_HANDLE || '').trim();
-export const isOrcaLaunch = (env = process.env) => Boolean(String(env.ORCA_AGENT_LAUNCH || '').trim());
+const isOrcaLaunch = (env = process.env) => Boolean(String(env.ORCA_AGENT_LAUNCH || '').trim());
 
 /** @param {{ handle?: string, sessionId?: string }} [opts] */
 export function isOrcaDispatched({ handle = '', sessionId = '' } = {}) {
@@ -46,12 +46,12 @@ export function isOrcaDispatched({ handle = '', sessionId = '' } = {}) {
       || (structuredId && w.resource?.endpointIncarnation === structuredId)));
 }
 
-export const roleMapDir = (bank = BANK) => join(cacheRoot(bank), 'role-map');
+const roleMapDir = (bank = BANK) => join(cacheRoot(bank), 'role-map');
 /** @param {string} handle @param {string} [bank] */
-export const roleEntryPath = (handle, bank = BANK) => (isValidHandle(handle) ? join(roleMapDir(bank), `${handle}.json`) : '');
-export const roleMissLogPath = (bank = BANK) => join(cacheRoot(bank), 'role-map-misses.jsonl');
-export const spawningMarkerPath = (bank = BANK) => join(cacheRoot(bank), 'role-map-spawning');
-export const workerSessionsPath = (bank = BANK) => join(cacheRoot(bank), 'role-map-worker-sessions');
+const roleEntryPath = (handle, bank = BANK) => (isValidHandle(handle) ? join(roleMapDir(bank), `${handle}.json`) : '');
+const roleMissLogPath = (bank = BANK) => join(cacheRoot(bank), 'role-map-misses.jsonl');
+const spawningMarkerPath = (bank = BANK) => join(cacheRoot(bank), 'role-map-spawning');
+const workerSessionsPath = (bank = BANK) => join(cacheRoot(bank), 'role-map-worker-sessions');
 
 /** @param {{ bank?: string, now?: number }} [opts] */
 export function writeSpawningMarker({ bank = BANK, now = Date.now() } = {}) {
@@ -65,7 +65,7 @@ export function writeSpawningMarker({ bank = BANK, now = Date.now() } = {}) {
 }
 
 /** @param {{ bank?: string, now?: number, windowMs?: number }} [opts] */
-export function spawningMarkerFresh({ bank = BANK, now = Date.now(), windowMs = cfg('timeouts.role_map_spawning_ms') } = {}) {
+function spawningMarkerFresh({ bank = BANK, now = Date.now(), windowMs = cfg('timeouts.role_map_spawning_ms') } = {}) {
   let raw = '';
   try { raw = readFileSync(spawningMarkerPath(bank), 'utf8').trim(); } catch {}
   if (!raw) return false;
@@ -104,7 +104,7 @@ export function readRoleEntry(handle, bank = BANK) {
 }
 
 /** @param {string} handle @param {string} [bank] */
-export const launchEntryPath = (handle, bank = BANK) => (isValidHandle(handle) ? join(roleMapDir(bank), `${handle}.launch.json`) : '');
+const launchEntryPath = (handle, bank = BANK) => (isValidHandle(handle) ? join(roleMapDir(bank), `${handle}.launch.json`) : '');
 
 /** @param {string} handle @param {{ cli?: string, model?: string, worktree?: string, bank?: string, now?: number }} [opts] */
 export function writeLaunchEntry(handle, { cli = '', model = '', worktree = '', bank = BANK, now = Date.now() } = {}) {
@@ -137,7 +137,7 @@ export function readLaunchEntry(handle, bank = BANK) {
 }
 
 /** @param {{ handle?: string, waitedMs?: number, source?: string, bank?: string, now?: number }} [opts] */
-export function recordRoleMiss({ handle, waitedMs = 0, source = '', bank = BANK, now = Date.now() } = {}) {
+function recordRoleMiss({ handle, waitedMs = 0, source = '', bank = BANK, now = Date.now() } = {}) {
   console.error(`bank: role-map: miss for ${handle || '(empty)'} after ${waitedMs}ms${source ? ` (${source})` : ''}; failing open to main`);
   if (!existsSync(bank)) return;
   try {
@@ -150,7 +150,7 @@ export function recordRoleMiss({ handle, waitedMs = 0, source = '', bank = BANK,
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 
 /** @param {string} handle @param {{ bank?: string, waitMs?: number, pollMs?: number, spawningMs?: number, poll?: boolean, logMiss?: boolean, source?: string }} [opts] */
-export async function resolveHandleRole(handle, {
+async function resolveHandleRole(handle, {
   bank = BANK,
   waitMs = cfg('timeouts.role_map_wait_ms'),
   pollMs = cfg('timeouts.role_map_poll_ms'),

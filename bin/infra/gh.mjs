@@ -1,7 +1,7 @@
 import { execFileSync } from 'node:child_process';
 import { cfg } from './config.mjs';
 
-export const ghMs = () => cfg('timeouts.gh_ms');
+const ghMs = () => cfg('timeouts.gh_ms');
 
 /** @param {string} cwd @param {string[]} args @param {number} [timeout] */
 const ghJson = (cwd, args, timeout = ghMs()) => {

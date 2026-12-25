@@ -23,7 +23,7 @@ const SECTION_TITLES = {
  */
 
 /** @param {string} name */
-export const helpHint = name => `; run "bank ${name} --help"`;
+const helpHint = name => `; run "bank ${name} --help"`;
 
 /** @param {string} name @param {string} message */
 export const usageError = (name, message) => `${message}${helpHint(name)}`;

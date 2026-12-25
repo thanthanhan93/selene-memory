@@ -29,7 +29,7 @@ const under = (p, dir) => p === dir || p.startsWith(dir + sep);
 const isString = v => typeof v === 'string';
 
 /** @param {unknown} value @returns {{ repos: string[], bots: string[], autoApply: boolean } | null} */
-export function groupShape(value) {
+function groupShape(value) {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
   const g = /** @type {Record<string, unknown>} */ (value);
   if (!Array.isArray(g.repos) || !Array.isArray(g.bots)) return null;
@@ -426,7 +426,7 @@ export function groupNotebook(name, bank = BANK) {
 
 const absentCode = code => code === 'ENOENT' || code === 'ENOTDIR';
 
-export function groupDirStat(name, bank) {
+function groupDirStat(name, bank) {
   try { return { stat: lstatSync(groupDir(name, bank)) }; }
   catch (e) {
     if (absentCode(/** @type {NodeJS.ErrnoException} */ (e)?.code)) return { missing: true };
@@ -447,7 +447,7 @@ export function missingGroupError(name, bank) {
   return `group ${name}: invalid group.json`;
 }
 
-export function isGroupEntry(root, entry) {
+function isGroupEntry(root, entry) {
   if (!entry.isDirectory()) return false;
   const groupFile = join(root, entry.name, 'group.json');
   try { lstatSync(groupFile); return true; }

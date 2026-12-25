@@ -143,7 +143,7 @@ function marketplaceNeedsMigration(claudeDir, stageDir) {
  * @param {string} claudeDir
  * @param {{ dry: boolean, say: (st: string, p: string, t?: string) => void }} ctx
  */
-export function prunePluginCache(claudeDir, ctx) {
+function prunePluginCache(claudeDir, ctx) {
   const cacheRoot = join(claudeDir, 'plugins', 'cache', MARKETPLACE_NAME, MARKETPLACE_NAME);
   if (!existsSync(cacheRoot)) return;
   const installed = tryJson(join(claudeDir, 'plugins', 'installed_plugins.json'));

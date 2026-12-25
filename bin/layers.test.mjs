@@ -1,0 +1,491 @@
+// layers contract: enforces bin/ folder layers, import direction, import cycles, cross-domain feature/ edges, and test-only/unused exports. Used by: node --test bin/
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
+import { tmpdir } from 'node:os';
+import { dirname, join, relative, resolve, sep } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const req = createRequire(import.meta.url);
+const eslintReq = createRequire(req.resolve('eslint'));
+const espree = eslintReq('espree');
+
+const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
+const ALLOWED_BIN_DIRS = new Set(['cmd', 'feature', 'entity', 'infra', 'testkit']);
+const ALLOWED_BIN_ROOT_FILES = new Set(['bank.mjs', 'registry.mjs']);
+const SCAN_DIRS = ['bin', 'tools', 'guards', 'adapters', 'plugin'];
+const SKIP_DIRS = new Set(['node_modules', '.cache', '.worktrees', '.git']);
+
+const ACTION_LEDGER_REASON = 'test checks CLI detection and ledger file path layout';
+const GUARD_SIGNAL_REASON = 'test checks signal constants, sid sanitizing, and dir path';
+const LEARN_PROPOSALS_REASON = 'test checks proposal/index paths, dedup key, and index rebuild';
+const ROLE_MAP_REASON = 'test stages session-handle files directly under the handle dir';
+const CHECK_REASON = 'test asserts checkData, protocolProblems, and formatCheck output directly';
+
+export const EXPORT_ALLOWLIST = [
+  { file: 'bin/entity/action-ledger.mjs', name: 'detectCli', reason: ACTION_LEDGER_REASON },
+  { file: 'bin/entity/action-ledger.mjs', name: 'actionLedgerDir', reason: ACTION_LEDGER_REASON },
+  { file: 'bin/entity/action-ledger.mjs', name: 'actionLedgerFile', reason: ACTION_LEDGER_REASON },
+  { file: 'bin/entity/bot.mjs', name: 'BOT_SOUL_GENERATED_LINE', reason: 'test asserts generated SOUL header text' },
+  { file: 'bin/entity/bot.mjs', name: 'readBotConfig', reason: 'test verifies bot config parsing and defaults' },
+  { file: 'bin/entity/group-memory.mjs', name: 'readInbox', reason: 'test checks malformed inbox lines are skipped' },
+  { file: 'bin/entity/guard-lint.mjs', name: 'witnessProblem', reason: 'test checks witness validation rules directly' },
+  { file: 'bin/entity/guard-signal.mjs', name: 'SIGNAL_KINDS', reason: GUARD_SIGNAL_REASON },
+  { file: 'bin/entity/guard-signal.mjs', name: 'DETAIL_MAX', reason: GUARD_SIGNAL_REASON },
+  { file: 'bin/entity/guard-signal.mjs', name: 'sidSafe', reason: GUARD_SIGNAL_REASON },
+  { file: 'bin/entity/guard-signal.mjs', name: 'signalDir', reason: GUARD_SIGNAL_REASON },
+  { file: 'bin/entity/guard.mjs', name: 'guardsDir', reason: 'test checks guards dir path resolves to <root>/guards' },
+  { file: 'bin/entity/guard.mjs', name: 'declVersion', reason: 'test checks 8-hex declaration hash stability' },
+  { file: 'bin/entity/learn-proposals.mjs', name: 'learnProposalsDir', reason: LEARN_PROPOSALS_REASON },
+  { file: 'bin/entity/learn-proposals.mjs', name: 'proposalDayPath', reason: LEARN_PROPOSALS_REASON },
+  { file: 'bin/entity/learn-proposals.mjs', name: 'learnIndexPath', reason: LEARN_PROPOSALS_REASON },
+  { file: 'bin/entity/learn-proposals.mjs', name: 'ruleDedupKey', reason: LEARN_PROPOSALS_REASON },
+  { file: 'bin/entity/learn-proposals.mjs', name: 'rebuildLearnIndex', reason: LEARN_PROPOSALS_REASON },
+  { file: 'bin/entity/learn-proposals.mjs', name: 'readLearnIndex', reason: LEARN_PROPOSALS_REASON },
+  { file: 'bin/entity/log-list.mjs', name: 'recentData', reason: 'test imports it dynamically in evalIn subprocess' },
+  { file: 'bin/entity/log.mjs', name: 'setClosedFrontmatter', reason: 'test checks closed-stamp frontmatter round trip' },
+  { file: 'bin/entity/note.mjs', name: 'factSources', reason: 'test checks fact source extraction helper' },
+  { file: 'bin/entity/note.mjs', name: 'SUMMARY_MAX', reason: 'test checks summary warning threshold boundary' },
+  { file: 'bin/entity/pstack-models.mjs', name: 'modelNames', reason: 'test checks panel splitting and effort/variant stripping' },
+  { file: 'bin/entity/role-map.mjs', name: 'sessionHandleDir', reason: ROLE_MAP_REASON },
+  { file: 'bin/entity/role-map.mjs', name: 'sessionHandlePath', reason: ROLE_MAP_REASON },
+  { file: 'bin/feature/bank/check.mjs', name: 'protocolProblems', reason: CHECK_REASON },
+  { file: 'bin/feature/bank/check.mjs', name: 'checkData', reason: CHECK_REASON },
+  { file: 'bin/feature/bank/check.mjs', name: 'formatCheck', reason: CHECK_REASON },
+  { file: 'bin/feature/group/learn-model.mjs', name: 'askAgy', reason: 'test checks agy stream-json stdin handling' },
+  { file: 'bin/feature/group/learn.mjs', name: 'learnGroup', reason: 'test drives single-group learn flow directly' },
+  { file: 'bin/feature/setup/setup-pstack.mjs', name: 'orcaClaudeProfilesDir', reason: 'test checks ORCA_USER_DATA_PATH override' },
+  { file: 'bin/feature/work/ledger.mjs', name: 'formatLedgerLines', reason: 'test checks ledger column and empty-state formatting' },
+  { file: 'bin/infra/config.mjs', name: 'cfgDefault', reason: 'not used in its own file; kept next to config.mjs entry() so tests read defaults.json through one owner' },
+  { file: 'bin/infra/secrets.mjs', name: 'SECRET_PATTERNS', reason: 'test looks up individual regex patterns by label' },
+];
+
+const toPosix = p => p.split(sep).join('/');
+
+const isTestHelper = rel =>
+  rel.endsWith('.test.mjs') ||
+  rel.startsWith('bin/testkit/') ||
+  rel === 'bin/testkit.mjs' ||
+  rel === 'bin/feature/setup/setup-helpers.mjs' ||
+  rel === 'adapters/opencode/harness.mjs';
+
+const isExportCheckExcluded = rel =>
+  rel === 'bin/bank.mjs' ||
+  rel === 'bin/registry.mjs' ||
+  rel.startsWith('bin/cmd/');
+
+function walk(dir, out = []) {
+  if (!existsSync(dir)) return out;
+  for (const e of readdirSync(dir, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name))) {
+    if (SKIP_DIRS.has(e.name)) continue;
+    const full = join(dir, e.name);
+    if (e.isDirectory()) walk(full, out);
+    else if (e.isFile() && (e.name.endsWith('.mjs') || e.name.endsWith('.js'))) out.push(full);
+  }
+  return out;
+}
+
+function resolveImport(fromFile, spec) {
+  if (!spec.startsWith('.')) return null;
+  const base = resolve(dirname(fromFile), spec);
+  for (const cand of [base, `${base}.mjs`, `${base}.js`, join(base, 'index.mjs'), join(base, 'index.js')]) {
+    if (existsSync(cand) && statSync(cand).isFile()) return cand;
+  }
+  return null;
+}
+
+function extractPatNames(node, out) {
+  if (!node) return;
+  switch (node.type) {
+    case 'Identifier':
+      out.push(node.name);
+      break;
+    case 'ObjectPattern':
+      for (const p of node.properties) extractPatNames(p.type === 'RestElement' ? p.argument : p.value, out);
+      break;
+    case 'ArrayPattern':
+      for (const e of node.elements) extractPatNames(e, out);
+      break;
+    case 'AssignmentPattern':
+      extractPatNames(node.left, out);
+      break;
+    case 'RestElement':
+      extractPatNames(node.argument, out);
+      break;
+  }
+}
+
+function walkAst(node, fn) {
+  if (!node || typeof node !== 'object') return;
+  fn(node);
+  for (const k of Object.keys(node)) {
+    if (k === 'parent' || k === 'loc' || k === 'range') continue;
+    const v = node[k];
+    if (Array.isArray(v)) {
+      for (const c of v) {
+        if (c && typeof c.type === 'string') walkAst(c, fn);
+      }
+    } else if (v && typeof v.type === 'string') {
+      walkAst(v, fn);
+    }
+  }
+}
+
+function analyzeModule(file, rel) {
+  if (rel.startsWith('plugin/ui/')) return { imports: [], exports: [] };
+  const code = readFileSync(file, 'utf8');
+  const ast = espree.parse(code, { ecmaVersion: 'latest', sourceType: 'module', loc: true });
+  const imports = [];
+  const exports = [];
+  for (const stmt of ast.body) {
+    if (stmt.type === 'ImportDeclaration') {
+      const spec = stmt.source.value;
+      const names = [];
+      for (const s of stmt.specifiers) {
+        if (s.type === 'ImportDefaultSpecifier') names.push('default');
+        else if (s.type === 'ImportNamespaceSpecifier') names.push('*');
+        else if (s.type === 'ImportSpecifier') names.push(s.imported.type === 'Identifier' ? s.imported.name : s.imported.value);
+      }
+      imports.push({ spec, names, line: stmt.loc.start.line });
+    } else if (stmt.type === 'ExportAllDeclaration') {
+      const spec = stmt.source.value;
+      imports.push({ spec, names: ['*'], line: stmt.loc.start.line });
+      if (stmt.exported) exports.push(stmt.exported.type === 'Identifier' ? stmt.exported.name : stmt.exported.value);
+    } else if (stmt.type === 'ExportNamedDeclaration') {
+      if (stmt.source) {
+        const spec = stmt.source.value;
+        const names = stmt.specifiers.map(s => s.local.type === 'Identifier' ? s.local.name : s.local.value);
+        imports.push({ spec, names, line: stmt.loc.start.line });
+      }
+      if (stmt.declaration) {
+        const d = stmt.declaration;
+        if ((d.type === 'FunctionDeclaration' || d.type === 'ClassDeclaration') && d.id) exports.push(d.id.name);
+        else if (d.type === 'VariableDeclaration') {
+          for (const decl of d.declarations) extractPatNames(decl.id, exports);
+        }
+      }
+      for (const s of stmt.specifiers) {
+        exports.push(s.exported.type === 'Identifier' ? s.exported.name : s.exported.value);
+      }
+    } else if (stmt.type === 'ExportDefaultDeclaration') {
+      exports.push('default');
+    }
+  }
+  walkAst(ast, node => {
+    if (node.type === 'ImportExpression' && node.source?.type === 'Literal' && typeof node.source.value === 'string') {
+      imports.push({ spec: node.source.value, names: ['*'], line: node.loc.start.line });
+    }
+  });
+  return { imports, exports };
+}
+
+function layerRank(rel) {
+  if (rel === 'bin/bank.mjs' || rel === 'bin/registry.mjs' || rel.startsWith('bin/cmd/')) return { rank: 0, name: 'cmd' };
+  if (rel.startsWith('bin/feature/')) return { rank: 1, name: 'feature' };
+  if (rel.startsWith('bin/entity/')) return { rank: 2, name: 'entity' };
+  if (rel.startsWith('bin/infra/')) return { rank: 3, name: 'infra' };
+  return null;
+}
+
+function featureDomain(rel) {
+  const m = /^bin\/feature\/([^/]+)\//.exec(rel);
+  return m ? m[1] : null;
+}
+
+function isAllowedCrossDomain(fromRel, toRel) {
+  const fromDomain = featureDomain(fromRel);
+  const toDomain = featureDomain(toRel);
+  if (!fromDomain || !toDomain || fromDomain === toDomain) return true;
+  if (fromRel === 'bin/feature/bank/check.mjs' && toDomain === 'guard') return true;
+  if (fromRel === 'bin/feature/bank/check.mjs' && toDomain === 'session') return true;
+  if (fromDomain === 'setup' && toRel === 'bin/feature/bank/check.mjs') return true;
+  return false;
+}
+
+function findCycles(graph) {
+  const cycles = [];
+  const seenKeys = new Set();
+  const state = new Map();
+  const stack = [];
+  const indexInStack = new Map();
+
+  const dfs = node => {
+    state.set(node, 1);
+    indexInStack.set(node, stack.length);
+    stack.push(node);
+    for (const next of graph.get(node) ?? []) {
+      const s = state.get(next) ?? 0;
+      if (s === 0) {
+        dfs(next);
+      } else if (s === 1) {
+        const start = indexInStack.get(next);
+        const loop = stack.slice(start);
+        const key = [...loop].sort().join('\0');
+        if (!seenKeys.has(key)) {
+          seenKeys.add(key);
+          cycles.push([...loop, next]);
+        }
+      }
+    }
+    stack.pop();
+    indexInStack.delete(node);
+    state.set(node, 2);
+  };
+
+  for (const node of [...graph.keys()].sort()) {
+    if ((state.get(node) ?? 0) === 0) dfs(node);
+  }
+  return cycles;
+}
+
+export function checkLayers(rootDir, { allowlist = EXPORT_ALLOWLIST } = {}) {
+  const violations = [];
+  const binDir = join(rootDir, 'bin');
+
+  if (existsSync(binDir)) {
+    for (const e of readdirSync(binDir, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name))) {
+      if (e.isDirectory() && !ALLOWED_BIN_DIRS.has(e.name)) {
+        violations.push(`folder outside allowed layers: bin/${e.name}/`);
+      } else if (e.isFile() && !isTestHelper(`bin/${e.name}`) && !ALLOWED_BIN_ROOT_FILES.has(e.name)) {
+        violations.push(`production file directly in bin/: bin/${e.name}`);
+      }
+    }
+  }
+
+  const allowedExports = new Map();
+  for (const entry of allowlist) {
+    if (!entry || typeof entry.file !== 'string' || typeof entry.name !== 'string' || typeof entry.reason !== 'string' || !entry.reason.trim()) {
+      violations.push(`allowlist entry missing non-empty reason: ${entry?.file ?? '?'}::${entry?.name ?? '?'}`);
+      continue;
+    }
+    allowedExports.set(`${entry.file}::${entry.name}`, entry.reason);
+  }
+
+  const allFiles = SCAN_DIRS.flatMap(d => walk(join(rootDir, d)));
+  const parsed = new Map();
+  const prodUsed = new Map();
+  const testUsed = new Map();
+  const addUse = (map, targetRel, name) => {
+    if (!map.has(targetRel)) map.set(targetRel, new Set());
+    map.get(targetRel).add(name);
+  };
+
+  for (const file of allFiles) {
+    const rel = toPosix(relative(rootDir, file));
+    const info = analyzeModule(file, rel);
+    parsed.set(rel, info);
+    const targetMap = isTestHelper(rel) ? testUsed : prodUsed;
+    for (const imp of info.imports) {
+      const resolved = resolveImport(file, imp.spec);
+      if (!resolved) continue;
+      const targetRel = toPosix(relative(rootDir, resolved));
+      if (imp.names.length === 0) addUse(targetMap, targetRel, '*');
+      for (const n of imp.names) addUse(targetMap, targetRel, n);
+    }
+  }
+
+  const prodBin = [...parsed.keys()].filter(r => r.startsWith('bin/') && !isTestHelper(r)).sort();
+  const graph = new Map();
+
+  for (const rel of prodBin) {
+    const info = parsed.get(rel);
+    const full = join(rootDir, rel);
+    const fromLayer = layerRank(rel);
+    const edges = [];
+    for (const imp of info.imports) {
+      const resolved = resolveImport(full, imp.spec);
+      if (!resolved) continue;
+      const targetRel = toPosix(relative(rootDir, resolved));
+      if (targetRel.startsWith('tools/') || targetRel.startsWith('plugin/')) {
+        violations.push(`${rel}:${imp.line}: forbidden import from ${targetRel}`);
+      }
+      const toLayer = layerRank(targetRel);
+      if (fromLayer && toLayer && fromLayer.rank > toLayer.rank) {
+        violations.push(`${rel}:${imp.line}: upward import ${fromLayer.name} -> ${toLayer.name} (${targetRel})`);
+      }
+      if (!isAllowedCrossDomain(rel, targetRel)) {
+        violations.push(`${rel}:${imp.line}: disallowed cross-domain feature import (${rel} -> ${targetRel})`);
+      }
+      if (targetRel.startsWith('bin/') && !isTestHelper(targetRel)) {
+        edges.push(targetRel);
+      }
+    }
+    graph.set(rel, [...new Set(edges)].sort());
+  }
+
+  for (const cycle of findCycles(graph)) {
+    violations.push(`import cycle: ${cycle.join(' -> ')}`);
+  }
+
+  for (const rel of prodBin) {
+    if (isExportCheckExcluded(rel)) continue;
+    const info = parsed.get(rel);
+    const pSet = prodUsed.get(rel) ?? new Set();
+    const tSet = testUsed.get(rel) ?? new Set();
+    for (const name of info.exports) {
+      if (pSet.has('*') || pSet.has(name)) continue;
+      if (allowedExports.has(`${rel}::${name}`)) continue;
+      if (tSet.has('*') || tSet.has(name)) {
+        violations.push(`${rel}: export '${name}' is used only by tests`);
+      } else {
+        violations.push(`${rel}: export '${name}' is not used by any file`);
+      }
+    }
+  }
+
+  for (const [key] of allowedExports) {
+    const sepIdx = key.indexOf('::');
+    const file = key.slice(0, sepIdx);
+    const name = key.slice(sepIdx + 2);
+    if (!parsed.has(file) || !file.startsWith('bin/') || isTestHelper(file) || isExportCheckExcluded(file)) {
+      violations.push(`stale allowlist entry (missing or non-checked file): ${key}`);
+      continue;
+    }
+    const info = parsed.get(file);
+    if (!info.exports.includes(name)) {
+      violations.push(`stale allowlist entry (missing export): ${key}`);
+      continue;
+    }
+    const pSet = prodUsed.get(file) ?? new Set();
+    if (pSet.has('*') || pSet.has(name)) {
+      violations.push(`stale allowlist entry (used by production code): ${key}`);
+    }
+  }
+
+  return violations;
+}
+
+function makeFixture(t, files) {
+  const dir = mkdtempSync(join(tmpdir(), 'selene-layers-test-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  for (const [rel, content] of Object.entries(files)) {
+    const full = join(dir, rel);
+    mkdirSync(dirname(full), { recursive: true });
+    writeFileSync(full, content);
+  }
+  return dir;
+}
+
+test('layers: clean minimal repo passes and allows cmd -> infra', t => {
+  const dir = makeFixture(t, {
+    'bin/cmd/run.mjs': "import { helper } from '../infra/util.mjs';\nimport { go } from '../feature/app/main.mjs';\nexport const cmd = () => go(helper());\n",
+    'bin/feature/app/main.mjs': "import { item } from '../../entity/item.mjs';\nexport const go = x => item(x);\n",
+    'bin/entity/item.mjs': "import { helper } from '../infra/util.mjs';\nexport const item = x => helper(x);\n",
+    'bin/infra/util.mjs': 'export const helper = x => x;\n',
+  });
+  assert.deepEqual(checkLayers(dir, { allowlist: [] }), []);
+});
+
+test('layers: detects upward imports across layer ranks', t => {
+  const dir = makeFixture(t, {
+    'bin/cmd/run.mjs': 'export const c = 1;\n',
+    'bin/feature/app/main.mjs': "import { c } from '../../cmd/run.mjs';\nexport const f = () => c;\n",
+    'bin/entity/item.mjs': "import { f } from '../feature/app/main.mjs';\nexport const e = () => f;\n",
+    'bin/infra/util.mjs': "import { e } from '../entity/item.mjs';\nexport const i = () => e;\n",
+  });
+  const v = checkLayers(dir, { allowlist: [] });
+  assert.ok(v.some(s => s.includes('upward import feature -> cmd')), v.join('\n'));
+  assert.ok(v.some(s => s.includes('upward import entity -> feature')), v.join('\n'));
+  assert.ok(v.some(s => s.includes('upward import infra -> entity')), v.join('\n'));
+});
+
+test('layers: detects import cycles including dynamic imports', t => {
+  const dir = makeFixture(t, {
+    'bin/cmd/run.mjs': "import { a } from '../entity/a.mjs';\nexport const run = () => a();\n",
+    'bin/entity/a.mjs': "import { b } from './b.mjs';\nexport const a = () => b();\n",
+    'bin/entity/b.mjs': "export const b = () => import('./a.mjs');\n",
+  });
+  const v = checkLayers(dir, { allowlist: [] });
+  assert.ok(v.some(s => s.startsWith('import cycle:') && s.includes('bin/entity/a.mjs') && s.includes('bin/entity/b.mjs')), v.join('\n'));
+});
+
+test('layers: rejects folders in bin/ outside allowed layers', t => {
+  const dir = makeFixture(t, {
+    'bin/misc/x.mjs': 'export const x = 1;\n',
+  });
+  const v = checkLayers(dir, { allowlist: [] });
+  assert.ok(v.some(s => s.includes('bin/misc/')), v.join('\n'));
+});
+
+test('layers: rejects imports from tools/ or plugin/ inside bin/', t => {
+  const dir = makeFixture(t, {
+    'tools/helper.mjs': 'export const t = 1;\n',
+    'plugin/worker.mjs': 'export const p = 1;\n',
+    'bin/cmd/run.mjs': "import { t } from '../../tools/helper.mjs';\nimport { p } from '../../plugin/worker.mjs';\nexport const r = () => [t, p];\n",
+  });
+  const v = checkLayers(dir, { allowlist: [] });
+  assert.ok(v.some(s => s.includes('forbidden import from tools/helper.mjs')), v.join('\n'));
+  assert.ok(v.some(s => s.includes('forbidden import from plugin/worker.mjs')), v.join('\n'));
+});
+
+test('layers: enforces allowed cross-domain feature/ edges only', t => {
+  const dir = makeFixture(t, {
+    'bin/cmd/run.mjs': "import { check } from '../feature/bank/check.mjs';\nimport { setup } from '../feature/setup/install.mjs';\nimport { bad } from '../feature/group/mod.mjs';\nexport const r = () => [check, setup, bad];\n",
+    'bin/feature/guard/g.mjs': 'export const g = 1;\n',
+    'bin/feature/session/s.mjs': 'export const s = 1;\n',
+    'bin/feature/bank/check.mjs': "import { g } from '../guard/g.mjs';\nimport { s } from '../session/s.mjs';\nexport const check = () => [g, s];\n",
+    'bin/feature/setup/install.mjs': "import { check } from '../bank/check.mjs';\nexport const setup = () => check;\n",
+    'bin/feature/group/mod.mjs': "import { s } from '../session/s.mjs';\nexport const bad = () => s;\n",
+  });
+  const v = checkLayers(dir, { allowlist: [] });
+  assert.deepEqual(v, [
+    'bin/feature/group/mod.mjs:1: disallowed cross-domain feature import (bin/feature/group/mod.mjs -> bin/feature/session/s.mjs)',
+  ]);
+});
+
+test('layers: flags test-only and unused exports unless allowlisted with non-empty reason', t => {
+  const dir = makeFixture(t, {
+    'bin/cmd/run.mjs': "import { used } from '../entity/m.mjs';\nexport const r = () => used();\n",
+    'bin/entity/m.mjs': 'export const used = () => 1;\nexport const testOnly = () => 2;\nexport const dead = () => 3;\n',
+    'bin/entity/m.test.mjs': "import { testOnly } from './m.mjs';\ntestOnly();\n",
+  });
+  const v1 = checkLayers(dir, { allowlist: [] });
+  assert.deepEqual(v1, [
+    "bin/entity/m.mjs: export 'testOnly' is used only by tests",
+    "bin/entity/m.mjs: export 'dead' is not used by any file",
+  ]);
+  const v2 = checkLayers(dir, {
+    allowlist: [
+      { file: 'bin/entity/m.mjs', name: 'testOnly', reason: 'tested directly' },
+      { file: 'bin/entity/m.mjs', name: 'dead', reason: '   ' },
+    ],
+  });
+  assert.ok(v2.some(s => s.includes('allowlist entry missing non-empty reason: bin/entity/m.mjs::dead')), v2.join('\n'));
+  assert.ok(!v2.some(s => s.includes("export 'testOnly'")), v2.join('\n'));
+});
+
+test('layers: rejects loose production files directly in bin/ while allowing bank.mjs, registry.mjs, and testkit.mjs', t => {
+  const dir = makeFixture(t, {
+    'bin/bank.mjs': "import { x } from './extra.mjs';\nexport const b = () => x;\n",
+    'bin/registry.mjs': 'export const r = 1;\n',
+    'bin/testkit.mjs': 'export const tk = 1;\n',
+    'bin/extra.mjs': 'export const x = 1;\n',
+  });
+  assert.deepEqual(checkLayers(dir, { allowlist: [] }), [
+    'production file directly in bin/: bin/extra.mjs',
+  ]);
+});
+
+test('layers: rejects stale allowlist entries for missing file, missing export, or production-used export', t => {
+  const dir = makeFixture(t, {
+    'bin/cmd/run.mjs': "import { used } from '../entity/m.mjs';\nexport const r = () => used();\n",
+    'bin/entity/m.mjs': 'export const used = () => 1;\n',
+  });
+  const v = checkLayers(dir, {
+    allowlist: [
+      { file: 'bin/entity/gone.mjs', name: 'nothing', reason: 'missing file' },
+      { file: 'bin/entity/m.mjs', name: 'absent', reason: 'missing export' },
+      { file: 'bin/entity/m.mjs', name: 'used', reason: 'now used by prod' },
+    ],
+  });
+  assert.deepEqual(v, [
+    'stale allowlist entry (missing or non-checked file): bin/entity/gone.mjs::nothing',
+    'stale allowlist entry (missing export): bin/entity/m.mjs::absent',
+    'stale allowlist entry (used by production code): bin/entity/m.mjs::used',
+  ]);
+});
+
+test('layers: current repository satisfies all layer and export rules', () => {
+  assert.deepEqual(checkLayers(ROOT), []);
+});

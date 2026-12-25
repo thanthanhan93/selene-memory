@@ -1,7 +1,6 @@
 // Guard match prefilter: owns the `match-*` field names and the prefilter semantics. Used by: bin/feature/guard/guard-check.mjs, guard dispatcher.
 import { relative, matchesGlob } from 'node:path';
 import { MATCH_KEYS } from './guard.mjs';
-export { MATCH_KEYS } from './guard.mjs';
 
 /** @typedef {Record<string, unknown>} GuardFrontmatter */
 /** @typedef {{ tool_name?: unknown, tool_input?: Record<string, unknown>, cwd?: unknown, prompt?: unknown }} GuardEvent */

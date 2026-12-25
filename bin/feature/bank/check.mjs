@@ -67,7 +67,7 @@ function logHeadingsOk(lines) {
   });
 }
 /** @param {string} body @param {string} rel */
-export const lintLog = (body, rel) => {
+const lintLog = (body, rel) => {
   const b = body.replace(/\n$/, '').split('\n'), w = /** @type {string[]} */ ([]);
   if (!logHeadingsOk(b)) w.push(`warn: ${rel} headings: need Done:, Open: in order with optional Handoff: after Open (historical Done:, Failures:, Lessons:, Facts:, Open:)`);
   if (b.some(l => /^#+\s+(Done|Failures|Lessons|Facts|Open|Handoff):?(\s|$)/.test(l))) w.push(`warn: ${rel} markdown heading: use plain 'Done:', 'Open:', 'Handoff:' (historical 'Failures:', 'Lessons:', 'Facts:')`);

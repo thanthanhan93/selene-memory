@@ -70,7 +70,7 @@ export function loadLearnPrompts(promptsDir = DEFAULT_PROMPTS_DIR) {
   return { scan, sort };
 }
 
-export function scanSystem(scanProse, retry = false) {
+function scanSystem(scanProse, retry = false) {
   const base = `${scanProse}\n${SCAN_FORMAT}`;
   return retry ? `${base}\n${SCAN_RETRY_REMINDER}` : base;
 }
@@ -80,7 +80,7 @@ function renderSortProse(sortProse, name, max) {
   return sortProse.replace(PLACEHOLDER_RE, (_, key) => vars[key]);
 }
 
-export function sortSystem(sortProse, name, max, otherGroups = []) {
+function sortSystem(sortProse, name, max, otherGroups = []) {
   const lines = [renderSortProse(sortProse, name, max)];
   if (otherGroups.length) {
     lines.push(`This group shares a bot with other group(s): ${otherGroups.join(', ')}. If a flagged transcript line (not an inbox line) belongs specifically to one of those other groups, use OTHER_GROUP. If it applies to all of them, apply it normally in this group.`);
@@ -103,7 +103,7 @@ export function sortSystem(sortProse, name, max, otherGroups = []) {
   return lines.join('\n');
 }
 
-export function askClaude({ model, system, input }) {
+function askClaude({ model, system, input }) {
   const cwd = mkdtempSync(join(tmpdir(), 'bank-group-ask-'));
   try {
     const env = {};
@@ -194,7 +194,7 @@ export function buildInGroup(group) {
   };
 }
 
-export function makeRepoLabel(group) {
+function makeRepoLabel(group) {
   const bots = group.bots.map(b => realOrSelf(resolve(b)));
   return cwd => {
     const c = realOrSelf(String(cwd || ''));
@@ -203,7 +203,7 @@ export function makeRepoLabel(group) {
   };
 }
 
-export function parseScanOutput(text, known, seen, batchNo) {
+function parseScanOutput(text, known, seen, batchNo) {
   const lines = String(text ?? '').split('\n').map(l => l.trim()).filter(Boolean);
   if (!lines.length) throw new Error(`scan returned no output for batch ${batchNo}`);
   if (lines.length === 1 && /^NONE$/i.test(lines[0])) return [];
@@ -261,7 +261,7 @@ export async function scanMessages({ messages, group, ask, scanProse, scanSpec =
   return { flags, cost, tokens, hasCost };
 }
 
-export function parseDirectives(text, messages, inboxItems) {
+function parseDirectives(text, messages, inboxItems) {
   const byN = new Map(messages.map(m => [m.n, m]));
   const byI = new Map(inboxItems.map(it => [it.id, it]));
   const resolveId = id => {
@@ -328,7 +328,7 @@ export function parseDirectives(text, messages, inboxItems) {
   return out;
 }
 
-export function readBotFiles(group) {
+function readBotFiles(group) {
   const out = [];
   for (const bot of group.bots) {
     for (const file of ['SOUL.md', 'MEMORY.md']) {
