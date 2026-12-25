@@ -35,3 +35,21 @@ test('switch check writes nothing to the caller CLAUDE_CONFIG_DIR or XDG folders
   assert.match(r.stdout, /^new uninstall: exit 0$/m);
   assert.match(r.stdout, /^differences: none$/m);
 });
+
+test('switch check allows the expected old-system SOUL.md conflict on new setup', () => {
+  const old = oldCheckout();
+  const botTemplate = join(old, 'prompts/bots/bot.md');
+  writeFileSync(botTemplate, `${readFileSync(botTemplate, 'utf8')}\nOld system line.\n`);
+  const oldSetupBots = join(old, 'bin/feature/setup/setup-bots.mjs');
+  writeFileSync(oldSetupBots, readFileSync(oldSetupBots, 'utf8').replace('if (dirty && !ctx.dry) writeSoulHashes(hashes);', ''));
+  const caller = callerConfig(), before = caller.snapshot();
+  const r = spawnSync(process.execPath, [join(ROOT_DIR, 'tools/switch-check.mjs'), '--old', old], {
+    env: { ...process.env, ...caller.vars },
+    encoding: 'utf8',
+  });
+  assert.deepEqual(caller.snapshot(), before);
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  assert.match(r.stdout, /^new setup: exit 1 \(expected conflict: conflict ~\/\.orca\/bots\/demo-bot\/SOUL\.md\)$/m);
+  assert.match(r.stdout, /^new uninstall: exit 0$/m);
+  assert.match(r.stdout, /^differences: none$/m);
+});

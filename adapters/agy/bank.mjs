@@ -170,10 +170,18 @@ const inject = texts => texts.length ? { injectSteps: texts.map(text => ({ syste
 
 // PreToolUse must print nothing to proceed: probed 2026-11-25 on agy cli-1.5.16, `{}` and `{"decision":""}` both deny the call.
 const HANDLERS = {
-  async SessionStart({ run, input }) {
+  async SessionStart({ run, ev, input }) {
     if (isChild(input)) {
-      const ctx = await run('context', 'subagent', '--cli', 'agy');
-      return inject(ctx ? [ctx] : []);
+      const info = readChildSummary(input.conversationId, input);
+      ev.hook_event_name = 'SubagentStart';
+      ev.agent_id = input.conversationId;
+      if (info?.agent) ev.agent_type = info.agent;
+      const [ctx, guardOut] = await Promise.all([
+        run('context', 'subagent', '--cli', 'agy'),
+        run('guard', 'run', 'subagent-start', '--cli', 'agy'),
+      ]);
+      const guardText = parse(guardOut).hookSpecificOutput?.additionalContext;
+      return inject([ctx, guardText].filter(Boolean));
     }
     const role = (process.env.ORCA_TERMINAL_HANDLE || process.env.ORCA_AGENT_SESSION_ID) ? parse(await run('context', 'role', '--session', input.conversationId)) : null;
     const worker = role?.mode === 'worker';

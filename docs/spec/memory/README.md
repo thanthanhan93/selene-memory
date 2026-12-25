@@ -30,7 +30,7 @@ Index cache: SQLite at `<bank>/.cache/bank.db`, tables `notes(path, hash, summar
 | Input | Condition | Observable result | On failure |
 |---|---|---|---|
 | terms | normal | re-indexes changed notes; ranks BM25 and cosine lists by reciprocal rank fusion; sem-only hits under the configured minimum cosine score are dropped; k hits (default 5), each `path`, `via`, strength, summary, then a snippet line | - |
-| output | other parts parse it | tab-separated columns as in `bank --help`; `# no matches` when empty; `--json` prints mode, status, results | - |
+| output | other parts parse it | tab-separated columns as in `bank search --help`: `path`, `via`, `cos=<n>|bm25=<n>`, `summary`, followed by `  > <snippet>`; `# no matches` when empty; `--json` prints mode, status, results | - |
 | note | `invalid_at` in frontmatter | not searchable, also when invalidated after indexing | - |
 | fact line | `invalid_at:` | that line stripped; when every fact line is invalid the note is dropped | - |
 | query | mixed Vietnamese and English | only English words go to FTS | - |
@@ -263,6 +263,7 @@ Every Markdown page under `groups/<group>/howto/` must be named, and every named
 |---|---|---|---|
 | fires | block and inject | block wins; all messages are included with block messages first, prefixed by guard id | - |
 | fires | inject only | returns additional context for the moment | - |
+| agy `after-tool` inject | guard fires | signals are still recorded, but the injected text is dropped because agy has no channel to inject `PostToolUse` context | - |
 | non-quiet guard or dispatcher error | first in session | offers a user notice in the reply and claims its notice marker after stdout accepts it | - |
 | stdout | write fails | notice marker is not claimed | next event can offer that notice again |
 
