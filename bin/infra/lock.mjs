@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { cfg } from './config.mjs';
 
-export const LOCK_NAME = 'bg.lock';
+const LOCK_NAME = 'bg.lock';
 /** @param {string} dir @param {...string} rest */
 export const lockPath = (dir, ...rest) => join(dir, LOCK_NAME, ...rest);
 
@@ -51,7 +51,7 @@ export function lockToken(dir) {
   try { return readFileSync(lockPath(dir, 'owner'), 'utf8'); } catch { return null; }
 }
 /** @param {string} dir */
-export function lockPid(dir) {
+function lockPid(dir) {
   try { const n = Number(readFileSync(lockPath(dir, 'pid'), 'utf8')); return Number.isInteger(n) && n > 0 ? n : null; } catch { return null; }
 }
 /** @param {string} dir @param {string | null} token */

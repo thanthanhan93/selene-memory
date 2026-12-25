@@ -5,7 +5,7 @@ import { recentLines } from '../../entity/log-list.mjs';
 import { usageError } from '../../infra/help.mjs';
 
 /** @param {number} days */
-export function recent(days) {
+function recent(days) {
   const { lines } = recentLines(days);
   console.log(cap([`recent (${days}d; newest open time first; local times; "open" = no closed: and not curated, age since last edit):`, ...(lines.length ? lines : ['no sessions logged'])].join('\n')));
 }

@@ -63,7 +63,8 @@ A tool is a script a developer, CI or an agent runs from the checkout; the bank 
 - Review: reject a diff that adds a dependency edge or a private copy of an invariant only to avoid touching the existing design.
 
 ## Architecture (as built)
-Layers are folders under `bin/`: `cmd/`, `feature/`, `entity/`, `infra/`; the import direction is `bin/bank.mjs`/`bin/cmd/` -> `feature/` -> `entity/` -> `infra/`.
+Layers are folders under `bin/`: `cmd/`, `feature/`, `entity/`, `infra/`, and `testkit/` (test helpers).
+The import direction is `cmd/` -> `feature/` -> `entity/` -> `infra/` (with no cycles, no forbidden imports from `tools/` or `plugin/`, and only allowed cross-domain `feature/` edges), enforced together with unused/test-only export checks by `bin/layers.test.mjs`.
 - `bin/cmd/`: thin descriptors for `context`, `group`, `search`, `check`, `sync`, `backlog`, `ledger`, `ledger-hook`, `role-register`, `git-guard`, `agent-isolation`.
 - `bin/feature/`: one folder per domain: `session/` (`context.mjs`, `role-register.mjs`), `setup/` (`setup.mjs`, `uninstall.mjs`), `group/` (`group.mjs`, `learn.mjs`, `learn-model.mjs`, `learn-apply.mjs`), `bank/` (`search.mjs`, `check.mjs`, `sync.mjs`), `work/` (`backlog.mjs`, `backlog-sync.mjs`, `ledger.mjs`, `ledger-hook.mjs`, `worker-state.mjs`), `guard/` (`git-guard.mjs`, `agent-isolation.mjs`).
 - `bin/entity/`: `action-ledger.mjs`, `backlog.mjs`, `bot.mjs`, `cache.mjs`, `group-memory.mjs`, `layers.mjs`, `learn-cursor.mjs`, `note.mjs`, `owner-messages.mjs`, `project.mjs`, `role-map.mjs`.

@@ -40,7 +40,7 @@ export function loadFiles(name, bank) {
   return files;
 }
 
-export function loadTarget(files, name, bank, target) {
+function loadTarget(files, name, bank, target) {
   if (files.has(target)) return files.get(target);
   let path, label;
   if (target === 'guide') { path = guidePath(name, bank); label = 'guide.md'; }

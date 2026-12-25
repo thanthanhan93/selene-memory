@@ -269,7 +269,7 @@ async function statusVerb(/** @type {BacklogCtx} */ X, /** @type {string} */ a) 
  * @param {string} a
  * @param {{ isEditOnly?: boolean, nextArg?: string, author?: string }} [opts]
  */
-export function applyStatus(X, a, { isEditOnly, nextArg, author } = {}) {
+function applyStatus(X, a, { isEditOnly, nextArg, author } = {}) {
   const { proj, hasFlag, flag } = X;
   const newIntent = hasFlag('--intent') ? oneLine(flag('--intent')) : '';
   const commentText = hasFlag('--comment') ? flag('--comment').trim() : '';
@@ -644,10 +644,10 @@ function doneVerb(/** @type {BacklogCtx} */ X, /** @type {string} */ a) {
 }
 
 /** @param {unknown} tag */
-export const isTagSlug = tag => typeof tag === 'string' && /^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(tag);
+const isTagSlug = tag => typeof tag === 'string' && /^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(tag);
 
 /** Adds or removes one tag on the open or done item a ref names; the CLI `backlog tag` and the bank ui tag route both call it. @param {string} proj @param {string} ref @param {'add' | 'rm'} action @param {string} tag @returns {Record<string, any>} */
-export function applyTag(proj, ref, action, tag) {
+function applyTag(proj, ref, action, tag) {
   return mutateItemRef(proj, ref, content => {
     const tags = tagsOf(parse(content).fm);
     if (action === 'rm' && !tags.includes(tag)) return { ok: true, message: `tag ${tag} not present` };
