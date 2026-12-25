@@ -9,7 +9,7 @@ import { CLIS } from './guard.mjs';
 import { isProjectName } from './project.mjs';
 import { cacheRoot, initCacheDir } from './cache.mjs';
 
-export const GUARD_KINDS = ['run', 'fire', 'error', 'dispatcher'];
+const GUARD_KINDS = ['run', 'fire', 'error', 'dispatcher'];
 export const SIGNAL_KINDS = [...GUARD_KINDS, 'latency'];
 export const SIGNAL_EFFECTS = ['block', 'inject'];
 const PLATFORM_OF_CLI = /** @type {Readonly<Record<string, string>>} */ (Object.freeze({ claude: 'claude-code', opencode: 'opencode', agy: 'agy' }));

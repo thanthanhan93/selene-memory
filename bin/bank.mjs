@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 import { existsSync } from 'node:fs';
-import { COMMANDS, ALIASES } from './registry.mjs';
+import { COMMANDS } from './registry.mjs';
 import { formatMainHelp, formatCommandHelp, usageError } from './infra/help.mjs';
 import { readStdin, stdinIsTerminal } from './infra/stdin.mjs';
 
@@ -10,7 +10,7 @@ if (rawArgs[0] === '--help' || rawArgs[0] === '-h') {
   process.exit(0);
 }
 const [cmd, ...args] = rawArgs;
-const listed = COMMANDS.find(c => c.name === (ALIASES[cmd] ?? cmd));
+const listed = COMMANDS.find(c => c.name === cmd);
 if (!listed) {
   console.error(cmd ? `bank: unknown command ${cmd}; run "bank --help"` : 'bank: missing command; run "bank --help"');
   process.exit(2);

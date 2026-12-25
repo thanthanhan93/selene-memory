@@ -119,10 +119,12 @@ test('Claude worker split: rules compact me, protocol part1 empty, part2 guide, 
   assert.match(p2.stdout, /GUIDE_LINE line 74 /);
   assert.doesNotMatch(p2.stdout, /# How I work|## Replies|INBOX_OWNER_WORD/);
   assert.equal(hook(['context', 'glossary'], workerEnv).stdout, '');
-  assert.equal(hook(['context', 'glossary', '--inbox', '--group'], workerEnv).stdout, '');
   assert.equal(hook(['context', 'glossary', '--inbox'], workerEnv).stdout, '');
-  assert.equal(hook(['context', 'skills'], workerEnv).stdout, '');
-  for (const args of [['context', 'glossary'], ['context', 'glossary', '--inbox', '--group'], ['context', 'protocol', '--part', '1', '--group'], ['context', 'protocol', '--part', '2', '--group'], ['context', 'rules'], ['context', 'skills']]) {
+  const skillsWorker = hook(['context', 'skills'], workerEnv);
+  assert.equal(skillsWorker.status, 0);
+  assert.equal(skillsWorker.stdout, '');
+  assert.match(skillsWorker.stderr, /^usage: bank context </);
+  for (const args of [['context', 'glossary'], ['context', 'glossary', '--inbox'], ['context', 'protocol', '--part', '1'], ['context', 'protocol', '--part', '2'], ['context', 'rules']]) {
     const r = hook(args, workerEnv);
     assert.equal(r.status, 0, args.join(' '));
     assert.ok(r.stdout.length <= 10000, `${args.join(' ')} worker stdout ${r.stdout.length}`);
@@ -136,21 +138,32 @@ test('Claude worker split: rules compact me, protocol part1 empty, part2 guide, 
   assert.match(mainGloss.stdout, /## Decisions/);
   assert.match(mainGloss.stdout, /ME_DELIVERY line 4 /);
   assert.doesNotMatch(mainGloss.stdout, /INBOX_OWNER_WORD|# Group cds guide|GUIDE_LINE/);
-  const mainInbox = hook(['context', 'glossary', '--inbox', '--group']);
+  const mainInbox = hook(['context', 'glossary', '--inbox']);
   assert.equal(mainInbox.status, 0, mainInbox.stderr);
   assert.match(mainInbox.stdout, /## Said today[\s\S]*INBOX_OWNER_WORD/);
   assert.doesNotMatch(mainInbox.stdout, /# How I work|ME_REPLIES|# Group cds guide|GUIDE_LINE/);
   assert.match(hook(['context', 'protocol', '--part', '1']).stdout, /# Group memory protocol/);
-  assert.match(hook(['context', 'protocol', '--part', '1', '--group']).stdout, /# Group memory protocol/);
   const mainP2 = hook(['context', 'protocol', '--part', '2']);
   assert.match(mainP2.stdout, /# Group cds guide/);
   assert.match(mainP2.stdout, /GUIDE_LINE line 74 /);
   assert.doesNotMatch(mainP2.stdout, /# How I work|INBOX_OWNER_WORD/);
-  assert.deepEqual(hook(['context', 'protocol', '--part', '2', '--group']).stdout, mainP2.stdout);
   assert.equal(hook(['context', 'rules']).stdout, '');
-  assert.equal(hook(['context', 'rules', '--global']).stdout, '');
-  assert.equal(hook(['context', 'skills']).stdout, '');
-  for (const args of [['context', 'glossary'], ['context', 'glossary', '--inbox', '--group'], ['context', 'protocol', '--part', '1'], ['context', 'protocol', '--part', '2'], ['context', 'rules'], ['context', 'skills']]) {
+  const skillsMain = hook(['context', 'skills']);
+  assert.equal(skillsMain.status, 0);
+  assert.equal(skillsMain.stdout, '');
+  assert.match(skillsMain.stderr, /^usage: bank context </);
+  for (const [legacy, current] of [
+    [['context', 'glossary', '--group'], ['context', 'glossary']],
+    [['context', 'glossary', '--inbox', '--group'], ['context', 'glossary', '--inbox']],
+    [['context', 'protocol', '--part', '1', '--group'], ['context', 'protocol', '--part', '1']],
+    [['context', 'protocol', '--part', '2', '--group'], ['context', 'protocol', '--part', '2']],
+    [['context', 'rules', '--global'], ['context', 'rules']],
+  ]) {
+    const oldR = hook(legacy);
+    assert.equal(oldR.status, 0, legacy.join(' '));
+    assert.equal(oldR.stdout, hook(current).stdout, legacy.join(' '));
+  }
+  for (const args of [['context', 'glossary'], ['context', 'glossary', '--inbox'], ['context', 'protocol', '--part', '1'], ['context', 'protocol', '--part', '2'], ['context', 'rules']]) {
     const r = hook(args);
     assert.equal(r.status, 0, args.join(' '));
     assert.ok(r.stdout.length <= 10000, `${args.join(' ')} main stdout ${r.stdout.length}`);
@@ -175,7 +188,7 @@ test('multi-group main gets me.md and the group list, inbox stays empty, and ove
   assert.match(main.stdout, /- cds:/);
   assert.match(main.stdout, /- ops:/);
   assert.doesNotMatch(main.stdout, /INBOX_SHOULD_NOT_SHOW|GUIDE_CDS|GUIDE_OPS/);
-  for (const args of [['context', 'glossary', '--inbox'], ['context', 'glossary', '--inbox', '--group']]) {
+  for (const args of [['context', 'glossary', '--inbox']]) {
     const r = spawnBank(args, { env, cwd: repo });
     assert.equal(r.status, 0, r.stderr);
     assert.equal(r.stdout, '', args.join(' '));
@@ -219,7 +232,7 @@ test('oversized pages cap at 10000 and name the cut source on stderr', () => {
   assert.match(mainGloss.stdout, /ME_REPLIES line 0 /);
   assert.match(mainGloss.stdout, /ME_DELIVERY line 4 /);
   assert.doesNotMatch(mainGloss.stdout, /INBOX_LINE_|GUIDE_LINE/);
-  const mainInbox = hook(['context', 'glossary', '--inbox', '--group']);
+  const mainInbox = hook(['context', 'glossary', '--inbox']);
   assert.ok(mainInbox.stdout.length <= 10000, `inbox ${mainInbox.stdout.length}`);
   assert.match(mainInbox.stdout, /## Said today/);
   assert.match(mainInbox.stdout, /INBOX_LINE_0 /);
@@ -229,11 +242,11 @@ test('oversized pages cap at 10000 and name the cut source on stderr', () => {
   const workerRules = hook(['context', 'rules'], workerEnv);
   assert.match(workerRules.stdout, /ME_BEFORE line 0 /);
   assert.doesNotMatch(workerRules.stdout, /## Replies|ME_REPLIES/);
-  assert.equal(hook(['context', 'glossary', '--inbox', '--group'], workerEnv).stdout, '');
+  assert.equal(hook(['context', 'glossary', '--inbox'], workerEnv).stdout, '');
 
   const hugeInbox = Array.from({ length: 140 }, (_, i) => JSON.stringify({ at: '2026-12-23T00:00:00.000Z', text: `HUGE_INBOX_${i} ${'z'.repeat(75)}` }));
   writeFileSync(join(bank, 'groups/cds/inbox.jsonl'), hugeInbox.join('\n') + '\n');
-  const cappedInbox = hook(['context', 'glossary', '--inbox', '--group']);
+  const cappedInbox = hook(['context', 'glossary', '--inbox']);
   assert.equal(cappedInbox.status, 0, cappedInbox.stderr);
   assert.ok(cappedInbox.stdout.length <= 10000, `capped inbox ${cappedInbox.stdout.length}`);
   assert.match(cappedInbox.stdout, /HUGE_INBOX_0 /);
@@ -260,7 +273,7 @@ test('oversized pages cap at 10000 and name the cut source on stderr', () => {
 test('missing bank prints nothing exit 0; usage and errors keep exact exit codes; context group prints notebooks', () => {
   const missing = join(tmp('ctx-nobank-'), 'nobank');
   const repo = mkrepo('ctx-mb');
-  for (const args of [['glossary'], ['protocol'], ['rules'], ['rules', '--global'], ['skills']]) {
+  for (const args of [['glossary'], ['protocol'], ['rules']]) {
     const r = spawnBank(['context', ...args], { env: envOf(tmp('ctx-mb-home-'), missing), cwd: repo });
     assert.equal(r.status, 0, args.join(' '));
     assert.equal(r.stdout, '', args.join(' '));
@@ -339,8 +352,7 @@ test('role resolution: lead and worker handles, fail-open miss logging, session-
     const rules = spawnBank(['context', 'rules'], { env: wEnv, cwd: repo }).stdout;
     assert.match(rules, /# How I work \(me\.md\)/);
     assert.doesNotMatch(rules, /## Replies|ME_REPLY/);
-    assert.equal(spawnBank(['context', 'skills'], { env: wEnv, cwd: repo }).stdout, '');
-    assert.equal(spawnBank(['context', 'glossary', '--inbox', '--group'], { env: wEnv, cwd: repo }).stdout, '');
+    assert.equal(spawnBank(['context', 'glossary', '--inbox'], { env: wEnv, cwd: repo }).stdout, '');
   }
 
   const interactive = spawnBank(['context', 'glossary'], { env: runWith({ ORCA_TERMINAL_HANDLE: 'term_interactive', BANK_ROLE_MAP_WAIT_MS: '5000' }), cwd: repo });
@@ -430,7 +442,7 @@ test('Orca dispatched and pending workers default to worker context; unmatched p
     assert.doesNotMatch(proto, /# Group memory protocol/);
     assert.equal(run(['context', 'protocol', '--part', '1'], extra).stdout, '');
     assert.equal(run(['context', 'glossary'], extra).stdout, '');
-    assert.equal(run(['context', 'glossary', '--inbox', '--group'], extra).stdout, '');
+    assert.equal(run(['context', 'glossary', '--inbox'], extra).stdout, '');
   }
 
   const mainCases = [
@@ -445,20 +457,20 @@ test('Orca dispatched and pending workers default to worker context; unmatched p
     assert.equal(JSON.parse(r.stdout).mode, 'main', JSON.stringify(extra));
     assert.match(run(['context', 'glossary'], extra).stdout, /ME_REPLY_MARK/);
     assert.match(run(['context', 'protocol', '--part', '1'], extra).stdout, /# Group memory protocol/);
-    assert.match(run(['context', 'glossary', '--inbox', '--group'], extra).stdout, /INBOX_MARK/);
+    assert.match(run(['context', 'glossary', '--inbox'], extra).stdout, /INBOX_MARK/);
   }
 
   writeRoleEntry('term_with_role', 'implementer', { bank });
   const named = { ORCA_TERMINAL_HANDLE: 'term_with_role', ORCA_AGENT_LAUNCH: 'launch-role' };
   assert.match(run(['context', 'rules'], named).stdout, /ME_WORK_MARK/);
   assert.doesNotMatch(run(['context', 'protocol'], named).stdout, /# Group memory protocol/);
-  assert.equal(run(['context', 'glossary', '--inbox', '--group'], named).stdout, '');
+  assert.equal(run(['context', 'glossary', '--inbox'], named).stdout, '');
 
   const botEnv = { ORCA_TERMINAL_HANDLE: 'term_bot', ORCA_AGENT_LAUNCH: 'launch-bot' };
   assert.equal(JSON.parse(run(['context', 'role'], botEnv, botCwd).stdout).mode, 'main');
   assert.match(run(['context', 'glossary'], botEnv, botCwd).stdout, /ME_REPLY_MARK/);
   assert.match(run(['context', 'protocol', '--part', '1'], botEnv, botCwd).stdout, /# Group memory protocol/);
-  assert.match(run(['context', 'glossary', '--inbox', '--group'], botEnv, botCwd).stdout, /INBOX_MARK/);
+  assert.match(run(['context', 'glossary', '--inbox'], botEnv, botCwd).stdout, /INBOX_MARK/);
 });
 
 test('bots: OneBot one group, Orcafy multi group, static Reviewer worker mode, and repo outside every group', () => {
@@ -480,23 +492,23 @@ test('bots: OneBot one group, Orcafy multi group, static Reviewer worker mode, a
 
   const oneRole = runAt(['context', 'role'], oneBot);
   assert.equal(oneRole.status, 0, oneRole.stderr);
-  assert.deepEqual(JSON.parse(oneRole.stdout), { hit: true, role: 'bot', mode: 'main', context: ['rules', 'skills', 'protocol', 'glossary'] });
+  assert.deepEqual(JSON.parse(oneRole.stdout), { hit: true, role: 'bot', mode: 'main', context: ['rules', 'protocol', 'glossary'] });
   assert.match(runAt(['context', 'glossary'], oneBot).stdout, /# How I work \(me\.md\)[\s\S]*ME_REPLY_BOT/);
-  assert.match(runAt(['context', 'glossary', '--inbox', '--group'], oneBot).stdout, /## Said today[\s\S]*INBOX_CDS/);
+  assert.match(runAt(['context', 'glossary', '--inbox'], oneBot).stdout, /## Said today[\s\S]*INBOX_CDS/);
   assert.match(runAt(['context', 'protocol', '--part', '1'], oneBot).stdout, /# Group memory protocol/);
   assert.match(runAt(['context', 'protocol', '--part', '2'], oneBot).stdout, /# Group cds guide[\s\S]*GUIDE_CDS/);
   assert.equal(runAt(['context', 'rules'], oneBot).stdout, '');
 
   const multiRole = runAt(['context', 'role'], orcafy);
   assert.equal(multiRole.status, 0, multiRole.stderr);
-  assert.deepEqual(JSON.parse(multiRole.stdout), { hit: true, role: 'bot', mode: 'main', context: ['rules', 'skills', 'protocol', 'glossary'] });
+  assert.deepEqual(JSON.parse(multiRole.stdout), { hit: true, role: 'bot', mode: 'main', context: ['rules', 'protocol', 'glossary'] });
   const multiGloss = runAt(['context', 'glossary'], orcafy).stdout;
   assert.match(multiGloss, /ME_REPLY_BOT/);
   assert.match(multiGloss, /# Groups/);
   assert.match(multiGloss, /- cds:/);
   assert.match(multiGloss, /- ops:/);
   assert.doesNotMatch(multiGloss, /INBOX_CDS|GUIDE_CDS|GUIDE_OPS/);
-  assert.equal(runAt(['context', 'glossary', '--inbox', '--group'], orcafy).stdout, '');
+  assert.equal(runAt(['context', 'glossary', '--inbox'], orcafy).stdout, '');
   assert.equal(runAt(['context', 'protocol', '--part', '2'], orcafy).stdout, '');
 
   const revRole = runAt(['context', 'role'], reviewer);
@@ -508,7 +520,6 @@ test('bots: OneBot one group, Orcafy multi group, static Reviewer worker mode, a
   const revRules = runAt(['context', 'rules'], reviewer).stdout;
   assert.match(revRules, /# How I work \(me\.md\)/);
   assert.doesNotMatch(revRules, /## Replies|ME_REPLY_BOT/);
-  assert.equal(runAt(['context', 'skills'], reviewer).stdout, '');
 
   const outRole = runAt(['context', 'role'], outside);
   assert.equal(outRole.status, 0, outRole.stderr);
@@ -551,7 +562,7 @@ test('context lead loads dropped me sections and inbox only for a promoted worke
   assert.equal(afterRole.role, 'lead');
   assert.match(spawnBank(['context', 'glossary'], { env: promoted, cwd: repo }).stdout, /ME_REPLY_LEAD/);
   assert.match(spawnBank(['context', 'protocol', '--part', '1'], { env: promoted, cwd: repo }).stdout, /# Group memory protocol/);
-  assert.match(spawnBank(['context', 'glossary', '--inbox', '--group'], { env: promoted, cwd: repo }).stdout, /INBOX_LEAD/);
+  assert.match(spawnBank(['context', 'glossary', '--inbox'], { env: promoted, cwd: repo }).stdout, /INBOX_LEAD/);
   assert.equal(spawnBank(['context', 'lead'], { env: promoted, cwd: repo }).stdout, '');
 });
 

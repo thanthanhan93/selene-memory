@@ -21,14 +21,6 @@ export const bin = n => {
 
 export const BASE = [...new Set([bin('node'), bin('git'), '/usr/bin', '/bin'].filter(Boolean))].join(':');
 
-let cleanPathDir = '';
-export const cleanPath = () => {
-  if (cleanPathDir) return cleanPathDir;
-  const d = tmp();
-  for (const n of ['node', 'git']) symlinkSync(join(bin(n), n), join(d, n));
-  return (cleanPathDir = d);
-};
-
 let claudeDirCache = '';
 export const claudeBin = () => {
   if (claudeDirCache) return claudeDirCache;
@@ -117,14 +109,6 @@ export const seedPinnedPstack = (home, ver = PSTACK_PIN, scriptBody = 'console.l
     plugins: { 'pstack@pstack-claude': [{ scope: 'user', version: ver, installPath: cacheDir }] },
   }));
   return cacheDir;
-};
-
-/** @param {string} home @param {{ source: string, url: string, ref: string }} [source] */
-export const seedMarketplace = (home, source = { source: 'git', url: 'https://github.com/michael-denyer/pstack-claude.git', ref: `v${PSTACK_PIN}` }) => {
-  mkdirSync(join(home, '.claude/plugins'), { recursive: true });
-  writeFileSync(join(home, '.claude/plugins/known_marketplaces.json'), JSON.stringify({
-    'pstack-claude': { source, installLocation: join(home, '.claude/plugins/marketplaces/pstack-claude') },
-  }));
 };
 
 /** @param {string} home @param {string} [ver] */
