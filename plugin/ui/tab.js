@@ -26,6 +26,7 @@
   B.refs.file = B.fileRefResolver(() => bankFiles);
 
   function readScrolls() {
+    if (!restoredScroll) return store.get().scroll || {};
     /** @type {Record<string, [number, number]>} */
     const out = {};
     const main = $('#main');
@@ -80,12 +81,12 @@
     B.drawPicker();
     main.className = 'kb';
     main.innerHTML = B.kanbanHtml();
+    B.renderPanel();
     if (loaded) {
       main.dataset.view = 'kanban';
       if (keep) applyScrolls(keep);
       else if (!restoredScroll) { applyScrolls(store.get().scroll); restoredScroll = true; }
     }
-    B.renderPanel();
     B.draws++;
   };
 
@@ -124,16 +125,15 @@
       }
       await refreshFileRefs();
       if (changed) {
-        B.render();
         if (S.t) {
           await B.loadPanel().catch((/** @type {any} */ e) => {
             if (e && e.code === 'invalid_params') {
               B.closePanel();
               persist();
-              B.render();
             } else throw e;
           });
         }
+        B.render();
       }
       B.clearFail();
     } catch (e) { B.fail(e); } finally { busy = false; }

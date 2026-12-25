@@ -289,3 +289,92 @@ test('kanban waits until board data renders before restoring scroll positions', 
   assert.equal(cols.scrollLeft, 120);
   assert.equal(readyIn.scrollTop, 300);
 });
+
+test('kanban opens a saved ticket panel before applying sideways scroll so the browser does not clamp it to 0', async () => {
+  const st = makeStorage({
+    'state:kanban': {
+      scope: '',
+      parent: '',
+      q: '',
+      rail: {},
+      shut: [],
+      kidOpen: [],
+      pinned: false,
+      ticket: { project: 'alpha', id: 'a-1' },
+      log: null,
+      full: false,
+      scroll: { '.cols': [0, 120], '.col.ready .in': [300, 0] },
+    },
+  });
+  let panelOpen = false;
+  let colsLeft = 0;
+  const cols = {
+    scrollTop: 0,
+    get scrollLeft() { return colsLeft; },
+    set scrollLeft(v) { colsLeft = panelOpen ? v : 0; },
+  };
+  const readyIn = { scrollTop: 0, scrollLeft: 0 };
+  const els = new Map();
+  const el = id => {
+    if (!els.has(id)) {
+      els.set(id, {
+        id, innerHTML: '', value: '', textContent: '', hidden: false, disabled: false,
+        offsetHeight: 40, offsetLeft: 0, offsetWidth: 200, scrollTop: 0, scrollLeft: 0,
+        style: {}, dataset: {},
+        classList: {
+          add() {},
+          remove() {},
+          toggle(cls, on) { if (id === '#panel' && cls === 'open') panelOpen = !!on; },
+        },
+        setAttribute() {}, addEventListener() {}, focus() {}, querySelector: () => null,
+      });
+    }
+    return els.get(id);
+  };
+  const main = el('#main');
+  main.querySelector = s => {
+    if (s === '.cols') return main.innerHTML.includes('class="cols"') ? cols : null;
+    if (s === '.col.ready .in') return main.innerHTML.includes('class="col ready "') ? readyIn : null;
+    return null;
+  };
+  const document = {
+    title: '',
+    activeElement: null,
+    documentElement: { dataset: {}, toggleAttribute() {} },
+    querySelector: s => (s.startsWith('#') ? el(s) : null),
+    querySelectorAll: () => [],
+    addEventListener: () => {},
+  };
+  const ticketDoc = {
+    project: 'alpha', id: 'a-1', key: 'A-1', group: '', title: 'One', kind: 'feat',
+    done: false, doneDate: '', lane: 'ready', assignee: '', created: '2026-01-01',
+    waitsOn: '', intent: 'Do it', pr: null, prState: null, family: '', familyColor: '',
+    todos: [], comments: [], notes: '', truncated: false, logs: [], parent: null, kids: [], changedMs: Date.now(),
+  };
+  const window = {
+    orca: {
+      document: { get: async () => ({}) },
+      storage: st.api,
+      plugin: {
+        request: async name => {
+          if (name === 'board') return { rev: '1', pollMs: 60000, cards: [{ project: 'alpha', id: 'a-1', key: 'A-1', title: 'One', kind: 'feat', lane: 'ready', group: '', changedMs: Date.now() }], done: [], groups: [{ name: '', count: 1, projects: [{ name: 'alpha', count: 1 }] }], total: 1, lanes: ['ready'], keys: {}, parentLabel: '' };
+          if (name === 'files') return { rev: '1', files: [] };
+          if (name === 'ticket') return ticketDoc;
+          return {};
+        },
+        on: () => {},
+      },
+    },
+    setTimeout: () => 0,
+    clearTimeout: () => {},
+  };
+  const context = vm.createContext({ window, document, setTimeout: window.setTimeout, clearTimeout: window.clearTimeout });
+  for (const name of ['base.js', 'state.js', 'theme.js', 'markdown.js', 'kanban.js', 'drag.js', 'panel.js', 'picker.js', 'tab.js']) {
+    vm.runInContext(readFileSync(new URL(`./ui/${name}`, import.meta.url), 'utf8'), context, { filename: name });
+  }
+  const B = /** @type {any} */ (window).Bank;
+  await B.ready;
+  assert.equal(panelOpen, true);
+  assert.equal(cols.scrollLeft, 120);
+  assert.equal(readyIn.scrollTop, 300);
+});
