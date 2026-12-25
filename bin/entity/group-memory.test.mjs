@@ -5,7 +5,7 @@ import { syncBuiltinESMExports } from 'node:module';
 import { join } from 'node:path';
 import { g, mkrepo, put, snapshotTree, tmp } from '../testkit.mjs';
 import {
-  resolveGroup, readCases, readInbox, dropLesson, meDroppedSectionsText,
+  appendInbox, resolveGroup, readCases, readInbox, snapshotInboxItems, dropLesson, meDroppedSectionsText,
 } from './group-memory.mjs';
 
 test('resolveGroup: repo, git worktree, multi-group, none, bot dir, and repo outside every group', () => {
@@ -106,4 +106,35 @@ test('meDroppedSectionsText keeps only Replies and Decisions sections', () => {
   assert.match(text, /^# How I work \(me\.md — Replies & Decisions\)\n\n## Replies\n- reply line/);
   assert.match(text, /## Decisions\n- decision line/);
   assert.doesNotMatch(text, /Before acting|work line/);
+});
+
+test('appendInbox with meta stores optional fields and snapshotInboxItems handles both new and legacy rows', () => {
+  const bank = tmp('grp-inbox-meta-');
+  const legacyLine = JSON.stringify({ at: '2026-12-23T19:00:00.000Z', text: 'legacy pref' });
+  put(bank, 'groups/cds/inbox.jsonl', legacyLine + '\n');
+  const saved = appendInbox('cds', 'new pref', {
+    bank,
+    now: Date.parse('2026-12-23T19:05:00.000Z'),
+    meta: { session: 'ses-42', repo: '/repo/a', sourceLink: { sourceId: 'claude:ses-42:u1' } },
+  });
+  assert.equal(saved.source, 'inbox');
+  assert.equal(saved.provenance, 'owner');
+  assert.match(saved.sourceEventId, /^inbox:/);
+  assert.equal(saved.session, 'ses-42');
+  assert.equal(saved.repo, '/repo/a');
+  assert.deepEqual(saved.sourceLink, { sourceId: 'claude:ses-42:u1' });
+
+  const raw = readFileSync(join(bank, 'groups/cds/inbox.jsonl'), 'utf8').split('\n').filter(Boolean);
+  const { items, malformed } = snapshotInboxItems('cds', raw);
+  assert.equal(malformed.length, 0);
+  assert.equal(items.length, 2);
+  assert.equal(items[0].text, 'legacy pref');
+  assert.equal(items[0].sourceEventId, null);
+  assert.equal(items[0].session, null);
+  assert.equal(items[0].repo, null);
+  assert.equal(items[0].sourceLink, null);
+  assert.equal(items[1].text, 'new pref');
+  assert.equal(items[1].session, 'ses-42');
+  assert.equal(items[1].repo, '/repo/a');
+  assert.deepEqual(items[1].sourceLink, { sourceId: 'claude:ses-42:u1' });
 });

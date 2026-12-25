@@ -516,3 +516,110 @@ test('parseAgyCwd ignores empty workspace_uris silently and warns on broken JSON
   assert.equal(errors.length, 1);
   assert.match(errors[0], /agy workspace_uris/);
 });
+
+test('two distinct events with identical text in the same minute both survive', () => {
+  const base = tmp('owner-msg-same-min-');
+  const t1 = new Date(T0 - 20_000).toISOString();
+  const t2 = new Date(T0 - 10_000).toISOString();
+  const msgs = readClaudeRecords(base, [
+    { type: 'user', uuid: 'u1', sessionId: 'ses-a', timestamp: t1, cwd: repo, message: { content: 'no' } },
+    { type: 'user', uuid: 'u2', sessionId: 'ses-a', timestamp: t2, cwd: repo, message: { content: 'no' } },
+  ]);
+  assert.equal(msgs.length, 2);
+  assert.deepEqual(msgs.map(m => m.sourceEventId), ['u1', 'u2']);
+  assert.deepEqual(msgs.map(m => m.sourceId), ['claude:ses-a:u1', 'claude:ses-a:u2']);
+  assert.deepEqual(msgs.map(m => m.msg), ['no', 'no']);
+});
+
+test('sourceEventId, session, cwd, before, and at (or null) are preserved across claude, opencode and agy', () => {
+  const base = tmp('owner-msg-meta-');
+  const stamp = new Date(T0 - 5000).toISOString();
+  const claude = readClaudeRecords(base, [
+    { type: 'assistant', timestamp: new Date(T0 - 6000).toISOString(), cwd: repo, message: { content: 'claude prior' } },
+    { type: 'user', uuid: 'c-evt-1', sessionId: 'c-ses', timestamp: stamp, cwd: repo, origin: { kind: 'human' }, message: { content: 'skip' } },
+    { type: 'user', uuid: 'c-evt-2', sessionId: 'c-ses', cwd: repo, message: { content: 'no timestamp' } },
+  ]);
+  assert.equal(claude.length, 2);
+  const cTimed = claude.find(m => m.sourceEventId === 'c-evt-1');
+  const cUntimed = claude.find(m => m.sourceEventId === 'c-evt-2');
+  assert.equal(cTimed.session, 'c-ses');
+  assert.equal(cTimed.at, stamp);
+  assert.equal(cTimed.before, 'claude prior');
+  assert.equal(cTimed.provenance, 'owner');
+  assert.equal(cTimed.provenanceReason, 'human_origin');
+  assert.equal(cUntimed.at, null);
+  assert.equal(cUntimed.cwd, repo);
+
+  const opencodeDb = opencodeDbWith(base, 'opencode text', T0 - 5000);
+  const opencode = readOwnerMessages({
+    inGroup: cwd => cwd === repo,
+    sinceMs: 0,
+    untilMs,
+    claudeRoots: [],
+    opencodeDb,
+    agyDirPath: join(base, 'none-agy'),
+  });
+  assert.equal(opencode.length, 1);
+  assert.equal(opencode[0].sourceEventId, 'm1');
+  assert.equal(opencode[0].session, 'ses_1');
+  assert.equal(opencode[0].sourceId, 'opencode:ses_1:m1');
+  assert.equal(opencode[0].at, stamp);
+
+  const agy = join(base, 'agy-meta');
+  mkdirSync(agy, { recursive: true });
+  const db = new DatabaseSync(join(agy, 'conversation_summaries.db'));
+  db.exec('create table conversation_summaries (conversation_id text primary key, workspace_uris text, parent_conversation_id text)');
+  db.prepare('insert into conversation_summaries values (?,?,?)').run('agy-c1', JSON.stringify([repo]), '');
+  db.close();
+  const logs = join(agy, 'brain', 'agy-c1', '.system_generated', 'logs');
+  mkdirSync(logs, { recursive: true });
+  writeFileSync(join(logs, 'transcript.jsonl'), [
+    JSON.stringify({ type: 'PLANNER_RESPONSE', created_at: new Date(T0 - 6000).toISOString(), content: 'agy prior' }),
+    JSON.stringify({ type: 'USER_INPUT', step_index: 7, created_at: stamp, content: '<USER_REQUEST>agy text</USER_REQUEST>' }),
+  ].join('\n') + '\n');
+  const agyMsgs = readOwnerMessages({
+    inGroup: cwd => cwd === repo,
+    sinceMs: 0,
+    untilMs,
+    claudeRoots: [],
+    opencodeDb: join(base, 'none.db'),
+    agyDirPath: agy,
+  });
+  assert.equal(agyMsgs.length, 1);
+  assert.equal(agyMsgs[0].sourceEventId, 'step:7');
+  assert.equal(agyMsgs[0].session, 'agy-c1');
+  assert.equal(agyMsgs[0].sourceId, 'agy:agy-c1:step:7');
+  assert.equal(agyMsgs[0].before, 'agy prior');
+  assert.equal(agyMsgs[0].at, stamp);
+});
+
+test('machine dispatches are excluded per event while short owner follow-ups in the same session are kept', () => {
+  const base = tmp('owner-msg-prov-');
+  const msgs = readClaudeRecords(base, [
+    { type: 'user', uuid: 'd1', sessionId: 'ses-mix', timestamp: new Date(T0 - 5000).toISOString(), cwd: repo, turnOrigin: 'coordinator', message: { content: 'dispatch body' } },
+    { type: 'user', uuid: 'd2', sessionId: 'ses-mix', timestamp: new Date(T0 - 4000).toISOString(), cwd: repo, origin: { kind: 'automation' }, message: { content: 'automated body' } },
+    { type: 'user', uuid: 'o1', sessionId: 'ses-mix', timestamp: new Date(T0 - 3000).toISOString(), cwd: repo, origin: { kind: 'human' }, message: { content: 'no' } },
+  ]);
+  assert.deepEqual(msgs.map(m => m.sourceEventId), ['o1']);
+  assert.deepEqual(msgs.map(m => m.msg), ['no']);
+  assert.equal(msgs[0].provenance, 'owner');
+});
+
+test('untimed event in a recent file survives when sinceMs > 0 with at: null', () => {
+  const base = tmp('owner-msg-untimed-since-');
+  const root = claudeRoot(base, [
+    { type: 'user', uuid: 'c-untimed', sessionId: 'c-ses', cwd: repo, message: { content: 'untimed recent message' } },
+  ]);
+  const msgs = readOwnerMessages({
+    inGroup: cwd => cwd === repo,
+    sinceMs: T0 - 60000,
+    untilMs,
+    claudeRoots: [root],
+    opencodeDb: join(base, 'none.db'),
+    agyDirPath: join(base, 'none-agy'),
+  });
+  assert.equal(msgs.length, 1);
+  assert.equal(msgs[0].sourceEventId, 'c-untimed');
+  assert.equal(msgs[0].at, null);
+  assert.equal(msgs[0].msg, 'untimed recent message');
+});
