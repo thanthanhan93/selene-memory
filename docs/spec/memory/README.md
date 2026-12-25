@@ -313,13 +313,17 @@ Every Markdown page under `groups/<group>/howto/` must be named, and every named
 ### Group learn
 
 **Trigger/Input**: `bank group learn [--group <name>] [--dry] [--since <iso|Nd|Nh>] [--now <iso>]`; owner messages from Claude, opencode and agy transcripts, group `inbox.jsonl`, `guide.md`, `howto/*.md`, `me.md`, `cases.jsonl`, the agent reply just before each owner message, and `SOUL.md` and `MEMORY.md` of each bot folder in the group (read only; an absent folder or file is skipped, an unreadable file is named on stderr); cursor at `<bank>/.cache/group-learn/<name>.json`.
-The cursor holds `lastRunAt`, `cost`, `runs`, `pending` (each with `since`) and bounded `seen` (SHA-256 prefixes of processed messages, no message text).
+The cursor holds `lastRunAt`, `cost`, optional `tokens` (written only when token usage is present; existing cursors without `tokens` still read), `runs`, `pending` (each with `since`) and bounded `seen` (SHA-256 prefixes of processed messages, no message text).
 The reader window starts at the cursor `lastRunAt`, else `now - group_memory.first_run_window_ms`, or at `--since` when given.
 When `--since` is later than the cursor `lastRunAt`, `lastRunAt` is not advanced.
+Each step selects its CLI and model with `<cli>:<model>` via `group_memory.learn_scan_model` (default `claude:sonnet`, env `BANK_GROUP_LEARN_SCAN_MODEL`) and `group_memory.learn_sort_model` (default `claude:opus`, env `BANK_GROUP_LEARN_SORT_MODEL`); a bare model name means `claude`, allowed CLIs are `claude` and `agy`, and there is no fallback between CLIs.
+Scan batch size and attempts per batch are configured via `group_memory.learn_scan_batch_size` (default `40`, env `BANK_GROUP_LEARN_SCAN_BATCH_SIZE`) and `group_memory.learn_scan_attempts` (default `3`, env `BANK_GROUP_LEARN_SCAN_ATTEMPTS`).
+When `agy` is selected, it runs in a fresh temp directory outside every group with `--sandbox --disable-slash-commands --input-format stream-json --output-format stream-json --print-timeout <sec>s`, passing the prompt as NDJSON on stdin and checking the last `result` event has `status === "SUCCESS"`.
 
 | Input | Condition | Observable result | On failure |
 |---|---|---|---|
-| group | normal | report on stdout under `# Group <name>`, then `Cost: $<n>`; exit 0 | - |
+| group | normal | report on stdout under `# Group <name>`, then `Cost: $<n>` for Claude calls and/or `Tokens: <in> in, <out> out, <thinking> thinking, <cacheRead> cache read, <total> total` for `agy` calls; exit 0 | - |
+| model config | unknown CLI or empty model in `learn_scan_model` or `learn_sort_model` | error naming the config key before reading inputs, calling any model, or writing any file | exit 1 |
 | run | `autoApply` missing, `false`, or invalid in `group.json` (default off; invalid value warns on stderr and counts as off) | guide and howto changes are marked `(proposed, not applied)`; guide and howto files are not written, while cursor, processed inbox removal and cases still update | - |
 | run | `"autoApply": true` in `group.json` | guide and howto files are edited regardless of `runs`; `me.md` is never edited, its proposals appear only in the report | - |
 | run | half-processed | processed message fingerprints, `pending` and `cost` are saved to the cursor; `lastRunAt` and `runs` do not advance | next run skips already-processed messages and retries unprocessed ones |

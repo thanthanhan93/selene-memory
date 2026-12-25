@@ -16,7 +16,7 @@ import {
 } from '../../entity/learn-cursor.mjs';
 import { readOwnerMessages } from '../../entity/owner-messages.mjs';
 import {
-  DEFAULT_PROMPTS_DIR, loadLearnPrompts, askClaude,
+  DEFAULT_PROMPTS_DIR, loadLearnPrompts, askModel, parseModelSpec, addTokens,
   buildInGroup, scanMessages, sortDirectives, clipText, oneLine,
 } from './learn-model.mjs';
 import { loadFiles, applyDirectives } from './learn-apply.mjs';
@@ -114,7 +114,7 @@ function loadGroupInputs({ name, bank, group, reader, resolvedSince, untilMs, pr
 function runNoInputOutcome({ name, bank, dry, untilMs, at, advanceLastRunAt, prevCursor, prevRuns, prevSeen, files, malformed, pendingIssues, writeReport }) {
   const unsure = malformed.map(m => ({ text: 'malformed inbox line kept', words: clipText(m.line, 200), reply: '' }));
   const report = buildReport({ name, untilMs, files, changes: [], meProposals: [], unsure, unsureBy: new Map(), issues: pendingIssues });
-  const result = { group: name, report, diff: '', cost: 0, changed: [], meProposals: [], unsure, issues: pendingIssues, handoffs: [], acceptedMsgKeys: [] };
+  const result = { group: name, report, diff: '', cost: 0, tokens: null, hasCost: true, changed: [], meProposals: [], unsure, issues: pendingIssues, handoffs: [], acceptedMsgKeys: [] };
   if (!dry) {
     writeReport?.(result);
     const nextLastRunAt = advanceLastRunAt ? at : new Date(prevCursor.lastRunAtMs).toISOString();
@@ -123,25 +123,31 @@ function runNoInputOutcome({ name, bank, dry, untilMs, at, advanceLastRunAt, pre
   return result;
 }
 
-async function runModelPasses({ name, bank, group, messages, inboxItems, files, ask, otherGroups, prompts }) {
+async function runModelPasses({ name, bank, group, messages, inboxItems, files, ask, otherGroups, prompts, scanSpec, sortSpec }) {
   let cost = 0;
+  let tokens = null;
+  let hasCost = false;
   const flags = [];
   if (messages.length) {
-    const scan = await scanMessages({ messages, group, ask, scanProse: prompts.scan });
+    const scan = await scanMessages({ messages, group, ask, scanProse: prompts.scan, scanSpec });
     cost += scan.cost;
+    tokens = addTokens(tokens, scan.tokens);
+    hasCost ||= Boolean(scan.hasCost);
     flags.push(...scan.flags);
   }
   const cases = readCases(name, bank);
   let directives = [];
   if (flags.length || inboxItems.length) {
-    const sorted = await sortDirectives({ name, bank, group, messages, flags, inboxItems, files, cases, ask, otherGroups, sortProse: prompts.sort });
+    const sorted = await sortDirectives({ name, bank, group, messages, flags, inboxItems, files, cases, ask, otherGroups, sortProse: prompts.sort, sortSpec });
     cost += sorted.cost;
+    tokens = addTokens(tokens, sorted.tokens);
+    hasCost ||= Boolean(sorted.hasCost);
     directives = sorted.directives;
   }
-  return { flags, cases, directives, cost };
+  return { flags, cases, directives, cost, tokens, hasCost };
 }
 
-function summarizeRun({ name, untilMs, dry, proposeOnly, files, messages, flags, inboxItems, malformed, snapshotRaw, applied, pendingIssues, prevSeen, cost }) {
+function summarizeRun({ name, untilMs, dry, proposeOnly, files, messages, flags, inboxItems, malformed, snapshotRaw, applied, pendingIssues, prevSeen, cost, tokens, hasCost }) {
   const processedIds = applied.processedIds;
   const byN = new Map(messages.map(m => [m.n, m]));
   const handoffIds = new Set(applied.handoffs.map(h => h.id));
@@ -176,7 +182,7 @@ function summarizeRun({ name, untilMs, dry, proposeOnly, files, messages, flags,
   const diff = (dry ? mutatedFiles : writtenFiles).map(e => `--- ${e.label}\n${diffLines(e.before, e.text)}`).join('');
   const report = buildReport({ name, untilMs, files, changes: applied.changes, meProposals: applied.meProposals, unsure, unsureBy: applied.unsureBy, facts: applied.facts, issues: pendingIssues, proposeOnly });
   const result = {
-    group: name, report, diff, cost,
+    group: name, report, diff, cost, tokens, hasCost,
     changed: dry ? [] : writtenFiles.map(e => e.label),
     meProposals: applied.meProposals,
     unsure,
@@ -192,7 +198,7 @@ function summarizeRun({ name, untilMs, dry, proposeOnly, files, messages, flags,
   return { result, writtenFiles, processedRaw, nextSeen, allInputProcessed };
 }
 
-function commitGroupRun({ name, bank, files, casesBefore, writtenFiles, plannedCases, processedRaw, shouldAdvance, at, prevCursor, resolvedSince, cost, flags, inboxItems, runNumber, prevRuns, pendingIssues, nextSeen, result, writeReport }) {
+function commitGroupRun({ name, bank, files, casesBefore, writtenFiles, plannedCases, processedRaw, shouldAdvance, at, prevCursor, resolvedSince, cost, tokens, flags, inboxItems, runNumber, prevRuns, pendingIssues, nextSeen, result, writeReport }) {
   return withGroupWriteLock(name, bank, () => {
     snapshotInboxRaw(name, bank);
     for (const e of files.values()) {
@@ -207,17 +213,21 @@ function commitGroupRun({ name, bank, files, casesBefore, writtenFiles, plannedC
     if (processedRaw.length) clearProcessedInbox(name, processedRaw, bank);
     const nextRuns = shouldAdvance && (flags.length || inboxItems.length) ? runNumber : prevRuns;
     const nextLastRunAt = shouldAdvance ? at : new Date(prevCursor ? prevCursor.lastRunAtMs : resolvedSince).toISOString();
-    writeCursor(name, bank, { lastRunAt: nextLastRunAt, cost, runs: nextRuns, pending: pendingIssues, seen: nextSeen });
+    writeCursor(name, bank, { lastRunAt: nextLastRunAt, cost, ...(tokens ? { tokens } : {}), runs: nextRuns, pending: pendingIssues, seen: nextSeen });
     return {};
   });
 }
 
 /** @param {{ name: string, bank?: string, dry?: boolean, nowMs?: number, sinceMs?: number, ask?: any, reader?: any, writeReport?: (result: any) => void, otherGroups?: string[], promptsDir?: string }} opts */
-export async function learnGroup({ name, bank = BANK, dry = false, nowMs = Date.now(), sinceMs, ask = askClaude, reader = readOwnerMessages, writeReport, otherGroups = [], promptsDir = DEFAULT_PROMPTS_DIR }) {
+export async function learnGroup({ name, bank = BANK, dry = false, nowMs = Date.now(), sinceMs, ask = askModel, reader = readOwnerMessages, writeReport, otherGroups = [], promptsDir = DEFAULT_PROMPTS_DIR }) {
   let cost = 0;
+  let tokens = null;
+  let hasCost = false;
   let pendingIssues = [];
   const ctx = prepareLearnContext({ name, bank, nowMs, sinceMs });
   const prompts = loadLearnPrompts(promptsDir);
+  const scanSpec = parseModelSpec(cfg('group_memory.learn_scan_model'), 'group_memory.learn_scan_model');
+  const sortSpec = parseModelSpec(cfg('group_memory.learn_sort_model'), 'group_memory.learn_sort_model');
   try {
     const inputs = loadGroupInputs({
       name, bank, group: ctx.group, reader,
@@ -238,9 +248,11 @@ export async function learnGroup({ name, bank = BANK, dry = false, nowMs = Date.
     const model = await runModelPasses({
       name, bank, group: ctx.group,
       messages: inputs.messages, inboxItems: inputs.inboxItems,
-      files: inputs.files, ask, otherGroups, prompts,
+      files: inputs.files, ask, otherGroups, prompts, scanSpec, sortSpec,
     });
     cost = model.cost;
+    tokens = model.tokens;
+    hasCost = model.hasCost;
     const applied = applyDirectives({
       directives: model.directives, files: inputs.files, cases: model.cases,
       name, bank, at: ctx.at, otherGroups,
@@ -250,7 +262,7 @@ export async function learnGroup({ name, bank = BANK, dry = false, nowMs = Date.
       files: inputs.files, messages: inputs.messages, flags: model.flags,
       inboxItems: inputs.inboxItems, malformed: inputs.malformed,
       snapshotRaw: inputs.snapshotRaw, applied, pendingIssues,
-      prevSeen: ctx.prevSeen, cost,
+      prevSeen: ctx.prevSeen, cost, tokens, hasCost,
     });
     if (dry) return summary.result;
     const shouldAdvance = summary.allInputProcessed && ctx.advanceLastRunAt;
@@ -258,19 +270,19 @@ export async function learnGroup({ name, bank = BANK, dry = false, nowMs = Date.
       name, bank, files: inputs.files, casesBefore,
       writtenFiles: summary.writtenFiles, plannedCases: applied.plannedCases,
       processedRaw: summary.processedRaw, shouldAdvance, at: ctx.at,
-      prevCursor: ctx.prevCursor, resolvedSince: ctx.resolvedSince, cost,
+      prevCursor: ctx.prevCursor, resolvedSince: ctx.resolvedSince, cost, tokens,
       flags: model.flags, inboxItems: inputs.inboxItems,
       runNumber: ctx.runNumber, prevRuns: ctx.prevRuns,
       pendingIssues, nextSeen: summary.nextSeen, result: summary.result, writeReport,
     });
     if (commit.error) {
       console.error(`bank: group learn: ${name}: ${commit.error}`);
-      return { group: name, report: '', diff: '', cost, changed: [], meProposals: [], unsure: [], issues: pendingIssues, handoffs: [], acceptedMsgKeys: [], error: commit.error };
+      return { group: name, report: '', diff: '', cost, tokens, hasCost, changed: [], meProposals: [], unsure: [], issues: pendingIssues, handoffs: [], acceptedMsgKeys: [], error: commit.error };
     }
     return summary.result;
   } catch (e) {
     console.error(`bank: group learn: ${name}: ${/** @type {Error} */ (e).message}`);
-    return { group: name, report: '', diff: '', cost, changed: [], meProposals: [], unsure: [], issues: pendingIssues, handoffs: [], acceptedMsgKeys: [], error: /** @type {Error} */ (e).message };
+    return { group: name, report: '', diff: '', cost, tokens, hasCost, changed: [], meProposals: [], unsure: [], issues: pendingIssues, handoffs: [], acceptedMsgKeys: [], error: /** @type {Error} */ (e).message };
   }
 }
 
@@ -359,11 +371,21 @@ function resolveLearnRun(args, bank) {
   return { dry: opts.dry, nowMs, sinceMs, names, peersByGroup };
 }
 
+function formatUsage(res) {
+  const lines = [];
+  if (res.hasCost || !res.tokens) lines.push(`Cost: $${res.cost.toFixed(4)}\n`);
+  if (res.tokens) {
+    const t = res.tokens;
+    lines.push(`Tokens: ${t.input} in, ${t.output} out, ${t.thinking} thinking, ${t.cacheRead} cache read, ${t.total} total\n`);
+  }
+  return lines.join('');
+}
+
 async function runOneGroup({ name, bank, dry, nowMs, sinceMs, ask, reader, otherGroups, promptsDir, out, tryOut }) {
   if (!tryOut(`# Group ${name}\n`)) return { fatal: true };
   const writeReport = dry ? undefined : res => {
     out(res.report.endsWith('\n') ? res.report : `${res.report}\n`);
-    out(`Cost: $${res.cost.toFixed(4)}\n`);
+    out(formatUsage(res));
   };
   let res;
   try {
@@ -380,7 +402,7 @@ async function runOneGroup({ name, bank, dry, nowMs, sinceMs, ask, reader, other
   if (dry) {
     const diff = !res.diff || res.diff.endsWith('\n') ? res.diff : `${res.diff}\n`;
     const report = res.report.endsWith('\n') ? res.report : `${res.report}\n`;
-    if (!tryOut(`${diff}${report}Cost: $${res.cost.toFixed(4)}\n`)) return { fatal: true };
+    if (!tryOut(`${diff}${report}${formatUsage(res)}`)) return { fatal: true };
   }
   return { result: res };
 }
