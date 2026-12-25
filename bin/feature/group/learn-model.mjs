@@ -1,0 +1,298 @@
+import { mkdtempSync, existsSync, readFileSync, rmSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
+import { basename, join, resolve } from 'node:path';
+import { tmpdir } from 'node:os';
+import { ROOT } from '../../infra/roots.mjs';
+import { cfg } from '../../infra/config.mjs';
+import { realOrSelf, underDir } from '../../infra/fs.mjs';
+import { repoRoot } from '../../infra/git.mjs';
+import { mePath } from '../../entity/group-memory.mjs';
+
+export const DEFAULT_PROMPTS_DIR = join(ROOT, 'prompts', 'learn');
+
+const SCAN_PLACEHOLDERS = new Set();
+const SORT_PLACEHOLDERS = new Set(['group', 'guide_max_chars']);
+const PLACEHOLDER_RE = /\{([a-zA-Z0-9_]+)\}/g;
+
+const SCAN_FORMAT = [
+  'For each flagged line output exactly one line: <n> | <owner words> | <narrowest lesson>',
+  'Never output the same n more than once; if a message has several points, put them on that one line.',
+  'Output only those lines, or NONE.',
+].join('\n');
+
+const SCAN_ATTEMPTS = 3;
+const SCAN_RETRY_REMINDER = 'Your previous output for this batch was malformed. Output exactly one line per flagged n, never repeating an n; if a message has several points, put them on that one line. Each flagged line must be exactly `<n> | <owner words> | <narrowest lesson>` on one line, or output `NONE` when nothing is flagged.';
+
+export const clipText = (s, n = 300) => String(s ?? '').replace(/\s+/g, ' ').trim().slice(0, n);
+export const oneLine = s => String(s ?? '').replace(/\s+/g, ' ').trim();
+const absentCode = code => code === 'ENOENT' || code === 'ENOTDIR';
+
+function readPromptFile(file, allowed) {
+  let raw;
+  try { raw = readFileSync(file, 'utf8'); }
+  catch (e) { throw new Error(`learn prompt ${file}: ${/** @type {Error} */ (e).message}`); }
+  const text = raw.replace(/\r?\n$/, '').trimEnd();
+  if (!text.trim()) throw new Error(`learn prompt ${file}: empty prompt`);
+  for (const m of text.matchAll(PLACEHOLDER_RE)) {
+    if (!allowed.has(m[1])) {
+      throw new Error(`learn prompt ${file}: unknown placeholder {${m[1]}}`);
+    }
+  }
+  return text;
+}
+
+export function loadLearnPrompts(promptsDir = DEFAULT_PROMPTS_DIR) {
+  const scan = readPromptFile(join(promptsDir, 'scan.md'), SCAN_PLACEHOLDERS);
+  const sort = readPromptFile(join(promptsDir, 'sort.md'), SORT_PLACEHOLDERS);
+  return { scan, sort };
+}
+
+export function scanSystem(scanProse, retry = false) {
+  const base = `${scanProse}\n${SCAN_FORMAT}`;
+  return retry ? `${base}\n${SCAN_RETRY_REMINDER}` : base;
+}
+
+function renderSortProse(sortProse, name, max) {
+  const vars = { group: name, guide_max_chars: String(max) };
+  return sortProse.replace(PLACEHOLDER_RE, (_, key) => vars[key]);
+}
+
+export function sortSystem(sortProse, name, max, otherGroups = []) {
+  const lines = [renderSortProse(sortProse, name, max)];
+  if (otherGroups.length) {
+    lines.push(`This group shares a bot with other group(s): ${otherGroups.join(', ')}. If a flagged transcript line (not an inbox line) belongs specifically to one of those other groups, use OTHER_GROUP. If it applies to all of them, apply it normally in this group.`);
+  }
+  lines.push(
+    'Output EXACTLY one directive per input line, in the order of the input lines, using only these forms:',
+    'n | ADD | guide | <line>',
+    'n | ADD | howto:<kebab-name>.md | <line>',
+    'n | EDIT | guide | <old line> => <new line>',
+    'n | EDIT | howto:<file>.md | <old line> => <new line>',
+    'n | DELETE | guide | <line>',
+    'n | DELETE | howto:<file>.md | <line>',
+    'n | REPEAT | <existing line or lesson>',
+    'n | ME | <line to propose for me.md>',
+    'n | FACT | <fact the owner stated>',
+    'n | UNSURE | <text the words do not settle>',
+    ...(otherGroups.length ? ['n | OTHER_GROUP | <group-name> | <reason>'] : []),
+    'n | DROP',
+  );
+  return lines.join('\n');
+}
+
+export function askClaude({ model, system, input }) {
+  const cwd = mkdtempSync(join(tmpdir(), 'bank-group-ask-'));
+  try {
+    const env = {};
+    for (const [k, v] of Object.entries(process.env)) {
+      if (k === 'CLAUDE_CONFIG_DIR') { env[k] = v; continue; }
+      if (/^(ORCA|BANK|CLAUDE)/.test(k)) continue;
+      env[k] = v;
+    }
+    const r = spawnSync('claude', ['-p', '--model', model, '--setting-sources', '', '--tools', '', '--strict-mcp-config', '--no-session-persistence', '--output-format', 'json', '--system-prompt', system], { cwd, env, input, encoding: 'utf8', maxBuffer: 1 << 26, timeout: cfg('group_memory.learn_timeout_ms') });
+    if (r.error) throw new Error(`claude -p failed: ${r.error.message}`);
+    if (r.status !== 0) throw new Error(`claude -p exit ${r.status}: ${clipText(r.stderr || r.stdout)}`);
+    let j;
+    try { j = JSON.parse(r.stdout); }
+    catch (e) { throw new Error(`claude -p invalid JSON: ${clipText(r.stdout)} (${/** @type {Error} */ (e).message})`); }
+    if (j?.is_error) throw new Error(`claude -p error: ${clipText(j.result ?? r.stdout)}`);
+    return { text: String(j?.result ?? ''), cost: Number(j?.total_cost_usd) || 0 };
+  } finally {
+    try { rmSync(cwd, { recursive: true, force: true }); }
+    catch (e) { console.error(`bank: group learn: rm ${cwd}: ${/** @type {Error} */ (e).message}`); }
+  }
+}
+
+export function buildInGroup(group) {
+  const repos = group.repos.map(r => realOrSelf(resolve(r)));
+  const bots = group.bots.map(b => realOrSelf(resolve(b)));
+  return cwd => {
+    if (!cwd) return false;
+    const c = realOrSelf(String(cwd));
+    const main = repoRoot(c);
+    const mc = main ? realOrSelf(main) : '';
+    if (repos.some(r => underDir(c, r) || (mc !== '' && mc === r))) return true;
+    return bots.some(b => underDir(c, b));
+  };
+}
+
+export function makeRepoLabel(group) {
+  const bots = group.bots.map(b => realOrSelf(resolve(b)));
+  return cwd => {
+    const c = realOrSelf(String(cwd || ''));
+    if (bots.some(b => underDir(c, b))) return 'bot';
+    return basename(c) || 'bot';
+  };
+}
+
+export function parseScanOutput(text, known, seen, batchNo) {
+  const lines = String(text ?? '').split('\n').map(l => l.trim()).filter(Boolean);
+  if (!lines.length) throw new Error(`scan returned no output for batch ${batchNo}`);
+  if (lines.length === 1 && /^NONE$/i.test(lines[0])) return [];
+  const out = [];
+  const local = new Set();
+  for (const line of lines) {
+    const m = /^(\d+)\s*\|\s*(.*?)\s*\|\s*(.*)$/.exec(line);
+    if (!m) throw new Error(`invalid scan output: ${clipText(line, 160)}`);
+    const n = Number(m[1]);
+    if (!known.has(n)) throw new Error(`scan output names unknown line ${n}`);
+    if (seen.has(n) || local.has(n)) throw new Error(`scan output repeats line ${n}`);
+    const lesson = m[3].trim();
+    if (!lesson) throw new Error(`scan output has empty lesson for line ${n}`);
+    local.add(n);
+    out.push({ n, words: m[2].trim(), lesson });
+  }
+  return out;
+}
+
+export async function scanMessages({ messages, group, ask, scanProse }) {
+  const repoLabel = makeRepoLabel(group);
+  const flags = [];
+  const seen = new Set();
+  let cost = 0;
+  for (let i = 0; i < messages.length; i += 40) {
+    const batch = messages.slice(i, i + 40);
+    const input = batch.map(m => JSON.stringify({ n: m.n, repo: repoLabel(m.cwd), before: oneLine(m.before), msg: oneLine(m.msg) })).join('\n');
+    const known = new Set(batch.map(m => m.n));
+    let batchFlags;
+    let lastError;
+    for (let attempt = 0; attempt < SCAN_ATTEMPTS; attempt++) {
+      const system = scanSystem(scanProse, attempt > 0);
+      const res = await ask({ model: cfg('group_memory.learn_scan_model'), system, input });
+      cost += Number(res?.cost) || 0;
+      try {
+        batchFlags = parseScanOutput(res?.text, known, seen, i / 40 + 1);
+        break;
+      } catch (e) {
+        lastError = e;
+      }
+    }
+    if (!batchFlags) throw lastError;
+    for (const f of batchFlags) {
+      seen.add(f.n);
+      flags.push(f);
+    }
+  }
+  return { flags, cost };
+}
+
+export function parseDirectives(text, messages, inboxItems) {
+  const byN = new Map(messages.map(m => [m.n, m]));
+  const byI = new Map(inboxItems.map(it => [it.id, it]));
+  const resolveId = id => {
+    if (/^i\d+$/.test(id)) {
+      const it = byI.get(id);
+      return it ? { words: it.text, reply: '' } : null;
+    }
+    const m = byN.get(Number(id));
+    return m ? { words: m.msg, reply: m.before } : null;
+  };
+  const out = [];
+  const malformedLine = (id, reason) => {
+    console.error(`bank: group learn: ${reason}`);
+    out.push({ id, kind: null, malformed: reason, words: resolveId(id)?.words ?? '', reply: resolveId(id)?.reply ?? '' });
+  };
+  for (const raw of String(text ?? '').split('\n')) {
+    const line = raw.trim();
+    if (!line) continue;
+    const m = /^([^\s|]+)\s*\|\s*(ADD|EDIT|DELETE|REPEAT|ME|FACT|UNSURE|DROP|OTHER_GROUP)\b\s*(?:\|\s*([\s\S]*))?$/.exec(line);
+    if (!m) {
+      console.error(`bank: group learn: unknown directive: ${clipText(line)}`);
+      const lead = /^([^\s|]+)\s*\|/.exec(line);
+      if (lead && resolveId(lead[1]) !== null) malformedLine(lead[1], `malformed directive for ${lead[1]}`);
+      continue;
+    }
+    const id = m[1], kind = m[2], rest = (m[3] ?? '').trim();
+    const found = resolveId(id);
+    if (found === null) { console.error(`bank: group learn: directive for unknown line ${id}`); continue; }
+    const { words, reply } = found;
+    if (kind === 'DROP') { out.push({ id, kind, words, reply, target: '', text: '' }); continue; }
+    if (kind === 'OTHER_GROUP') {
+      const cut = rest.indexOf('|');
+      const target = (cut < 0 ? rest : rest.slice(0, cut)).trim();
+      const text = (cut < 0 ? '' : rest.slice(cut + 1)).trim();
+      if (!target) { malformedLine(id, `malformed OTHER_GROUP directive for ${id}`); continue; }
+      out.push({ id, kind, words, reply, target, text });
+      continue;
+    }
+    if (kind === 'ADD' || kind === 'DELETE') {
+      const cut = rest.indexOf('|');
+      if (cut < 0) { malformedLine(id, `malformed ${kind} directive for ${id}`); continue; }
+      const target = rest.slice(0, cut).trim();
+      const text = rest.slice(cut + 1).trim();
+      if (!target || !text) { malformedLine(id, `malformed ${kind} directive for ${id}`); continue; }
+      out.push({ id, kind, words, reply, target, text });
+      continue;
+    }
+    if (kind === 'EDIT') {
+      const cut = rest.indexOf('|');
+      if (cut < 0) { malformedLine(id, `malformed EDIT directive for ${id}`); continue; }
+      const target = rest.slice(0, cut).trim();
+      const body = rest.slice(cut + 1).trim();
+      const sep = body.indexOf(' => ');
+      if (sep < 0) { malformedLine(id, `malformed EDIT directive for ${id}`); continue; }
+      const oldText = body.slice(0, sep).trim();
+      const text = body.slice(sep + 4).trim();
+      if (!target || !oldText || !text) { malformedLine(id, `malformed EDIT directive for ${id}`); continue; }
+      out.push({ id, kind, words, reply, target, oldText, text });
+      continue;
+    }
+    if (!rest) { malformedLine(id, `empty ${kind} directive for ${id}`); continue; }
+    out.push({ id, kind, words, reply, target: '', text: rest });
+  }
+  return out;
+}
+
+export function readBotFiles(group) {
+  const out = [];
+  for (const bot of group.bots) {
+    for (const file of ['SOUL.md', 'MEMORY.md']) {
+      const path = join(resolve(bot), file);
+      try { out.push({ path, text: readFileSync(path, 'utf8') }); }
+      catch (e) {
+        if (absentCode(/** @type {NodeJS.ErrnoException} */ (e)?.code)) continue;
+        console.error(`bank: group learn: ${path}: ${/** @type {Error} */ (e).message}`);
+      }
+    }
+  }
+  return out;
+}
+
+export async function sortDirectives({ name, bank, group, messages, flags, inboxItems, files, cases, ask, otherGroups = [], sortProse }) {
+  const byN = new Map(messages.map(m => [m.n, m]));
+  const repoLabel = makeRepoLabel(group);
+  const howtoBlocks = [...files.values()].filter(e => e.target !== 'guide').map(e => `# ${e.label}\n${e.text.trim() || '(empty)'}`);
+  const droppedLines = [];
+  const droppedSeen = new Set();
+  for (const c of cases) {
+    if (!c || c.status !== 'dropped') continue;
+    for (const field of [c.lesson, c.text]) {
+      if (typeof field !== 'string' || !field.trim()) continue;
+      const key = field.trim();
+      if (droppedSeen.has(key)) continue;
+      droppedSeen.add(key);
+      droppedLines.push(key);
+    }
+  }
+  const flaggedBlocks = flags.map(f => {
+    const msg = byN.get(f.n) || {};
+    const reply = JSON.stringify(oneLine(msg.before)).replaceAll('|', '\\u007c');
+    return `${f.n} | ${oneLine(f.words)} | ${oneLine(f.lesson)} | ${repoLabel(msg.cwd)} | ${msg.d || ''} | ${reply}`;
+  });
+  const inboxBlocks = inboxItems.map(it => `${it.id} | ${oneLine(it.text)} | ${oneLine(it.text)} | ${name} | ${it.at}`);
+  const mp = mePath(bank);
+  const meText = existsSync(mp) ? readFileSync(mp, 'utf8').trim() : '';
+  const botSections = readBotFiles(group).map(b => `# bot file ${b.path} (read only)\n${b.text.trim() || '(empty)'}`);
+  const sections = [
+    `# me.md\n${meText || '(empty)'}`,
+    `# guide.md\n${files.get('guide').text.trim() || '(empty)'}`,
+  ];
+  if (howtoBlocks.length) sections.push(`# howto files\n${howtoBlocks.join('\n\n')}`);
+  sections.push(`# dropped lines (never propose again)\n${droppedLines.length ? droppedLines.map(l => `- ${l}`).join('\n') : '(none)'}`);
+  sections.push(...botSections);
+  sections.push(`# flagged lines (n | owner words | lesson | repo | date | agent reply before, as a JSON string)\n${flaggedBlocks.length ? flaggedBlocks.join('\n') : '(none)'}`);
+  sections.push(`# inbox lines (id | text | text | group | at)\n${inboxBlocks.length ? inboxBlocks.join('\n') : '(none)'}`);
+  const max = cfg('group_memory.guide_max_chars');
+  const res = await ask({ model: cfg('group_memory.learn_sort_model'), system: sortSystem(sortProse, name, max, otherGroups), input: sections.join('\n\n') });
+  return { directives: parseDirectives(res?.text, messages, inboxItems), cost: Number(res?.cost) || 0 };
+}

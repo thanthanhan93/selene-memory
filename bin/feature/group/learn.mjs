@@ -1,0 +1,437 @@
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { resolve } from 'node:path';
+import { BANK } from '../../infra/roots.mjs';
+import { cfg } from '../../infra/config.mjs';
+import { realOrSelf, writeAtomic } from '../../infra/fs.mjs';
+import { today } from '../../infra/time.mjs';
+import { usageError } from '../../infra/help.mjs';
+import {
+  readGroups, readCases, casesPath, recordCase,
+  snapshotInboxRaw, snapshotInboxItems, clearProcessedInbox,
+  withGroupWriteLock, missingGroupError, groupNames,
+} from '../../entity/group-memory.mjs';
+import {
+  readCursor, writeCursor, dedupeIssues, attachPendingSince,
+  mergeSeen, messageFingerprint,
+} from '../../entity/learn-cursor.mjs';
+import { readOwnerMessages } from '../../entity/owner-messages.mjs';
+import {
+  DEFAULT_PROMPTS_DIR, loadLearnPrompts, askClaude,
+  buildInGroup, scanMessages, sortDirectives, clipText, oneLine,
+} from './learn-model.mjs';
+import { loadFiles, applyDirectives } from './learn-apply.mjs';
+
+const LEARN_USAGE = 'usage: bank group learn [--group <name>] [--dry] [--since <iso|Nd|Nh>] [--now <iso>]';
+const firstRunSinceMs = nowMs => nowMs - cfg('group_memory.first_run_window_ms');
+
+function diffLines(before, after) {
+  const toLines = t => (t === '' ? [] : String(t).replace(/\n$/, '').split('\n'));
+  const a = toLines(before), b = toLines(after);
+  const bCount = new Map();
+  for (const l of b) bCount.set(l, (bCount.get(l) || 0) + 1);
+  const removed = [];
+  for (const l of a) {
+    const c = bCount.get(l) || 0;
+    if (c > 0) bCount.set(l, c - 1);
+    else removed.push(l);
+  }
+  const aCount = new Map();
+  for (const l of a) aCount.set(l, (aCount.get(l) || 0) + 1);
+  const added = [];
+  for (const l of b) {
+    const c = aCount.get(l) || 0;
+    if (c > 0) aCount.set(l, c - 1);
+    else added.push(l);
+  }
+  return [...removed.map(l => `- ${l}\n`), ...added.map(l => `+ ${l}\n`)].join('');
+}
+
+function replyLine(reply) {
+  const tail = oneLine(reply).slice(-cfg('group_memory.report_reply_max_chars'));
+  return `agent reply: ${tail ? JSON.stringify(tail) : 'none'}`;
+}
+
+function buildReport({ name, untilMs, files, changes, meProposals, unsure, unsureBy, facts = [], issues = [], proposeOnly = false }) {
+  if (!changes.length && !meProposals.length && !unsure.length && !facts.length && !issues.length) return `${name}: Nothing changed.`;
+  const lines = [`# Learning report ${name} ${today(new Date(untilMs))}`];
+  for (const ch of changes) {
+    lines.push(proposeOnly ? `- ${ch.file} (proposed, not applied)` : `- ${ch.file}`);
+    lines.push(`  - before: ${oneLine(ch.before || '(none)')}`);
+    lines.push(`    after: ${oneLine(ch.after || '(none)')}`);
+    lines.push(`    ${replyLine(ch.reply)}`);
+    lines.push(`    owner words: "${oneLine(ch.words)}"`);
+    lines.push(`    unsure: ${unsureBy.has(ch.id) ? oneLine(unsureBy.get(ch.id)) : 'none'}`);
+  }
+  if (facts.length) {
+    lines.push('## Facts the owner stated');
+    for (const f of facts) lines.push(`- ${oneLine(f.text)} (owner words: "${oneLine(f.words)}")`, `  - ${replyLine(f.reply)}`);
+  }
+  for (const p of meProposals) lines.push(`- me.md proposal (not applied): ${oneLine(p.line)} (owner words: "${oneLine(p.words)}")`, `  - ${replyLine(p.reply)}`);
+  for (const u of unsure) lines.push(`- unsure: ${oneLine(u.text)} (owner words: "${oneLine(u.words)}")`, `  - ${replyLine(u.reply)}`);
+  if (issues.length) {
+    lines.push('## Unreadable records');
+    for (const i of issues) lines.push(`- ${i.cli} ${i.sid}${i.cwd ? ` in ${i.cwd}` : ''}: ${i.reason} (will be retried next run)`);
+  }
+  const finalGuide = files.get('guide').text;
+  const max = cfg('group_memory.guide_max_chars');
+  if (finalGuide.length > max) lines.push(`- note: guide.md is ${finalGuide.length} characters (over ${max})`);
+  return lines.join('\n');
+}
+
+function prepareLearnContext({ name, bank, nowMs, sinceMs }) {
+  const untilMs = nowMs;
+  const at = new Date(untilMs).toISOString();
+  const prevCursor = readCursor(name, bank);
+  const resolvedSince = sinceMs === undefined ? (prevCursor ? prevCursor.lastRunAtMs : firstRunSinceMs(nowMs)) : sinceMs;
+  const resolvedSinceIso = new Date(resolvedSince).toISOString();
+  const advanceLastRunAt = sinceMs === undefined || prevCursor === null || sinceMs <= prevCursor.lastRunAtMs;
+  const prevRuns = prevCursor?.runs ?? 0;
+  const runNumber = prevRuns + 1;
+  const prevPending = prevCursor?.pending ?? [];
+  const prevSeen = prevCursor?.seen ?? [];
+  const prevSeenSet = new Set(prevSeen);
+  const group = readGroups(bank).find(g => g.name === name);
+  if (!group) throw new Error(missingGroupError(name, bank));
+  return {
+    untilMs, at, prevCursor, resolvedSince, resolvedSinceIso,
+    advanceLastRunAt, prevRuns, runNumber, prevPending, prevSeen, prevSeenSet,
+    group, proposeOnly: !group.autoApply,
+  };
+}
+
+function loadGroupInputs({ name, bank, group, reader, resolvedSince, untilMs, prevPending, prevSeenSet, resolvedSinceIso }) {
+  const snapshotRaw = snapshotInboxRaw(name, bank);
+  const { items: inboxItems, malformed } = snapshotInboxItems(name, snapshotRaw);
+  const files = loadFiles(name, bank);
+  const inGroup = buildInGroup(group);
+  const issues = [];
+  const rawMessages = reader({ inGroup, sinceMs: resolvedSince, untilMs: untilMs + 1, retry: prevPending, onIssue: i => issues.push(i) });
+  const messages = rawMessages.filter(r => !prevSeenSet.has(messageFingerprint(r)));
+  const pendingIssues = attachPendingSince(dedupeIssues(issues), prevPending, resolvedSinceIso);
+  return { snapshotRaw, inboxItems, malformed, files, messages, pendingIssues };
+}
+
+function runNoInputOutcome({ name, bank, dry, untilMs, at, advanceLastRunAt, prevCursor, prevRuns, prevSeen, files, malformed, pendingIssues, writeReport }) {
+  const unsure = malformed.map(m => ({ text: 'malformed inbox line kept', words: clipText(m.line, 200), reply: '' }));
+  const report = buildReport({ name, untilMs, files, changes: [], meProposals: [], unsure, unsureBy: new Map(), issues: pendingIssues });
+  const result = { group: name, report, diff: '', cost: 0, changed: [], meProposals: [], unsure, issues: pendingIssues, handoffs: [], acceptedMsgKeys: [] };
+  if (!dry) {
+    writeReport?.(result);
+    const nextLastRunAt = advanceLastRunAt ? at : new Date(prevCursor.lastRunAtMs).toISOString();
+    writeCursor(name, bank, { lastRunAt: nextLastRunAt, cost: 0, runs: prevRuns, pending: pendingIssues, seen: prevSeen });
+  }
+  return result;
+}
+
+async function runModelPasses({ name, bank, group, messages, inboxItems, files, ask, otherGroups, prompts }) {
+  let cost = 0;
+  const flags = [];
+  if (messages.length) {
+    const scan = await scanMessages({ messages, group, ask, scanProse: prompts.scan });
+    cost += scan.cost;
+    flags.push(...scan.flags);
+  }
+  const cases = readCases(name, bank);
+  let directives = [];
+  if (flags.length || inboxItems.length) {
+    const sorted = await sortDirectives({ name, bank, group, messages, flags, inboxItems, files, cases, ask, otherGroups, sortProse: prompts.sort });
+    cost += sorted.cost;
+    directives = sorted.directives;
+  }
+  return { flags, cases, directives, cost };
+}
+
+function summarizeRun({ name, untilMs, dry, proposeOnly, files, messages, flags, inboxItems, malformed, snapshotRaw, applied, pendingIssues, prevSeen, cost }) {
+  const processedIds = applied.processedIds;
+  const byN = new Map(messages.map(m => [m.n, m]));
+  const handoffIds = new Set(applied.handoffs.map(h => h.id));
+  const handoffs = applied.handoffs.map(h => {
+    const m = /^\d+$/.test(h.id) ? byN.get(Number(h.id)) : undefined;
+    return { ...h, msgKey: m ? messageFingerprint(m) : '' };
+  });
+  const flaggedNs = new Set(flags.map(f => f.n));
+  const newlySeen = [];
+  const acceptedMsgKeys = [];
+  for (const m of messages) {
+    const id = String(m.n);
+    const fp = messageFingerprint(m);
+    if (!flaggedNs.has(m.n)) {
+      newlySeen.push(fp);
+    } else if (processedIds.has(id)) {
+      newlySeen.push(fp);
+      if (!handoffIds.has(id)) acceptedMsgKeys.push(fp);
+    }
+  }
+  const nextSeen = mergeSeen(prevSeen, newlySeen);
+  const keptInbox = inboxItems.filter(it => !processedIds.has(it.id));
+  const unprocessedFlags = flags.filter(f => !processedIds.has(String(f.n)));
+  const warnings = [
+    ...keptInbox.map(it => ({ text: 'unprocessed inbox line kept', words: it.text, reply: '' })),
+    ...malformed.map(m => ({ text: 'malformed inbox line kept', words: clipText(m.line, 200), reply: '' })),
+    ...unprocessedFlags.map(f => ({ text: 'unprocessed flagged line; cursor not advanced', words: f.words, reply: byN.get(f.n)?.before ?? '' })),
+  ];
+  const unsure = [...applied.unsure, ...warnings];
+  const mutatedFiles = [...files.values()].filter(e => e.text !== e.before);
+  const writtenFiles = proposeOnly ? [] : mutatedFiles;
+  const diff = (dry ? mutatedFiles : writtenFiles).map(e => `--- ${e.label}\n${diffLines(e.before, e.text)}`).join('');
+  const report = buildReport({ name, untilMs, files, changes: applied.changes, meProposals: applied.meProposals, unsure, unsureBy: applied.unsureBy, facts: applied.facts, issues: pendingIssues, proposeOnly });
+  const result = {
+    group: name, report, diff, cost,
+    changed: dry ? [] : writtenFiles.map(e => e.label),
+    meProposals: applied.meProposals,
+    unsure,
+    issues: pendingIssues,
+    handoffs,
+    acceptedMsgKeys,
+  };
+  const processedRaw = snapshotRaw.filter((_, idx) => {
+    const it = inboxItems.find(i => i.idx === idx);
+    return !!it && processedIds.has(it.id);
+  });
+  const allInputProcessed = keptInbox.length === 0 && unprocessedFlags.length === 0;
+  return { result, writtenFiles, processedRaw, nextSeen, allInputProcessed };
+}
+
+function commitGroupRun({ name, bank, files, casesBefore, writtenFiles, plannedCases, processedRaw, shouldAdvance, at, prevCursor, resolvedSince, cost, flags, inboxItems, runNumber, prevRuns, pendingIssues, nextSeen, result, writeReport }) {
+  return withGroupWriteLock(name, bank, () => {
+    snapshotInboxRaw(name, bank);
+    for (const e of files.values()) {
+      const current = existsSync(e.path) ? readFileSync(e.path, 'utf8') : '';
+      if (current !== e.before) return { error: 'file changed during the run; retry' };
+    }
+    const casesNow = existsSync(casesPath(name, bank)) ? readFileSync(casesPath(name, bank), 'utf8') : '';
+    if (casesNow !== casesBefore) return { error: 'file changed during the run; retry' };
+    writeReport?.(result);
+    for (const e of writtenFiles) writeAtomic(e.path, e.text);
+    for (const spec of plannedCases) recordCase(name, spec, bank);
+    if (processedRaw.length) clearProcessedInbox(name, processedRaw, bank);
+    const nextRuns = shouldAdvance && (flags.length || inboxItems.length) ? runNumber : prevRuns;
+    const nextLastRunAt = shouldAdvance ? at : new Date(prevCursor ? prevCursor.lastRunAtMs : resolvedSince).toISOString();
+    writeCursor(name, bank, { lastRunAt: nextLastRunAt, cost, runs: nextRuns, pending: pendingIssues, seen: nextSeen });
+    return {};
+  });
+}
+
+/** @param {{ name: string, bank?: string, dry?: boolean, nowMs?: number, sinceMs?: number, ask?: any, reader?: any, writeReport?: (result: any) => void, otherGroups?: string[], promptsDir?: string }} opts */
+export async function learnGroup({ name, bank = BANK, dry = false, nowMs = Date.now(), sinceMs, ask = askClaude, reader = readOwnerMessages, writeReport, otherGroups = [], promptsDir = DEFAULT_PROMPTS_DIR }) {
+  let cost = 0;
+  let pendingIssues = [];
+  const ctx = prepareLearnContext({ name, bank, nowMs, sinceMs });
+  const prompts = loadLearnPrompts(promptsDir);
+  try {
+    const inputs = loadGroupInputs({
+      name, bank, group: ctx.group, reader,
+      resolvedSince: ctx.resolvedSince, untilMs: ctx.untilMs,
+      prevPending: ctx.prevPending, prevSeenSet: ctx.prevSeenSet,
+      resolvedSinceIso: ctx.resolvedSinceIso,
+    });
+    pendingIssues = inputs.pendingIssues;
+    if (!inputs.messages.length && !inputs.inboxItems.length) {
+      return runNoInputOutcome({
+        name, bank, dry, untilMs: ctx.untilMs, at: ctx.at,
+        advanceLastRunAt: ctx.advanceLastRunAt, prevCursor: ctx.prevCursor,
+        prevRuns: ctx.prevRuns, prevSeen: ctx.prevSeen,
+        files: inputs.files, malformed: inputs.malformed, pendingIssues, writeReport,
+      });
+    }
+    const casesBefore = existsSync(casesPath(name, bank)) ? readFileSync(casesPath(name, bank), 'utf8') : '';
+    const model = await runModelPasses({
+      name, bank, group: ctx.group,
+      messages: inputs.messages, inboxItems: inputs.inboxItems,
+      files: inputs.files, ask, otherGroups, prompts,
+    });
+    cost = model.cost;
+    const applied = applyDirectives({
+      directives: model.directives, files: inputs.files, cases: model.cases,
+      name, bank, at: ctx.at, otherGroups,
+    });
+    const summary = summarizeRun({
+      name, untilMs: ctx.untilMs, dry, proposeOnly: ctx.proposeOnly,
+      files: inputs.files, messages: inputs.messages, flags: model.flags,
+      inboxItems: inputs.inboxItems, malformed: inputs.malformed,
+      snapshotRaw: inputs.snapshotRaw, applied, pendingIssues,
+      prevSeen: ctx.prevSeen, cost,
+    });
+    if (dry) return summary.result;
+    const shouldAdvance = summary.allInputProcessed && ctx.advanceLastRunAt;
+    const commit = commitGroupRun({
+      name, bank, files: inputs.files, casesBefore,
+      writtenFiles: summary.writtenFiles, plannedCases: applied.plannedCases,
+      processedRaw: summary.processedRaw, shouldAdvance, at: ctx.at,
+      prevCursor: ctx.prevCursor, resolvedSince: ctx.resolvedSince, cost,
+      flags: model.flags, inboxItems: inputs.inboxItems,
+      runNumber: ctx.runNumber, prevRuns: ctx.prevRuns,
+      pendingIssues, nextSeen: summary.nextSeen, result: summary.result, writeReport,
+    });
+    if (commit.error) {
+      console.error(`bank: group learn: ${name}: ${commit.error}`);
+      return { group: name, report: '', diff: '', cost, changed: [], meProposals: [], unsure: [], issues: pendingIssues, handoffs: [], acceptedMsgKeys: [], error: commit.error };
+    }
+    return summary.result;
+  } catch (e) {
+    console.error(`bank: group learn: ${name}: ${/** @type {Error} */ (e).message}`);
+    return { group: name, report: '', diff: '', cost, changed: [], meProposals: [], unsure: [], issues: pendingIssues, handoffs: [], acceptedMsgKeys: [], error: /** @type {Error} */ (e).message };
+  }
+}
+
+function parseSince(value, nowMs) {
+  let m = /^(\d+)d$/.exec(value);
+  if (m) return nowMs - Number(m[1]) * 86400000;
+  m = /^(\d+)h$/.exec(value);
+  if (m) return nowMs - Number(m[1]) * 3600000;
+  const t = Date.parse(value);
+  return Number.isFinite(t) ? t : null;
+}
+
+function parseLearnArgs(args) {
+  const o = { group: '', dry: false, since: undefined, nowMs: undefined };
+  for (let i = 0; i < args.length; i++) {
+    const a = args[i];
+    if (a === '--dry') o.dry = true;
+    else if (a === '--group') {
+      if (i + 1 >= args.length) return { error: 'bank: group learn: --group needs a name' };
+      o.group = args[++i];
+    } else if (a === '--since') {
+      if (i + 1 >= args.length) return { error: 'bank: group learn: --since needs a value' };
+      o.since = args[++i];
+    } else if (a === '--now') {
+      if (i + 1 >= args.length) return { error: 'bank: group learn: --now needs an ISO time' };
+      const t = Date.parse(args[++i]);
+      if (!Number.isFinite(t)) return { error: 'bank: group learn: invalid --now' };
+      o.nowMs = t;
+    } else return { error: `bank: group learn: unknown argument ${a}` };
+  }
+  return o;
+}
+
+function sharedBotsMap(bank, listedNames) {
+  const listed = new Set(listedNames);
+  const byBot = new Map();
+  let groups = [];
+  try { groups = readGroups(bank).filter(g => listed.has(g.name)); }
+  catch { return new Map(); }
+  for (const g of groups) {
+    for (const b of g.bots) {
+      const key = realOrSelf(resolve(b));
+      const set = byBot.get(key) || new Set();
+      set.add(g.name);
+      byBot.set(key, set);
+    }
+  }
+  const peers = new Map();
+  for (const name of listedNames) peers.set(name, new Set());
+  for (const set of byBot.values()) {
+    if (set.size < 2) continue;
+    for (const a of set) {
+      for (const b of set) {
+        if (a !== b) peers.get(a)?.add(b);
+      }
+    }
+  }
+  const out = new Map();
+  for (const [name, set] of peers) out.set(name, [...set].sort());
+  return out;
+}
+
+function resolveLearnRun(args, bank) {
+  const opts = parseLearnArgs(args);
+  if (opts.error) { console.error(usageError('group', `${opts.error}\n${LEARN_USAGE}`)); return { errorCode: 2 }; }
+  const nowMs = opts.nowMs ?? Date.now();
+  let sinceMs;
+  if (opts.since !== undefined) {
+    const parsed = parseSince(opts.since, nowMs);
+    if (parsed === null) { console.error(usageError('group', `bank: group learn: invalid --since ${opts.since}\n${LEARN_USAGE}`)); return { errorCode: 2 }; }
+    sinceMs = parsed;
+  }
+  const listed = groupNames(bank);
+  if (listed.error) {
+    console.error(`bank: group learn: ${listed.error}`);
+    return { errorCode: 1 };
+  }
+  const listedNames = listed.names;
+  const peersByGroup = sharedBotsMap(bank, listedNames);
+  const names = [...listedNames];
+  if (opts.group) {
+    if (!listedNames.includes(opts.group)) { console.error(usageError('group', `bank: group learn: unknown group ${opts.group}`)); return { errorCode: 2 }; }
+    names.length = 0;
+    names.push(opts.group);
+  }
+  return { dry: opts.dry, nowMs, sinceMs, names, peersByGroup };
+}
+
+async function runOneGroup({ name, bank, dry, nowMs, sinceMs, ask, reader, otherGroups, promptsDir, out, tryOut }) {
+  if (!tryOut(`# Group ${name}\n`)) return { fatal: true };
+  const writeReport = dry ? undefined : res => {
+    out(res.report.endsWith('\n') ? res.report : `${res.report}\n`);
+    out(`Cost: $${res.cost.toFixed(4)}\n`);
+  };
+  let res;
+  try {
+    res = await learnGroup({ name, bank, dry, nowMs, sinceMs, ask, ...(reader ? { reader } : {}), writeReport, otherGroups, ...(promptsDir ? { promptsDir } : {}) });
+  } catch (e) {
+    console.error(`bank: group learn: ${name}: ${/** @type {Error} */ (e).message}`);
+    tryOut(`${name}: error: ${/** @type {Error} */ (e).message}\n`);
+    return { errorCode: 1 };
+  }
+  if (res.error) {
+    tryOut(`${name}: error: ${res.error}\n`);
+    return { errorCode: 1 };
+  }
+  if (dry) {
+    const diff = !res.diff || res.diff.endsWith('\n') ? res.diff : `${res.diff}\n`;
+    const report = res.report.endsWith('\n') ? res.report : `${res.report}\n`;
+    if (!tryOut(`${diff}${report}Cost: $${res.cost.toFixed(4)}\n`)) return { fatal: true };
+  }
+  return { result: res };
+}
+
+function reportUnacceptedHandoffs(results, tryOut) {
+  const byKey = new Map();
+  for (const res of results) {
+    for (const h of res.handoffs ?? []) {
+      if (!h.msgKey) continue;
+      const entry = byKey.get(h.msgKey) || { words: h.words, reply: h.reply, handoffs: new Set(), accepted: new Set() };
+      entry.words = h.words;
+      entry.reply = h.reply;
+      entry.handoffs.add(res.group);
+      byKey.set(h.msgKey, entry);
+    }
+    for (const key of res.acceptedMsgKeys ?? []) {
+      const entry = byKey.get(key) || { words: '', reply: '', handoffs: new Set(), accepted: new Set() };
+      entry.accepted.add(res.group);
+      byKey.set(key, entry);
+    }
+  }
+  for (const entry of byKey.values()) {
+    if (entry.handoffs.size === 0 || entry.accepted.size > 0) continue;
+    const text = `handed off by ${[...entry.handoffs].sort().join(', ')} and accepted by no group`;
+    for (const res of results) {
+      if (entry.handoffs.has(res.group)) res.unsure.push({ text, words: entry.words, reply: entry.reply });
+    }
+    if (!tryOut(`- unsure: ${text} (owner words: "${oneLine(entry.words)}")\n  - ${replyLine(entry.reply)}\n`)) return false;
+  }
+  return true;
+}
+
+/** @param {string[]} [args] @param {{ bank?: string, ask?: any, reader?: any, out?: (s: string) => void, promptsDir?: string }} [opts] */
+export async function runLearn(args = [], { bank = BANK, ask, reader, out = s => writeFileSync(1, s), promptsDir } = {}) {
+  const resolved = resolveLearnRun(args, bank);
+  if (resolved.errorCode) return resolved.errorCode;
+  const tryOut = s => {
+    try { out(s); return true; }
+    catch (e) { console.error(`bank: group learn: output failed: ${/** @type {Error} */ (e).message}`); return false; }
+  };
+  let code = 0;
+  const results = [];
+  for (const name of resolved.names) {
+    const step = await runOneGroup({
+      name, bank, dry: resolved.dry, nowMs: resolved.nowMs, sinceMs: resolved.sinceMs,
+      ask, reader, otherGroups: resolved.peersByGroup.get(name) ?? [], promptsDir, out, tryOut,
+    });
+    if (step.fatal) return 1;
+    if (step.errorCode) { code = step.errorCode; continue; }
+    results.push(step.result);
+  }
+  if (!reportUnacceptedHandoffs(results, tryOut)) return 1;
+  return code;
+}

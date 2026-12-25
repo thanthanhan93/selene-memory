@@ -1,5 +1,6 @@
-import { readFileSync, readdirSync, existsSync, statSync } from 'node:fs';
-import { join, resolve, isAbsolute, sep } from 'node:path';
+import { readFileSync, readdirSync, existsSync, statSync, mkdirSync, writeFileSync, renameSync, unlinkSync, realpathSync } from 'node:fs';
+import { randomUUID } from 'node:crypto';
+import { basename, dirname, join, resolve, isAbsolute, sep } from 'node:path';
 import { inRoot } from './roots.mjs';
 import { cfg } from './config.mjs';
 import { parse } from './frontmatter.mjs';
@@ -39,3 +40,28 @@ export const cap = (s, max = cfg('context.slice_max_chars')) => {
   if (/[\ud800-\udbff]/.test(s[n - 1])) n--;
   return s.slice(0, n) + '\n[truncated to output cap]\n';
 };
+/** @param {string} file @param {string} content */
+export function writeAtomic(file, content) {
+  const dir = dirname(file);
+  mkdirSync(dir, { recursive: true });
+  const tmp = join(dir, `.tmp-${process.pid}-${randomUUID()}`);
+  writeFileSync(tmp, content);
+  try { renameSync(tmp, file); }
+  catch (e) { try { unlinkSync(tmp); } catch {} throw e; }
+}
+/** @param {string} p */
+export function realOrSelf(p) {
+  if (!p) return p;
+  try { return realpathSync(p); } catch {}
+  const tail = [];
+  let cur = resolve(p);
+  while (true) {
+    try { return join(realpathSync(cur), ...tail); } catch {}
+    const parent = dirname(cur);
+    if (parent === cur) return p;
+    tail.unshift(basename(cur));
+    cur = parent;
+  }
+}
+/** @param {string} p @param {string} dir */
+export const underDir = (p, dir) => (realOrSelf(p) + sep).startsWith(realOrSelf(dir) + sep);

@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import { HOME } from '../infra/roots.mjs';
 import { cfg } from '../infra/config.mjs';
 import { opencodeDbPath } from '../infra/opencode-db.mjs';
-import { orcaClaudeProfilesDir } from '../entity/bot.mjs';
+import { orcaClaudeProfilesDir } from './bot.mjs';
 
 const claudeProjectsDir = () => join(cfg('paths.claude_config_dir') || join(HOME, '.claude'), 'projects');
 const agyDir = () => cfg('paths.agy_dir') || join(HOME, '.gemini', 'antigravity-cli');
