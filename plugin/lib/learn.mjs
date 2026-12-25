@@ -82,6 +82,12 @@ function mapProposal(p) {
     rule: p.rule ?? null,
     reason: p.reason ?? null,
     recommendation: normRec(p.recommendation),
+    ...(Array.isArray(p.answers) ? { answers: p.answers } : {}),
+    ...(Array.isArray(p.evidenceIds) ? { evidenceIds: p.evidenceIds } : {}),
+    ...(Array.isArray(p.sources) ? { sources: p.sources } : {}),
+    ...(Array.isArray(p.notChecked) ? { notChecked: p.notChecked } : {}),
+    ...(p.priorDecision && typeof p.priorDecision === 'object' ? { priorDecision: p.priorDecision } : {}),
+    ...(typeof p.guidePointer === 'string' && p.guidePointer ? { guidePointer: p.guidePointer } : {}),
     decision: p.decision ?? { status: 'waiting' },
     targets: Array.isArray(p.targets) ? p.targets : [],
   };

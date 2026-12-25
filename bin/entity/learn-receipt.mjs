@@ -9,7 +9,7 @@ export const LEARN_RECEIPT_VERSION = 1;
 const SAFE_RUN_ID_RE = /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,80}$/;
 
 /** @param {string} bank */
-export const learnReceiptsDir = (bank = BANK) => join(cacheRoot(bank), 'group-learn', 'receipts');
+const learnReceiptsDir = (bank = BANK) => join(cacheRoot(bank), 'group-learn', 'receipts');
 
 /** @param {string} date @param {string} runId @param {string} [bank] */
 export function receiptPath(date, runId, bank = BANK) {
@@ -24,11 +24,9 @@ export function receiptPath(date, runId, bank = BANK) {
 
 /** @param {unknown} v */
 function isProposalRef(v) {
-  return Boolean(
-    v && typeof v === 'object' && !Array.isArray(v)
-    && typeof v.day === 'string' && DATE_RE.test(v.day)
-    && Number.isInteger(v.number) && v.number >= 1
-  );
+  if (!v || typeof v !== 'object' || Array.isArray(v)) return false;
+  const r = /** @type {Record<string, any>} */ (v);
+  return typeof r.day === 'string' && DATE_RE.test(r.day) && Number.isInteger(r.number) && r.number >= 1;
 }
 
 /** @param {Record<string, any>} receipt */
