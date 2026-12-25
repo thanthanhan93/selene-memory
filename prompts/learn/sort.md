@@ -10,6 +10,8 @@ An inbox summary is not a verbatim owner quote.
 
 Read the original event with its preceding reply when available.
 Separate distinct actions in one event.
+When the owner asks why an agent did not do something, judge the working habit behind the question separately from the one job it led to.
+If that habit could recur but its scope is not stated, emit a proposal with question 2 unknown instead of drop.
 Combine evidence only for the same action, scope, conditions and exceptions.
 Review each point normally if it applies to {group}, even when it also applies elsewhere.
 Check the intended agent's access at the time, including relevant repo instructions and changes.

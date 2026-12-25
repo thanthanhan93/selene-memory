@@ -316,7 +316,7 @@ Every Markdown page under `groups/<group>/howto/` must be named, and every named
 The cursor holds `lastRunAt`, `cost`, optional `tokens` (written only when token usage is present; existing cursors without `tokens` still read), `runs`, `pending` (each with `since`) and bounded `seen` (SHA-256 prefixes of processed messages, no message text).
 The reader window starts at the cursor `lastRunAt`, else `now - group_memory.first_run_window_ms`, or at `--since` when given.
 When `--since` is later than the cursor `lastRunAt`, `lastRunAt` is not advanced.
-Each step selects its CLI and model with `<cli>:<model>` via `group_memory.learn_scan_model` (default `agy:claude-sonnet-5-5-medium`, env `BANK_GROUP_LEARN_SCAN_MODEL`) and `group_memory.learn_sort_model` (default `agy:claude-opus-5-5-medium`, env `BANK_GROUP_LEARN_SORT_MODEL`); a bare model name means `claude`, allowed CLIs are `claude` and `agy`, and there is no fallback between CLIs.
+Each step selects its CLI and model with `<cli>:<model>` via `group_memory.learn_scan_model` (default `agy:gemini-helium-medium`, env `BANK_GROUP_LEARN_SCAN_MODEL`) and `group_memory.learn_sort_model` (default `agy:gemini-helium-high`, env `BANK_GROUP_LEARN_SORT_MODEL`); a bare model name means `claude`, allowed CLIs are `claude` and `agy`, and there is no fallback between CLIs.
 Scan batch size and attempts per batch are configured via `group_memory.learn_scan_batch_size` (default `40`, env `BANK_GROUP_LEARN_SCAN_BATCH_SIZE`) and `group_memory.learn_scan_attempts` (default `3`, env `BANK_GROUP_LEARN_SCAN_ATTEMPTS`).
 Sort batch size, full serialized request ceiling, evidence follow-up ceiling, validation retries, and follow-up round limit are configured via `group_memory.learn_sort_max_items` (default `25`, env `BANK_GROUP_LEARN_SORT_MAX_ITEMS`), `group_memory.learn_request_max_bytes` (default `180000`, env `BANK_GROUP_LEARN_REQUEST_MAX_BYTES`), `group_memory.learn_evidence_max_bytes` (default `16000`, env `BANK_GROUP_LEARN_EVIDENCE_MAX_BYTES`), `group_memory.learn_validation_retries` (default `2`, env `BANK_GROUP_LEARN_VALIDATION_RETRIES`), and `group_memory.learn_followup_max_rounds` (default `1`, env `BANK_GROUP_LEARN_FOLLOWUP_MAX_ROUNDS`).
 Request bytes are measured on the full serialized payload including system text and adapter JSON framing (`agy` enforces `min(learn_request_max_bytes, 191580)`).
@@ -341,18 +341,7 @@ When `agy` is selected, it runs in a fresh temp directory outside every group wi
 
 #### Learning prompts and judgment bar
 
-`prompts/learn/lesson.md` is the single owner of the four questions that define a lesson worth recording:
-
-1. Did the owner really say this?
-   The line holds only what the words say, read with the agent reply before them.
-2. Does it still hold for later work?
-   An order for one job, the choice of an option, and a plain question do not.
-   A question that corrects how the agent worked does.
-3. Is it new to the agents that need it?
-   It is not new when a file those agents read already holds it, or when the system or a prompt was already changed because of it.
-   Leads and workers read `me.md`, `guide.md`, howto files and the repo's docs; only the bot reads its `SOUL.md` and `MEMORY.md`.
-4. Without this line, would an agent get it wrong next time?
-   Name what it would do differently.
+`prompts/learn/lesson.md` is the single owner of the four questions that define a lesson worth recording. Read `prompts/learn/lesson.md` for the questions.
 
 - `prompts/learn/scan.md` embeds `prompts/learn/lesson.md` via `{lesson}` (a missing or empty `lesson.md` fails before model calls), applies questions 1 and 2, and returns strict NDJSON lines `{ id, result: "keep" | "skip", reason }`.
 - `prompts/learn/sort.md` embeds `prompts/learn/lesson.md` via `{lesson}` (a missing or empty `lesson.md` fails before model calls), sees `me.md`, `guide.md`, `howto/*.md`, dropped lines, prior decisions, and bot `SOUL.md`/`MEMORY.md` files, and returns a strict single JSON object `{ events, points, requests }`.
