@@ -155,10 +155,10 @@ export function askAgy({ model, system, input }) {
       let ev;
       try { ev = JSON.parse(line); }
       catch (e) { throw new Error(`agy invalid JSON: ${clipText(line)} (${/** @type {Error} */ (e).message})`); }
-      if (ev?.event === 'result') result = ev;
+      if (ev?.event === 'result') result = ev?.result && typeof ev.result === 'object' ? ev.result : null;
     }
     if (!result) throw new Error(`agy missing result event: ${clipText(r.stdout)}`);
-    if (result.status !== 'SUCCESS') throw new Error(`agy error (${result.status}): ${clipText(result.response ?? r.stdout)}`);
+    if (result.status !== 'SUCCESS') throw new Error(`agy error (${result.status}): ${clipText(result.error || result.response || r.stdout)}`);
     const u = result.usage || {};
     const tokens = {
       input: Number(u.input_tokens) || 0,

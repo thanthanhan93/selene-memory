@@ -851,7 +851,7 @@ test('CLI supports agy-only, mixed claude+agy, env overrides, and existing curso
     "const fs = require('node:fs');",
     "const stdin = fs.readFileSync(0, 'utf8');",
     `fs.appendFileSync(${JSON.stringify(agyLog)}, JSON.stringify({ argv: process.argv.slice(2), stdin }) + '\\n');`,
-    "process.stdout.write(JSON.stringify({ event: 'result', status: 'SUCCESS', response: 'i1 | ADD | guide | Do the smoke test first.', usage: { input_tokens: 100, output_tokens: 20, thinking_tokens: 5, cache_read_tokens: 10, total_tokens: 135 } }) + '\\n');",
+    "process.stdout.write(JSON.stringify({ event: 'result', result: { status: 'SUCCESS', response: 'i1 | ADD | guide | Do the smoke test first.', usage: { input_tokens: 100, output_tokens: 20, thinking_tokens: 5, cache_read_tokens: 10, total_tokens: 135 } } }) + '\\n');",
   ].join('\n'));
   chmodSync(join(stubs, 'agy'), 0o755);
 
@@ -912,7 +912,7 @@ test('CLI stub agy failures exit 1 without changing bank files or falling back t
     { name: 'timeout', script: 'setTimeout(() => {}, 5000);', timeoutMs: '200' },
     { name: 'non-JSON stdout', script: 'process.stdout.write("not json\\n");' },
     { name: 'missing result event', script: 'process.stdout.write(JSON.stringify({ event: "progress" }) + "\\n");' },
-    { name: 'ERROR status with exit 0', script: 'process.stdout.write(JSON.stringify({ event: "result", status: "ERROR", response: "bad model" }) + "\\n");' },
+    { name: 'ERROR status with exit 0', script: 'process.stdout.write(JSON.stringify({ event: "result", result: { status: "ERROR", response: "", error: "bad model" } }) + "\\n");', match: /bad model/ },
   ];
   for (const tc of cases) {
     const { base, home, bank, repo, stubs } = cliSetup('group-learn-agy-fail-', ['cds'], { autoApply: true });
@@ -930,6 +930,7 @@ test('CLI stub agy failures exit 1 without changing bank files or falling back t
     const res = await spawnProc(process.execPath, [SCRIPT, 'group', 'learn', '--group', 'cds', '--now', new Date(NOW).toISOString(), '--since', '2026-12-20T00:00:00.000Z'], { env, cwd: repo, t }).done;
     assert.equal(res.code, 1, `${tc.name}: ${res.err} ${res.out}`);
     assert.match(res.err + res.out, /agy/i, tc.name);
+    if (tc.match) assert.match(res.err + res.out, tc.match, tc.name);
     assert.equal(existsSync(claudeMarker), false, `${tc.name}: must not fall back to claude`);
     assert.deepEqual(snapshotTree(bank), before, `${tc.name}: bank files must not change`);
   }

@@ -332,7 +332,7 @@ test('askAgy sends stream-json over stdin including >200KB input and extracts us
     "const stdin = fs.readFileSync(0, 'utf8');",
     `fs.writeFileSync(${JSON.stringify(recordPath)}, JSON.stringify({ argv: process.argv.slice(2), cwd: process.cwd(), stdin }));`,
     "process.stdout.write(JSON.stringify({ event: 'progress', text: 'thinking' }) + '\\n');",
-    "process.stdout.write(JSON.stringify({ event: 'result', status: 'SUCCESS', response: 'NONE', usage: { input_tokens: 120, output_tokens: 15, thinking_tokens: 4, cache_read_tokens: 30, total_tokens: 169 } }) + '\\n');",
+    "process.stdout.write(JSON.stringify({ event: 'result', result: { status: 'SUCCESS', response: 'NONE', usage: { input_tokens: 120, output_tokens: 15, thinking_tokens: 4, cache_read_tokens: 30, total_tokens: 169 } } }) + '\\n');",
   ].join('\n'));
   chmodSync(agy, 0o755);
   const savedPath = process.env.PATH;
