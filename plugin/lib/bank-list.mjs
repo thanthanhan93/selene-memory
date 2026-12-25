@@ -3,8 +3,9 @@ import { basename, join } from 'node:path';
 import { BANK } from '../../bin/infra/roots.mjs';
 import { filesDeep, load2 } from '../../bin/infra/fs.mjs';
 import { parse } from '../../bin/infra/frontmatter.mjs';
-import { groupsRoot, readGroups } from '../../bin/entity/group-memory.mjs';
+import { groupsRoot } from '../../bin/entity/group-memory.mjs';
 import { knowledgeFiles, notesRoot } from '../../bin/entity/note.mjs';
+import { groupOfProject } from './groups.mjs';
 
 /** The only folders of the bank the plugin shows. */
 export const SERVED = ['groups', 'knowledge'];
@@ -29,8 +30,7 @@ export function describePath(path) {
 
 /** @param {string} repo */
 function groupOfRepo(repo) {
-  if (repo === GLOBAL) return '';
-  return readGroups(BANK).find(g => g.repos.some(r => basename(r) === repo))?.name ?? '';
+  return repo === GLOBAL ? '' : groupOfProject(repo);
 }
 
 /** Every file of the served folders that stays inside its folder, with its size and change time. */

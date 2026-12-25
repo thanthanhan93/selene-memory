@@ -37,14 +37,14 @@
   function fields(t) {
     const fd = (/** @type {string} */ n, /** @type {string} */ v) => (v ? `<div><dt>${n}</dt><dd>${v}</dd></div>` : '');
     const ago = t.done ? B.dm(t.doneDate) : (B.age(t.changedMs) || '');
-    return `<dl class="fd num"><div><dt>Trạng thái</dt><dd class="${t.lane}"><i class="st-dot"></i>${B.statusControl(t)}</dd></div>${fd('Nhóm', esc(B.gLabel(t.group)))}${fd('Repo', esc(t.project))}${fd('Người làm', esc(t.assignee || 'chưa có'))}${fd('Tạo', t.created ? B.dm(t.created) : '')}${fd(t.done ? 'Xong' : 'Cập nhật', esc(ago))}</dl>`;
+    return `<dl class="fd num"><div><dt>Trạng thái</dt><dd class="${esc(t.lane)}"><i class="st-dot"></i>${B.statusControl(t)}</dd></div>${fd('Nhóm', esc(B.gLabel(t.group)))}${fd('Repo', esc(t.project))}${fd('Người làm', esc(t.assignee || 'chưa có'))}${fd('Tạo', esc(B.dm(t.created)))}${fd(t.done ? 'Xong' : 'Cập nhật', esc(ago))}</dl>`;
   }
 
   /** @param {any} t */
   function boxes(t, own) {
     return (t.waitsOn ? `<div class="bx bw"><b>Đang chờ</b><p>${I(t.waitsOn)}</p></div>` : '')
       + (t.intent ? `<div class="bx bi"><b>Mục đích</b><p>${I(t.intent)}</p></div>` : '')
-      + (own ? `<div class="bx bo"><b>Lời user gần nhất <span class="num soft">${B.dm(own.d)} ${esc(own.h || '')}</span></b><p class="clp">${I(own.t)}</p></div>` : '');
+      + (own ? `<div class="bx bo"><b>Lời user gần nhất <span class="num soft">${esc(B.dm(own.d))} ${esc(own.h || '')}</span></b><p class="clp">${I(own.t)}</p></div>` : '');
   }
 
   /** @param {any} t */
@@ -66,7 +66,7 @@
   function commentsSection(rv) {
     if (!rv.length) return '';
     const days = [...new Set(rv.map(c => c.d))];
-    return `<section class="sec"><h2>Trao đổi <span class="num soft">${rv.length}, mới trước</span></h2>${days.map(d => `<div class="day num">${B.dm(d)}</div><div class="tl">${rv.filter(c => c.d === d).map(comment).join('')}</div>`).join('')}</section>`;
+    return `<section class="sec"><h2>Trao đổi <span class="num soft">${rv.length}, mới trước</span></h2>${days.map(d => `<div class="day num">${esc(B.dm(d))}</div><div class="tl">${rv.filter(c => c.d === d).map(comment).join('')}</div>`).join('')}</section>`;
   }
 
   /** @param {any} t */

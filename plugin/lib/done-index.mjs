@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import { BANK } from '../../bin/infra/roots.mjs';
 import { parse } from '../../bin/infra/frontmatter.mjs';
 import { KINDS, bdir, colorOf, donePr, listDoneIn, parentOf, titleOf } from '../../bin/entity/backlog.mjs';
-import { readSyncCache, syncKey } from '../../bin/entity/cache.mjs';
+import { readSyncCache, syncCachePath, syncKey } from '../../bin/entity/cache.mjs';
 import { mask } from './mask.mjs';
 
 /** @typedef {{ project: string, id: string, key: string, title: string, kind: string, date: string, pr: number | null, prState: string | null, parent: string, color: string }} DoneRecord */
@@ -50,5 +50,5 @@ export function doneRecords(/** @type {string} */ project) {
 }
 
 function readSyncCacheStamp() {
-  try { return `${statSync(join(BANK, '.cache', 'backlog-sync.json')).mtimeMs}`; } catch { return '-'; }
+  try { return `${statSync(syncCachePath(BANK)).mtimeMs}`; } catch { return '-'; }
 }

@@ -6,12 +6,12 @@ import { parse } from '../../bin/infra/frontmatter.mjs';
 import { isProjectName } from '../../bin/entity/project.mjs';
 import { KINDS, colorOf, commentsOf, deriveLane, doneChecker, donePr, intentOf, itemPath, listDoneIn, notesOf, okId, parentOf, parseComment, titleOf, todoItems } from '../../bin/entity/backlog.mjs';
 import { LOG_NAME_HEAD_RE } from '../../bin/entity/log.mjs';
-import { readGroups } from '../../bin/entity/group-memory.mjs';
 import { readSyncCache, syncKey } from '../../bin/entity/cache.mjs';
 import { cfg } from '../../bin/infra/config.mjs';
 import { invalid, maskedClip } from './clip.mjs';
 import { mask } from './mask.mjs';
 import { projectFamilies } from './families.mjs';
+import { groupOfProject } from './groups.mjs';
 import { readTickets } from './tickets.mjs';
 
 const LOG_FILE = /^(archive\/)?[\w.-]+\.md$/;
@@ -65,12 +65,11 @@ export function ticket(/** @type {unknown} */ input) {
   const text = (/** @type {unknown} */ v) => mask(typeof v === 'string' ? v.trim() : '');
   const notes = maskedClip(notesOf(body));
   const parentRef = parentOf({ body }) ?? '';
-  const groupName = readGroups(BANK).find(g => g.repos.some(r => basename(r) === project))?.name ?? '';
   const sync = /** @type {Record<string, { pr?: number | null, prState?: string | null }>} */ (readSyncCache(BANK))[syncKey(project, id)];
   const kind = String(fm?.kind ?? '');
   const waitsOn = text(fm?.['waits-on']);
   return {
-    project, id, key, group: groupName,
+    project, id, key, group: groupOfProject(project),
     title: mask(titleOf(body, id)),
     kind: KINDS.includes(kind) ? kind : '',
     done: rec.done,

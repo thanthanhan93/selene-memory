@@ -50,7 +50,7 @@
   B.hueOf = (family, color) => {
     if (!family) return null;
     const list = Object.values(B.HUES);
-    return B.HUES[color] ?? list[hash(family) % list.length];
+    return Object.hasOwn(B.HUES, color) ? B.HUES[color] : list[hash(family) % list.length];
   };
   /** @param {string} family @param {string} color */
   B.hs = (family, color) => { const h = B.hueOf(family, color); return h == null ? '' : ` style="--h:${h}"`; };

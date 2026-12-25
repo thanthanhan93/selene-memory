@@ -1,5 +1,4 @@
 import { createHash } from 'node:crypto';
-import { basename } from 'node:path';
 import { BANK } from '../../bin/infra/roots.mjs';
 import { cfg } from '../../bin/infra/config.mjs';
 import { okId } from '../../bin/entity/backlog.mjs';
@@ -7,6 +6,7 @@ import { readGroups } from '../../bin/entity/group-memory.mjs';
 import { invalid } from './clip.mjs';
 import { doneRecords } from './done-index.mjs';
 import { projectFamilies } from './families.mjs';
+import { groupOfProject } from './groups.mjs';
 import { bankFingerprint } from './rev.mjs';
 import { backlogProjects, readTickets } from './tickets.mjs';
 
@@ -36,9 +36,6 @@ export function boardArgs(input) {
     doneMore: /** @type {number} */ (doneMore),
   };
 }
-
-/** @param {string} project @param {{ name: string, repos: string[] }[]} groups */
-const groupOf = (project, groups) => groups.find(g => g.repos.some(r => basename(r) === project))?.name ?? '';
 
 /** @param {string} scope @param {string[]} projects @param {(p: string) => string} groupName */
 function inScope(scope, projects, groupName) {
@@ -88,7 +85,7 @@ function doneSections(sections, q, shown, families, parent) {
 /** @param {{ scope: string, parent: string, q: string, doneMore: number }} args */
 export function boardView({ scope, parent, q, doneMore }) {
   const groups = readGroups(BANK), known = backlogProjects();
-  const groupName = (/** @type {string} */ p) => groupOf(p, groups);
+  const groupName = (/** @type {string} */ p) => groupOfProject(p, groups);
   const open = readTickets();
   /** @type {Map<string, ReturnType<typeof projectFamilies>>} */
   const famCache = new Map();
