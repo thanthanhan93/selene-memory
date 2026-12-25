@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { existsSync, readFileSync, realpathSync, writeFileSync, mkdirSync, chmodSync, rmSync } from 'node:fs';
+import { existsSync, readFileSync, realpathSync, writeFileSync, mkdirSync, chmodSync, rmSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { mkrepo, put, tmp, SCRIPT, spawnBank } from '../../testkit.mjs';
 import { today } from '../../infra/time.mjs';
@@ -402,6 +402,21 @@ test('sync: writes ci status on OPEN PR cache entry and omits ci when prCi fails
   assert.equal(e2.prState, 'OPEN');
   assert.equal(e2.ghOk, true);
   assert.equal('ci' in e2, false);
+});
+
+test('sync: records the merge date in the local time zone in the Done line, ledger detail and sync line', () => {
+  const s = setup({ isolated: true, cache: { 'p/a': { pr: 7, prState: 'OPEN', base: 'main', at: 'x', ghOk: true } } });
+  const r = syncRaw(s, { TZ: 'Pacific/Kiritimati', GH_PR: JSON.stringify([pr(7, 'MERGED', 'main', '2026-11-05T23:30:00Z')]) });
+  assert.equal(r.status, 0, r.stderr);
+  assert.deepEqual(JSON.parse(r.stdout).lines, ['moved a: PR 7 merged 2026-11-06, 0 open Todo lines left']);
+  const doneDir = join(bdir(s), 'done');
+  const files = readdirSync(doneDir);
+  assert.equal(files.length, 1);
+  const txt = readFileSync(join(doneDir, files[0]), 'utf8');
+  assert.ok(txt.endsWith('\nDone: PR 7 merged 2026-11-06, branch feat-s\n'), txt);
+  const merges = readActions({ project: 'p', bank: s.bank }).filter(e => e.action === 'merge');
+  assert.equal(merges.length, 1);
+  assert.equal(merges[0].detail, 'PR 7 merged 2026-11-06');
 });
 
 test('sync: gh failure marks the cache entry and backlog list shows the gh as of flag', () => {

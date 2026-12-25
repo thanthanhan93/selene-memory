@@ -31,7 +31,7 @@ export function syncBacklog(/** @type {string} */ proj) {
         continue;
       }
       if (merged) {
-        const date = merged.mergedAt.slice(0, 10);
+        const date = today(new Date(merged.mergedAt));
         const res = closeItem(proj, id, /** @type {Parameters<typeof closeItem>[2]} */ (/** @type {unknown} */ ({
           date: today(),
           evidence: `PR ${merged.number} merged ${date}`,

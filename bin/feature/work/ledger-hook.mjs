@@ -8,6 +8,7 @@ import { bdir, claimedBy } from '../../entity/backlog.mjs';
 import { botRoleFromCwd, isValidHandle, orcaTerminalHandle, readLaunchEntry, readRoleEntry, readSessionHandle, readSessionRoles, roleMode, writeLaunchEntry, writeRoleEntry, writeSpawningMarker } from '../../entity/role-map.mjs';
 import { hasFlag, readFlag, resolveToken, splitCommandSegments } from '../../infra/shell-parse.mjs';
 import { usageError } from '../../infra/help.mjs';
+import { readStdin } from '../../infra/stdin.mjs';
 
 const REVIEWER_ROLES = new Set(['reviewer']);
 const GENERIC_WORKER_TYPES = new Set(['poteto-agent']);
@@ -31,10 +32,6 @@ const VERDICT_MAP = {
 };
 const FINDING_KIND_SET = new Set(/** @type {readonly string[]} */ (FINDING_KINDS));
 const SEVERITY_TAG_RE = /(?:^|[\s*])\[(critical|high|medium|low|nit)\](?:[ \t]*\[([^\s\]]+)\])?(?=[\s*:]|$)/gi;
-
-const readStdin = () => {
-  try { return process.stdin.isTTY ? '' : readFileSync(0, 'utf8'); } catch { return ''; }
-};
 
 /** @typedef {{ bank: string, cwd: string, env: NodeJS.ProcessEnv, cli: string }} HookCtx */
 
@@ -805,7 +802,7 @@ const readCliFlag = (tokens, name, assignments) => {
  * @param {{ cli?: string, bank?: string, env?: NodeJS.ProcessEnv }} [opts]
  */
 export function processLedgerHook(event, { cli: cliArg, bank = BANK, env = process.env } = {}) {
-  if (!event || typeof event !== 'object' || Array.isArray(event)) return;
+  if (!event || typeof event !== 'object' || Array.isArray(event) || !existsSync(bank)) return;
   const cli = /** @type {string} */ (cliArg || event.cli || '?');
   const cwd = /** @type {string} */ (event.cwd || process.cwd());
   const hook = event.hook_event_name;

@@ -28,7 +28,7 @@ export const worktreeBranch = dir => /\/\.worktrees\/([^/]+)/.exec(dir || '')?.[
  * @typedef {{ pr?: number | null, prState?: string | null, base?: string, at?: string, ghOk?: boolean, ci?: { state: string, pushAt?: string | null, greenAt?: string | null, at?: string } }} SyncCacheEntry
  * @typedef {{ branch: string, checkout: string, linked: string }} BacklogLink
  * @typedef {{ path: string, branch: string, main: boolean, commitMs: number }} WorktreeInfo
- * @typedef {{ id: string, key?: string, title: string, todos: string[], todoDone: number, todoTotal: number, owner: string, intent: string, parent: string | null, body: string, kind: string, status: string, assignee: string, waitsOn: string, dispatch: string, idle: number | null, idleTier: string, checkout: string, linked: string, done?: boolean, state?: string, reason?: string, flags?: string[], drift?: string, pr?: number | null, cachedAt?: string }} BacklogItem
+ * @typedef {{ id: string, key?: string, title: string, todos: string[], todoDone: number, todoTotal: number, owner: string, intent: string, parent: string | null, body: string, kind: string, status: string, assignee: string, waitsOn: string, dispatch: string, color: string, tags: string[], changedMs: number | null, idle: number | null, idleTier: string, checkout: string, linked: string, done?: boolean, state?: string, reason?: string, flags?: string[], drift?: string, pr?: number | null, cachedAt?: string }} BacklogItem
  */
 
 /** @param {string} proj @param {string} [bank] */
@@ -267,6 +267,24 @@ export function commentsOf(body = '') {
   for (const l of ls.slice(b.start + 1, b.end)) {
     if (/^\s*-\s+/.test(l)) out.push(l.trim());
     else if (l.trim() && out.length) out[out.length - 1] += `\n${l}`;
+  }
+  return out;
+}
+/** @param {string} line @returns {{ date: string, time: string, author: string, text: string } | null} */
+export function parseComment(line) {
+  const m = String(line || '').match(/^-\s+(\d{4}-\d{2}-\d{2})(?:\s+(\d{2}:\d{2}))?\s+([^:]{1,40}):\s*([\s\S]*)$/);
+  return m ? { date: m[1], time: m[2] || '', author: m[3].trim(), text: m[4].trim() } : null;
+}
+/** @param {string} [body] @returns {{ done: boolean, text: string }[]} every Todo line of the ticket header, open and closed, in file order */
+export function todoItems(body = '') {
+  const ls = body.split(/\r?\n/), { ti, end } = parseTodoBlock(ls);
+  if (ti < 0) return [];
+  /** @type {{ done: boolean, text: string }[]} */
+  const out = [];
+  for (const l of ls.slice(ti + 1, end)) {
+    const om = l.match(OPEN_TODO), dm = om ? null : l.match(DONE_TODO);
+    if (om || dm) out.push({ done: !om, text: (om || /** @type {RegExpMatchArray} */ (dm))[1] });
+    else if (/^[ \t]+\S/.test(l) && out.length) out[out.length - 1].text += `\n${l.trim()}`;
   }
   return out;
 }
@@ -804,6 +822,8 @@ export const idleTier = (days, tiers = [cfg('idle.amber_days'), cfg('idle.orange
   if (days == null || days < tiers[0]) return '';
   return days >= tiers[2] ? 'red' : days >= tiers[1] ? 'orange' : 'amber';
 };
+/** @param {string} body @param {string} id */
+export const titleOf = (body, id) => body.split('\n').find(l => /^#\s+/.test(l))?.replace(/^#\s+/, '').trim() || id;
 /** @param {string} proj @param {{ states?: boolean }} [opts] @returns {BacklogItem[]} */
 export function items(proj, { states = true } = {}) {
   const d = bdir(proj);
@@ -816,7 +836,7 @@ export function items(proj, { states = true } = {}) {
   const open = fs.filter(x => x.endsWith('.md') && x !== 'README.md' && !isDir(join(d, x)));
   return open.map(f => {
     const id = f.slice(0, -3), p = load(join(d, f));
-    const title = p?.body.split('\n').find(l => /^#\s+/.test(l))?.replace(/^#\s+/, '').trim() || id;
+    const title = titleOf(p?.body || '', id);
     const lines = (p?.body || '').split(/\r?\n/);
     const todos = /** @type {RegExpMatchArray[]} */ (lines.map(l => l.match(OPEN_TODO)).filter(Boolean)).map(m => m[1]);
     const todoDone = lines.filter(l => DONE_TODO.test(l)).length;
@@ -831,7 +851,7 @@ export function items(proj, { states = true } = {}) {
     const waitsOn = typeof p?.fm?.['waits-on'] === 'string' ? p.fm['waits-on'].trim() : '';
     const dispatch = typeof p?.fm?.dispatch === 'string' ? p.fm.dispatch.trim() : '';
     const idle = idleDays(p?.fm, body);
-    const item = { id, ...(key ? { key } : {}), title, todos, todoDone, todoTotal, owner, intent: intentOf(body), parent: parentOf({ body }), color: colorOf(p?.fm), tags: tagsOf(p?.fm), body, kind, status, assignee, waitsOn, dispatch, idle, idleTier: idleTier(idle), checkout: link?.checkout || '', linked: link?.linked || '' };
+    const item = { id, ...(key ? { key } : {}), title, todos, todoDone, todoTotal, owner, intent: intentOf(body), parent: parentOf({ body }), color: colorOf(p?.fm), tags: tagsOf(p?.fm), changedMs: Number.isNaN(lastChangeMs(p?.fm, body)) ? null : lastChangeMs(p?.fm, body), body, kind, status, assignee, waitsOn, dispatch, idle, idleTier: idleTier(idle), checkout: link?.checkout || '', linked: link?.linked || '' };
     if (!states) return item;
     const ce = link ? cache[syncKey(proj, id)] : undefined;
     if (link?.checkout && !wts.has(link.checkout)) wts.set(link.checkout, worktrees(link.checkout));

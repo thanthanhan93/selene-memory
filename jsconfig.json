@@ -11,6 +11,8 @@
   },
   "include": [
     "bin/**/*.mjs",
-    "tools/**/*.mjs"
+    "tools/**/*.mjs",
+    "plugin/**/*.mjs",
+    "plugin/ui/*.js"
   ]
 }

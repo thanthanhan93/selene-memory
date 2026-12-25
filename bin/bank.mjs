@@ -1,7 +1,8 @@
 #!/usr/bin/env node
-import { readFileSync, existsSync } from 'node:fs';
+import { existsSync } from 'node:fs';
 import { COMMANDS, ALIASES } from './registry.mjs';
 import { formatMainHelp, formatCommandHelp, usageError } from './infra/help.mjs';
+import { readStdin, stdinIsTerminal } from './infra/stdin.mjs';
 
 const rawArgs = process.argv.slice(2);
 if (rawArgs[0] === '--help' || rawArgs[0] === '-h') {
@@ -30,11 +31,11 @@ if (entry.needsBank) {
 /** @type {{ rawStdin?: string }} */
 const ctx = {};
 if (entry.stdin) {
-  if (process.stdin.isTTY) {
+  if (stdinIsTerminal()) {
     console.error(usageError(listed.name, `usage: bank ${listed.name} (reads JSON from stdin)`));
     process.exit(2);
   }
-  ctx.rawStdin = readFileSync(0, 'utf8');
+  ctx.rawStdin = readStdin();
 }
 const code = await entry.run(args, ctx);
 if (code !== undefined) process.exit(/** @type {number} */ (code));
