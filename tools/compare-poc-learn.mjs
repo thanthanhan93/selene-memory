@@ -115,6 +115,8 @@ function makeEnv(side) {
   env.HOME = side.home;
   env.MEMORY_BANK = side.bank;
   env.PATH = `${side.stubs}:${env.PATH || ''}`;
+  env.BANK_GROUP_LEARN_SCAN_MODEL = 'sonnet';
+  env.BANK_GROUP_LEARN_SORT_MODEL = 'opus';
   return env;
 }
 
