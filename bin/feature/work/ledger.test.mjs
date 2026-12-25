@@ -248,26 +248,6 @@ test('formatLedgerLines prints no-event line, fixed columns and a commit PR join
   assert.match(lines[1], /^2026-11-02T10:01:00\.000Z\s+opencode\s+-\s+\?\s+\?\s+-\s+backlog:add\s+feat: x$/);
 });
 
-test('ledger: defaults project from session list when cwd is not a git repo; unchanged inside a checkout', async () => {
-  const { root, bank, repo, proj } = makeEnvSandbox('sess-led-a');
-  const other = mkrepo('sess-led-b', 'main');
-  const botHome = tmp();
-  const { addSessionProject } = await import('../../entity/session-projects.mjs');
-  addSessionProject('sess_led_1', { name: proj, path: repo }, bank);
-  appendAction({ cli: 'claude', actor: 'term_1', role: 'lead', item: 'i-1', action: 'backlog:claim' }, { bank, cwd: repo });
-  appendAction({ cli: 'claude', actor: 'term_2', role: 'lead', item: 'i-2', action: 'backlog:claim' }, { bank, cwd: other });
-
-  const rBot = runBank(['ledger'], { cwd: botHome, env: cleanCliEnv(bank, { ORCA_AGENT_SESSION_ID: 'sess_led_1' }) });
-  assert.equal(rBot.status, 0, rBot.stderr);
-  assert.match(rBot.stdout, /i-1/);
-
-  const rCheckout = runBank(['ledger'], { cwd: other, env: cleanCliEnv(bank, { ORCA_AGENT_SESSION_ID: 'sess_led_1' }) });
-  assert.equal(rCheckout.status, 0, rCheckout.stderr);
-  assert.match(rCheckout.stdout, /i-2/);
-  assert.doesNotMatch(rCheckout.stdout, /i-1/);
-  void root;
-});
-
 test('ledger filters: --action, --role, and --item <KEY>', () => {
   const { bank, repo, proj } = makeEnvSandbox();
   const bd = join(bank, 'work', proj, 'backlog');

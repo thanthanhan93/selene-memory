@@ -3,7 +3,6 @@ import { BANK, NO_BANK } from '../../infra/roots.mjs';
 import { project } from '../../infra/git.mjs';
 import { prsByHead } from '../../infra/gh.mjs';
 import { isProjectName } from '../../entity/project.mjs';
-import { defaultProject } from '../../entity/session-projects.mjs';
 import { appendAction, parseSinceMs, readActions } from '../../entity/action-ledger.mjs';
 import { usageError } from '../../infra/help.mjs';
 
@@ -96,7 +95,7 @@ function readSubcommand(args, { bank = BANK, cwd = process.cwd(), env = process.
   const parsed = parseFlags(args);
   if (!parsed.ok) { console.error(usageError('ledger', `bank: ledger: ${/** @type {{ ok: false, error: string }} */ (parsed).error}\n${USAGE}`)); return 2; }
   const { item = '', action = '', role = '', since = '', actor = '', session = '', project: rawProj = '' } = parsed.flags;
-  const proj = rawProj || defaultProject(cwd, { bank, env });
+  const proj = rawProj || project(cwd);
   if (!proj || !isProjectName(proj)) {
     console.error(usageError('ledger', 'bank: ledger needs a project (git repo or --project <name>)'));
     return 2;

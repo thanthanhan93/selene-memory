@@ -314,16 +314,12 @@ test('appendAction: role falls back to ?, branch HEAD/? never claims, bad JSONL 
   }
 });
 
-test('appendAction resolves role from session-handle, worker-sessions, dispatcher-session, and item from role-map on unclaimed branch', (t) => {
-  const { bank, repo, proj } = makeSandbox(t);
+test('appendAction resolves role from session-handle, worker-sessions, and item from role-map on unclaimed branch', (t) => {
+  const { bank, repo } = makeSandbox(t);
   writeRoleEntry('term_oc_1', 'implementer', { bank, item: 'feat-one' });
   mkdirSync(join(bank, '.cache', 'opencode-session-handles'), { recursive: true });
   writeFileSync(join(bank, '.cache', 'opencode-session-handles', 'ses_oc_1.json'), JSON.stringify({ sessionId: 'ses_oc_1', handle: 'term_oc_1', writtenAt: new Date().toISOString() }));
   writeFileSync(join(bank, '.cache', 'role-map-worker-sessions'), 'ses_ws_1\treviewer\nses_ws_generic\tworker\n');
-  mkdirSync(join(bank, '.cache', 'roles', proj), { recursive: true });
-  writeFileSync(join(bank, '.cache', 'roles', proj, 'dispatcher-session.json'), JSON.stringify({
-    sessionId: 'ses_disp_1', address: 'term_disp', registeredAt: new Date().toISOString(),
-  }));
 
   const ocRow = appendAction(
     { action: 'commit', branch: 'main', detail: 'oc commit' },
@@ -344,12 +340,6 @@ test('appendAction resolves role from session-handle, worker-sessions, dispatche
     { bank, cwd: repo, env: cleanEnv({ CLAUDECODE: '1', CLAUDE_CODE_SESSION_ID: 'ses_ws_generic' }) },
   );
   assert.equal(genericRow?.role, '?');
-
-  const dispRow = appendAction(
-    { action: 'backlog:status', branch: 'main', detail: 'ready -> running' },
-    { bank, cwd: repo, env: cleanEnv({ CLAUDECODE: '1', CLAUDE_CODE_SESSION_ID: 'ses_disp_1' }) },
-  );
-  assert.equal(dispRow?.role, 'dispatcher');
 });
 
 test('appendAction stores a bank role or the generic subagent role, and ? for any other role string', (t) => {

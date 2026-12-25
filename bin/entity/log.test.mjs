@@ -5,17 +5,15 @@ import { join } from 'node:path';
 import { tmp } from '../testkit.mjs';
 import { parse } from '../infra/frontmatter.mjs';
 import { today } from '../infra/time.mjs';
-import { LOG_NAME_HEAD_RE, logSlug, logDate, logOpenMs, closedMs, setClosedFrontmatter, closeLogFile } from './log.mjs';
+import { LOG_NAME_HEAD_RE, logSlug, logOpenMs, closedMs, setClosedFrontmatter, closeLogFile } from './log.mjs';
 
-test('LOG_NAME_HEAD_RE, logSlug, logDate, logOpenMs: <yyyy-mm-dd>-<hhmm>-<slug>.md', () => {
+test('LOG_NAME_HEAD_RE, logSlug, logOpenMs: <yyyy-mm-dd>-<hhmm>-<slug>.md', () => {
   const d = today();
   assert.ok(LOG_NAME_HEAD_RE.test(`${d}-0615-my-log.md`));
   assert.ok(!LOG_NAME_HEAD_RE.test(`x${d}-0615-a.md`));
   assert.ok(!LOG_NAME_HEAD_RE.test(`${d}-a.md`));
   assert.equal(logSlug(`${d}-0615-my-log.md`), 'my-log');
   assert.equal(logSlug('plain.md'), 'plain');
-  assert.equal(logDate(`${d}-0615-my-log.md`), d);
-  assert.equal(logDate('notes.md'), '?');
   const [y, m, dd] = d.split('-').map(Number);
   assert.equal(logOpenMs(`${d}-0930-a.md`), new Date(y, m - 1, dd, 9, 30).getTime());
   assert.equal(logOpenMs('bad.md'), 0);
