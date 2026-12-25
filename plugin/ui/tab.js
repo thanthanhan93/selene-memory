@@ -1,57 +1,102 @@
 (() => {
   const B = /** @type {any} */ (window).Bank;
-  const { S, $, esc } = B;
+  const { S, $ } = B;
   const RETRY_MS = 5000;
-  const THEMES = [['indigo', 'Indigo'], ['light', 'Sáng'], ['dark', 'Tối'], ['terminal', 'Terminal'], ['orca', 'Theo Orca']];
+  const DEFAULTS = {
+    scope: '',
+    parent: '',
+    q: '',
+    rail: /** @type {Record<string, boolean>} */ ({}),
+    shut: /** @type {string[]} */ ([]),
+    kidOpen: /** @type {string[]} */ ([]),
+    pinned: false,
+    ticket: /** @type {{ project: string, id: string } | null} */ (null),
+    log: /** @type {{ project: string, name: string } | null} */ (null),
+    full: false,
+    scroll: /** @type {Record<string, [number, number]>} */ ({}),
+  };
 
+  const store = B.stateStore('state:kanban', DEFAULTS);
   B.data = { cards: [], done: [], groups: [], total: 0, lanes: [], keys: {}, parentLabel: '' };
-  B.views = { kanban: { name: 'Kanban', html: () => B.kanbanHtml(), scrollers: () => B.kanbanScrollers }, bank: B.bankView };
   B.draws = 0;
-  let rev = '', pollMs = 0, timer = 0, loaded = false, busy = false, theme = 'indigo';
+  let bankFiles = /** @type {any[]} */ ([]);
+  let bankRev = '';
+  let rev = '', pollMs = 0, timer = 0, loaded = false, busy = false, restoredScroll = false;
 
-  const view = () => B.views[S.v] || B.views.kanban;
+  B.refs.file = B.fileRefResolver(() => bankFiles);
 
-  /** @param {string} t */
-  function setTheme(t, quiet = false) {
-    theme = THEMES.some(x => x[0] === t) ? t : 'indigo';
-    document.documentElement.dataset.theme = theme;
-    if (!quiet && B.bridge.storage) B.bridge.storage.set('theme', theme).catch(() => {});
+  function readScrolls() {
+    /** @type {Record<string, [number, number]>} */
+    const out = {};
+    const main = $('#main');
+    if (!main || typeof main.querySelector !== 'function') return out;
+    for (const s of B.kanbanScrollers) {
+      const e = main.querySelector(s);
+      if (e) out[s] = [e.scrollTop || 0, e.scrollLeft || 0];
+    }
+    return out;
   }
+
+  /** @param {Record<string, [number, number]>} saved */
+  function applyScrolls(saved) {
+    const main = $('#main');
+    if (!main || !saved || typeof main.querySelector !== 'function') return;
+    for (const s of B.kanbanScrollers) {
+      const e = main.querySelector(s);
+      const pos = saved[s];
+      if (e && Array.isArray(pos)) { e.scrollTop = pos[0] || 0; e.scrollLeft = pos[1] || 0; }
+    }
+  }
+
+  /** @param {boolean} [debounce] */
+  const persist = (debounce = false) => store.save({
+    scope: S.r,
+    parent: S.pa,
+    q: S.q,
+    rail: { ...B.rail },
+    shut: [...B.shut],
+    kidOpen: [...B.kidOpen],
+    pinned: B.pickerPinned(),
+    ticket: S.t ? { project: S.t.project, id: S.t.id } : null,
+    log: S.f && S.f.kind === 'log' ? { project: S.f.project, name: S.f.name } : null,
+    full: !!S.full,
+    scroll: readScrolls(),
+  }, debounce);
 
   function drawChrome() {
-    $('#tabs').innerHTML = Object.entries(B.views).map(([v, x]) => `<button data-v="${v}"${S.v === v ? ' aria-current="page"' : ''}>${esc(/** @type {any} */ (x).name)}</button>`).join('');
-    $('#q').placeholder = view().placeholder || 'Tìm ticket';
     if ($('#q').value !== S.q) $('#q').value = S.q;
-    $('#fold').hidden = S.v !== 'kanban';
+    $('#fold').hidden = false;
     $('#fold').textContent = B.shut.size ? 'Mở hết' : 'Thu hết';
-    $('#thmm').innerHTML = THEMES.map(([k, n]) => `<button role="menuitemradio" aria-checked="${k === theme}" data-th="${k}"><i class="sw-${k}"></i>${n}</button>`).join('');
-    document.title = `${view().name} | Bank`;
-  }
-
-  /** @param {HTMLElement} main */
-  function scrollState(main) {
-    return view().scrollers().map((/** @type {string} */ s) => { const e = main.querySelector(s); return e && [e.scrollTop, e.scrollLeft]; });
+    B.renderThemeMenu();
+    document.title = 'Kanban | Bank';
   }
 
   B.render = () => {
     if (B.dragging) { B.dirty = true; return; }
     B.dirty = false;
     const main = $('#main');
-    const key = S.v;
-    const pos = main.dataset.view === key ? scrollState(main) : [];
-    const sel = main.dataset.view === key ? view().scrollers() : [];
+    const keep = main.dataset.view === 'kanban' ? readScrolls() : null;
     drawChrome();
     B.drawPicker();
     main.className = 'kb';
-    main.innerHTML = view().html();
-    main.dataset.view = key;
-    sel.forEach((/** @type {string} */ s, /** @type {number} */ i) => { const e = main.querySelector(s); if (e && pos[i]) [e.scrollTop, e.scrollLeft] = pos[i]; });
+    main.innerHTML = B.kanbanHtml();
+    main.dataset.view = 'kanban';
+    if (keep) applyScrolls(keep);
+    else if (!restoredScroll) { applyScrolls(store.get().scroll); restoredScroll = true; }
     B.renderPanel();
     B.draws++;
   };
 
   function request() {
-    return { rev, scope: S.r, parent: S.pa, q: S.v === 'kanban' ? S.q : '', doneMore: S.doneMore };
+    return { rev, scope: S.r, parent: S.pa, q: S.q, doneMore: S.doneMore };
+  }
+
+  async function refreshFileRefs() {
+    const out = await B.request('files', { rev: bankRev }).catch(() => null);
+    if (out && !out.unchanged && Array.isArray(out.files)) {
+      bankRev = out.rev;
+      bankFiles = out.files;
+    }
   }
 
   B.refresh = async (force = false) => {
@@ -68,16 +113,38 @@
         B.refs.keys = out.keys;
         loaded = true;
         changed = true;
+        if (S.r && !scopeExists(S.r, out.groups)) {
+          S.r = '';
+          persist();
+          busy = false;
+          return B.refresh(true);
+        }
       }
-      if (await B.refreshBank(force)) changed = true;
+      await refreshFileRefs();
       if (changed) {
         B.render();
-        if (S.t || (S.f && S.f.kind === 'file')) await B.loadPanel().catch((/** @type {any} */ e) => { if (e && e.code === 'invalid_params') B.closePanel(); else throw e; });
+        if (S.t) {
+          await B.loadPanel().catch((/** @type {any} */ e) => {
+            if (e && e.code === 'invalid_params') {
+              B.closePanel();
+              persist();
+              B.render();
+            } else throw e;
+          });
+        }
       }
       B.clearFail();
     } catch (e) { B.fail(e); } finally { busy = false; }
     schedule();
   };
+
+  /** @param {string} scope @param {any[]} groups */
+  function scopeExists(scope, groups) {
+    if (scope === B.scopeOf(B.NOG)) return true;
+    if (scope.startsWith('g:')) return groups.some(g => g.name === scope.slice(2));
+    if (scope.startsWith('r:')) return groups.some(g => (g.projects || []).some((/** @type {any} */ p) => p.name === scope.slice(2)));
+    return true;
+  }
 
   function schedule() {
     clearTimeout(timer);
@@ -85,9 +152,19 @@
   }
   B.reload = () => { rev = ''; return B.refresh(true); };
   B.loaded = () => loaded;
-
-  /** @param {boolean} o */
-  const themeMenu = o => { $('#thmm').hidden = !o; $('#thm').setAttribute('aria-expanded', String(o)); if (o) $('#thmm [aria-checked=true]').focus(); };
+  B.getState = () => ({
+    scope: S.r,
+    parent: S.pa,
+    q: S.q,
+    rail: { ...B.rail },
+    shut: [...B.shut],
+    kidOpen: [...B.kidOpen],
+    pinned: B.pickerPinned(),
+    ticket: S.t ? { project: S.t.project, id: S.t.id } : null,
+    log: S.f && S.f.kind === 'log' ? { project: S.f.project, name: S.f.name } : null,
+    full: !!S.full,
+    scroll: readScrolls(),
+  });
 
   let typing = 0;
   document.addEventListener('input', (/** @type {any} */ e) => {
@@ -95,26 +172,22 @@
     if (e.target.id === 'q') {
       S.q = e.target.value;
       S.doneMore = 0;
+      persist(true);
       clearTimeout(typing);
       typing = window.setTimeout(() => B.reload(), 150);
     }
   });
 
   document.addEventListener('pointerdown', (/** @type {any} */ e) => {
-    if (!$('#thmm').hidden && !e.target.closest('#thmm,#thm')) themeMenu(false);
     if (B.pickerShown() && !e.target.closest('#pk,#pick')) B.showPicker(false);
   });
 
+  document.addEventListener('scroll', (/** @type {any} */ e) => {
+    const t = e.target;
+    if (t && t.matches && (t.matches('.cols') || t.matches('.col .in'))) persist(true);
+  }, true);
+
   document.addEventListener('keydown', (/** @type {any} */ e) => {
-    if (!$('#thmm').hidden) {
-      if (e.key === 'Escape') { themeMenu(false); $('#thm').focus(); return; }
-      if (/^Arrow(Up|Down)$/.test(e.key)) {
-        e.preventDefault();
-        const l = /** @type {any[]} */ ([...document.querySelectorAll('#thmm button')]);
-        l[(l.indexOf(document.activeElement) + (e.key === 'ArrowDown' ? 1 : l.length - 1)) % l.length].focus();
-        return;
-      }
-    }
     if (e.key === 'Escape' && B.pickerShown()) { B.showPicker(false); $('#pick').focus(); return; }
     if (B.pickerShown() && (e.key === 'ArrowDown' || e.key === 'ArrowUp')) {
       const l = /** @type {any[]} */ ([...document.querySelectorAll('#pkl .pi')]), i = l.indexOf(document.activeElement);
@@ -123,7 +196,7 @@
       return;
     }
     if (e.key === 'Enter' && e.target.id === 'pkq') { B.pickerFirstMatch()?.click(); return; }
-    if (e.key === 'Escape' && (S.t || S.f)) { B.closePanel(); B.render(); return; }
+    if (e.key === 'Escape' && (S.t || S.f)) { B.closePanel(); persist(); B.render(); return; }
     if ((e.key === 'Enter' || e.key === ' ') && e.target.matches('.card')) { e.preventDefault(); e.target.click(); }
   });
 
@@ -132,6 +205,7 @@
     S.r = scope;
     S.pa = '';
     S.doneMore = 0;
+    persist();
     B.pickerClear();
     if (B.pickerShown()) { B.showPicker(false); $('#pick').focus(); }
     return B.reload();
@@ -143,32 +217,55 @@
     const b = e.target.closest('button,a[href],[data-t],.col.rail');
     if (!b) return;
     const d = b.dataset;
-    if ('kid' in d) { flip(B.kidOpen, d.kid); B.render(); }
+    if ('f' in d) { B.request('openFile', { path: d.f }).catch(B.fail); }
+    else if ('kid' in d) { flip(B.kidOpen, d.kid); persist(); B.render(); }
     else if ('more' in d) { S.doneMore += 20; B.reload(); }
-    else if ('rail' in d || b.matches('.col.rail')) { const st = d.rail || d.st; B.rail[st] = !B.isRail(st); B.render(); }
-    else if ('shut' in d) { flip(B.shut, d.shut); B.render(); }
-    else if ('tk' in d) { B.openTicket(d.tk).catch(B.fail); B.render(); }
-    else if ('t' in d && !b.matches('button')) { const same = S.t && B.ref(S.t.project, S.t.id) === d.t && !b.closest('#panel'); if (same) { B.closePanel(); B.render(); } else B.openTicket(d.t).then(B.render).catch(B.fail); }
-    else if ('log' in d) B.openLog(d.log).catch(B.fail);
-    else if ('backt' in d) B.backToTicket().catch(B.fail);
-    else if (b.id === 'thm') themeMenu($('#thmm').hidden);
-    else if ('th' in d) { setTheme(d.th); themeMenu(false); B.render(); $('#thm').focus(); }
+    else if ('rail' in d || b.matches('.col.rail')) { const st = d.rail || d.st; B.rail[st] = !B.isRail(st); persist(); B.render(); }
+    else if ('shut' in d) { flip(B.shut, d.shut); persist(); B.render(); }
+    else if ('tk' in d) { B.openTicket(d.tk).then(() => { persist(); B.render(); }).catch(B.fail); }
+    else if ('t' in d && !b.matches('button')) {
+      const same = S.t && B.ref(S.t.project, S.t.id) === d.t && !b.closest('#panel');
+      if (same) { B.closePanel(); persist(); B.render(); }
+      else B.openTicket(d.t).then(() => { persist(); B.render(); }).catch(B.fail);
+    }
+    else if ('log' in d) B.openLog(d.log).then(() => persist()).catch(B.fail);
+    else if ('backt' in d) B.backToTicket().then(() => persist()).catch(B.fail);
     else if (b.id === 'pick') { if (!B.pickerPinned() || !$('#pk').offsetWidth) B.showPicker(!B.pickerShown()); }
-    else if (b.id === 'pin') { B.togglePin(); B.render(); }
+    else if (b.id === 'pin') { B.togglePin(); persist(); B.render(); }
     else if ('pkg' in d) B.togglePickerGroup(d.pkg);
     else if ('r' in d) pick(d.r);
-    else if ('pa' in d) { S.pa = d.pa; if (d.pa) S.r = ''; S.doneMore = 0; B.reload(); }
-    else if ('full' in d) { S.full = !S.full; B.renderPanel(); }
+    else if ('pa' in d) { S.pa = d.pa; if (d.pa) S.r = ''; S.doneMore = 0; persist(); B.reload(); }
+    else if ('full' in d) { S.full = !S.full; persist(); B.renderPanel(); }
     else if (b.matches('a[href^="http"]')) { if (B.bridge.shell) { e.preventDefault(); B.bridge.shell.openExternal(b.href).catch(() => {}); } }
-    else if ('v' in d) { S.v = d.v; S.q = ''; B.closePanel(); B.render(); }
-    else if ('close' in d) { B.closePanel(); B.render(); }
+    else if ('close' in d) { B.closePanel(); persist(); B.render(); }
     else if ('undo' in d) { if (B.undo) B.undo(); B.hideToast(); }
-    else if (b.id === 'fold') { B.collapseAll(); B.render(); }
+    else if (b.id === 'fold') { B.collapseAll(); persist(); B.render(); }
   });
 
-  setTheme('indigo', true);
-  if (B.bridge.storage) B.bridge.storage.get('theme').then((/** @type {string | null} */ t) => { if (t) { setTheme(t, true); if (loaded) B.render(); } }).catch(() => {});
-  if (B.bridge.document) B.bridge.document.get().catch(() => {});
-  B.render();
-  B.refresh(true);
+  B.bindThemeMenu(() => B.render());
+
+  B.ready = Promise.all([B.initTheme(() => B.render()), store.load()]).then(([, saved]) => {
+    S.r = typeof saved.scope === 'string' ? saved.scope : '';
+    S.pa = typeof saved.parent === 'string' ? saved.parent : '';
+    S.q = typeof saved.q === 'string' ? saved.q : '';
+    S.full = !!saved.full;
+    if (saved.rail && typeof saved.rail === 'object') {
+      for (const k of Object.keys(B.rail)) delete B.rail[k];
+      for (const [k, v] of Object.entries(saved.rail)) if (typeof v === 'boolean') B.rail[k] = v;
+    }
+    B.shut.clear();
+    if (Array.isArray(saved.shut)) for (const k of saved.shut) if (typeof k === 'string') B.shut.add(k);
+    B.kidOpen.clear();
+    if (Array.isArray(saved.kidOpen)) for (const k of saved.kidOpen) if (typeof k === 'string') B.kidOpen.add(k);
+    B.setPinned(!!saved.pinned);
+    if (saved.ticket && typeof saved.ticket.project === 'string' && typeof saved.ticket.id === 'string') {
+      S.t = { project: saved.ticket.project, id: saved.ticket.id };
+    }
+    if (saved.log && typeof saved.log.project === 'string' && typeof saved.log.name === 'string') {
+      S.f = { kind: 'log', project: saved.log.project, name: saved.log.name };
+    }
+    if (B.bridge && B.bridge.document) B.bridge.document.get().catch(() => {});
+    B.render();
+    return B.refresh(true);
+  });
 })();

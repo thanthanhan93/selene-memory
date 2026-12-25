@@ -35,15 +35,18 @@ export const putGroup = (name, repos) => put(`groups/${name}/group.json`, JSON.s
 
 /** @param {{ workspaces?: object[], context?: object | null }} [opts] */
 export function fakeOrca({ workspaces = [], context = null } = {}) {
-  const handlers = {}, commands = {}, calls = [], waiters = [], logs = [];
+  const handlers = {}, commands = {}, calls = [], posts = [], waiters = [], logs = [];
   const settle = () => { for (const w of [...waiters]) if (calls.filter(c => c.method === w.method).length >= w.count) { waiters.splice(waiters.indexOf(w), 1); w.resolve(); } };
   const answers = { 'workspace.readContext': () => context, 'workspace.list': () => ({ workspaces }), 'editor.open': () => ({ opened: true }), 'statusBar.update': () => ({ ok: true }) };
   const orca = {
-    panels: { handle: (name, fn) => { handlers[name] = fn; } },
+    panels: {
+      handle: (name, fn) => { handlers[name] = fn; },
+      post: (event, payload) => { posts.push({ event, payload }); },
+    },
     commands: { register: (id, fn) => { commands[id] = fn; } },
     host: { call: async (method, params) => { calls.push({ method, params }); settle(); return answers[method]?.(params); } },
     log: m => logs.push(m),
   };
   const waitFor = (method, count = 1) => new Promise(resolve => { waiters.push({ method, count, resolve }); settle(); });
-  return { orca, handlers, commands, calls, logs, waitFor, callsOf: method => calls.filter(c => c.method === method) };
+  return { orca, handlers, commands, calls, posts, logs, waitFor, callsOf: method => calls.filter(c => c.method === method) };
 }

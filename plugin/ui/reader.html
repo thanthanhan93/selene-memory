@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Bank</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="theme.css">
+<link rel="stylesheet" href="reader.css">
+</head>
+<body>
+<div id="app">
+  <header id="rbar">
+    <button class="btn" data-nav="back" aria-label="Quay lại" title="Quay lại" disabled>←</button>
+    <button class="btn" data-nav="forward" aria-label="Tiến tới" title="Tiến tới" disabled>→</button>
+    <span id="rlabel" class="el soft"></span>
+    <button id="thm" aria-label="Đổi theme" title="Đổi theme" aria-haspopup="menu" aria-expanded="false"></button>
+    <div id="thmm" role="menu" aria-label="Theme" hidden></div>
+  </header>
+  <div id="err" role="alert"></div>
+  <main id="rmain"></main>
+  <div id="toast" role="status"></div>
+</div>
+<script src="base.js"></script>
+<script src="state.js"></script>
+<script src="theme.js"></script>
+<script src="markdown.js"></script>
+<script src="reader.js"></script>
+</body>
+</html>
