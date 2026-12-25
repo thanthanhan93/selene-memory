@@ -88,3 +88,13 @@ test('blocks a script or text that burns only when the command runs it', async (
   assert.equal(await fired(`sed -n '/${'e'.repeat(400_000)}/p' ok.mjs; node burn.mjs`), true, 'judged within the time limit of a check');
   assert.equal(await fired('cd d && node burn.mjs', dir), true, 'a directory that does not exist falls back to the working directory');
 });
+
+test('finds a script in the hook working directory when the command moved to an empty directory and back', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'host-load-block-'));
+  mkdirSync(join(root, 'd'));
+  writeFileSync(join(root, 'burn.mjs'), `${['for', '(;;)', '{}'].join('')}\n`);
+  const fired = async command => (await decide(guard, { hook_event_name: 'PreToolUse', session_id: 's1', cwd: root, tool_name: 'Bash', tool_input: { command } })).fire;
+  assert.equal(await fired('cd d && bash -c "cd .. && node ./burn.mjs"'), true);
+  for (const c of ['cd d && cat ../burn.mjs', 'cd d && git add ../burn.mjs', 'cd d && rm ../burn.mjs', 'cd d && bash -c "cd .. && cat ./burn.mjs"', 'cd d && bash -c "cd .. && git add ./burn.mjs"', 'cd d && bash -c "cd .. && rm ./burn.mjs"'])
+    assert.equal(await fired(c), false, c);
+});

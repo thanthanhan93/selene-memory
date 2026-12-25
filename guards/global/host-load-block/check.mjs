@@ -34,13 +34,19 @@ export default event => {
   try {
     const cmd = String(event?.tool_input?.command || '');
     if (!cmd) return { fire: false };
-    const running = commandsIn(cmd, String(event.cwd || process.cwd())).filter(c => !c.inert && !PARSES_ONLY.test(c.words.join(' ')));
+    const start = String(event.cwd || process.cwd());
+    const live = (text, dir) => commandsIn(text, dir).filter(c => !c.inert && !PARSES_ONLY.test(c.words.join(' ')));
+    const opened = new Set();
+    const running = live(cmd, start).flatMap(function open(c) {
+      const [head, ...args] = c.words, at = args.indexOf('-c');
+      return /^(?:ba|z)?sh$/.test(head) && at >= 0 && args[at + 1] !== undefined ? (opened.add(c), [c, ...live(args[at + 1], c.dir).flatMap(open)]) : [c];
+    });
     if (running.some(c => burns(c.text))) return { fire: true, detail: 'busy loop in the command' };
-    for (const c of running) for (const p of scripts(c)) {
-      const body = read(p, c.dir);
+    for (const c of running) if (!opened.has(c)) for (const p of scripts(c)) {
+      const body = read(p, c.dir) || read(p, start);
       if (!body) continue;
       if (burns(body)) return { fire: true, detail: 'busy loop in a script the command runs' };
-      for (const q of paths(body)) if (burns(read(q, c.dir))) return { fire: true, detail: 'busy loop in a script the command runs' };
+      for (const q of paths(body)) if (burns(read(q, c.dir) || read(q, start))) return { fire: true, detail: 'busy loop in a script the command runs' };
     }
     return { fire: false };
   } catch {
