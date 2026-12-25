@@ -1053,7 +1053,7 @@ test('each report entry carries the agent reply of its own message', async () =>
       `2 | ME | Me line.`,
       `3 | FACT | Fact text.`,
       `4 | UNSURE | open question`,
-      `5 | ADD | howto:nope.md | x`,
+      `5 | DELETE | guide | missing line`,
       `i1 | UNSURE | inbox question`,
     ].join('\n'),
   });
@@ -1070,7 +1070,7 @@ test('each report entry carries the agent reply of its own message', async () =>
 
 test('a skipped dropped line carries its own agent reply', async () => {
   const env = setup();
-  dropLesson('cds', 'Never do the thing.', env.bank);
+  dropLesson('cds', 'Never do the thing.', { bank: env.bank, now: NOW });
   const messages = [{ ...msg(env.repo, 'do the thing'), before: 'dropped reply' }];
   const ask = async req => req.model === scanModel
     ? { text: '1 | do the thing | Do the thing.', cost: 0 }
