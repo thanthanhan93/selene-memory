@@ -4,6 +4,7 @@ import { spawnSync } from 'node:child_process';
 import { styleText } from 'node:util';
 import { BANK, HOME, CFG, ROOT } from '../../infra/roots.mjs';
 import { cfg } from '../../infra/config.mjs';
+import { realOrSelf, underDir } from '../../infra/fs.mjs';
 import { gitMs, worktrees } from '../../infra/git.mjs';
 import { lockPath, lockToken, releaseLock, takeLock } from '../../infra/lock.mjs';
 import { AGY_HOOK_KEY, agyHooksFile, agyHookSpec } from '../../entity/agy-hooks.mjs';
@@ -25,24 +26,6 @@ const useColor = Boolean(process.stdout.isTTY && !process.env.NO_COLOR && proces
 /** @typedef {import('node:util').InspectColor | readonly import('node:util').InspectColor[]} ColorFormat */
 /** @param {string | ColorFormat} fmt @param {string} txt */
 const color = (fmt, txt) => (useColor ? styleText(/** @type {ColorFormat} */ (fmt), txt) : txt);
-
-/** @param {string} p */
-const realOrSelf = p => {
-  if (!p) return p;
-  try { return realpathSync(p); } catch {}
-  const tail = [];
-  let cur = resolve(p);
-  while (true) {
-    try { return join(realpathSync(cur), ...tail); } catch {}
-    const parent = dirname(cur);
-    if (parent === cur) return p;
-    tail.unshift(basename(cur));
-    cur = parent;
-  }
-};
-
-/** @param {string} p @param {string} dir */
-const underDir = (p, dir) => (realOrSelf(p) + sep).startsWith(realOrSelf(dir) + sep);
 
 /** @param {string} raw */
 function isFrameworkRoot(raw) {
