@@ -29,7 +29,6 @@ const ev = (o = {}) => ({ session_id: 'sess-aaaa1111', cwd: tmp(), hook_event_na
 const go = async (bank, o = {}, deps) => { const r = await dispatch({ moment: 'before-tool', cli: 'claude', event: ev(o.event), bank, root: bank, now: NOW, ...o.args }, deps); const { sent = () => {}, ...rest } = r; sent(); return rest; };
 /** @param {string} bank */
 const kinds = bank => readSignals(bank).map(r => `${r.guard}:${r.kind}${r.detail ? ':' + r.detail : ''}`).filter(k => k !== '-:dispatcher:no-project' && k !== '-:dispatcher:heartbeat');
-/** Real decide that records the id of every guard it is asked to decide. */
 const counted = () => {
   /** @type {(string | undefined)[]} */
   const ids = [];

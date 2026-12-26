@@ -36,8 +36,6 @@ export const findLineIndex = (lines, target) => {
 };
 
 /**
- * Find the line bounds [start, end) of `## Newly learned` in `lines`, or null if absent.
- * `start` is the heading index; `end` is the next `## ` heading index or `lines.length`.
  * @param {string[]} lines
  */
 function findLearnedSection(lines) {

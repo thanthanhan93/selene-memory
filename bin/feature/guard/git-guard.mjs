@@ -11,8 +11,7 @@ const ARG = String.raw`(?:"[^"]*"|'[^']*'|\S+)`;
 const GIT_TEXT = new RegExp(String.raw`\bgit(?:\s+(?:-[Cc]\s+${ARG}|--(?:git-dir|work-tree|namespace|config-env)(?:=\S+|\s+${ARG})|--?[A-Za-z][\w-]*(?:=\S+)?))*\s+(checkout|switch|push|worktree(?=\s+add\b))\b(?=([^;&\n\r|]*))`, 'g');
 const SHELLS = new Set(['bash', 'sh', 'zsh', 'dash', 'ksh']);
 
-/** Replaces quoted characters with `_`; `$(...)` and backticks inside double quotes stay unquoted.
- * @param {string} line @param {string[]} open contexts open at line start (`'`, `"`, `$(`, `(`, backtick) */
+/** @param {string} line @param {string[]} open contexts open at line start (`'`, `"`, `$(`, `(`, backtick) */
 function maskQuotes(line, open) {
   const stack = [...open];
   let masked = '';
@@ -42,8 +41,7 @@ function maskQuotes(line, open) {
   return { masked: masked.slice(0, line.length), open: stack };
 }
 
-/** True when the pipeline stage holding the heredoc, or a later stage, runs a shell.
- * @param {string} masked @param {number} at index of `<<` */
+/** @param {string} masked @param {number} at index of `<<` */
 function feedsShell(masked, at) {
   const head = masked.slice(0, at).split(/;|&&|\|\||&/).pop() || '';
   const tail = masked.slice(at).split(/;|&&|\|\||&/)[0];
@@ -53,8 +51,7 @@ function feedsShell(masked, at) {
   });
 }
 
-/** Drops heredoc bodies so text inside them is never matched as a command; a body fed to a shell is kept.
- * @param {string} cmd */
+/** @param {string} cmd */
 function stripHeredocs(cmd) {
   const out = []; let end = '', dash = false, open = /** @type {string[]} */ ([]);
   for (const line of cmd.split('\n')) {
@@ -73,8 +70,7 @@ function stripHeredocs(cmd) {
   return out.join('\n');
 }
 
-/** The git commands a line runs; text that may run is matched as text and judged in `cwd`.
- * @param {string} line @param {string} cwd @returns {GitCall[]} */
+/** @param {string} line @param {string} cwd @returns {GitCall[]} */
 const gitCalls = (line, cwd) => commandsIn(line, cwd).flatMap(({ words, text, dir, inert }) => {
   if (words[0] === 'git' && /^(?:checkout|switch|push|worktree)$/.test(words[1])) return [{ verb: words[1], args: words.slice(2), dir }];
   if (inert) return [];
@@ -82,7 +78,7 @@ const gitCalls = (line, cwd) => commandsIn(line, cwd).flatMap(({ words, text, di
   return [...stripHeredocs(text).matchAll(GIT_TEXT)].filter((m, _, all) => !switches(m) || m === all.find(switches)).map(m => ({ source: m[2], verb: m[1], args: m[2].trim().split(/\s+/).filter(Boolean).map(a => a.replace(/^["']|["']$/g, '')), dir: cwd }));
 });
 
-/** The repo's default branch, from local refs only. @param {string} cwd */
+/** @param {string} cwd */
 function defaultBranch(cwd) {
   /** @param {string} ref */
   const exists = ref => git('rev-parse', '--verify', '-q', ref, { cwd });

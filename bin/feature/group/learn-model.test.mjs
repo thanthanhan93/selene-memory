@@ -91,7 +91,6 @@ test('parseSortResponse validates links, kinds, proposals, new howto guidePointe
   }), baseCtx);
   assert.equal(valid.ok, true);
 
-  // accept with unknown answer must fail
   const badRec = parseSortResponse(JSON.stringify({
     events: [{ id: '1', pointIds: ['p1'] }],
     points: [makeProposal({ answers: ['yes', 'yes', 'unknown', 'yes'], recommendation: 'accept' })],
@@ -99,7 +98,6 @@ test('parseSortResponse validates links, kinds, proposals, new howto guidePointe
   }), baseCtx);
   assert.equal(badRec.ok, false);
 
-  // new howto requires matching guidePointer
   const badHowto = parseSortResponse(JSON.stringify({
     events: [{ id: '1', pointIds: ['p1'] }],
     points: [makeProposal({ target: 'howto:deploy-check.md' })],
@@ -117,7 +115,6 @@ test('parseSortResponse validates links, kinds, proposals, new howto guidePointe
   }), baseCtx);
   assert.equal(okHowto.ok, true);
 
-  // edit requires non-empty before; add requires empty before; delete requires empty text
   assert.equal(parseSortResponse(JSON.stringify({
     events: [{ id: '1', pointIds: ['p1'] }],
     points: [makeProposal({ op: 'edit', before: '' })],
@@ -134,28 +131,24 @@ test('parseSortResponse validates links, kinds, proposals, new howto guidePointe
     requests: [],
   }), baseCtx).ok, false);
 
-  // orphan point rejected
   assert.equal(parseSortResponse(JSON.stringify({
     events: [{ id: '1', pointIds: ['p1'] }],
     points: [makeProposal({ id: 'p1' }), makeProposal({ id: 'p2' })],
     requests: [],
   }), baseCtx).ok, false);
 
-  // unknown evidenceId rejected
   assert.equal(parseSortResponse(JSON.stringify({
     events: [{ id: '1', pointIds: ['p1'] }],
     points: [makeProposal({ evidenceIds: ['ev:invented'] })],
     requests: [],
   }), baseCtx).ok, false);
 
-  // other_group disallowed for inbox event
   assert.equal(parseSortResponse(JSON.stringify({
     events: [{ id: 'i1', pointIds: ['p1'] }],
     points: [{ id: 'p1', kind: 'other_group', group: 'beta', evidenceIds: [], reason: 'Khác nhóm.' }],
     requests: [],
   }), { ...baseCtx, eventIds: ['i1'] }).ok, false);
 
-  // request allowed only for unclear point & catalog id when allowFollowup is true
   assert.equal(parseSortResponse(JSON.stringify({
     events: [{ id: '1', pointIds: ['p1'] }],
     points: [makeProposal()],
@@ -204,7 +197,6 @@ test('scanMessages retries invalid NDJSON within learn_validation_retries and re
   assert.equal(res.flags.length, 1);
   assert.equal(res.unprocessed.length, 0);
 
-  // Oversized singleton never calls ask and does not throw
   const origErr = console.error;
   console.error = () => {};
   const prevMax = process.env.BANK_GROUP_LEARN_REQUEST_MAX_BYTES;
@@ -284,7 +276,6 @@ test('sortDirectives preserves resolved point and both links during follow-up an
   assert.equal(res.points.find(p => p.id === 'p1').text, 'First rule.');
   assert.equal(res.points.find(p => p.id === 'p2').text, 'Second rule.');
 
-  // Evidence over learn_evidence_max_bytes goes to notChecked and forces recommendation reject
   const prevEvMax = process.env.BANK_GROUP_LEARN_EVIDENCE_MAX_BYTES;
   process.env.BANK_GROUP_LEARN_EVIDENCE_MAX_BYTES = '10';
   try {
@@ -413,12 +404,10 @@ test('follow-up budget probe includes Unresolved points per event line', async (
   const flags = [{ n: 1, words: 'check me.md before adding rule', lesson: 'check me.md' }];
   const system = prompts.sort.replaceAll('{group}', 'cds').replaceAll('{guide_max_chars}', String(cfg('group_memory.guide_max_chars')));
 
-  // Probe the exact size of the follow-up request WITH and WITHOUT the unresolved note
   const meText = 'x'.repeat(200);
   writeFileSync(join(bank, 'me.md'), meText);
   let capturedInput = '';
   let callNum = 0;
-  // First measure without limit to get the exact follow-up input size
   await sortDirectives({
     name: 'cds', bank, group, messages, flags, inboxItems: [], files, cases: [],
     sortProse: prompts.sort, sortSpec: { cli: 'claude', model: 'm' },
@@ -586,13 +575,10 @@ test('repo docs catalog includes deduplicated AGENTS.md/CLAUDE.md and rejects sy
     },
   });
 
-  // Deduplicated AGENTS.md/CLAUDE.md canary appears in catalog & prompt exactly once as a repo doc section
   assert.ok(sortInput.includes('cat:repo:0:AGENTS.md'));
   assert.equal(sortInput.includes('cat:repo:1:CLAUDE.md') && sortInput.includes('# repo doc repo/CLAUDE.md'), false);
   assert.equal((sortInput.match(new RegExp(agentsCanary, 'g')) || []).length, 1);
-  // Distinct CLAUDE.md from repo2 is included
   assert.ok(sortInput.includes(claude2Canary));
-  // Symlink pointing outside repo root is rejected
   assert.equal(sortInput.includes('OUTSIDE_SYMLINK_SECRET'), false);
 });
 

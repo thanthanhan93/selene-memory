@@ -14,7 +14,6 @@ const { tmp } = await load('bin/testkit.mjs');
 const { runFixtures } = await load('bin/feature/guard/guard-check.mjs');
 const ENV = 'BANK_TOOL_CAP_TABLE';
 
-// Calls check.mjs directly; env is set and restored around the call (the import is cached).
 const run = async (event, dir, table) => {
   const old = process.env[ENV];
   if (table === undefined) delete process.env[ENV]; else process.env[ENV] = table;

@@ -78,7 +78,7 @@
     showDead,
   }, debounce);
 
-  /** Single-pass grouping so large banks redraw in O(n). @param {any[]} list */
+  /** @param {any[]} list */
   function buildTree(list) {
     /** @type {Map<string, { guides: any[], howtos: any[], gfiles: any[], knowledgeByRepo: Map<string, any[]> }>} */
     const groups = new Map();

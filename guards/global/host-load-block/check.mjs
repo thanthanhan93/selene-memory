@@ -1,5 +1,3 @@
-// Fires when a Bash command starts synthetic CPU load: a busy loop inline, a stress tool, or a script file
-// Imports node: builtins only.
 import { readFileSync, statSync } from 'node:fs';
 import { isAbsolute, resolve } from 'node:path';
 import { commandsIn } from '../tool-cap-block/shell-line.mjs';
@@ -27,7 +25,6 @@ const read = (p, cwd) => {
   } catch { return ''; }
 };
 const paths = text => [...text.matchAll(SCRIPT)].map(m => m[1]);
-/** The scripts a command may run: those its text names by path, and the first operand of an interpreter. */
 const scripts = ({ words: [head, ...args], text }) => [...paths(text), ...(RUNS_SCRIPT.test(head) ? args.filter(a => !a.startsWith('-')).slice(0, 1) : [])];
 
 export default event => {

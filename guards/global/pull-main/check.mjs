@@ -1,5 +1,3 @@
-// Fires when the command line runs a PR merge; text that only mentions one passes.
-// Imports node: builtins only.
 import { commandsIn } from '../tool-cap-block/shell-line.mjs';
 
 const MERGE_TEXT = /(?:^|[;&|])\s*(?:gh|gh-axi)\s+pr\s+merge\b/;

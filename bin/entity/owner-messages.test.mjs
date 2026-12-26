@@ -408,7 +408,6 @@ test('pending retry entries with since keep older messages out of the window on 
   const oldMs = T0 - 50_000;
   const newMs = T0 - 5_000;
 
-  // Claude: broken line in file, old message before floor, readable message inside floor
   const claudeDir = join(base, 'projects', 'p');
   mkdirSync(claudeDir, { recursive: true });
   const claudeFile = join(claudeDir, 's.jsonl');
@@ -431,7 +430,6 @@ test('pending retry entries with since keep older messages out of the window on 
   assert.deepEqual(claudeMsgs.map(m => m.msg), ['recent claude']);
   assert.equal(claudeIssues.length, 1);
 
-  // Opencode: broken row, old message before floor, recent message inside floor
   const dbPath = join(base, 'opencode.db');
   const db = new DatabaseSync(dbPath);
   db.exec('create table session_v2 (id text primary key, directory text, parent_id text, time_updated integer)');
@@ -455,7 +453,6 @@ test('pending retry entries with since keep older messages out of the window on 
   assert.deepEqual(opencodeMsgs.map(m => m.msg), ['recent opencode']);
   assert.equal(opencodeIssues.length, 1);
 
-  // Agy: broken line, old message before floor, recent message inside floor
   const agy = join(base, 'agy');
   mkdirSync(agy, { recursive: true });
   const agyDb = new DatabaseSync(join(agy, 'conversation_summaries.db'));

@@ -379,8 +379,6 @@ test('365 days: listProposalDays and listProposalsByFile read only indexed files
     writeFileSync(proposalDayPath(day, bank), line + '\n');
   }
 
-  // Set an integer-ms mtime before indexing, then corrupt with identical size and restore that mtime
-  // so the index treats the file as unchanged and does not reread it.
   const untouchedPath = proposalDayPath(untouchedDay, bank);
   const stableDate = new Date('2026-06-01T00:00:00.000Z');
   utimesSync(untouchedPath, stableDate, stableDate);
@@ -683,7 +681,6 @@ test('cross-day waiting dedup merges sources into earlier day without creating d
   }], { bank, now: AT });
   assert.deepEqual(r1.created, [{ day: day1, number: 1 }]);
 
-  // Exact retry on day2 with same source creates no duplicate and reports no update
   const r2 = recordProposalsWithRefs(day2, [{
     op: 'add',
     group: 'alpha',
@@ -699,7 +696,6 @@ test('cross-day waiting dedup merges sources into earlier day without creating d
   assert.deepEqual(r2.updated, []);
   assert.equal(existsSync(proposalDayPath(day2, bank)), false);
 
-  // Retry on day2 with new evidence merges into day1#1 and records day1#1 in updated
   const r3 = recordProposalsWithRefs(day2, [{
     op: 'add',
     group: 'alpha',

@@ -1,5 +1,3 @@
-// Owner of the tool-cap table and read rule: per-subagent-type read-call caps and what counts as a read, imported by tool-cap-block, tool-cap-warn and tool-call-inject.
-// Imports node: builtins only.
 import { commandsIn } from './shell-line.mjs';
 
 export const CAPS = {
@@ -25,7 +23,7 @@ const valid = n => Number.isInteger(n) && n > 0;
 
 const READ_TEXT = /(?:^|[\s;&|()])(?:cat|grep|rg)(?=[\s;|&()]|$)/;
 
-/** True when a command reads a file, not only its piped or inline input. @param {import('./shell-line.mjs').Command} command */
+/** @param {import('./shell-line.mjs').Command} command */
 const readsFile = ({ words: [head, ...args], text, inert, stdin }) => {
   if (!inert || (head === 'git' && args[0] === 'grep')) return READ_TEXT.test(text);
   if (head === 'cat') return stdin === 'file' || args.some(a => !a.startsWith('-'));

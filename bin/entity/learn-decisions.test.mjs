@@ -157,7 +157,6 @@ test('waiting reverts accepted add, edit, delete and refuses when file changed',
   applyDecision(DAY, { numbers: [3], status: 'waiting', at: AT }, { bank });
   assert.equal(readFileSync(guide, 'utf8'), '# Alpha\n- Original.\n- Removed.\n');
 
-  // Re-accept #1, mutate file externally, then verify revert fails and leaves decision accepted.
   applyDecision(DAY, { numbers: [1], status: 'accepted', at: AT }, { bank });
   writeFileSync(guide, '# Alpha\n- Edited manually.\n');
   assert.throws(
@@ -378,7 +377,6 @@ test('applyDecisionsBatch acquires group lock before proposals lock and does not
   const lpUrl = new URL('./learn-proposals.mjs', import.meta.url).href;
   const ldUrl = new URL('./learn-decisions.mjs', import.meta.url).href;
 
-  // Process A mirrors commitGroupRun: group lock first, brief hold, then proposals lock.
   const learnProc = runWorkerScript(`
     import { withGroupWriteLock } from ${JSON.stringify(gmUrl)};
     import { recordProposals } from ${JSON.stringify(lpUrl)};
@@ -393,7 +391,6 @@ test('applyDecisionsBatch acquires group lock before proposals lock and does not
     });
   `);
 
-  // Wait briefly so Process A holds the group lock while Process B starts applyDecisionsBatch.
   await new Promise(r => setTimeout(r, 80));
 
   const decideProc = runWorkerScript(`

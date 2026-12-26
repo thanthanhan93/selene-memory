@@ -1,4 +1,3 @@
-// layers contract: enforces bin/ folder layers, import direction, import cycles, cross-domain feature/ edges, and test-only/unused exports. Used by: node --test bin/
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';

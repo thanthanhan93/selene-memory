@@ -113,8 +113,7 @@ function lookupOrcaWorker(dispatchId, env, { needSpec = false, taskCache } = {})
   return { terminal, spec };
 }
 
-/** Dispatch id of a worker-start whose output was filtered: the newest live-or-ready dispatch in the target worktree with no ledger dispatch row yet.
- * @param {string} wtPath @param {string} proj @param {string} bank @param {NodeJS.ProcessEnv} env
+/** @param {string} wtPath @param {string} proj @param {string} bank @param {NodeJS.ProcessEnv} env
  * @returns {Array<{ dispatchId: string, terminal: string | null }>} */
 function recoverDispatches(wtPath, proj, bank, env) {
   if (!wtPath || !existsSync(wtPath)) return [];
@@ -174,8 +173,7 @@ function launchHandleFromResponse(resp) {
   return handles.length === 1 && isValidHandle(handles[0]) ? handles[0] : '';
 }
 
-/** An agent or model flag value with same-command variables resolved; '' when the value still names a variable, so it is never persisted as cli or model.
- * @param {string[]} tokens @param {string} name @param {Record<string, string>} assignments */
+/** @param {string[]} tokens @param {string} name @param {Record<string, string>} assignments */
 const readCliFlag = (tokens, name, assignments) => {
   const v = resolveToken(readFlag(tokens, name), assignments);
   return v.includes('$') ? '' : v;

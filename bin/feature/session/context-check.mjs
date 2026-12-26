@@ -41,7 +41,7 @@ function collect(h, out) {
   const san = String(h.session_id || '').replace(/\W/g, '');
   const stop = h.hook_event_name === 'Stop', post = h.hook_event_name === 'PostToolUse', open = h.hook_event_name === 'opencode', mark = join(tmpdir(), `bank-ctx-guard-${san}`);
   const stamp = join(tmpdir(), `bank-ctx-compact-${san}`);
-  // PreCompact stdout (exit 0) is the summary instruction (Claude Code hooks doc, "PreCompact output"): the warning below sizes the pre-compact context, stale after it.
+  // PreCompact stdout (exit 0) is the summary instruction (Claude Code hooks doc, "PreCompact output").
   if (h.hook_event_name === 'PreCompact') { if (h.session_id) { rmSync(mark, { force: true }); writeFileSync(stamp, String(Date.now())); } process.stdout.write(COMPACT_NOTE); return; }
   const handle = orcaTerminalHandle();
   const entry = handle ? readRoleEntry(handle, BANK) : null;

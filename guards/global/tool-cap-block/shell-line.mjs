@@ -1,5 +1,3 @@
-// Owner of how a guard splits a command line into the commands it runs. Used by git-guard, pull-main, host-load-block and the read rule in caps.mjs.
-// Imports node: builtins only.
 import { statSync } from 'node:fs';
 import { basename, resolve } from 'node:path';
 
@@ -10,7 +8,6 @@ import { basename, resolve } from 'node:path';
  * @typedef {{ words: string[], text: string, dir: string, inert: boolean, stdin: '' | 'data' | 'file' }} Command
  */
 
-/** Commands that never execute their arguments or stdin, unless EXECUTES matches them. */
 const INERT = new Set(('echo printf cat head tail wc cut tr uniq sort grep rg sed awk jq diff ls rm mkdir touch cd pwd date sleep true false : test [ [[ exit gh gh-axi bank '
   + 'git-add git-branch git-checkout git-commit git-diff git-fetch git-grep git-log git-ls-files git-merge git-pull git-push git-reset git-restore git-rev-parse git-rm git-show git-stash git-status git-switch git-tag git-worktree').split(' '));
 const EXECUTES = new RegExp([
@@ -22,7 +19,7 @@ const EXECUTES = new RegExp([
 const KEYWORD = /(?:if|then|elif|else|fi|while(?!\s+(?:true|:)\s*;)|until|do|done|time|!|\{|\})(?=[\s;&|)]|$)|[\w-]+ ?\(\)(?=\s*\{)/y;
 const REDIRECT = /\d*(&>>?|<<<|<<-?|<>|[<>]&|>>|>\||[<>])(?!\()[ \t]*/y;
 
-/** The line as one text, for the caller's text rule. @param {string} text @param {string} dir @returns {Command} */
+/** @param {string} text @param {string} dir @returns {Command} */
 const whole = (text, dir) => ({ words: [], text, dir, inert: false, stdin: '' });
 
 /** @param {string} line @param {string} cwd @returns {Command[]} throws on syntax it does not know */
@@ -69,9 +66,8 @@ function split(line, cwd) {
     }
   };
 
-  /** Reads commands up to `close`. @param {string | null} dir null when it cannot be told @param {string} close */
+  /** @param {string | null} dir null when it cannot be told @param {string} close */
   const list = (dir, close) => {
-    // `before`: separator before this command; `block`: a compound command was opened, so a later `cd` may not run; `unsure`: a `cd` ran only if the command before it passed.
     let before = ';', block = false, unsure = false;
     for (;;) {
       blank();
@@ -141,7 +137,7 @@ function split(line, cwd) {
   return dataMayRun ? [...found, whole(line, cwd)] : found;
 }
 
-/** The existing directory `path` names, null when that cannot be told. @param {string | null} from @param {string} path */
+/** @param {string | null} from @param {string} path */
 function directory(from, path) {
   const to = (path ?? '').replace(/^~(?=\/|$)/, process.env.HOME ?? '~'), dir = resolve(from ?? '/', to);
   try { return path && (from || to.startsWith('/')) && statSync(dir).isDirectory() ? dir : null; } catch { return null; }
