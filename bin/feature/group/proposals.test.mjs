@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmp, spawnBank } from '../../testkit.mjs';
-import { recordProposals, readDayProposals } from '../../entity/learn-proposals.mjs';
+import { recordProposalsWithRefs, readDayProposals } from '../../entity/learn-proposals.mjs';
 import { today } from '../../infra/time.mjs';
 
 const DAY = today(new Date('2026-12-21T12:00:00.000Z'));
@@ -13,7 +13,7 @@ function setup() {
   const dir = tmp('group-proposals-cli-');
   const bank = join(dir, 'bank');
   mkdirSync(bank, { recursive: true });
-  recordProposals(DAY, [
+  recordProposalsWithRefs(DAY, [
     {
       group: 'alpha',
       op: 'add',
@@ -126,7 +126,7 @@ test('CLI decide --numbers continues past failure, prints one result per number,
   mkdirSync(join(bank, 'groups', 'alpha'), { recursive: true });
   writeFileSync(guide, '# Alpha\n');
 
-  recordProposals(DAY, [
+  recordProposalsWithRefs(DAY, [
     { group: 'alpha', op: 'edit', target: 'groups/alpha/guide.md', before: '- Missing line.', text: '- Won t apply.' },
   ], { bank, now: AT });
 

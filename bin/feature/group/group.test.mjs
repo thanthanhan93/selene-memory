@@ -141,6 +141,14 @@ test('drop removes the line from guide.md and howto and records a dropped case; 
   assert.deepEqual(snapshotTree(badDir), before);
 });
 
+function assertInboxRejected(res, inbox, reason) {
+  assert.equal(res.status, 1, res.stderr);
+  assert.match(res.stderr, /^bank: group inbox: /);
+  assert.equal((res.stderr.match(/bank: group inbox/g) || []).length, 1, res.stderr);
+  assert.ok(res.stderr.includes(inbox), res.stderr);
+  assert.match(res.stderr, reason);
+}
+
 test('group inbox rejects malformed or unreadable inbox and leaves it byte-identical; missing trailing newline gets a separator', (t) => {
   const bad = fixture('grp-inbox-bad-');
   const badEnv = envOf(bad.home, bad.bank);
@@ -148,20 +156,23 @@ test('group inbox rejects malformed or unreadable inbox and leaves it byte-ident
   writeFileSync(badInbox, 'bad-json');
   const badBefore = readFileSync(badInbox, 'utf8');
   const br = spawnBank(['group', 'inbox', '--group', 'cds', 'NEW_ENTRY'], { env: badEnv, cwd: bad.repo });
-  assert.equal(br.status, 1);
-  assert.match(br.stderr, /^bank: group inbox: /);
+  assertInboxRejected(br, badInbox, /JSON/);
   assert.equal(readFileSync(badInbox, 'utf8'), badBefore);
 
-  const mixed = fixture('grp-inbox-mixed-');
-  const mixedEnv = envOf(mixed.home, mixed.bank);
-  const mixedInbox = join(mixed.bank, 'groups/cds/inbox.jsonl');
   const good = JSON.stringify({ at: '2026-12-23T19:00:00.000Z', text: 'existing' });
-  writeFileSync(mixedInbox, good + '\nnot json\n');
-  const mixedBefore = readFileSync(mixedInbox, 'utf8');
-  const mr = spawnBank(['group', 'inbox', '--group', 'cds', 'NEW_ENTRY'], { env: mixedEnv, cwd: mixed.repo });
-  assert.equal(mr.status, 1);
-  assert.match(mr.stderr, /^bank: group inbox: /);
-  assert.equal(readFileSync(mixedInbox, 'utf8'), mixedBefore);
+  for (const [label, badLine, reason] of [
+    ['json', 'not json', /JSON/],
+    ['shape', JSON.stringify({ at: '2026-12-23T19:00:00.000Z' }), /malformed line/],
+  ]) {
+    const mixed = fixture(`grp-inbox-mixed-${label}-`);
+    const mixedEnv = envOf(mixed.home, mixed.bank);
+    const mixedInbox = join(mixed.bank, 'groups/cds/inbox.jsonl');
+    writeFileSync(mixedInbox, good + '\n' + badLine + '\n');
+    const mixedBefore = readFileSync(mixedInbox, 'utf8');
+    const mr = spawnBank(['group', 'inbox', '--group', 'cds', 'NEW_ENTRY'], { env: mixedEnv, cwd: mixed.repo });
+    assertInboxRejected(mr, mixedInbox, reason);
+    assert.equal(readFileSync(mixedInbox, 'utf8'), mixedBefore);
+  }
 
   const ro = fixture('grp-inbox-ro-');
   const roEnv = envOf(ro.home, ro.bank);
@@ -179,8 +190,7 @@ test('group inbox rejects malformed or unreadable inbox and leaves it byte-ident
     }
     const rr = spawnBank(['group', 'inbox', '--group', 'cds', 'NEW_ENTRY'], { env: roEnv, cwd: ro.repo });
     chmodSync(roInbox, 0o644);
-    assert.equal(rr.status, 1);
-    assert.match(rr.stderr, /^bank: group inbox: /);
+    assertInboxRejected(rr, roInbox, /EACCES/);
     assert.equal(readFileSync(roInbox, 'utf8'), roBefore);
   } finally {
     chmodSync(roInbox, 0o644);

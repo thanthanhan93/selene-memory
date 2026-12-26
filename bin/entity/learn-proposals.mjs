@@ -37,7 +37,7 @@ function normRuleText(text) {
 }
 
 /** @param {string} op @param {string} text @param {string} [before] */
-export function ruleDedupKey(op, text, before = '') {
+function ruleDedupKey(op, text, before = '') {
   if (op === 'edit') return `${op}\0${normRuleText(before)}\0${normRuleText(text)}`;
   if (op === 'delete') return `${op}\0${normRuleText(text || before)}`;
   return `${op}\0${normRuleText(text)}`;
@@ -198,7 +198,7 @@ export function readDayProposals(day, { bank = BANK } = {}) {
 }
 
 /** @param {{ bank?: string }} [opts] */
-export function rebuildLearnIndex({ bank = BANK } = {}) {
+function rebuildLearnIndex({ bank = BANK } = {}) {
   /** @type {{ version: number, days: Record<string, { count: number, waiting: number, size: number, mtimeMs: number }>, byFile: Record<string, Array<{ day: string, number: number }>> }} */
   const idx = { version: INDEX_VERSION, days: {}, byFile: {} };
   for (const day of listDayFiles(bank)) {
@@ -435,7 +435,7 @@ function normalizeTargetEntries(item) {
 }
 
 /** @param {string} target @param {string} [group] */
-export function proposalScope(target, group) {
+function proposalScope(target, group) {
   const t = normTargetPath(target);
   if (t === 'me.md') return 'global';
   if (t) return t;
@@ -610,11 +610,6 @@ export function recordProposalsWithRefs(day, items, { bank = BANK, now = new Dat
   });
 }
 
-/** @param {string} day @param {Array<Record<string, any>>} items @param {{ bank?: string, now?: string }} [opts] */
-export function recordProposals(day, items, opts = {}) {
-  return recordProposalsWithRefs(day, items, opts).proposals;
-}
-
 /** @param {{ bank?: string }} [opts] */
 export function listAllProposals({ bank = BANK } = {}) {
   const out = [];
@@ -745,37 +740,6 @@ export function explainProposals(day, entries, { bank = BANK } = {}) {
       for (const field of EXPLAIN_FIELDS) target[field] = entry[field];
     }
     writeDayFile(file, proposals);
-    return proposals;
-  });
-}
-
-/** @param {string} day @param {{ numbers: number[], status: string, reason?: string, at?: string }} opts @param {{ bank?: string }} [ctx] */
-export function decideProposals(day, { numbers, status, reason, at = new Date().toISOString() }, { bank = BANK } = {}) {
-  assertDay(day);
-  if (!PROPOSAL_STATUSES.includes(status)) {
-    throw new Error(`invalid status ${String(status)} (expected ${PROPOSAL_STATUSES.join('|')})`);
-  }
-  if (!Array.isArray(numbers) || numbers.length === 0 || !numbers.every(n => Number.isInteger(n) && n >= 1)) {
-    throw new Error('numbers must be a non-empty list of positive integers');
-  }
-  if (reason !== undefined && typeof reason !== 'string') {
-    throw new Error('reason must be a string');
-  }
-  if (typeof at !== 'string' || !Number.isFinite(Date.parse(at))) {
-    throw new Error(`invalid timestamp ${String(at)}`);
-  }
-  return withProposalsLock(bank, () => {
-    const file = proposalDayPath(day, bank);
-    if (!existsSync(file)) throw new Error(`no proposals for day ${day}`);
-    const proposals = readDayFile(file, day);
-    const byNumber = new Map(proposals.map(p => [p.number, p]));
-    for (const n of numbers) {
-      if (!byNumber.has(n)) throw new Error(`unknown proposal number ${n} for day ${day}`);
-    }
-    const decision = { status, at, ...(reason ? { reason } : {}) };
-    for (const n of numbers) byNumber.get(n).decision = decision;
-    writeDayFile(file, proposals);
-    updateIndexForDay(day, proposals, bank);
     return proposals;
   });
 }

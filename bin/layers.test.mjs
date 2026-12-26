@@ -62,6 +62,7 @@ export const EXPORT_ALLOWLIST = [
   { file: 'bin/feature/setup/setup-pstack.mjs', name: 'orcaClaudeProfilesDir', reason: 'test checks ORCA_USER_DATA_PATH override' },
   { file: 'bin/feature/work/ledger.mjs', name: 'formatLedgerLines', reason: 'test checks ledger column and empty-state formatting' },
   { file: 'bin/infra/config.mjs', name: 'cfgDefault', reason: 'not used in its own file; kept next to config.mjs entry() so tests read defaults.json through one owner' },
+  { file: 'bin/infra/lock.mjs', name: 'refreshLock', reason: 'tools/ask-gemini refreshes its lock heartbeat through it' },
   { file: 'bin/infra/secrets.mjs', name: 'SECRET_PATTERNS', reason: 'test looks up individual regex patterns by label' },
 ];
 
@@ -279,7 +280,7 @@ export function checkLayers(rootDir, { allowlist = EXPORT_ALLOWLIST } = {}) {
     const rel = toPosix(relative(rootDir, file));
     const info = analyzeModule(file, rel);
     parsed.set(rel, info);
-    const targetMap = isTestHelper(rel) ? testUsed : prodUsed;
+    const targetMap = isTestHelper(rel) || rel.startsWith('tools/') ? testUsed : prodUsed;
     for (const imp of info.imports) {
       const resolved = resolveImport(file, imp.spec);
       if (!resolved) continue;
@@ -331,7 +332,7 @@ export function checkLayers(rootDir, { allowlist = EXPORT_ALLOWLIST } = {}) {
       if (pSet.has('*') || pSet.has(name)) continue;
       if (allowedExports.has(`${rel}::${name}`)) continue;
       if (tSet.has('*') || tSet.has(name)) {
-        violations.push(`${rel}: export '${name}' is used only by tests`);
+        violations.push(`${rel}: export '${name}' is used only by tests or tools`);
       } else {
         violations.push(`${rel}: export '${name}' is not used by any file`);
       }
@@ -446,7 +447,7 @@ test('layers: flags test-only and unused exports unless allowlisted with non-emp
   });
   const v1 = checkLayers(dir, { allowlist: [] });
   assert.deepEqual(v1, [
-    "bin/entity/m.mjs: export 'testOnly' is used only by tests",
+    "bin/entity/m.mjs: export 'testOnly' is used only by tests or tools",
     "bin/entity/m.mjs: export 'dead' is not used by any file",
   ]);
   const v2 = checkLayers(dir, {
@@ -457,6 +458,18 @@ test('layers: flags test-only and unused exports unless allowlisted with non-emp
   });
   assert.ok(v2.some(s => s.includes('allowlist entry missing non-empty reason: bin/entity/m.mjs::dead')), v2.join('\n'));
   assert.ok(!v2.some(s => s.includes("export 'testOnly'")), v2.join('\n'));
+});
+
+test('layers: flags a bin export imported only by a tools/ file', t => {
+  const dir = makeFixture(t, {
+    'bin/cmd/run.mjs': "import { used } from '../entity/m.mjs';\nexport const r = () => used();\n",
+    'bin/entity/m.mjs': 'export const used = () => 1;\nexport const toolOnly = () => 2;\n',
+    'tools/bench.mjs': "import { toolOnly } from '../bin/entity/m.mjs';\ntoolOnly();\n",
+  });
+  const v = checkLayers(dir, { allowlist: [] });
+  assert.deepEqual(v, [
+    "bin/entity/m.mjs: export 'toolOnly' is used only by tests or tools",
+  ]);
 });
 
 test('layers: rejects loose production files directly in bin/ while allowing bank.mjs, registry.mjs, and testkit.mjs', t => {

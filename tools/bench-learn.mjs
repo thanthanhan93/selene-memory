@@ -1,3 +1,4 @@
+// Tool: Benchmark learn queries and views on a synthetic one-year bank. Run: node tools/bench-learn.mjs. Used by: owner.
 import { execFileSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -18,9 +19,9 @@ const TARGETS = [
 const bank = mkdtempSync(join(tmpdir(), 'sm33-bench-learn-'));
 process.env.MEMORY_BANK = bank;
 
-const { rebuildLearnIndex } = await import('../bin/entity/learn-proposals.mjs');
-const { learnDays, learnDay, learnFile, learnSearch } = await import('./lib/learn.mjs');
-const { resetLearnGitCache } = await import('./lib/learn-git.mjs');
+const { readLearnIndex } = await import('../bin/entity/learn-proposals.mjs');
+const { learnDays, learnDay, learnFile, learnSearch } = await import('../plugin/lib/learn.mjs');
+const { resetLearnGitCache } = await import('../plugin/lib/learn-git.mjs');
 
 function put(rel, text) {
   const file = join(bank, rel);
@@ -113,7 +114,7 @@ function loadSidebarVm() {
   const window = { orca, setTimeout: () => 0, clearTimeout: () => {} };
   const context = vm.createContext({ window, document, setTimeout: window.setTimeout, clearTimeout: window.clearTimeout });
   for (const name of ['base.js', 'state.js', 'theme.js', 'sidebar.js']) {
-    vm.runInContext(readFileSync(new URL(`./ui/${name}`, import.meta.url), 'utf8'), context, { filename: name });
+    vm.runInContext(readFileSync(new URL(`../plugin/ui/${name}`, import.meta.url), 'utf8'), context, { filename: name });
   }
   return /** @type {any} */ (window).Bank;
 }
@@ -127,7 +128,7 @@ function loadLearnReaderVm() {
   const window = { orca, setTimeout: () => 0, clearTimeout: () => {} };
   const context = vm.createContext({ window, document, setTimeout: window.setTimeout, clearTimeout: window.clearTimeout });
   for (const name of ['base.js', 'learn-reader.js']) {
-    vm.runInContext(readFileSync(new URL(`./ui/${name}`, import.meta.url), 'utf8'), context, { filename: name });
+    vm.runInContext(readFileSync(new URL(`../plugin/ui/${name}`, import.meta.url), 'utf8'), context, { filename: name });
   }
   return /** @type {any} */ (window).Bank;
 }
@@ -209,7 +210,7 @@ function byteLen(value) {
 try {
   const { busyDay, totalLines } = seedSyntheticBank();
   const tIdx = performance.now();
-  rebuildLearnIndex({ bank });
+  readLearnIndex({ bank });
   const indexMs = performance.now() - tIdx;
 
   const coldDays = measure(() => learnDays({}, { bank }), { before: () => resetLearnGitCache() });
@@ -237,7 +238,7 @@ try {
     ['learnDayHtml (VM, 24-line day)', learnDayHtml.ms, byteLen(learnDayHtml.result)],
   ];
 
-  console.log(`Synthetic bank: ${DAYS} days, ${totalLines} proposal lines (index build: ${indexMs.toFixed(2)} ms, median of ${RUNS} runs)`);
+  console.log(`Synthetic bank: ${DAYS} days, ${totalLines} proposal lines (first readLearnIndex built the index in ${indexMs.toFixed(2)} ms)`);
   console.log('');
   console.log('| Operation | Median (ms) | Payload (bytes) |');
   console.log('| --- | ---: | ---: |');

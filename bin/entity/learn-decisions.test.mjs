@@ -13,7 +13,7 @@ import { tmp } from '../testkit.mjs';
 import {
   proposalDayPath,
   readDayProposals,
-  recordProposals,
+  recordProposalsWithRefs,
 } from './learn-proposals.mjs';
 import { readCases, withGroupWriteLock } from './group-memory.mjs';
 import {
@@ -53,7 +53,7 @@ test('add, edit, delete apply exact text and change nothing else', () => {
   const guide = join(bank, 'groups', 'alpha', 'guide.md');
   writeFileSync(guide, '# Alpha\n- Old rule.\n- Keep me.\n');
 
-  recordProposals(DAY, [
+  recordProposalsWithRefs(DAY, [
     { group: 'alpha', op: 'add', target: 'groups/alpha/guide.md', before: '', text: '- Added rule.' },
     { group: 'alpha', op: 'edit', target: 'groups/alpha/guide.md', before: '- Old rule.', text: '- New rule.' },
     { group: 'alpha', op: 'delete', target: 'groups/alpha/guide.md', before: '- Keep me.', text: '- Keep me.' },
@@ -76,7 +76,7 @@ test('multi-target accept is all-or-nothing and returns proposal to waiting with
   writeFileSync(guideA, '# Alpha\n- Shared old.\n');
   writeFileSync(guideB, '# Beta\n- Something else.\n');
 
-  recordProposals(DAY, [
+  recordProposalsWithRefs(DAY, [
     {
       op: 'edit',
       targets: [
@@ -103,7 +103,7 @@ test('accept and reject are idempotent', () => {
   const guide = join(bank, 'groups', 'alpha', 'guide.md');
   writeFileSync(guide, '# Alpha\n- Already there.\n');
 
-  recordProposals(DAY, [
+  recordProposalsWithRefs(DAY, [
     { group: 'alpha', op: 'add', target: 'groups/alpha/guide.md', before: '', text: '- Already there.' },
     { group: 'alpha', op: 'add', target: 'groups/alpha/guide.md', before: '', text: '- Skip this.' },
   ], { bank, now: AT });
@@ -122,7 +122,7 @@ test('accept and reject are idempotent', () => {
 
 test('reject writes dropped case and waiting reverts rejected case', () => {
   const { bank } = makeBank();
-  recordProposals(DAY, [
+  recordProposalsWithRefs(DAY, [
     { group: 'alpha', op: 'add', target: 'me.md', before: '', text: '- Use short sentences.' },
   ], { bank, now: AT });
 
@@ -141,7 +141,7 @@ test('waiting reverts accepted add, edit, delete and refuses when file changed',
   const guide = join(bank, 'groups', 'alpha', 'guide.md');
   writeFileSync(guide, '# Alpha\n- Original.\n- Removed.\n');
 
-  recordProposals(DAY, [
+  recordProposalsWithRefs(DAY, [
     { group: 'alpha', op: 'add', target: 'groups/alpha/guide.md', before: '', text: '- Added.' },
     { group: 'alpha', op: 'edit', target: 'groups/alpha/guide.md', before: '- Original.', text: '- Updated.' },
     { group: 'alpha', op: 'delete', target: 'groups/alpha/guide.md', before: '- Removed.', text: '- Removed.' },
@@ -233,11 +233,11 @@ test('totalWaitingProposals sums waiting count across days', () => {
   const { bank } = makeBank();
   assert.equal(totalWaitingProposals({ bank }), 0);
 
-  recordProposals(DAY, [
+  recordProposalsWithRefs(DAY, [
     { group: 'alpha', op: 'add', target: 'groups/alpha/guide.md', before: '', text: '- One.' },
     { group: 'alpha', op: 'add', target: 'groups/alpha/guide.md', before: '', text: '- Two.' },
   ], { bank, now: AT });
-  recordProposals(DAY2, [
+  recordProposalsWithRefs(DAY2, [
     { group: 'alpha', op: 'add', target: 'me.md', before: '', text: '- Three.' },
   ], { bank, now: AT });
   assert.equal(totalWaitingProposals({ bank }), 3);
@@ -251,7 +251,7 @@ test('me.md accept appends under ## Newly learned with dash and revert removes e
   const me = join(bank, 'me.md');
   writeFileSync(me, '# Me\n\n## Core\n- Keep it simple.\n');
 
-  recordProposals(DAY, [
+  recordProposalsWithRefs(DAY, [
     { group: 'me', op: 'add', target: 'me.md', before: '', text: 'First learned rule.' },
     { group: 'me', op: 'add', target: 'me.md', before: '', text: '- Second learned rule.' },
   ], { bank, now: AT });
@@ -283,7 +283,7 @@ test('accepted<->rejected transitions undo prior side effects and onlyIfWaiting 
   const guide = join(bank, 'groups', 'alpha', 'guide.md');
   writeFileSync(guide, '# Alpha\n');
 
-  recordProposals(DAY, [
+  recordProposalsWithRefs(DAY, [
     { group: 'alpha', op: 'add', target: 'groups/alpha/guide.md', before: '', text: '- Rule toggle.' },
   ], { bank, now: AT });
 
@@ -313,7 +313,7 @@ test('rejecting a proposed delete records nothing in cases.jsonl', () => {
   const guide = join(bank, 'groups', 'alpha', 'guide.md');
   writeFileSync(guide, '# Alpha\n- Keep this rule.\n');
 
-  recordProposals(DAY, [
+  recordProposalsWithRefs(DAY, [
     { group: 'alpha', op: 'delete', target: 'groups/alpha/guide.md', before: '- Keep this rule.', text: '- Keep this rule.' },
   ], { bank, now: AT });
 
@@ -328,7 +328,7 @@ test('applyDecisionsBatch processes remaining numbers when one fails', () => {
   const guide = join(bank, 'groups', 'alpha', 'guide.md');
   writeFileSync(guide, '# Alpha\n');
 
-  recordProposals(DAY, [
+  recordProposalsWithRefs(DAY, [
     { group: 'alpha', op: 'add', target: 'groups/alpha/guide.md', before: '', text: '- First ok.' },
     { group: 'alpha', op: 'edit', target: 'groups/alpha/guide.md', before: '- Missing line.', text: '- Fail.' },
     { group: 'alpha', op: 'add', target: 'groups/alpha/guide.md', before: '', text: '- Third ok.' },
@@ -369,7 +369,7 @@ test('applyDecisionsBatch acquires group lock before proposals lock and does not
   const guide = join(bank, 'groups', 'alpha', 'guide.md');
   writeFileSync(guide, '# Alpha\n');
 
-  recordProposals(DAY, [
+  recordProposalsWithRefs(DAY, [
     { group: 'alpha', op: 'add', target: 'groups/alpha/guide.md', before: '', text: '- Concurrent decision.' },
   ], { bank, now: AT });
 
@@ -379,13 +379,13 @@ test('applyDecisionsBatch acquires group lock before proposals lock and does not
 
   const learnProc = runWorkerScript(`
     import { withGroupWriteLock } from ${JSON.stringify(gmUrl)};
-    import { recordProposals } from ${JSON.stringify(lpUrl)};
+    import { recordProposalsWithRefs } from ${JSON.stringify(lpUrl)};
     const bank = ${JSON.stringify(bank)};
     const sleep = ms => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
     withGroupWriteLock('alpha', bank, () => {
       console.log('group_locked');
       sleep(250);
-      recordProposals(${JSON.stringify(DAY)}, [
+      recordProposalsWithRefs(${JSON.stringify(DAY)}, [
         { group: 'alpha', op: 'add', target: 'groups/alpha/guide.md', before: '', text: '- Concurrent proposal.' },
       ], { bank, now: ${JSON.stringify(AT)} });
     });
@@ -414,7 +414,7 @@ test('applyDecisionsBatch acquires group write lock and does not overwrite while
   const guide = join(bank, 'groups', 'alpha', 'guide.md');
   writeFileSync(guide, '# Alpha\n');
 
-  recordProposals(DAY, [
+  recordProposalsWithRefs(DAY, [
     { group: 'alpha', op: 'add', target: 'groups/alpha/guide.md', before: '', text: '- Locked write.' },
   ], { bank, now: AT });
 
@@ -434,7 +434,7 @@ test('paired new howto page and guide pointer share one proposal and apply or re
   const howto = join(bank, 'groups', 'alpha', 'howto', 'deploy-check.md');
   writeFileSync(guide, '# Alpha\n');
 
-  recordProposals(DAY, [{
+  recordProposalsWithRefs(DAY, [{
     op: 'add',
     targets: [
       { group: 'alpha', target: 'groups/alpha/howto/deploy-check.md', before: '', text: '- Verify staging health before prod.' },
@@ -461,7 +461,7 @@ test('paired howto and guide pointer write neither file when one target fails va
   const howto = join(bank, 'groups', 'alpha', 'howto', 'bad-secret.md');
   writeFileSync(guide, '# Alpha\n');
 
-  recordProposals(DAY, [{
+  recordProposalsWithRefs(DAY, [{
     op: 'add',
     targets: [
       { group: 'alpha', target: 'groups/alpha/howto/bad-secret.md', before: '', text: '- Safe howto rule.' },

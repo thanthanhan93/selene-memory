@@ -3,7 +3,8 @@ import assert from 'node:assert/strict';
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmp } from '../../testkit.mjs';
-import { recordProposalsWithRefs, decideProposals } from '../../entity/learn-proposals.mjs';
+import { recordProposalsWithRefs } from '../../entity/learn-proposals.mjs';
+import { applyDecisionsBatch } from '../../entity/learn-decisions.mjs';
 import { classifyCorrectionIncident, recordCorrectionIncident } from '../../entity/learn-incidents.mjs';
 import { updateEventGroupState } from '../../entity/owner-events.mjs';
 import { LEARN_RECEIPT_VERSION, writeReceipt } from '../../entity/learn-receipt.mjs';
@@ -89,7 +90,7 @@ test('runReport reads bank stores, covers sources, and emits no raw owner words 
     ownerWords: canary,
     agentReply: 'PRIVATE_REPLY_XYZ',
   }], { bank, now: '2026-12-20T09:00:00.000Z' });
-  decideProposals('2026-12-20', { numbers: [1], status: 'accepted', at: '2026-12-20T10:00:00.000Z' }, { bank });
+  applyDecisionsBatch('2026-12-20', { numbers: [1], status: 'accepted', at: '2026-12-20T10:00:00.000Z' }, { bank });
 
   const inc = classifyCorrectionIncident({
     lessonKey: 'groups/alpha/guide.md\0check setting',

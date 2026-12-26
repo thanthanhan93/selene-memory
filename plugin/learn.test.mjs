@@ -8,10 +8,10 @@ import { bank, fakeOrca, put, putTicket, resetBank } from './testkit.mjs';
 import { statusBarSummary } from './lib/status-bar.mjs';
 
 const {
-  decideProposals,
   explainProposals,
-  recordProposals,
+  recordProposalsWithRefs,
 } = await import('../bin/entity/learn-proposals.mjs');
+const { applyDecisionsBatch } = await import('../bin/entity/learn-decisions.mjs');
 const { fileGitHistory, gitHead, listUnapprovedFiles, resetLearnGitCache } = await import('./lib/learn-git.mjs');
 const { default: activate, deactivate } = await import('./worker.mjs');
 
@@ -54,15 +54,15 @@ test('learnDays handles neverRun, counts, states, rev caching, and group filter'
   assert.equal(cached.unchanged, true);
   assert.equal(cached.rev, empty.rev);
 
-  recordProposals('2026-04-01', [
+  recordProposalsWithRefs('2026-04-01', [
     { op: 'add', group: 'alpha', target: 'groups/alpha/guide.md', text: '- Alpha rule 1' },
     { op: 'add', group: 'alpha', target: 'groups/alpha/guide.md', text: '- Alpha rule 2' },
   ], { bank });
-  recordProposals('2026-04-02', [
+  recordProposalsWithRefs('2026-04-02', [
     { op: 'add', group: 'beta', target: 'groups/beta/guide.md', text: '- Beta rule 1' },
     { op: 'add', group: 'me', target: 'me.md', text: '- Me rule 1' },
   ], { bank });
-  decideProposals('2026-04-01', { numbers: [1], status: 'rejected' }, { bank });
+  applyDecisionsBatch('2026-04-01', { numbers: [1], status: 'rejected' }, { bank });
 
   const view = await f.handlers.learnDays({ rev: empty.rev });
   assert.equal(view.unchanged, false);
@@ -97,7 +97,7 @@ test('learnDay reports empty, waiting, partly, done, failed states, recommendedC
 
   await assert.rejects(() => f.handlers.learnDay({ day: 'bad-day' }), { code: 'invalid_params' });
 
-  recordProposals('2026-04-10', [
+  recordProposalsWithRefs('2026-04-10', [
     { op: 'add', group: 'alpha', target: 'groups/alpha/guide.md', text: '- Rule one' },
     { op: 'add', group: 'alpha', target: 'groups/alpha/guide.md', text: '- Rule two' },
   ], { bank });
@@ -112,23 +112,23 @@ test('learnDay reports empty, waiting, partly, done, failed states, recommendedC
   assert.equal(waiting.failed, 0);
   assert.equal(waiting.recommendedCount, 1);
 
-  decideProposals('2026-04-10', { numbers: [1], status: 'rejected' }, { bank });
+  applyDecisionsBatch('2026-04-10', { numbers: [1], status: 'rejected' }, { bank });
   const partly = await f.handlers.learnDay({ day: '2026-04-10' });
   assert.equal(partly.state, 'partly');
   assert.equal(partly.recommendedCount, 0);
 
-  decideProposals('2026-04-10', { numbers: [2], status: 'failed', reason: 'boom' }, { bank });
+  applyDecisionsBatch('2026-04-10', { numbers: [2], status: 'failed', reason: 'boom' }, { bank });
   const failed = await f.handlers.learnDay({ day: '2026-04-10' });
   assert.equal(failed.state, 'failed');
   assert.equal(failed.failed, 1);
 
-  decideProposals('2026-04-10', { numbers: [2], status: 'rejected' }, { bank });
+  applyDecisionsBatch('2026-04-10', { numbers: [2], status: 'rejected' }, { bank });
   const done = await f.handlers.learnDay({ day: '2026-04-10' });
   assert.equal(done.state, 'done');
   assert.equal(done.waiting, 0);
 
   const commitDay = new Date().toISOString().slice(0, 10);
-  recordProposals(commitDay, [
+  recordProposalsWithRefs(commitDay, [
     { op: 'add', group: 'alpha', target: 'groups/alpha/guide.md', text: '- Approved unrelated' },
   ], { bank });
   put('groups/alpha/guide.md', '# Alpha\n- Direct unapproved edit\n');
@@ -147,11 +147,11 @@ test('learnFile paginates proposals and returns git history with unapproved flag
   commitAll(bank, 'init');
 
   for (let i = 1; i <= 5; i++) {
-    recordProposals(`2026-04-0${i}`, [
+    recordProposalsWithRefs(`2026-04-0${i}`, [
       { op: 'add', group: 'alpha', target: 'groups/alpha/guide.md', text: `- Rule ${i}` },
     ], { bank });
   }
-  decideProposals('2026-04-01', { numbers: [1], status: 'accepted' }, { bank });
+  applyDecisionsBatch('2026-04-01', { numbers: [1], status: 'accepted' }, { bank });
   put('groups/alpha/guide.md', '# Alpha\n- Initial\n- Rule 1\n');
   commitAll(bank, 'approved change');
 
@@ -185,10 +185,10 @@ test('me.md privacy: unrelated sentinel lines never leak through learn endpoints
   put('me.md', `# Me\n- ${sentinel}\n- Old rule\n`);
   commitAll(bank, 'init me');
 
-  recordProposals('2026-04-11', [
+  recordProposalsWithRefs('2026-04-11', [
     { op: 'add', group: 'me', target: 'me.md', text: '- Public proposed rule' },
   ], { bank });
-  decideProposals('2026-04-11', { numbers: [1], status: 'accepted' }, { bank });
+  applyDecisionsBatch('2026-04-11', { numbers: [1], status: 'accepted' }, { bank });
   put('me.md', `# Me\n- ${sentinel}\n- Old rule\n- Public proposed rule\n`);
   commitAll(bank, 'apply public rule');
   put('me.md', `# Me\n- ${sentinel}\n- Old rule\n- Public proposed rule\n- ${diskSentinel}\n`);
@@ -221,7 +221,7 @@ test('learnSearch finds matching proposals, respects group filter, and caps at 6
       text: `- Common needle rule ${i}`,
     });
   }
-  recordProposals('2026-04-12', items, { bank });
+  recordProposalsWithRefs('2026-04-12', items, { bank });
 
   const f = start();
   assert.deepEqual(await f.handlers.learnSearch({ q: '' }), { total: 0, results: [] });
@@ -238,7 +238,7 @@ test('learnSearch finds matching proposals, respects group filter, and caps at 6
 
 test('learnDecide enforces strict input guard and reverts failed writes to waiting with reason', async () => {
   put('groups/alpha/guide.md', '# Alpha\n- Original line\n');
-  recordProposals('2026-04-13', [
+  recordProposalsWithRefs('2026-04-13', [
     { op: 'add', group: 'alpha', target: 'groups/alpha/guide.md', text: '- New line' },
     { op: 'edit', group: 'alpha', target: 'groups/alpha/guide.md', before: '- Missing line', text: '- Edited' },
   ], { bank });
@@ -276,7 +276,7 @@ test('learnDecide enforces strict input guard and reverts failed writes to waiti
 
 test('learnApplyRecs applies only waiting lines with valid recommendations and leaves others untouched', async () => {
   put('groups/alpha/guide.md', '# Alpha\n');
-  recordProposals('2026-04-14', [
+  recordProposalsWithRefs('2026-04-14', [
     { op: 'add', group: 'alpha', target: 'groups/alpha/guide.md', text: '- Accept me' },
     { op: 'add', group: 'alpha', target: 'groups/alpha/guide.md', text: '- Reject me' },
     { op: 'add', group: 'alpha', target: 'groups/alpha/guide.md', text: '- Skip me' },
@@ -361,7 +361,7 @@ test('commits before firstDay show countsOnly for me.md and are never marked una
 test('learnDays omits days that only have outside edits and drops unapprovedCount from days', async () => {
   initGit(bank);
   const firstDay = '2026-04-01';
-  recordProposals(firstDay, [
+  recordProposalsWithRefs(firstDay, [
     { op: 'add', group: 'alpha', target: 'groups/alpha/guide.md', text: '- Proposed alpha' },
   ], { bank });
 
@@ -389,7 +389,7 @@ test('learnDays omits days that only have outside edits and drops unapprovedCoun
 });
 
 test('learnDays marks a day with a waiting failed-write line as failed', async () => {
-  recordProposals('2026-04-21', [
+  recordProposalsWithRefs('2026-04-21', [
     { op: 'add', group: 'alpha', target: 'groups/alpha/guide.md', text: '- Retry me' },
   ], { bank });
   const dayFile = join(bank, 'groups', 'learn', '2026-04-21.jsonl');
@@ -459,7 +459,7 @@ test('status bar updates when learn proposals change', async () => {
   await f.waitFor('statusBar.update');
   assert.equal(f.callsOf('statusBar.update').at(-1).params.text, '☾ Bank');
 
-  recordProposals('2026-04-16', [
+  recordProposalsWithRefs('2026-04-16', [
     { op: 'add', group: 'alpha', target: 'groups/alpha/guide.md', text: '- Watch me' },
   ], { bank });
   await f.waitFor('statusBar.update', 2);
