@@ -1,10 +1,13 @@
 // Command descriptor for `bank setup`.
 import { setup } from '../feature/setup/setup.ts';
+import type { CommandEntry } from '../infra/help.ts';
 
-export default {
+const command: CommandEntry = {
   needsBank: false,
   stdin: false,
-  async run(/** @type {string[]} */ args) {
+  async run(args) {
     return setup(args);
   },
 };
+
+export default command;

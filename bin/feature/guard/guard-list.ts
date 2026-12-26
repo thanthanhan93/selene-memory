@@ -10,14 +10,12 @@ import { usageError } from '../../infra/help.ts';
 
 const HEADER = ['id', 'scope', 'effect', 'runs', 'fires', 'errors', 'last', 'behaviour'];
 const USAGE = 'usage: bank guard list [--scope <scope>] [--json]';
-/** @typedef {ReturnType<typeof readGuards>[number]} Guard */
-/** @typedef {ReturnType<typeof readSignals>} Signals */
+type Guard = ReturnType<typeof readGuards>[number];
+type Signals = ReturnType<typeof readSignals>;
 
-/** @param {string} a @param {string} b */
-const cmp = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
+const cmp = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
 
-/** @param {Guard} g @param {Signals} recs */
-function rowOf(g, recs) {
+function rowOf(g: Guard, recs: Signals) {
   const effect = String(g.fm?.effect ?? '-'), t = tally(recs, g.id);
   return {
     id: g.id, scope: g.scope, effect, runs: t.runs, fires: t.fires, errors: t.errors,
@@ -26,10 +24,8 @@ function rowOf(g, recs) {
   };
 }
 
-/** @param {Guard[]} guards @param {Signals} recs */
-export function rowsOf(guards, recs) {
-  /** @type {Map<string, Signals>} */
-  const byGuard = new Map();
+export function rowsOf(guards: Guard[], recs: Signals) {
+  const byGuard = new Map<string, Signals>();
   for (const r of recs) {
     if (!r || typeof r.guard !== 'string') continue;
     const list = byGuard.get(r.guard);
@@ -39,8 +35,7 @@ export function rowsOf(guards, recs) {
   return [...guards].sort((a, b) => cmp(a.scope, b.scope) || cmp(a.id, b.id)).map(g => rowOf(g, byGuard.get(g.id) ?? []));
 }
 
-/** @param {Guard[]} guards @param {Signals} recs */
-export function listLines(guards, recs) {
+export function listLines(guards: Guard[], recs: Signals) {
   const table = [HEADER, ...rowsOf(guards, recs).map(r => [
     r.id, r.scope, r.effect, String(r.runs),
     String(r.fires),
@@ -61,8 +56,8 @@ export async function main(args: string[], ctx: { bank?: string; root?: string }
   const root = ctx.root ?? ROOT;
   if (!existsSync(bank)) { console.error(NO_BANK); return 2; }
   const guards = readGuards(root).filter(g => !scope || g.scope === scope);
-  let recs = /** @type {Signals} */ ([]);
-  try { recs = readSignals(bank); } catch (e) { const err = /** @type {NodeJS.ErrnoException} */ (e); console.error(`bank: guard list: signals unreadable (${err.code ?? err.message})`); }
+  let recs: Signals = [];
+  try { recs = readSignals(bank); } catch (e) { const err = e as NodeJS.ErrnoException; console.error(`bank: guard list: signals unreadable (${err.code ?? err.message})`); }
   if (!guards.length) { console.log('no guards'); return 0; }
   if (json) {
     console.log(JSON.stringify(rowsOf(guards, recs).map(({ id, scope: s, effect, runs, fires, errors, last, behaviour }) => ({ id, scope: s, effect, runs, fires, errors, last, behaviour }))));

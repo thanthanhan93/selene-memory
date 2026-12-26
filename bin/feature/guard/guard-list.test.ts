@@ -15,10 +15,8 @@ const sig = (guard, kind, extra = {}) => ({ guard, version: 'ffffffff', kind, ..
 
 /** @param {() => Promise<number>} fn */
 async function capture(fn) {
-  /** @type {string[]} */
-  const out = [];
-  /** @type {string[]} */
-  const err = [];
+  const out: string[] = [];
+  const err: string[] = [];
   const log = console.log, error = console.error;
   console.log = (...a) => out.push(a.join(' '));
   console.error = (...a) => err.push(a.join(' '));
@@ -101,8 +99,7 @@ test('list: --scope filters, --json prints one JSON line, unknown flag exits 2 w
   assert.deepEqual(scoped.out.split('\n').map(l => cells(l)[0]), ['id', 'p1']);
   const json = await capture(() => main(['--json'], { bank: b, root: b }));
   assert.equal(json.out.split('\n').length, 1);
-  /** @type {{ id: string, runs: number, last: string }[]} */
-  const arr = JSON.parse(json.out);
+  const arr: { id: string, runs: number, last: string }[] = JSON.parse(json.out);
   assert.deepEqual(arr.map(x => x.id), ['g1', 'p1']);
   assert.deepEqual(Object.keys(arr[0]), ['id', 'scope', 'effect', 'runs', 'fires', 'errors', 'last', 'behaviour']);
   assert.equal(arr[0].runs, 1);
@@ -207,7 +204,7 @@ test('rowsOf: counts each guard from its own records, ignoring records without a
     { ts: '2026-11-02T10:00:03Z', guard: '-', version: '1', kind: 'latency' },
     { ts: '2026-11-02T10:00:04Z', version: '1', kind: 'run' },
   ];
-  const rows = rowsOf(/** @type {any} */ (guards), /** @type {any} */ (recs));
+  const rows = rowsOf((guards as any), (recs as any));
   assert.deepEqual(rows.map(r => [r.id, r.runs, r.fires, r.errors, r.last]), [
     ['g-a', 1, 1, 0, '2026-11-02'],
     ['g-b', 0, 0, 1, '-'],

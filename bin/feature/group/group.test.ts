@@ -361,7 +361,7 @@ test('group drop refuses a target that is not a regular file and changes nothing
       else {
         if (kind === 'live symlink') writeFileSync(linkTarget, raw[rel]);
         try { symlinkSync(linkTarget, path); }
-        catch (e) { t.skip(`cannot create a symlink: ${/** @type {Error} */ (e).message}`); return; }
+        catch (e) { t.skip(`cannot create a symlink: ${(e as Error).message}`); return; }
       }
       const before = snapshotTree(dir);
       const r = spawnBank(['group', 'drop', 'target lesson'], { env: envOf(home, bank), cwd: repo });
@@ -388,7 +388,7 @@ test('group drop refuses a howto that is a symlink or not a directory and change
     else {
       if (kind === 'live symlink') put(outside, 'ops.md', '# Ops\n\n- target lesson\n');
       try { symlinkSync(outside, howto); }
-      catch (e) { t.skip(`cannot create a symlink: ${/** @type {Error} */ (e).message}`); return; }
+      catch (e) { t.skip(`cannot create a symlink: ${(e as Error).message}`); return; }
     }
     const before = snapshotTree(dir);
     const r = spawnBank(['group', 'drop', 'target lesson'], { env: envOf(home, bank), cwd: repo });

@@ -212,11 +212,10 @@ test('decide: unreadable check path (guard.dir does not exist) -> error', async 
 });
 
 test('decide: never rejects', async () => {
-  /** @type {string[]} */
-  const err = [];
+  const err: string[] = [];
   const le = console.error; console.error = (...a) => err.push(a.join(' '));
   let r;
-  try { await assert.doesNotReject(decide(/** @type {any} */ (null), {})); r = await decide(/** @type {any} */ (null), {}); } finally { console.error = le; }
+  try { await assert.doesNotReject(decide((null as any), {})); r = await decide((null as any), {}); } finally { console.error = le; }
   assert.equal(r.fire, false);
   assert.equal(typeof r.error, 'string');
   assert.equal(err.length, 2);
@@ -226,8 +225,7 @@ test('decide: never rejects', async () => {
 test('decide: spawn error logs one stderr diagnostic line', async () => {
   const g = mk({}, 'export default () => true;');
   g.dir = join(g.dir, 'missing');
-  /** @type {string[]} */
-  const err = [];
+  const err: string[] = [];
   const le = console.error; console.error = (...a) => err.push(a.join(' '));
   let r;
   try { r = await decide(g, BASH('x'), T); } finally { console.error = le; }
@@ -347,7 +345,7 @@ const hangTimeoutMs = () => {
 
 /** @param {number} pid */
 const waitDead = (pid) => waitUntil(() => {
-  try { process.kill(pid, 0); } catch (e) { const err = /** @type {NodeJS.ErrnoException} */ (e); if (err.code === 'ESRCH') return true; throw e; }
+  try { process.kill(pid, 0); } catch (e) { const err = (e as NodeJS.ErrnoException); if (err.code === 'ESRCH') return true; throw e; }
   return false;
 }, { pollMs: 5 });
 

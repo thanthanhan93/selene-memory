@@ -287,10 +287,11 @@ function planCasesWrites(proposal: Record<string, any>, action: 'add' | 'remove'
     if (typeof group !== 'string' || !SAFE_NAME_RE.test(group) || group === 'learn') {
       throw new Error(`invalid target group: ${String(group)}`);
     }
-    if (!casesByGroup.has(group)) {
-      casesByGroup.set(group, [...readCases(group, bank)]);
+    let cases = casesByGroup.get(group);
+    if (!cases) {
+      cases = [...readCases(group, bank)];
+      casesByGroup.set(group, cases);
     }
-    const cases = casesByGroup.get(group);
     const text = String(entry.text || entry.before || '').trim();
     const lesson = stripDash(text);
     const keyText = normText(text);
@@ -323,7 +324,7 @@ function planCasesWrites(proposal: Record<string, any>, action: 'add' | 'remove'
 
 function planTargetWrites(proposal: Record<string, any>, mode: 'apply' | 'revert', bank: string) {
   const targets = proposal.targets ?? [];
-  const validated = targets.map(entry => {
+  const validated = targets.map((entry: Record<string, any>) => {
     const info = validateWriteTarget(entry?.target, bank);
     assertNoSecrets(entry?.text ?? '', `${entry.target} (text)`);
     assertNoSecrets(entry?.before ?? '', `${entry.target} (before)`);

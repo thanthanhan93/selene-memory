@@ -10,23 +10,18 @@ import { one } from '../../infra/util.ts';
 import { usageError } from '../../infra/help.ts';
 
 const USAGE = 'usage: bank guard show <id> [--scope <scope>]';
-/** @typedef {ReturnType<typeof readGuards>[number]} Guard */
-/** @typedef {ReturnType<typeof readSignals>} Signals */
+type Guard = ReturnType<typeof readGuards>[number];
+type Signals = ReturnType<typeof readSignals>;
 
-/** @param {unknown} v @param {string} sep */
-const join2 = (v, sep) => (v == null ? [] : /** @type {unknown[]} */ ([]).concat(v)).map(x => one(x)).join(sep);
-/** @param {string} text */
-const indent = text => {
+const join2 = (v: unknown, sep: string) => (v == null ? [] : ([] as unknown[]).concat(v)).map(x => one(x)).join(sep);
+const indent = (text: string) => {
   const t = text.replace(/\r\n/g, '\n').replace(/\n$/, '');
   return t.trim() === '' ? ['  (empty)'] : t.split('\n').map(l => '  ' + l);
 };
-/** @param {string} dir */
-const fixtureCount = dir => { try { return readdirSync(join(dir, 'fixtures')).filter(f => f.endsWith('.json')).length; } catch { return 0; } };
-/** @param {{ runs: number, fires: number, errors: number }} t */
-const counts = t => `runs=${t.runs} fires=${t.fires} errors=${t.errors}`;
+const fixtureCount = (dir: string) => { try { return readdirSync(join(dir, 'fixtures')).filter(f => f.endsWith('.json')).length; } catch { return 0; } };
+const counts = (t: { runs: number; fires: number; errors: number }) => `runs=${t.runs} fires=${t.fires} errors=${t.errors}`;
 
-/** @param {Guard} guard @param {Signals} recs */
-export async function showLines(guard, recs) {
+export async function showLines(guard: Guard, recs: Signals) {
   const fm = guard.fm ?? {}, effect = String(fm.effect ?? '');
   const out = [
     `id: ${guard.id}`,
@@ -62,8 +57,8 @@ export async function main(args: string[], ctx: { bank?: string; root?: string }
   const found = findGuard(readGuards(root), id, scope);
   if (found.error === 'unknown') { console.error(usageError('guard', `bank: guard show: unknown guard ${id}`)); return 2; }
   if (found.error === 'ambiguous') { console.error(usageError('guard', `bank: guard show: ${id} is declared in scopes ${found.scopes.join(', ')}; pass --scope <scope>`)); return 2; }
-  let recs = /** @type {ReturnType<typeof readSignals>} */ ([]);
-  try { recs = readSignals(bank); } catch (e) { const err = /** @type {NodeJS.ErrnoException} */ (e); console.error(`bank: guard show: signals unreadable (${err.code ?? err.message})`); }
+  let recs: Signals = [];
+  try { recs = readSignals(bank); } catch (e) { const err = e as NodeJS.ErrnoException; console.error(`bank: guard show: signals unreadable (${err.code ?? err.message})`); }
   for (const l of await showLines(found.guard, recs)) console.log(l);
   return 0;
 }

@@ -1,10 +1,13 @@
 // Command descriptor for `bank recent`.
 import { recentMain } from '../feature/session/recent.ts';
+import type { CommandEntry } from '../infra/help.ts';
 
-export default {
+const command: CommandEntry = {
   needsBank: false,
   stdin: false,
-  run(/** @type {string[]} */ args) {
+  run(args) {
     return recentMain(args);
   },
 };
+
+export default command;

@@ -15,7 +15,7 @@ test('agents/*.md define the exact role set without pinned models', () => {
   const parsed = files.map(f => ({ file: f, ...parse(readFileSync(join(AGENTS_DIR, f), 'utf8')) }));
 
   for (const { file, fm } of parsed) assert.ok(fm, `${file}: missing frontmatter`);
-  assert.deepEqual(parsed.map(a => /** @type {Record<string, unknown>} */ (a.fm).name).sort(), EXPECTED);
+  assert.deepEqual(parsed.map(a => (a.fm as Record<string, unknown>).name).sort(), EXPECTED);
 
   for (const { file, fm } of parsed) {
     assert.ok(fm);

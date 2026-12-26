@@ -190,8 +190,7 @@ T('dispatch: a subagent-start inject guard replies SubagentStart additionalConte
 
 T('dispatch: readGuards throwing records dispatcher and fails open', async () => {
   const bank = mkbank();
-  /** @type {string[]} */
-  const err = [];
+  const err: string[] = [];
   const le = console.error; console.error = (...a) => err.push(a.join(' '));
   let r;
   try { r = await go(bank, {}, { readGuards: () => { throw new Error('boom'); } }); } finally { console.error = le; }
@@ -334,8 +333,7 @@ export default (event, ctx) => ({ fire: !!ctx?.state?.dir && existsSync(ctx.stat
 T('dispatch: a check.ts that throws logs a bank guard stderr line and keeps reply semantics', async () => {
   const bank = mkbank();
   addGuard(bank, 'bad', { event: 'before-tool', effect: 'block' }, 'x', 'export default () => { throw new Error(\'boom\') }');
-  /** @type {string[]} */
-  const err = [];
+  const err: string[] = [];
   const le = console.error; console.error = (...a) => err.push(a.join(' '));
   let r1, r2;
   try { r1 = await go(bank); r2 = await go(bank); } finally { console.error = le; }
@@ -511,8 +509,7 @@ T('dispatch: selects global and event-project guards for the moment, skipping ot
 
 T('dispatch: dispatcher crash logs diagnostic and returns no blocking decision', async () => {
   const bank = mkbank();
-  /** @type {string[]} */
-  const err = [];
+  const err: string[] = [];
   const le = console.error; console.error = (...a) => err.push(a.join(' '));
   let r;
   try {
@@ -555,8 +552,7 @@ T('dispatch: unwritable state directory logs diagnostic and runs check with empt
   mkdirSync(join(bank, '.cache'), { recursive: true });
   writeFileSync(join(bank, '.cache', 'guard-state'), 'not-a-dir');
   addGuard(bank, 'no-state', { event: 'before-tool', effect: 'block' }, 'blocked', 'export default (e, ctx) => ({ fire: ctx.state.dir === "" });');
-  /** @type {string[]} */
-  const err = [];
+  const err: string[] = [];
   const le = console.error; console.error = (...a) => err.push(a.join(' '));
   let r;
   try { r = await go(bank); } finally { console.error = le; }
@@ -566,8 +562,7 @@ T('dispatch: unwritable state directory logs diagnostic and runs check with empt
 
 T('dispatch: signals arriving after dispatch deadline are discarded and omitted from counts', async () => {
   const bank = mkbank();
-  /** @type {((v: { fire: boolean }) => void) | undefined} */
-  let release = undefined;
+  let release: ((v: { fire: boolean }) => void) | undefined = undefined;
   const gate = new Promise(ok => { release = ok; });
   addGuard(bank, 'slow', BLOCK);
   const r = await go(bank, {}, { decide: () => gate });
@@ -576,7 +571,7 @@ T('dispatch: signals arriving after dispatch deadline are discarded and omitted 
   assert.ok(r.reply.systemMessage);
   assert.match(r.reply.systemMessage, /timeout/);
   assert.ok(release);
-  /** @type {(v: { fire: boolean }) => void} */ (release)({ fire: true });
+  (release as (v: { fire: boolean }) => void)({ fire: true });
   await new Promise(ok => setTimeout(ok, 30));
   const recs = readSignals(bank);
   assert.ok(!recs.some(x => x.guard === 'slow' && x.kind === 'fire'));
@@ -693,7 +688,7 @@ T('role map: SessionStart runs subagent-start only for worker roles, marks regis
   assert.equal(nestedAgent.reply.hookSpecificOutput.permissionDecision, 'deny');
 });
 
-const stageCapTable = (/** @type {string} */ bank) => {
+const stageCapTable = (bank: string) => {
   const dir = join(bank, 'guards', 'global', 'tool-cap-block');
   const infra = join(bank, 'bin', 'infra');
   mkdirSync(dir, { recursive: true });

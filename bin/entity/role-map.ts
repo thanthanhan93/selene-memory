@@ -6,7 +6,7 @@ import { BANK } from '../infra/roots.ts';
 import { cfg } from '../infra/config.ts';
 import { writeAtomic } from '../infra/fs.ts';
 import { orcaJson } from '../infra/orca.ts';
-import { tryJson, writeJson } from '../infra/util.ts';
+import { isRecord, tryJson, writeJson } from '../infra/util.ts';
 import { cacheRoot, initCacheDir } from './cache.ts';
 import { BOTS, BOT_CONFIG_FILE, ORCA_BOT_MANIFEST_FILE, orcaBotsDir } from './bot.ts';
 
@@ -54,7 +54,7 @@ export function roleFromSpec(specText: unknown) {
 }
 
 const HANDLE_RE = /^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$/;
-export const isValidHandle = (h: any) => typeof h === 'string' && HANDLE_RE.test(h);
+export const isValidHandle = (h: unknown): h is string => typeof h === 'string' && HANDLE_RE.test(h);
 export const orcaTerminalHandle = (env: Record<string, string | undefined> = process.env) => String(env.ORCA_TERMINAL_HANDLE || '').trim();
 const isOrcaLaunch = (env: Record<string, string | undefined> = process.env) => Boolean(String(env.ORCA_AGENT_LAUNCH || '').trim());
 
@@ -65,7 +65,7 @@ export function isOrcaDispatched({ handle = '', sessionId = '' }: { handle?: str
   const result = orcaJson(['orchestration', 'worker-list', '--limit', '100', '--full']);
   if (!Array.isArray(result?.workers)) return false;
   const structuredId = s ? `structured:${s}` : '';
-  return result.workers.some(w =>
+  return result.workers.some((w: { dispatchStatus?: unknown; agentTerminalHandle?: unknown; resource?: { terminalHandle?: unknown; endpointIncarnation?: unknown } } | null) =>
     (w?.dispatchStatus === 'dispatched' || w?.dispatchStatus === 'pending')
     && ((h && (w.agentTerminalHandle === h || w.resource?.terminalHandle === h))
       || (structuredId && w.resource?.endpointIncarnation === structuredId)));
@@ -105,13 +105,14 @@ export function readRoleEntry(handle: string, bank: string = BANK) {
   const file = roleEntryPath(handle, bank);
   if (!file) return null;
   const v = tryJson(file);
-  if (!v || typeof v !== 'object' || Array.isArray(v)) return null;
-  const mode = roleMode(v.role);
+  if (!isRecord(v)) return null;
+  const role = typeof v.role === 'string' ? v.role : '';
+  const mode = roleMode(role);
   if (!mode) return null;
   const item = typeof v.item === 'string' && v.item.trim() ? v.item.trim() : '';
   return {
     handle: typeof v.handle === 'string' && v.handle ? v.handle : handle,
-    role: v.role,
+    role,
     mode,
     ...(item ? { item } : {}),
     registeredAt: typeof v.registeredAt === 'string' ? v.registeredAt : '',
@@ -138,7 +139,7 @@ export function readLaunchEntry(handle: string, bank: string = BANK) {
   const file = launchEntryPath(handle, bank);
   if (!file) return null;
   const v = tryJson(file);
-  if (!v || typeof v !== 'object' || Array.isArray(v)) return null;
+  if (!isRecord(v)) return null;
   return {
     handle: typeof v.handle === 'string' && v.handle ? v.handle : handle,
     cli: typeof v.cli === 'string' ? v.cli : '',
@@ -236,7 +237,7 @@ export function readSessionHandle(sid: string, bank: string = BANK) {
   const file = sessionHandlePath(sid, bank);
   if (!file) return '';
   const v = tryJson(file);
-  if (!v || typeof v !== 'object' || Array.isArray(v)) return '';
+  if (!isRecord(v)) return '';
   return isValidHandle(v.handle) ? v.handle : '';
 }
 

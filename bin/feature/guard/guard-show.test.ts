@@ -13,10 +13,8 @@ const sig = (guard, kind, extra = {}) => ({ guard, version: 'ffffffff', kind, ..
 
 /** @param {() => Promise<number>} fn */
 async function capture(fn) {
-  /** @type {string[]} */
-  const out = [];
-  /** @type {string[]} */
-  const err = [];
+  const out: string[] = [];
+  const err: string[] = [];
   const log = console.log, error = console.error;
   console.log = (...a) => out.push(a.join(' '));
   console.error = (...a) => err.push(a.join(' '));

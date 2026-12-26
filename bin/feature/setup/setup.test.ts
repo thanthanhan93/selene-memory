@@ -231,15 +231,13 @@ const seedOldSystem = home => {
   const claudeSkill = join(home, '.claude/skills/curate'), old = copiedFramework();
   mkdirSync(own, { recursive: true });
   writeFileSync(join(own, 'SKILL.md'), '# my skill\n');
-  /** @type {Array<[string, string]>} */
-  const staleLinks = [
+  const staleLinks: Array<[string, string]> = [
     [claudeSkill, join(old, 'prompts/commands/curate')],
     [join(oc, 'commands/curate.md'), claudeSkill],
     [join(oc, 'skills/curate'), claudeSkill],
     [join(oc, 'commands/curate-doc.md'), join(claudeSkill, 'SKILL.md')],
   ];
-  /** @type {Array<[string, string]>} */
-  const userLinks = [
+  const userLinks: Array<[string, string]> = [
     [join(oc, 'skills/mine'), own],
     [join(oc, 'commands/mine.md'), join(own, 'SKILL.md')],
     [join(oc, 'skills/dead'), join(home, 'my-skills/gone')],
@@ -257,8 +255,7 @@ test('setup rerun keeps user-created symlinks into this repo and still removes s
   const first = run(env, 'setup');
   assert.equal(first.status, 0, first.stdout + first.stderr);
 
-  /** @type {Array<[string, string]>} */
-  const userLinks = [
+  const userLinks: Array<[string, string]> = [
     [join(home, '.claude/skills/my-handoff-copy'), join(ROOT_DIR, 'prompts/commands/handoff')],
     [join(home, '.claude/skills/utility'), join(home, '.config/luna-bank/framework/prompts/skills/utility')],
     [join(home, '.claude/skills/my-curate'), join(old, 'prompts/commands/curate')],
@@ -269,8 +266,7 @@ test('setup rerun keeps user-created symlinks into this repo and still removes s
     [join(oc, 'commands/my-handoff.md'), join(ROOT_DIR, 'prompts/commands/handoff/SKILL.md')],
     [join(home, '.agents/playbooks/orca.md'), join(ROOT_DIR, 'prompts/pstack/bank.md')],
   ];
-  /** @type {Array<[string, string]>} */
-  const stale = [
+  const stale: Array<[string, string]> = [
     [join(home, '.claude/skills/curate'), join(old, 'prompts/commands/curate')],
     [join(home, '.claude/agents/curate-extractor.md'), join(old, 'prompts/commands/curate/agents/curate-extractor.md')],
     [join(home, '.gemini/config/skills/curate'), join(old, 'prompts/commands/curate')],
@@ -329,8 +325,7 @@ test('setup second run with old-system links present changes nothing and reports
 test('setup reports a conflict for a user symlink into this repo under a name setup provides, and keeps it', () => {
   const home = setupTmp();
   seedPinnedPstack(home);
-  /** @type {Array<[string, string]>} */
-  const userLinks = [
+  const userLinks: Array<[string, string]> = [
     [join(home, '.claude/skills/handoff'), join(ROOT_DIR, 'prompts/commands/log')],
     [join(home, '.claude/CLAUDE.md'), join(ROOT_DIR, 'prompts/global/references/final-report.md')],
   ];
@@ -349,7 +344,7 @@ test('setup removes learned-skill links from the global and repo skills folders,
   seedPinnedPstack(home);
   mkdirSync(bank);
   g(bank, 'init', '-q');
-  const skill = (/** @type {string} */ name) => note('s').replace('---\n', `---\nname: ${name}\ndescription: "Use when testing."\n`);
+  const skill = (name: string) => note('s').replace('---\n', `---\nname: ${name}\ndescription: "Use when testing."\n`);
   put(bank, 'skills/global/learned/SKILL.md', skill('learned'));
   put(bank, 'skills/proj/learned-repo/SKILL.md', skill('learned-repo'));
   put(bank, 'groups/team/group.json', JSON.stringify({ repos: [repo, join(home, 'missing-repo')], bots: [] }));
@@ -357,16 +352,14 @@ test('setup removes learned-skill links from the global and repo skills folders,
   symlinkSync(join(bank, 'skills/global/learned'), join(elsewhere, 'my-alias'));
   put(repo, '.claude/skills/real/SKILL.md', '# real\n');
   const skills = join(home, '.claude/skills'), repoSkills = join(repo, '.claude/skills'), wtSkills = join(worktree, '.claude/skills');
-  /** @type {Array<[string, string]>} */
-  const learned = [
+  const learned: Array<[string, string]> = [
     [join(skills, 'learned'), join(bank, 'skills/global/learned')],
     [join(skills, 'gone'), join(bank, 'skills/global/gone')],
     [join(skills, 'via-config'), join(home, '.config/luna-bank/bank/skills/global/learned')],
     [join(repoSkills, 'learned-repo'), join(bank, 'skills/proj/learned-repo')],
     [join(wtSkills, 'learned-repo'), join(bank, 'skills/proj/learned-repo')],
   ];
-  /** @type {Array<[string, string]>} */
-  const userLinks = [
+  const userLinks: Array<[string, string]> = [
     [join(skills, 'mine'), elsewhere],
     [join(skills, 'my-alias'), join(elsewhere, 'my-alias')],
     [join(repoSkills, 'mine'), elsewhere],

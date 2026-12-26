@@ -21,7 +21,7 @@ if (args.includes('--help') || args.includes('-h')) {
   process.exit(0);
 }
 const mod = await listed.load();
-const entry = mod.default as { needsBank?: boolean | number; stdin?: boolean; run: (args: string[], ctx: { rawStdin?: string }) => unknown };
+const entry = mod.default;
 if (entry.needsBank) {
   const { BANK, NO_BANK } = await import('./infra/roots.ts');
   if (!existsSync(BANK)) {

@@ -10,7 +10,7 @@ import { readDayProposals, recordProposalsWithRefs, resolveDecisionHistory } fro
 import { readReceipt } from '../../entity/learn-receipt.ts';
 import { today } from '../../infra/time.ts';
 import { learnGroup, runLearn } from './learn.ts';
-import { parseModelSpec } from './learn-model.ts';
+import { parseModelSpec, type LearnMessage } from './learn-model.ts';
 import { applyPoints, loadFiles } from './learn-apply.ts';
 
 const scanModel = parseModelSpec(cfg('group_memory.learn_scan_model'), 'group_memory.learn_scan_model').model;
@@ -55,7 +55,7 @@ const prop = (overrides = {}) => ({
 test('applyPoints resolves ownerWords from verified events, keeps facts/unclear separate, and fails missing before on edit', () => {
   const { bank, repo } = setup();
   const files = loadFiles('cds', bank);
-  const messages = [
+  const messages: LearnMessage[] = [
     { n: 1, cli: 'claude', cwd: repo, msg: 'BAD EVENT WORDS', before: 'BAD REPLY', sourceId: 'claude:s:1', evidenceRef: 'ev:1111111111111111', at: '2026-12-25T10:00:00.000Z' },
     { n: 2, cli: 'claude', cwd: repo, msg: 'VERIFIED OWNER WORDS', before: 'VERIFIED REPLY', sourceId: 'claude:s:2', evidenceRef: 'ev:2222222222222222', at: '2026-12-25T10:05:00.000Z' },
   ];
@@ -97,12 +97,12 @@ test('applyPoints resolves ownerWords from verified events, keeps facts/unclear 
 test('applyPoints validates edit and delete before line against me.md', () => {
   const { bank, repo } = setup();
   const files = loadFiles('cds', bank);
-  const messages = [
+  const messages: LearnMessage[] = [
     { n: 1, cli: 'claude', cwd: repo, msg: 'edit missing', before: '', sourceId: 'claude:s:1', evidenceRef: 'ev:1' },
     { n: 2, cli: 'claude', cwd: repo, msg: 'delete missing', before: '', sourceId: 'claude:s:2', evidenceRef: 'ev:2' },
     { n: 3, cli: 'claude', cwd: repo, msg: 'edit existing', before: '', sourceId: 'claude:s:3', evidenceRef: 'ev:3' },
   ];
-  const errs = [];
+  const errs: string[] = [];
   const origErr = console.error;
   console.error = (...a) => { errs.push(a.join(' ')); };
   let res;
@@ -137,7 +137,7 @@ test('applyPoints validates edit and delete before line against me.md', () => {
 test('applyPoints defers valid sibling proposals from a failed event and drops only the failed source on shared proposals', () => {
   const { bank, repo } = setup();
   const files = loadFiles('cds', bank);
-  const messages = [
+  const messages: LearnMessage[] = [
     { n: 1, cli: 'claude', cwd: repo, msg: 'multi-lesson failed', before: '', sourceId: 'claude:s:1', evidenceRef: 'ev:1' },
     { n: 2, cli: 'claude', cwd: repo, msg: 'independent ok', before: '', sourceId: 'claude:s:2', evidenceRef: 'ev:2' },
   ];
@@ -167,7 +167,9 @@ test('applyPoints defers valid sibling proposals from a failed event and drops o
   assert.equal(res.proposalItems.length, 1);
   assert.equal(res.proposalItems[0].targets[0].text, '- Keep via event 2.');
   assert.deepEqual(res.proposalItems[0].sources.map(s => s.sourceId), ['claude:s:2']);
-  assert.ok(!files.get('guide').text.includes('Should be deferred.'));
+  const guide = files.get('guide');
+  assert.ok(guide);
+  assert.ok(!guide.text.includes('Should be deferred.'));
 });
 
 test('ADD refused by findDroppedCase without priorDecision counts as processed and clears inbox', async () => {
@@ -235,7 +237,7 @@ test('SM-44/SM-45/SM-34 synthetic fixture covers e1-e5, decision history and rec
 
   const msgs = (Object.values(FIXTURE.events) as any[]).map(ev => ({ ...ev, ms: Date.parse(ev.at), d: ev.at, cwd: bot }));
   let scanCalls = 0;
-  const output = [];
+  const output: string[] = [];
   const code = await runLearn(['--now', FIXTURE.now, '--since', '2026-12-25T09:00:00.000Z'], {
     bank,
     out: s => output.push(s),
@@ -309,9 +311,11 @@ test('SM-44/SM-45/SM-34 synthetic fixture covers e1-e5, decision history and rec
   assert.ok(stored.every(p => p.decision.status === 'waiting'));
 
   const p23 = stored.find(p => p.targets[0].text.includes('Check the current setting'));
+  assert.ok(p23);
   assert.equal(p23.sources.length, 2);
 
   const p5 = stored.find(p => p.targets[0].text.includes('docs-only typos'));
+  assert.ok(p5);
   assert.equal(p5.priorDecision.day, '2026-12-22');
   assert.equal(p5.priorDecision.number, 1);
   assert.equal(p5.priorDecision.status, 'rejected');
@@ -324,7 +328,7 @@ test('SM-44/SM-45/SM-34 synthetic fixture covers e1-e5, decision history and rec
   const receipt = readReceipt(day, runId, bank);
   assert.equal(receipt.ok, true);
   assert.equal(receipt.groups.length, 2);
-  assert.ok(receipt.groups.every(g => g.status === 'ok'));
+  assert.ok(receipt.groups.every((g: { status?: unknown }) => g.status === 'ok'));
   assert.equal(readReceipt(day, 'no-such-run', bank), null);
 });
 
@@ -341,8 +345,8 @@ test('shared-bot other_group handoff warns when unaccepted and rejects inbox han
     writeFileSync(join(dir, 'cases.jsonl'), '');
     writeFileSync(join(dir, 'inbox.jsonl'), '');
   }
-  const msgs = [{ n: 1, ms: NOW - 1000, d: '2026-12-25T11:59', cli: 'claude', cwd: bot, before: 'reply text', msg: 'unaccepted handoff' }];
-  const printed = [];
+  const msgs: LearnMessage[] = [{ n: 1, ms: NOW - 1000, d: '2026-12-25T11:59', cli: 'claude', cwd: bot, before: 'reply text', msg: 'unaccepted handoff' }];
+  const printed: string[] = [];
   const origErr = console.error;
   console.error = () => {};
   let code;
@@ -381,7 +385,7 @@ test('shared-bot other_group handoff warns when unaccepted and rejects inbox han
 
   const inboxLine = JSON.stringify({ at: '2026-12-25T11:00:00.000Z', text: 'belongs to beta only' }) + '\n';
   writeFileSync(join(bank, 'groups', 'alpha', 'inbox.jsonl'), inboxLine);
-  const inboxOut = [];
+  const inboxOut: string[] = [];
   console.error = () => {};
   let inboxCode;
   try {
@@ -411,7 +415,7 @@ test('applyPoints gates dropped/rejected adds by original event time vs rejectio
   const files = loadFiles('cds', bank);
   const droppedAt = '2026-12-22T10:00:00.000Z';
   const cases = [{ at: droppedAt, droppedAt, text: 'Skip lint.', lesson: 'Skip lint.', count: 1, status: 'dropped' }];
-  const messages = [
+  const messages: LearnMessage[] = [
     { n: 1, cli: 'claude', cwd: repo, msg: 'Skip lint before drop', before: '', sourceId: 'claude:s:1', evidenceRef: 'ev:1', at: '2026-12-21T09:00:00.000Z' },
     { n: 2, cli: 'claude', cwd: repo, msg: 'Skip lint same time', before: '', sourceId: 'claude:s:2', evidenceRef: 'ev:2', at: droppedAt },
     { n: 3, cli: 'claude', cwd: repo, msg: 'Skip lint missing time', before: '', sourceId: 'claude:s:3', evidenceRef: 'ev:3', at: '' },
@@ -461,7 +465,7 @@ test('learnGroup stops emitting raw active cases and records only eligible corre
     status: 'accepted',
   }], { bank, now: '2026-12-20T09:00:00.000Z' });
 
-  const msgs = [{
+  const msgs: LearnMessage[] = [{
     n: 1,
     cli: 'claude',
     session: 's1',
@@ -515,7 +519,7 @@ test('applyPoints resolves repeat incidents from existingRuleId, guards duplicat
   const files = loadFiles('cds', bank);
   const droppedAt = '2026-12-22T10:00:00.000Z';
   const cases = [{ at: droppedAt, droppedAt, text: 'Skip lint.', lesson: 'Skip lint.', count: 1, status: 'dropped' }];
-  const messages = [
+  const messages: LearnMessage[] = [
     { n: 1, cli: 'claude', cwd: repo, msg: 'me rule repeat', before: '', sourceId: 'claude:s:1', evidenceRef: 'ev:1', at: '2026-12-23T09:00:00.000Z' },
     { n: 2, cli: 'claude', cwd: repo, msg: 'howto rule repeat', before: '', sourceId: 'claude:s:2', evidenceRef: 'ev:2', at: '2026-12-23T09:01:00.000Z' },
     { n: 3, cli: 'claude', cwd: repo, msg: 'unresolvable repeat prose', before: '', sourceId: 'claude:s:3', evidenceRef: 'ev:3', at: '2026-12-23T09:02:00.000Z' },

@@ -1,11 +1,11 @@
 // Command descriptor for `bank log-close`: validates the file argument and stamps the log closed.
 import { closeLogFile } from '../feature/session/log-close.ts';
-import { usageError } from '../infra/help.ts';
+import { usageError, type CommandEntry } from '../infra/help.ts';
 
-export default {
+const command: CommandEntry = {
   needsBank: false,
   stdin: false,
-  run(/** @type {string[]} */ args) {
+  run(args) {
     const [file] = args;
     if (args.length !== 1 || !file) {
       console.error(usageError('log-close', 'usage: bank log-close <file>'));
@@ -14,9 +14,11 @@ export default {
     try {
       closeLogFile(file);
     } catch (e) {
-      console.error(usageError('log-close', `bank: log-close: ${/** @type {Error} */ (e).message}`));
+      console.error(usageError('log-close', `bank: log-close: ${(e as Error).message}`));
       return 2;
     }
     return 0;
   },
 };
+
+export default command;

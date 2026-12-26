@@ -6,7 +6,7 @@ import { spawnSync } from 'node:child_process';
 import { CFG, HOME, ROOT } from '../../infra/roots.ts';
 import { cfg } from '../../infra/config.ts';
 import { withLock } from '../../infra/lock.ts';
-import { readJson, tryJson } from '../../infra/util.ts';
+import { isRecord, readJson, tryJson } from '../../infra/util.ts';
 
 const PLUGIN_KEY = 'luna-bank@luna-bank';
 const MARKETPLACE_NAME = 'luna-bank';
@@ -17,18 +17,15 @@ const PLUGIN_MANIFEST_REL = '.claude-plugin/plugin.json';
 /** @param {string} [cfgDir] */
 export const pluginSourceDir = (cfgDir = CFG) => join(cfgDir, 'plugin-source');
 
-/** @param {string} p */
-function safeRealpath(p) {
+function safeRealpath(p: string): string {
   try { return realpathSync(p); } catch { return resolve(p); }
 }
 
-/** @param {string} a @param {string} b */
-function sameDirPath(a, b) {
+function sameDirPath(a: string, b: string): boolean {
   return Boolean(a && b) && safeRealpath(a) === safeRealpath(b);
 }
 
-/** @param {string} root @param {string} [dir] @param {string[]} [out] */
-function listFilesSorted(root, dir = root, out = []) {
+function listFilesSorted(root: string, dir: string = root, out: string[] = []): string[] {
   for (const name of readdirSync(dir).sort()) {
     const full = join(dir, name);
     const st = statSync(full);
@@ -38,8 +35,7 @@ function listFilesSorted(root, dir = root, out = []) {
   return out;
 }
 
-/** @param {string} dir @param {Buffer} manifestRaw */
-function computePluginVersion(dir, manifestRaw) {
+function computePluginVersion(dir: string, manifestRaw: Buffer): string {
   const hash = createHash('sha256');
   for (const rel of listFilesSorted(dir)) {
     hash.update(rel);
@@ -53,8 +49,7 @@ function computePluginVersion(dir, manifestRaw) {
   return hash.digest('hex').slice(0, 12);
 }
 
-/** @template T @param {string} dir @param {() => T} fn @returns {T} */
-function withPluginLock(dir, fn) {
+function withPluginLock<T>(dir: string, fn: () => T): T {
   return withLock(dir, fn, {
     waitMs: cfg('timeouts.setup_lock_wait_ms'),
     staleMs: cfg('timeouts.lock_stale_ms'),
@@ -63,8 +58,7 @@ function withPluginLock(dir, fn) {
   });
 }
 
-/** @param {string} tmpDir @param {{ commands?: unknown, agents?: unknown }} manifest */
-function assertManifestInputs(tmpDir, manifest) {
+function assertManifestInputs(tmpDir: string, manifest: Record<string, unknown>): void {
   if (typeof manifest.commands === 'string' && !existsSync(join(tmpDir, manifest.commands))) {
     throw new Error(`bank setup: missing required plugin commands path: ${manifest.commands}`);
   }
@@ -77,8 +71,7 @@ function assertManifestInputs(tmpDir, manifest) {
   }
 }
 
-/** @param {string} repoRoot @param {string} stageDir */
-function stagePluginSourceUnlocked(repoRoot, stageDir) {
+function stagePluginSourceUnlocked(repoRoot: string, stageDir: string): string {
   mkdirSync(dirname(stageDir), { recursive: true });
   const token = `${process.pid}.${randomUUID()}`;
   const tmpDir = `${stageDir}.${token}.tmp`;
@@ -104,6 +97,7 @@ function stagePluginSourceUnlocked(repoRoot, stageDir) {
     if (!existsSync(manifestSrc)) throw new Error(`bank setup: missing required plugin manifest: ${PLUGIN_MANIFEST_REL}`);
     const manifestRaw = readFileSync(manifestSrc);
     const manifest = readJson(manifestSrc);
+    if (!isRecord(manifest)) throw new Error(`bank setup: ${PLUGIN_MANIFEST_REL} must be a JSON object`);
     assertManifestInputs(tmpDir, manifest);
     const version = computePluginVersion(tmpDir, manifestRaw);
     manifest.version = version;
@@ -118,7 +112,7 @@ function stagePluginSourceUnlocked(repoRoot, stageDir) {
     } catch (swapErr) {
       if (backedUp && !existsSync(stageDir) && existsSync(backupDir)) {
         try { renameSync(backupDir, stageDir); } catch (restoreErr) {
-          console.error(`bank setup: failed to restore ${stageDir}: ${/** @type {Error} */ (restoreErr).message}`);
+          console.error(`bank setup: failed to restore ${stageDir}: ${(restoreErr as Error).message}`);
         }
       }
       throw swapErr;
@@ -131,42 +125,45 @@ function stagePluginSourceUnlocked(repoRoot, stageDir) {
   }
 }
 
-/** @param {string} claudeDir @param {string} stageDir */
-function marketplaceNeedsMigration(claudeDir, stageDir) {
+function marketplaceNeedsMigration(claudeDir: string, stageDir: string): boolean {
   const known = tryJson(join(claudeDir, 'plugins', 'known_marketplaces.json'));
-  const mkt = known?.[MARKETPLACE_NAME];
-  if (!mkt) return false;
-  const mktPath = mkt?.source?.path || mkt?.installLocation || '';
+  if (!isRecord(known)) return false;
+  const mkt = known[MARKETPLACE_NAME];
+  if (!isRecord(mkt)) return false;
+  const source = isRecord(mkt.source) ? mkt.source : {};
+  const mktPath = typeof source.path === 'string' ? source.path : typeof mkt.installLocation === 'string' ? mkt.installLocation : '';
   return !sameDirPath(mktPath, stageDir);
 }
 
-/**
- * @param {string} claudeDir
- * @param {{ dry: boolean, say: (st: string, p: string, t?: string) => void }} ctx
- */
-function prunePluginCache(claudeDir, ctx) {
+type PluginCtx = {
+  dry: boolean;
+  say: (st: string, p: string, t?: string) => void;
+  runClaude: (cmds: string[][], ok?: string) => boolean;
+  addConflict: () => void;
+};
+
+function prunePluginCache(claudeDir: string, ctx: PluginCtx) {
   const cacheRoot = join(claudeDir, 'plugins', 'cache', MARKETPLACE_NAME, MARKETPLACE_NAME);
   if (!existsSync(cacheRoot)) return;
   const installed = tryJson(join(claudeDir, 'plugins', 'installed_plugins.json'));
-  const entries = Array.isArray(installed?.plugins?.[PLUGIN_KEY]) ? installed.plugins[PLUGIN_KEY] : [];
+  const pluginEntries = isRecord(installed) && isRecord(installed.plugins) ? installed.plugins[PLUGIN_KEY] : null;
+  const entries: unknown[] = Array.isArray(pluginEntries) ? pluginEntries : [];
   const realCacheRoot = safeRealpath(cacheRoot);
-  /** @type {Set<string>} */
-  const activeVersions = new Set();
-  /** @type {Set<string>} */
-  const activePaths = new Set();
-  for (const e of entries) {
-    if (typeof e?.version === 'string' && e.version.trim()) activeVersions.add(e.version.trim());
-    if (typeof e?.installPath === 'string' && e.installPath.trim()) {
+  const activeVersions: Set<string> = new Set();
+  const activePaths: Set<string> = new Set();
+  for (const rawEntry of entries) {
+    const e = isRecord(rawEntry) ? rawEntry : {};
+    if (typeof e.version === 'string' && e.version.trim()) activeVersions.add(e.version.trim());
+    if (typeof e.installPath === 'string' && e.installPath.trim()) {
       const rp = safeRealpath(e.installPath.trim());
       activePaths.add(rp);
       if (dirname(rp) === realCacheRoot) activeVersions.add(basename(rp));
     }
   }
   if (activeVersions.size === 0 && activePaths.size === 0) return;
-  /** @type {string[]} */
-  let children = [];
+  let children: string[] = [];
   try { children = readdirSync(cacheRoot); } catch (e) {
-    if (/** @type {NodeJS.ErrnoException} */ (e)?.code === 'ENOENT') return;
+    if ((e as NodeJS.ErrnoException)?.code === 'ENOENT') return;
     throw e;
   }
   const hasActiveChild = children.some(name => activeVersions.has(name) || activePaths.has(safeRealpath(join(cacheRoot, name))));
@@ -182,17 +179,7 @@ function prunePluginCache(claudeDir, ctx) {
   }
 }
 
-/**
- * @param {{
- *   dry: boolean,
- *   say: (st: string, p: string, t?: string) => void,
- *   runClaude: (cmds: string[][], ok?: string) => boolean,
- *   addConflict: () => void,
- * }} ctx
- * @param {string} stageDir
- * @param {string} claudeDir
- */
-function runPluginStep(ctx, stageDir, claudeDir) {
+function runPluginStep(ctx: PluginCtx, stageDir: string, claudeDir: string) {
   if (!ctx.dry) stagePluginSourceUnlocked(ROOT, stageDir);
   const addCmds = [['plugin', 'marketplace', 'add', stageDir], ['plugin', 'install', PLUGIN_KEY]];
   const updateCmds = [['plugin', 'marketplace', 'update', MARKETPLACE_NAME], ['plugin', 'update', PLUGIN_KEY]];
@@ -221,15 +208,7 @@ function runPluginStep(ctx, stageDir, claudeDir) {
   if (ok) prunePluginCache(claudeDir, ctx);
 }
 
-/**
- * @param {{
- *   dry: boolean,
- *   say: (st: string, p: string, t?: string) => void,
- *   runClaude: (cmds: string[][], ok?: string) => boolean,
- *   addConflict: () => void,
- * }} ctx
- */
-export function pluginStep(ctx) {
+export function pluginStep(ctx: PluginCtx) {
   const stageDir = pluginSourceDir();
   const claudeDir = cfg('paths.claude_config_dir') || join(HOME, '.claude');
   if (ctx.dry) { runPluginStep(ctx, stageDir, claudeDir); return; }

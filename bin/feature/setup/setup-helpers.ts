@@ -6,11 +6,9 @@ import { SCRIPT, snapshotTree, tmp as kitTmp, spawnBank } from '../../testkit.ts
 export { SCRIPT };
 export const ROOT_DIR = join(dirname(SCRIPT), '..');
 export const PSTACK_PIN = readFileSync(join(ROOT_DIR, 'prompts', 'pstack', 'version'), 'utf8').trim();
-/** @param {string} [prefix] */
-export const tmp = (prefix = 'setup-t-') => kitTmp(prefix);
+export const tmp = (prefix: string = 'setup-t-') => kitTmp(prefix);
 
-/** @param {string} n */
-export const bin = n => {
+export const bin = (n: string) => {
   if (n === 'node') return dirname(process.execPath);
   for (const d of (process.env.PATH || '').split(':')) {
     if (!d) continue;
@@ -59,25 +57,29 @@ export const agyBin = () => {
   return (agyDirCache = d);
 };
 
-/** @param {string} home @param {Record<string, string>} [extra] @param {string} [path] */
-export const mkEnv = (home, extra = {}, path = BASE) => {
-  /** @type {Record<string, string | undefined>} */
-  const env = { ...process.env };
+export const mkEnv = (home: string, extra: Record<string, string> = {}, path: string = BASE) => {
+  const env: Record<string, string | undefined> = { ...process.env };
   delete env.CLAUDE_CONFIG_DIR;
   delete env.ORCA_USER_DATA_PATH;
   Object.assign(env, { HOME: home, PATH: path }, extra);
-  return /** @type {NodeJS.ProcessEnv} */ (Object.fromEntries(Object.entries(env).filter(([, v]) => v !== undefined)));
+  return (Object.fromEntries(Object.entries(env).filter(([, v]) => v !== undefined)) as NodeJS.ProcessEnv);
 };
 
-/** @param {NodeJS.ProcessEnv} env @param {...string} a */
-export const run = (env, ...a) => spawnBank(a, { env });
+export const run = (env: NodeJS.ProcessEnv, ...a: string[]) => spawnBank(a, { env });
 
-/**
- * @param {string} home
- * @param {{ bank?: string, log?: string, list?: string, mkts?: string, fail?: string, agy?: { log?: string, list?: string, fail?: string, failList?: boolean } | null, extra?: Record<string, string>, base?: string }} [opts]
- */
-export const claudeEnv = (home, { bank = join(home, 'bank'), log = '', list = '', mkts = '', fail = '', agy = null, extra = {}, base = BASE } = {}) => {
-  const dirs = [];
+type ClaudeEnvOpts = {
+  bank?: string;
+  log?: string;
+  list?: string;
+  mkts?: string;
+  fail?: string;
+  agy?: { log?: string; list?: string; fail?: string; failList?: boolean } | null;
+  extra?: Record<string, string>;
+  base?: string;
+};
+
+export const claudeEnv = (home: string, { bank = join(home, 'bank'), log = '', list = '', mkts = '', fail = '', agy = null, extra = {}, base = BASE }: ClaudeEnvOpts = {}) => {
+  const dirs: string[] = [];
   const envExtra: Record<string, string> = {
     MEMORY_BANK: bank,
     STUB_CLAUDE_LOG: log,
@@ -97,8 +99,7 @@ export const claudeEnv = (home, { bank = join(home, 'bank'), log = '', list = ''
   return mkEnv(home, { ...envExtra, ...extra }, dirs.join(':'));
 };
 
-/** @param {string} home @param {string} [ver] @param {string} [scriptBody] @param {string} [claudeDir] */
-export const seedPinnedPstack = (home, ver = PSTACK_PIN, scriptBody = 'console.log("ok");\n', claudeDir = join(home, '.claude')) => {
+export const seedPinnedPstack = (home: string, ver: string = PSTACK_PIN, scriptBody: string = 'console.log("ok");\n', claudeDir: string = join(home, '.claude')) => {
   const cacheDir = join(claudeDir, 'plugins/cache/pstack-claude/pstack', ver);
   const scriptDir = join(cacheDir, 'skills/poteto-mode/scripts');
   mkdirSync(scriptDir, { recursive: true });
@@ -111,8 +112,7 @@ export const seedPinnedPstack = (home, ver = PSTACK_PIN, scriptBody = 'console.l
   return cacheDir;
 };
 
-/** @param {string} home @param {string} [ver] */
-export const seedAgyPstack = (home, ver = PSTACK_PIN) => {
+export const seedAgyPstack = (home: string, ver: string = PSTACK_PIN) => {
   const dir = join(home, '.gemini/config/plugins/pstack');
   mkdirSync(dir, { recursive: true });
   writeFileSync(join(dir, 'plugin.json'), JSON.stringify({ name: 'pstack', version: ver }));

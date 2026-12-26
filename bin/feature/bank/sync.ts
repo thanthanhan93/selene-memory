@@ -14,21 +14,14 @@ import { secretHits } from '../../infra/secrets.ts';
 import { today } from '../../infra/time.ts';
 import { spawnDetached } from '../../infra/detach.ts';
 import { usageError } from '../../infra/help.ts';
+import { isRecord } from '../../infra/util.ts';
 
-/** @param {string} text */
-const secretIn = text => secretHits(text)[0]?.name;
-/** @param {string} rel */
-export const secretOf = rel => { try { return secretIn(readFileSync(join(BANK, rel), 'utf8')); } catch {} };
-/** @param {{ stdout: string, stderr: string }} r */
-const firstLine = r => (r.stderr || r.stdout || '').split(/\r?\n/).map(s => s.trim()).filter(Boolean)[0] || 'failed';
-/** @param {number} ms @returns {Promise<void>} */
-const sleep = ms => new Promise(r => setTimeout(r, ms));
+const secretIn = (text: string) => secretHits(text)[0]?.name;
+export const secretOf = (rel: string) => { try { return secretIn(readFileSync(join(BANK, rel), 'utf8')); } catch {} };
+const firstLine = (r: { stdout: string; stderr: string }) => (r.stderr || r.stdout || '').split(/\r?\n/).map(s => s.trim()).filter(Boolean)[0] || 'failed';
+const sleep = (ms: number): Promise<void> => new Promise(r => setTimeout(r, ms));
 
-/**
- * @param {string} bank
- * @returns {boolean}
- */
-function clearStaleIndexLock(bank) {
+function clearStaleIndexLock(bank: string): boolean {
   const lock = join(bank, '.git', 'index.lock');
   let age;
   try { age = Date.now() - statSync(lock).mtimeMs; } catch { return false; }
@@ -36,11 +29,9 @@ function clearStaleIndexLock(bank) {
   try { rmSync(lock, { force: true }); return true; } catch { return false; }
 }
 
-/** @param {string} bank @returns {string} */
-const syncLockDir = bank => join(cacheRoot(bank), 'sync');
+const syncLockDir = (bank: string): string => join(cacheRoot(bank), 'sync');
 
-/** @param {string} dir @returns {Promise<string | null>} */
-async function acquireSyncLock(dir) {
+async function acquireSyncLock(dir: string): Promise<string | null> {
   const staleMs = cfg('timeouts.lock_stale_ms');
   const pollMs = cfg('timeouts.lock_poll_ms');
   const until = Date.now() + cfg('timeouts.lock_wait_ms');
@@ -56,23 +47,20 @@ const runGit = async (args: string[], timeout = gitLongMs()): Promise<{ status: 
   try {
     const { stdout, stderr } = await promisify(execFileCb)('git', args, { cwd: BANK, env: GIT_ENV, encoding: 'utf8', timeout, maxBuffer: cfg('sync.git_max_buffer_bytes') });
     return { status: 0, stdout, stderr };
-  } catch (e) { const err = /** @type {NodeJS.ErrnoException & { stdout?: string, stderr?: string }} */ (e); return { status: typeof err.code === 'number' ? err.code : 1, stdout: err.stdout || '', stderr: err.stderr || err.message }; }
+  } catch (e) { const err = (e as NodeJS.ErrnoException & { stdout?: string, stderr?: string }); return { status: typeof err.code === 'number' ? err.code : 1, stdout: err.stdout || '', stderr: err.stderr || err.message }; }
 };
 
-/** @param {string} rel */
-const stagedSecretOf = async rel => {
+const stagedSecretOf = async (rel: string) => {
   const res = await runGit(['show', `:0:${rel}`]);
   if (res.status !== 0) throw new Error(`cannot read staged ${rel}: ${firstLine(res)}`);
   return secretIn(res.stdout);
 };
 
-/** @returns {Promise<{ path: string, staged: boolean }[]>} */
-async function changedPaths() {
+async function changedPaths(): Promise<Array<{ path: string; staged: boolean }>> {
   const res = await runGit(['status', '--porcelain', '--no-renames', '-uall', '-z']);
   if (res.status !== 0) throw new Error(`cannot read git status: ${firstLine(res)}`);
   const entries = res.stdout.split('\0').filter(Boolean);
-  /** @type {Map<string, boolean>} */
-  const staged = new Map();
+  const staged: Map<string, boolean> = new Map();
   for (const e of entries) staged.set(e.slice(3), staged.get(e.slice(3)) || (!/[ ?]/.test(e[0]) && e[0] !== 'D'));
   return [...staged].map(([path, isStaged]) => ({ path, staged: isStaged }));
 }
@@ -88,26 +76,24 @@ const runGitNet = (args: string[], step: string): Promise<{ status: number; stdo
   let out = '', err = '', timedOut = false, settled = false;
   child.stdout?.on('data', d => { if (out.length < NET_BUF_CAP) out += d; });
   child.stderr?.on('data', d => { if (err.length < NET_BUF_CAP) err += d; });
-  /** @param {number} status @param {string} stderr */
-  const done = (status, stderr) => { if (!settled) { settled = true; clearTimeout(timer); resolve({ status, stdout: out, stderr, timedOut }); } };
+  const done = (status: number, stderr: string) => { if (!settled) { settled = true; clearTimeout(timer); resolve({ status, stdout: out, stderr, timedOut }); } };
   const timer = setTimeout(() => {
     timedOut = true;
-    try { process.kill(-/** @type {number} */ (child.pid), 'SIGKILL'); } catch { try { child.kill('SIGKILL'); } catch {} }
+    try { process.kill(-(child.pid as number), 'SIGKILL'); } catch { try { child.kill('SIGKILL'); } catch {} }
   }, limit);
   child.on('close', code => done(typeof code === 'number' ? code : 1, timedOut ? `${step} timed out after ${Math.round(limit / 1000)}s (BANK_GIT_NETWORK_TIMEOUT_MS)${err ? `: ${err.split(/\r?\n/)[0]}` : ''}` : err));
   child.on('error', e => done(1, timedOut ? err : e.message));
 });
 
 export async function snapshotBank(msgFile = '') {
-  /** @type {Array<{ level: 'error' | 'warn', text: string }>} */
-  const messages = [];
+  const messages: Array<{ level: 'error' | 'warn', text: string }> = [];
   if (!existsSync(BANK) || !isDir(BANK)) {
     messages.push({ level: 'error', text: 'bank sync: not a git repository' });
     return { code: 1, stop: true, committed: false, held: [], messages };
   }
   if (msgFile) {
     try { readFileSync(msgFile); } catch (e) {
-      const err = /** @type {NodeJS.ErrnoException} */ (e);
+      const err = (e as NodeJS.ErrnoException);
       messages.push({ level: 'error', text: usageError('sync', `bank sync: cannot read --msg file: ${err.code || err.message}`) });
       return { code: 1, stop: true, committed: false, held: [], messages };
     }
@@ -139,7 +125,7 @@ export async function snapshotBank(msgFile = '') {
     }
   }
 
-  const held = [], keepLocal = [], unstage = [], scanMessages = [];
+  const held: string[] = [], keepLocal: string[] = [], unstage: string[] = [], scanMessages: Array<{ level: 'warn'; text: string }> = [];
   try {
     for (const { path, staged } of await changedPaths()) {
       const localName = secretOf(path);
@@ -152,7 +138,7 @@ export async function snapshotBank(msgFile = '') {
       if (localName && stagedName) unstage.push(path);
     }
   } catch (e) {
-    const err = /** @type {Error} */ (e);
+    const err = (e as Error);
     messages.push({ level: 'error', text: `bank sync: ${firstLine({ stdout: '', stderr: err.message || '' })}` });
     return { code: 1, stop: true, committed: false, held: [], messages };
   }
@@ -172,10 +158,9 @@ export async function snapshotBank(msgFile = '') {
   return { code: 0, stop: false, committed, held, messages };
 }
 
-/** @param {string} msgFile @returns {Promise<{ code: number, unpushed: string }>} */
-async function runSyncSteps(msgFile) {
+async function runSyncSteps(msgFile: string): Promise<{ code: number; unpushed: string }> {
   const snapRes = await snapshotBank(msgFile);
-  for (const m of snapRes.messages) console[m.level](m.text);
+  for (const m of snapRes.messages) { if (m.level === 'error') console.error(m.text); else console.warn(m.text); }
   const res = snapRes.stop ? { code: snapRes.code, unpushed: '' } : await pushBank();
   return res;
 }
@@ -193,8 +178,7 @@ export async function syncBank(msgFile = '') {
 }
 
 async function pushBank() {
-  /** @param {string} line */
-  const fail = line => { console.error(`bank sync: ${line}`); return { code: 0, unpushed: line }; };
+  const fail = (line: string) => { console.error(`bank sync: ${line}`); return { code: 0, unpushed: line }; };
   const ok = { code: 0, unpushed: '' };
 
   const branchRes = await runGit(['symbolic-ref', '--short', '-q', 'HEAD']);
@@ -274,5 +258,5 @@ async function pushBank() {
 }
 
 export async function syncInBackground(msgFile = '') {
-  await spawnBankBg(['sync', ...(msgFile ? ['--msg', msgFile] : [])], /** @type {Parameters<typeof spawnBankBg>[1]} */ (/** @type {unknown} */ ({ label: 'bank sync --bg', wait: true })));
+  await spawnBankBg(['sync', ...(msgFile ? ['--msg', msgFile] : [])], { label: 'bank sync --bg', wait: true });
 }

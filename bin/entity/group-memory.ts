@@ -9,6 +9,7 @@ import { withLock } from '../infra/lock.ts';
 import { repoRoot } from '../infra/git.ts';
 import { readJson } from '../infra/util.ts';
 import { initCacheDir, cacheRoot } from './cache.ts';
+import { isRecord } from '../infra/util.ts';
 
 export const groupsRoot = (bank: string = BANK) => join(bank, 'groups');
 export const mePath = (bank: string = BANK) => join(bank, 'me.md');
@@ -58,11 +59,11 @@ export function readGroups(bank: string = BANK): GroupConfig[] {
     if (!e.isDirectory()) continue;
     const f = join(root, e.name, 'group.json');
     if (!existsSync(f)) continue;
-    let g;
+    let g: unknown;
     try { g = readJson(f); }
     catch (err) { console.error(`bank: group memory: ${f}: ${(err as Error).message}`); continue; }
     const shape = groupShape(g);
-    if (!shape) {
+    if (!shape || !isRecord(g)) {
       console.error(`bank: group memory: ${f}: invalid group.json`);
       continue;
     }
@@ -85,7 +86,9 @@ function matchedGroups(cwd: string, bank: string): GroupConfig[] {
   return groups.filter(g => g.bots.some(b => under(cwdC, canon(b))));
 }
 
-export function resolveGroup(cwd: string, bank: string = BANK) {
+type GroupResolution = { kind: 'group'; group: GroupConfig } | { kind: 'multi'; groups: string[] } | { kind: 'none' };
+
+export function resolveGroup(cwd: string, bank: string = BANK): GroupResolution {
   const groups = matchedGroups(cwd, bank);
   if (groups.length === 1) return { kind: 'group', group: groups[0] };
   if (groups.length > 1) return { kind: 'multi', groups: groups.map(g => g.name).sort() };
@@ -432,7 +435,7 @@ function groupDirStat(name: string, bank: string): { stat?: ReturnType<typeof ls
 export function missingGroupError(name: string, bank: string) {
   const st = groupDirStat(name, bank);
   if (st.error) return `group ${name}: ${st.error}`;
-  if (st.missing || !(st.stat as ReturnType<typeof lstatSync>).isDirectory()) return `group ${name} not found`;
+  if (st.missing || !st.stat?.isDirectory()) return `group ${name} not found`;
   const groupFile = join(groupDir(name, bank), 'group.json');
   try { readFileSync(groupFile, 'utf8'); }
   catch (e) {
@@ -462,18 +465,32 @@ export function groupNames(bank: string) {
   return { names: entries.filter(e => isGroupEntry(root, e)).map(e => e.name).sort(), error: '' };
 }
 
+interface InboxSnapshotItem {
+  id: string;
+  at: string;
+  text: string;
+  line: string;
+  idx: number;
+  source: string;
+  sourceEventId: string | null;
+  session: string | null;
+  repo: string | null;
+  sourceLink: ReturnType<typeof normalizeSourceLink>;
+  provenance: string | null;
+}
+
 export function snapshotInboxItems(name: string, raw: string[]) {
-  const items = [];
-  const malformed = [];
+  const items: InboxSnapshotItem[] = [];
+  const malformed: Array<{ line: string; idx: number }> = [];
   raw.forEach((line, idx) => {
-    let o;
+    let o: unknown;
     try { o = JSON.parse(line); }
     catch (e) {
       console.error(`bank: group learn: inbox ${name} line ${idx + 1}: ${(e as Error).message}`);
       malformed.push({ line, idx });
       return;
     }
-    if (o && typeof o === 'object' && typeof o.text === 'string') {
+    if (isRecord(o) && typeof o.text === 'string') {
       items.push({
         id: `i${items.length + 1}`,
         at: typeof o.at === 'string' ? o.at : '',

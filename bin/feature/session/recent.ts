@@ -5,19 +5,17 @@ import { cap } from '../../infra/fs.ts';
 import { recentLines } from '../../entity/log-list.ts';
 import { usageError } from '../../infra/help.ts';
 
-/** @param {number} days */
-function recent(days) {
+function recent(days: number) {
   const { lines } = recentLines(days);
   console.log(cap([`recent (${days}d; newest open time first; local times; "open" = no closed: and not curated, age since last edit):`, ...(lines.length ? lines : ['no sessions logged'])].join('\n')));
 }
 
-/** @param {string[]} args */
-export function recentMain(args) {
+export function recentMain(args: string[]) {
   const a = args.filter(Boolean), USAGE = 'usage: bank recent [--days N]';
   const i = a.indexOf('--days'), n = i >= 0 ? a[i + 1] : '2';
   const ok = a.length === (i >= 0 ? 2 : 0) && /^[1-9]\d*$/.test(n ?? '');
   if (!ok) { console.error(usageError('recent', USAGE)); return 2; }
   if (!existsSync(BANK)) { console.error(NO_BANK); return 2; }
-  try { recent(Number(n)); } catch (e) { console.error(`bank: recent: ${/** @type {Error} */ (e).message}`); return 1; }
+  try { recent(Number(n)); } catch (e) { console.error(`bank: recent: ${(e as Error).message}`); return 1; }
   return 0;
 }

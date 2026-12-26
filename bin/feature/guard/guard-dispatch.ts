@@ -65,7 +65,7 @@ async function step(x: DispatchCtx, g: Guard, decide: typeof import('./guard-che
         const stateDir = join(existsSync(x.bank) ? cacheRoot(x.bank) : join(tmpdir(), 'bank-no-bank-cache'), 'guard-state', g.scope, g.id);
         mkdirSync(stateDir, { recursive: true });
         env = { BANK_GUARD_STATE_DIR: stateDir };
-      } catch (e) { const err = /** @type {Error} */ (e); env = {}; dlog(g.id, `state-dir: ${err?.message ?? e}`); }
+      } catch (e) { const err = e as Error; env = {}; dlog(g.id, `state-dir: ${err?.message ?? e}`); }
     }
     const d = await decide(g, x.event, { timeoutMs, env });
     if (d.error) return fail(x, g, `check: ${d.error}`);
@@ -104,7 +104,7 @@ async function run(x: DispatchCtx) {
   let guards: Guard[];
   try { guards = (x.deps.readGuards ?? readGuards)(x.root); }
   catch (e) {
-    const err = /** @type {Error} */ (e);
+    const err = e as Error;
     dlog('dispatcher', `read-declarations: ${err?.message ?? e}`);
     x.lim = await LIM();
     return answer(x, null, 'read-declarations');
@@ -124,7 +124,7 @@ async function run(x: DispatchCtx) {
     dlog('dispatcher', 'timeout');
     return answer(x, composeReply, 'timeout');
   } catch (e) {
-    const err = /** @type {Error} */ (e);
+    const err = e as Error;
     dlog('dispatcher', `crash: ${err?.message ?? e}`);
     return answer(x, composeReply, 'crash');
   }

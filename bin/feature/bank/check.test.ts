@@ -47,11 +47,11 @@ test('check: note without frontmatter or with a missing required field errors; c
   put(bank, 'knowledge/p/bad.md', note('ok'));
   r = checkRun(bank);
   assert.equal(r.status, 0, r.stdout);
-  const cases = /** @type {Array<[string, ReturnType<typeof noteText>, string]>} */ ([
+  const cases = ([
     ['source', noteText({ source: '', body: '- fact with no source\n' }), "missing frontmatter field 'source'"],
     ['created', noteText({ created: '' }), "missing frontmatter field 'created'"],
     ['summary', noteText({ summary: '' }), "missing frontmatter field 'summary'"],
-  ]);
+  ] as Array<[string, ReturnType<typeof noteText>, string]>);
   for (const [name, text, msg] of cases) {
     put(bank, 'knowledge/p/bad.md', text);
     r = checkRun(bank);

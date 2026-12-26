@@ -16,7 +16,10 @@ import {
   requestByteLimit,
   scanMessages,
   sortDirectives,
+  type LearnMessage,
+  type SortCtx,
 } from './learn-model.ts';
+import { type GroupConfig } from '../../entity/group-memory.ts';
 import { loadFiles } from './learn-apply.ts';
 
 const scanModel = parseModelSpec(cfg('group_memory.learn_scan_model'), 'group_memory.learn_scan_model').model;
@@ -37,7 +40,7 @@ function setup() {
   return { base, bank, repo, dir };
 }
 
-const msg = (n, repo, text, before = '') => ({ n, ms: 1000 + n, d: '2026-12-23T00:00', cli: 'claude', cwd: repo, before, msg: text, sourceId: `claude:s:${n}`, evidenceRef: `ev:${String(n).padStart(16, '0')}` });
+const msg = (n: number, repo: string, text: string, before: string = ''): LearnMessage => ({ n, ms: 1000 + n, d: '2026-12-23T00:00', cli: 'claude', cwd: repo, before, msg: text, sourceId: `claude:s:${n}`, evidenceRef: `ev:${String(n).padStart(16, '0')}` });
 
 const makeProposal = (overrides = {}) => ({
   id: 'p1',
@@ -179,7 +182,7 @@ test('loadLearnPrompts embeds lesson.md in scan and sort prompts', () => {
 
 test('scanMessages retries invalid NDJSON within learn_validation_retries and reports oversized singleton', async () => {
   const { repo } = setup();
-  const group = { repos: [repo], bots: [] };
+  const group: GroupConfig = { name: 'cds', repos: [repo], bots: [], autoApply: false };
   const prompts = loadLearnPrompts(DEFAULT_PROMPTS_DIR);
   let calls = 0;
   const res = await scanMessages({
@@ -226,7 +229,7 @@ test('scanMessages retries invalid NDJSON within learn_validation_retries and re
 
 test('sortDirectives preserves resolved point and both links during follow-up and marks unfit evidence notChecked', async () => {
   const { bank, repo } = setup();
-  const group = { repos: [repo], bots: [] };
+  const group: GroupConfig = { name: 'cds', repos: [repo], bots: [], autoApply: false };
   const files = loadFiles('cds', bank);
   const prompts = loadLearnPrompts(DEFAULT_PROMPTS_DIR);
   const messages = [msg(1, repo, 'two lessons in one')];
@@ -273,8 +276,12 @@ test('sortDirectives preserves resolved point and both links during follow-up an
   assert.equal(callNum, 2);
   assert.deepEqual(res.events, [{ id: '1', pointIds: ['p1', 'p2'] }]);
   assert.equal(res.points.length, 2);
-  assert.equal(res.points.find(p => p.id === 'p1').text, 'First rule.');
-  assert.equal(res.points.find(p => p.id === 'p2').text, 'Second rule.');
+  const firstPoint = res.points.find(p => p.id === 'p1');
+  assert.ok(firstPoint);
+  assert.equal(firstPoint.text, 'First rule.');
+  const secondPoint = res.points.find(p => p.id === 'p2');
+  assert.ok(secondPoint);
+  assert.equal(secondPoint.text, 'Second rule.');
 
   const prevEvMax = process.env.BANK_GROUP_LEARN_EVIDENCE_MAX_BYTES;
   process.env.BANK_GROUP_LEARN_EVIDENCE_MAX_BYTES = '10';
@@ -308,7 +315,7 @@ test('sortDirectives preserves resolved point and both links during follow-up an
 
 test('sortDirectives deduplicates identical proposals across chunks and keeps distinct ones separate', async () => {
   const { bank, repo } = setup();
-  const group = { repos: [repo], bots: [] };
+  const group: GroupConfig = { name: 'cds', repos: [repo], bots: [], autoApply: false };
   const files = loadFiles('cds', bank);
   const prompts = loadLearnPrompts(DEFAULT_PROMPTS_DIR);
   const messages = [msg(1, repo, 'check first'), msg(2, repo, 'check first again'), msg(3, repo, 'different exception')];
@@ -342,9 +349,11 @@ test('sortDirectives deduplicates identical proposals across chunks and keeps di
     assert.equal(callNum, 3);
     assert.equal(res.points.length, 2);
     const merged = res.points.find(p => p.text === 'Check setting first.');
+    assert.ok(merged);
     assert.deepEqual(merged.eventIds, ['1', '2']);
     assert.deepEqual(merged.evidenceIds, ['ev:0000000000000001', 'ev:0000000000000002']);
     const distinct = res.points.find(p => p.text === 'Check setting first except dry runs.');
+    assert.ok(distinct);
     assert.deepEqual(distinct.eventIds, ['3']);
   } finally {
     if (prevMax === undefined) delete process.env.BANK_GROUP_LEARN_SORT_MAX_ITEMS;
@@ -397,7 +406,7 @@ test('addTokens sums token counters and handles null', () => {
 
 test('follow-up budget probe includes Unresolved points per event line', async () => {
   const { bank, repo } = setup();
-  const group = { repos: [repo], bots: [] };
+  const group: GroupConfig = { name: 'cds', repos: [repo], bots: [], autoApply: false };
   const files = loadFiles('cds', bank);
   const prompts = loadLearnPrompts(DEFAULT_PROMPTS_DIR);
   const messages = [msg(1, repo, 'check me.md before adding rule')];
@@ -477,7 +486,7 @@ test('bot files (SOUL.md/MEMORY.md) are indexed in catalog, absent skipped, unre
   writeFileSync(join(botOk, 'SOUL.md'), 'soul text\n');
   mkdirSync(join(botBad, 'MEMORY.md'), { recursive: true });
 
-  const errs = [];
+  const errs: string[] = [];
   const origErr = console.error;
   console.error = (...a) => { errs.push(a.join(' ')); };
   let sortInput = '';
@@ -487,7 +496,7 @@ test('bot files (SOUL.md/MEMORY.md) are indexed in catalog, absent skipped, unre
     await sortDirectives({
       name: 'cds',
       bank,
-      group: { repos: [repo], bots: [botOk, botBad, botMissing] },
+      group: { name: 'cds', repos: [repo], bots: [botOk, botBad, botMissing], autoApply: false },
       messages: [msg(1, repo, 'check bot')],
       flags: [{ n: 1, words: 'check bot', lesson: 'check bot' }],
       inboxItems: [],
@@ -554,7 +563,7 @@ test('repo docs catalog includes deduplicated AGENTS.md/CLAUDE.md and rejects sy
   await sortDirectives({
     name: 'cds',
     bank,
-    group: { repos: [repo, repo2], bots: [] },
+    group: { name: 'cds', repos: [repo, repo2], bots: [], autoApply: false },
     messages: [msg(1, repo, 'check repo docs')],
     flags: [{ n: 1, words: 'check repo docs', lesson: 'check repo docs' }],
     inboxItems: [],
@@ -583,7 +592,7 @@ test('repo docs catalog includes deduplicated AGENTS.md/CLAUDE.md and rejects sy
 });
 
 test('parseSortResponse validates optional repeat cause and preserves valid value', () => {
-  const ctx = {
+  const ctx: SortCtx = {
     eventIds: ['1'],
     evidenceIds: new Set(),
     catalogIds: new Set(),
@@ -594,7 +603,7 @@ test('parseSortResponse validates optional repeat cause and preserves valid valu
     inboxEventIds: new Set(),
     allowFollowup: false,
   };
-  const makeRepeat = extra => JSON.stringify({
+  const makeRepeat = (extra: Record<string, unknown>) => JSON.stringify({
     events: [{ id: '1', pointIds: ['r1'] }],
     points: [{ id: 'r1', kind: 'repeat', signal: 'correction', existingRuleId: 'guide#L3', evidenceIds: [], reason: 'repeated', ...extra }],
     requests: [],

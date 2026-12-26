@@ -16,17 +16,17 @@ process.env.GIT_COMMITTER_EMAIL ??= 't@t';
 for (const k of Object.keys(process.env)) if (/^(BANK_|ORCA_|XDG_|CLAUDE_CONFIG_DIR$)/.test(k)) delete process.env[k];
 process.env.BANK_ORCA_TIMEOUT_MS = TEST_ORCA_TIMEOUT_MS;
 
-const made = [];
-export const tmp = (prefix = 'bank-t-') => { const d = realpathSync(mkdtempSync(join(tmpdir(), prefix))); made.push(d); return d; };
+const made: string[] = [];
+export const tmp = (prefix: string = 'bank-t-') => { const d = realpathSync(mkdtempSync(join(tmpdir(), prefix))); made.push(d); return d; };
 after(() => { for (const d of made) try { rmSync(d, { recursive: true, force: true }); } catch {} });
 process.env.HOME = tmp('test-home-');
-export const mkput = defAge => (/** @type {string} */ root, /** @type {string} */ rel, /** @type {string} */ s, age = defAge) => { const f = join(root, rel); mkdirSync(join(f, '..'), { recursive: true }); writeFileSync(f, s); const t = Date.now() / 1000 - age; utimesSync(f, t, t); };
+export const mkput = (defAge: number) => (root: string, rel: string, s: string, age: number = defAge) => { const f = join(root, rel); mkdirSync(join(f, '..'), { recursive: true }); writeFileSync(f, s); const t = Date.now() / 1000 - age; utimesSync(f, t, t); };
 export const put = mkput(2 * 3600);
-export const g = (/** @type {string} */ cwd, /** @type {string[]} */ ...a) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', '-c', 'maintenance.auto=false', '-c', 'gc.auto=0', ...a], { cwd, encoding: 'utf8' });
-export const spawnBank = (/** @type {string[]} */ args, { env = process.env, cwd = process.cwd(), input = '' } = {}) => spawnSync(process.execPath, [SCRIPT, ...args], { env, cwd, input, encoding: 'utf8' });
-export const run = (/** @type {string} */ bank, /** @type {string} */ cwd, /** @type {string[]} */ ...a) => spawnBank(a, { env: { ...process.env, MEMORY_BANK: bank }, cwd });
+export const g = (cwd: string, ...a: string[]) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', '-c', 'maintenance.auto=false', '-c', 'gc.auto=0', ...a], { cwd, encoding: 'utf8' });
+export const spawnBank = (args: string[], { env = process.env, cwd = process.cwd(), input = '' } = {}) => spawnSync(process.execPath, [SCRIPT, ...args], { env, cwd, input, encoding: 'utf8' });
+export const run = (bank: string, cwd: string, ...a: string[]) => spawnBank(a, { env: { ...process.env, MEMORY_BANK: bank }, cwd });
 
-export function copyTree(/** @type {string} */ src, /** @type {string} */ dst) {
+export function copyTree(src: string, dst: string) {
   mkdirSync(dst, { recursive: true });
   for (const e of readdirSync(src, { withFileTypes: true })) {
     const s = join(src, e.name), d = join(dst, e.name);
@@ -44,9 +44,8 @@ export function copyTree(/** @type {string} */ src, /** @type {string} */ dst) {
   chmodSync(dst, st.mode & 0o7777);
 }
 
-const repoTmpls = new Map();
-/** @param {string} name @param {string} [branch] */
-export const mkrepo = (name, branch = '') => {
+const repoTmpls = new Map<string, string>();
+export const mkrepo = (name: string, branch: string = '') => {
   const key = branch ?? '';
   let tmpl = repoTmpls.get(key);
   if (!tmpl) {
@@ -70,8 +69,8 @@ export const mkbank = () => {
   copyTree(bankTmpl, b);
   return b;
 };
-export const note = (/** @type {string} */ s, /** @type {string} */ extra = '') => `---\nsource: src/a.ts\ncreated: 2026-01-01\nsummary: ${s}\n${extra}---\nbody\n`;
-const guardMd = (/** @type {Record<string, unknown>} */ fm = {}, /** @type {string} */ body = 'msg') => '---\n' + Object.entries(fm).map(([k, v]) => `${k}: ${Array.isArray(v) ? `[${v.join(', ')}]` : v}\n`).join('') + '---\n' + body + '\n';
+export const note = (s: string, extra: string= '') => `---\nsource: src/a.ts\ncreated: 2026-01-01\nsummary: ${s}\n${extra}---\nbody\n`;
+const guardMd = (fm: Record<string, unknown>= {}, body: string= 'msg') => '---\n' + Object.entries(fm).map(([k, v]) => `${k}: ${Array.isArray(v) ? `[${v.join(', ')}]` : v}\n`).join('') + '---\n' + body + '\n';
 export const putGuard = (bank: string, scope: string, id: string, { fm = {}, body = 'msg', check, fixtures = {} }: { fm?: Record<string, unknown>; body?: string; check?: string; fixtures?: Record<string, unknown> } = {}) => {
   const dir = join(bank, 'guards', scope, id);
   mkdirSync(dir, { recursive: true });
@@ -84,14 +83,13 @@ export const putGuard = (bank: string, scope: string, id: string, { fm = {}, bod
   }
   return dir;
 };
-/** @param {string} bank @param {string} project @param {object[]} recs @param {{ sid?: string, now?: Date }} [opts] */
-export const putSignals = async (bank, project, recs, { sid = 'abcdef12', now = new Date() } = {}) => {
+export const putSignals = async (bank: string, project: string, recs: object[], { sid = 'abcdef12', now = new Date() }: { sid?: string; now?: Date } = {}) => {
   const { appendSignal } = await import('./entity/guard-signal.ts');
   for (const r of recs) appendSignal(r, { bank, project, sid, now });
 };
 
 /** Polls `check` until it returns a truthy value; the ceiling is generous so a loaded host never fails a wait, a pass returns at once. @returns {Promise<any>} the truthy value, or the last falsy value at the ceiling */
-export async function waitUntil(check, { timeoutMs = 30000, pollMs = 10 } = {}) {
+export async function waitUntil<T>(check: () => T | Promise<T>, { timeoutMs = 30000, pollMs = 10 }: { timeoutMs?: number; pollMs?: number } = {}): Promise<T> {
   const end = Date.now() + timeoutMs;
   let v = await check();
   while (!v && Date.now() < end) {
@@ -100,12 +98,9 @@ export async function waitUntil(check, { timeoutMs = 30000, pollMs = 10 } = {}) 
   }
   return v;
 }
-/** @param {string} root */
-export function snapshotTree(root) {
-  /** @type {Record<string, string>} */
-  const out = {};
-  /** @param {string} rel */
-  const walk = rel => {
+export function snapshotTree(root: string): Record<string, string> {
+  const out: Record<string, string> = {};
+  const walk = (rel: string) => {
     const dir = rel ? join(root, rel) : root;
     for (const e of readdirSync(dir, { withFileTypes: true })) {
       const r = rel ? `${rel}/${e.name}` : e.name;

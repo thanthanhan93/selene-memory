@@ -7,6 +7,7 @@ import { BANK, HOME, CFG, ROOT } from '../../infra/roots.ts';
 import { cfg } from '../../infra/config.ts';
 import { realOrSelf, underDir } from '../../infra/fs.ts';
 import { gitMs, worktrees } from '../../infra/git.ts';
+import { isRecord } from '../../infra/util.ts';
 import { lockPath, lockToken, releaseLock, takeLock } from '../../infra/lock.ts';
 import { AGY_HOOK_KEY, agyHooksFile, agyHookSpec } from '../../entity/agy-hooks.ts';
 import { readGroups } from '../../entity/group-memory.ts';
@@ -24,19 +25,17 @@ let dryMode = false;
 let conflicts = 0;
 
 const useColor = Boolean(process.stdout.isTTY && !process.env.NO_COLOR && process.env.NODE_DISABLE_COLORS !== '1');
-/** @typedef {import('node:util').InspectColor | readonly import('node:util').InspectColor[]} ColorFormat */
-/** @param {string | ColorFormat} fmt @param {string} txt */
-const color = (fmt, txt) => (useColor ? styleText(/** @type {ColorFormat} */ (fmt), txt) : txt);
+type ColorFormat = Parameters<typeof styleText>[0];
+
+const color = (fmt: ColorFormat, txt: string) => (useColor ? styleText(fmt, txt) : txt);
 
 const FRAMEWORK_BIN_ENTRIES = ['bank.ts', 'bank.mjs'];
 
-/** @param {string} raw */
-function isFrameworkRoot(raw) {
+function isFrameworkRoot(raw: string) {
   return existsSync(join(raw, 'prompts', 'pstack', 'version')) || FRAMEWORK_BIN_ENTRIES.some(f => existsSync(join(raw, 'bin', f)));
 }
 
-/** @param {string} absPath */
-function frameworkRootOf(absPath) {
+function frameworkRootOf(absPath: string) {
   const norm = resolve(absPath);
   for (const marker of ['/prompts/', '/adapters/', '/agent-skills/', '/commands/', '/agents/', '/pstack/', '/archive/']) {
     const i = norm.indexOf(marker);
@@ -55,8 +54,7 @@ function frameworkRootOf(absPath) {
   return '';
 }
 
-/** @param {string} path */
-function linkTargetOf(path) {
+function linkTargetOf(path: string) {
   try {
     const st = lstatSync(path);
     if (!st.isSymbolicLink()) return '';
@@ -64,16 +62,14 @@ function linkTargetOf(path) {
   } catch { return ''; }
 }
 
-/** @param {string} path @returns {boolean} true for a link into another framework checkout, or a dangling link into this one */
-function ownedFrameworkLink(path) {
+function ownedFrameworkLink(path: string): boolean {
   const raw = linkTargetOf(path);
   if (!raw) return false;
   const root = frameworkRootOf(raw) || (isFrameworkRoot(raw) ? raw : '');
   return Boolean(root) && (realOrSelf(root) !== ROOT || !existsSync(raw));
 }
 
-/** @param {string} path @param {string} target true when path links to a framework bin entry replaced by target in the same checkout */
-function legacyFrameworkEntryLink(path, target) {
+function legacyFrameworkEntryLink(path: string, target: string) {
   const targetRoot = frameworkRootOf(target);
   const raw = linkTargetOf(path);
   if (!targetRoot || !raw) return false;
@@ -83,23 +79,19 @@ function legacyFrameworkEntryLink(path, target) {
   return FRAMEWORK_BIN_ENTRIES.some(entry => resolve(raw) === join(rawRoot, 'bin', entry));
 }
 
-/** @param {string} target */
-export const commandLinkName = target => `${basename(dirname(target))}.md`;
+export const commandLinkName = (target: string) => `${basename(dirname(target))}.md`;
 
-/** @param {string} path @param {(target: string) => string} [nameOf] the name setup gives a link to `target` */
-function staleFrameworkLink(path, nameOf = basename) {
+function staleFrameworkLink(path: string, nameOf: (target: string) => string = basename) {
   const raw = linkTargetOf(path);
   return Boolean(frameworkRootOf(raw)) && ownedFrameworkLink(path) && nameOf(raw) === basename(path);
 }
 
-/** @param {string} [dir] */
-function realBankPath(dir = BANK) {
+function realBankPath(dir: string = BANK) {
   try { if (existsSync(dir)) return realpathSync(dir); } catch {}
   return '';
 }
 
-/** @param {string} pathStr @param {string} prefix @param {string} replacement */
-function replacePrefix(pathStr, prefix, replacement) {
+function replacePrefix(pathStr: string, prefix: string, replacement: string) {
   if (!pathStr || !prefix) return pathStr;
   if (pathStr === prefix) return replacement;
   const sepChar = pathStr.includes('\\') ? '\\' : '/';
@@ -108,8 +100,7 @@ function replacePrefix(pathStr, prefix, replacement) {
   return pathStr;
 }
 
-/** @param {string} p */
-function shortPath(p) {
+function shortPath(p: string) {
   if (!p || typeof p !== 'string') return p;
   const realBank = realBankPath();
   if (realBank) {
@@ -131,8 +122,7 @@ function shortPath(p) {
   return p;
 }
 
-/** @type {Record<string, string>} */
-const STATUS_COLORS = {
+const STATUS_COLORS: Record<string, ColorFormat> = {
   ok: 'green',
   updated: 'green',
   created: 'cyan',
@@ -150,30 +140,26 @@ const STATUS_COLORS = {
   failed: 'red',
 };
 
-/** @param {string} st */
-const colorStatus = st => {
+const colorStatus = (st: string) => {
   const c = STATUS_COLORS[st];
   return c ? color(c, st) : st;
 };
 
 let firstSection = true;
-/** @param {string} title */
-const section = title => {
+const section = (title: string) => {
   if (!firstSection) console.log();
   firstSection = false;
   console.log(color(['bold', 'cyan'], `[${title}]`));
 };
 
-/** @param {string} st @param {string} p @param {string} [t] */
-const say = (st, p, t = '') => {
+const say = (st: string, p: string, t: string = '') => {
   const badge = colorStatus(st);
   const shortP = shortPath(p);
   const shortTarget = t ? ' -> ' + shortPath(t) : '';
   console.log(`${badge} ${shortP}${shortTarget}`);
 };
 
-/** @param {string} path @param {string} target @param {boolean} [isDir] */
-function link(path, target, isDir = false) {
+function link(path: string, target: string, isDir: boolean = false) {
   let st = null;
   try { st = lstatSync(path); } catch {}
   if (st) {
@@ -199,8 +185,7 @@ function link(path, target, isDir = false) {
   return say('created', path, target);
 }
 
-/** @param {string} path @param {string} target */
-function unlinkStale(path, target) {
+function unlinkStale(path: string, target: string) {
   let st = null;
   try { st = lstatSync(path); } catch {}
   if (!st?.isSymbolicLink()) return;
@@ -236,8 +221,7 @@ function configAndCliLinks() {
   if (!(process.env.PATH || '').split(process.platform === 'win32' ? ';' : ':').includes(lb)) console.log('add to your shell profile: export PATH="$HOME/.local/bin:$PATH"');
 }
 
-/** @param {string} dest @param {string} target */
-function isDirectSymlink(dest, target) {
+function isDirectSymlink(dest: string, target: string) {
   try {
     const st = lstatSync(dest);
     if (!st.isSymbolicLink()) return false;
@@ -248,8 +232,7 @@ function isDirectSymlink(dest, target) {
   } catch { return false; }
 }
 
-/** @param {string} dest @param {string} target */
-function linksTo(dest, target) {
+function linksTo(dest: string, target: string) {
   try {
     const st = lstatSync(dest);
     if (!st.isSymbolicLink()) return false;
@@ -295,12 +278,9 @@ function globalInstructionsStep() {
   }
 }
 
-/** @param {string} dir @returns {[string, string][]} */
-function skillDirs(dir) {
-  /** @type {[string, string][]} */
-  const out = [];
-  /** @param {string} d @param {number} depth */
-  const walk = (d, depth) => {
+function skillDirs(dir: string): [string, string][] {
+  const out: [string, string][] = [];
+  const walk = (d: string, depth: number) => {
     if (depth > 5) return;
     let ents; try { ents = readdirSync(d, { withFileTypes: true }); } catch { return; }
     for (const e of ents) {
@@ -318,25 +298,20 @@ export function frameworkSkills(dirs: string | string[] = [FRAMEWORK_SKILLS_DIR,
   return (Array.isArray(dirs) ? dirs : [dirs]).flatMap(skillDirs);
 }
 
-/** @returns {Map<string, string>} */
-export const opencodeAgentLinks = () => {
+export const opencodeAgentLinks = (): Map<string, string> => {
   const dir = join(ROOT, 'prompts', 'agents');
   return new Map(readdirSync(dir).filter(f => f.endsWith('.md')).map(f => [f, join(dir, f)]));
 };
 
-/** @returns {Map<string, string>} */
-export const opencodeCommandLinks = () => new Map(frameworkSkills(FRAMEWORK_COMMANDS_DIR).map(([name, dir]) => [`${name}.md`, join(dir, 'SKILL.md')]));
+export const opencodeCommandLinks = (): Map<string, string> => new Map(frameworkSkills(FRAMEWORK_COMMANDS_DIR).map(([name, dir]) => [`${name}.md`, join(dir, 'SKILL.md')]));
 
-/** @param {NodeJS.ProcessEnv} [env] @param {string} [home] */
-export const skillsHome = (env = process.env, home = HOME) => {
+export const skillsHome = (env: NodeJS.ProcessEnv = process.env, home: string = HOME) => {
   const d = cfg('paths.claude_config_dir', env);
   return d ? join(d, 'skills') : join(home, '.claude', 'skills');
 };
 
-/** @param {string} dir @param {Set<string>} live @param {(target: string) => string} [nameOf] @returns {string[]} */
-function removeStaleFrameworkLinks(dir, live, nameOf = basename) {
-  /** @type {string[]} */
-  const removed = [];
+function removeStaleFrameworkLinks(dir: string, live: Set<string>, nameOf: (target: string) => string = basename): string[] {
+  const removed: string[] = [];
   if (!existsSync(dir)) return removed;
   for (const name of readdirSync(dir)) {
     if (live.has(name)) continue;
@@ -350,8 +325,7 @@ function removeStaleFrameworkLinks(dir, live, nameOf = basename) {
   return removed;
 }
 
-/** @param {string[]} dirs @param {string[]} targets @param {Set<string>} skip */
-function removeLinksPointingAt(dirs, targets, skip) {
+function removeLinksPointingAt(dirs: string[], targets: string[], skip: Set<string>) {
   if (!targets.length) return;
   for (const dir of dirs) {
     if (!existsSync(dir)) continue;
@@ -370,7 +344,7 @@ function removeLinksPointingAt(dirs, targets, skip) {
 
 function removeLegacyRulesLink() {
   const p = join(HOME, '.claude', 'rules', 'bank');
-  let st; try { st = lstatSync(p); } catch { return; }
+  let st: ReturnType<typeof lstatSync>; try { st = lstatSync(p); } catch { return; }
   if (!st.isSymbolicLink()) return;
   const raw = linkTargetOf(p);
   if (!raw) return;
@@ -380,8 +354,7 @@ function removeLegacyRulesLink() {
   say('removed', p);
 }
 
-/** @returns {string[]} the skills folders the old system linked learned skills into */
-function learnedSkillDirs() {
+function learnedSkillDirs(): string[] {
   const checkouts = readGroups(BANK).flatMap(g => g.repos).flatMap(repo => [repo, ...(worktrees(repo) ?? []).map(w => w.path)]);
   return [...new Set([skillsHome(), ...checkouts.map(c => join(c, '.claude', 'skills'))])];
 }
@@ -402,11 +375,10 @@ function removeLearnedSkillLinks() {
 
 function claudeLinks() {
   section('Claude Code');
-  /** @type {Map<string, string>} */
-  const skills = new Map();
+  const skills: Map<string, string> = new Map();
   let dupes = 0;
   for (const [n, d] of frameworkSkills()) {
-    if (skills.has(n)) { dupes++; conflicts++; say('conflict', n, `${shortPath(/** @type {string} */ (skills.get(n)))} and ${shortPath(d)}: two framework skills share a name`); } else skills.set(n, d);
+    if (skills.has(n)) { dupes++; conflicts++; say('conflict', n, `${shortPath(skills.get(n) ?? '')} and ${shortPath(d)}: two framework skills share a name`); } else skills.set(n, d);
   }
   if (dupes) return null;
   removeLearnedSkillLinks();
@@ -417,8 +389,7 @@ function claudeLinks() {
   return { skills, agents: [], removedSkillLinks };
 }
 
-/** @param {Map<string, string>} skills */
-function agySkillsStep(skills) {
+function agySkillsStep(skills: Map<string, string>) {
   const gemini = join(HOME, '.gemini');
   if (!existsSync(gemini)) return;
   section('Antigravity');
@@ -427,8 +398,7 @@ function agySkillsStep(skills) {
   removeStaleFrameworkLinks(dest, new Set(skills.keys()));
 }
 
-/** @param {string[][]} list @param {string} [ok] */
-function runClaude(list, ok) {
+function runClaude(list: string[][], ok?: string): boolean {
   for (const c of list) {
     if (dryMode) { say('would run', `claude ${c.join(' ')}`); continue; }
     const r = spawnSync('claude', c, { stdio: 'inherit' });
@@ -438,36 +408,35 @@ function runClaude(list, ok) {
   return true;
 }
 
-/** @param {string} cliJson */
-function syncOpencodeCliJson(cliJson) {
+function syncOpencodeCliJson(cliJson: string) {
   let st = null;
   try { st = lstatSync(cliJson); } catch {}
   if (!st) return;
   if (st.isSymbolicLink() || !st.isFile()) { conflicts++; say('conflict', cliJson); return; }
-  let obj;
-  try { obj = JSON.parse(readFileSync(cliJson, 'utf8')); } catch { conflicts++; say('conflict', cliJson); return; }
-  if (!obj || typeof obj !== 'object' || Array.isArray(obj) || ('plugins' in obj && !Array.isArray(obj.plugins))) {
+  let parsed: unknown;
+  try { parsed = JSON.parse(readFileSync(cliJson, 'utf8')); } catch { conflicts++; say('conflict', cliJson); return; }
+  if (!isRecord(parsed) || ('plugins' in parsed && !Array.isArray(parsed.plugins))) {
     conflicts++;
     say('conflict', cliJson);
     return;
   }
-  const plugins = obj.plugins || [];
+  const obj = parsed;
+  const plugins: unknown[] = Array.isArray(obj.plugins) ? obj.plugins : [];
   if (plugins.includes(OPENCODE_SESSION_HANDLE_PLUGIN)) { say('ok', cliJson); return; }
   if (dryMode) { say('would update', cliJson); return; }
   obj.plugins = [...plugins, OPENCODE_SESSION_HANDLE_PLUGIN];
   try { writeFileSync(cliJson, JSON.stringify(obj, null, 2) + '\n'); say('updated', cliJson); }
-  catch (e) { const err = /** @type {Error} */ (e); say('failed', cliJson); console.error('bank: opencode cli.json:', err.message); conflicts++; }
+  catch (e) { const err = (e as Error); say('failed', cliJson); console.error('bank: opencode cli.json:', err.message); conflicts++; }
 }
 
-/** @param {string[]} removedSkillLinks */
-function opencodeStep(removedSkillLinks) {
+function opencodeStep(removedSkillLinks: string[]) {
   const oc = join(HOME, '.config', 'opencode');
   if (!existsSync(oc)) return;
   section('OpenCode');
   link(join(oc, 'plugins', 'memory-bank.js'), join(ROOT, 'adapters', 'opencode', 'bank.js'));
   link(join(oc, 'bank-session-handle'), join(ROOT, 'adapters', 'opencode', 'session-handle'), true);
   syncOpencodeCliJson(join(oc, 'cli.json'));
-  const removed = new Set();
+  const removed = new Set<string>();
   for (const [dir, links, nameOf] of [['agents', opencodeAgentLinks(), basename], ['commands', opencodeCommandLinks(), commandLinkName]] as [string, Map<string, string>, (target: string) => string][]) {
     for (const [name, target] of links) link(join(oc, dir, name), target);
     for (const p of removeStaleFrameworkLinks(join(oc, dir), new Set(links.keys()), nameOf)) removed.add(p);
@@ -479,24 +448,22 @@ function agyHooksStep() {
   const file = agyHooksFile(HOME);
   if (!existsSync(dirname(file))) return;
   section('agy');
-  /** @type {Record<string, unknown>} */
-  let hooks = {};
-  try { if (existsSync(file)) hooks = JSON.parse(readFileSync(file, 'utf8')); }
-  catch (e) { const err = /** @type {Error} */ (e); say('conflict', file); console.error('bank: agy hooks:', err.message); conflicts++; return; }
-  if (!hooks || typeof hooks !== 'object' || Array.isArray(hooks)) { say('conflict', file); console.error('bank: agy hooks: not a JSON object'); conflicts++; return; }
+  let parsed: unknown = {};
+  try { if (existsSync(file)) parsed = JSON.parse(readFileSync(file, 'utf8')); }
+  catch (e) { const err = (e as Error); say('conflict', file); console.error('bank: agy hooks:', err.message); conflicts++; return; }
+  if (!isRecord(parsed)) { say('conflict', file); console.error('bank: agy hooks: not a JSON object'); conflicts++; return; }
+  const hooks = parsed;
   const spec = agyHookSpec();
   if (JSON.stringify(hooks[AGY_HOOK_KEY]) === JSON.stringify(spec)) { say('ok', file); return; }
   if (dryMode) { say('would update', file); return; }
   hooks[AGY_HOOK_KEY] = spec;
   try { writeFileSync(file, JSON.stringify(hooks, null, 2) + '\n'); say('updated', file); }
-  catch (e) { const err = /** @type {Error} */ (e); say('failed', file); console.error('bank: agy hooks:', err.message); conflicts++; }
+  catch (e) { const err = (e as Error); say('failed', file); console.error('bank: agy hooks:', err.message); conflicts++; }
 }
 
-/** @param {string} [cfgDir] */
-export const setupLockDir = (cfgDir = CFG) => join(cfgDir, 'setup-lock');
+export const setupLockDir = (cfgDir: string = CFG) => join(cfgDir, 'setup-lock');
 
-/** @template T @param {() => Promise<T>} fn @returns {Promise<T>} */
-async function withSetupLock(fn) {
+async function withSetupLock<T>(fn: () => Promise<T>): Promise<T> {
   const dir = setupLockDir();
   const waitMs = cfg('timeouts.setup_lock_wait_ms');
   const staleMs = cfg('timeouts.lock_stale_ms');
@@ -542,8 +509,7 @@ async function runSetup() {
   return conflicts || bad ? 1 : 0;
 }
 
-/** @param {string[]} [args] */
-export async function setup(args = []) {
+export async function setup(args: string[] = []): Promise<number> {
   const extra = args.filter(a => a !== '--dry');
   if (extra.length) { console.error(usageError('setup', `bank: setup: unknown argument ${extra[0]}`)); return 2; }
   dryMode = args.includes('--dry');

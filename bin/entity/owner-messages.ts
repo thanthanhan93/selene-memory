@@ -166,7 +166,7 @@ function filterOwnerMessages(rows: unknown) {
     const hasTime = Number.isFinite(r.ms);
     const ms = hasTime ? Number(r.ms) : 0;
     const at = hasTime ? new Date(ms).toISOString() : null;
-    kept.push({ ...r, ms, at, d: hasTime ? at.slice(0, 16) : '' });
+    kept.push({ ...r, ms, at, d: at ? at.slice(0, 16) : '' });
   }
   kept.sort((a, b) => a.ms - b.ms);
   return kept.map((r, i) => ({
@@ -514,7 +514,7 @@ export function readOwnerMessages({ inGroup, sinceMs = 0, untilMs = Date.now() +
     if (!retrySince.has(key)) retrySince.set(key, floor);
     else {
       const prev = retrySince.get(key);
-      if (prev === null || floor === null) retrySince.set(key, null);
+      if (prev === null || prev === undefined || floor === null) retrySince.set(key, null);
       else retrySince.set(key, Math.min(prev, floor));
     }
     if (r.cli === 'claude') retryClaude.add(r.sid);

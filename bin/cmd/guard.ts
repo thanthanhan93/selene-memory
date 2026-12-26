@@ -1,6 +1,6 @@
 // Router for `bank guard`: `run` is the hook hot path (silent, exit 0), the other subs load their feature lazily.
 import { BANK, ROOT } from '../infra/roots.ts';
-import { usageError } from '../infra/help.ts';
+import { usageError, type CommandEntry } from '../infra/help.ts';
 import { readStdin } from '../infra/stdin.ts';
 
 const SUBS = {
@@ -10,16 +10,14 @@ const SUBS = {
 
 const USAGE = 'usage: bank guard <run|list|show> ...';
 
-/** @param {string[]} args */
-function parseRun(args) {
+function parseRun(args: string[]) {
   const i = args.indexOf('--cli'), skip = i >= 0 ? i + 1 : -1;
   const cli = i >= 0 ? args[i + 1] : undefined;
   const moment = args.find((a, j) => !a.startsWith('--') && j !== skip);
   return { moment, cli };
 }
 
-/** @param {string[]} args */
-async function guardRun(args) {
+async function guardRun(args: string[]) {
   try {
     const { moment, cli } = parseRun(args);
     if (!moment || !cli || cli.startsWith('--')) return 0;
@@ -32,10 +30,9 @@ async function guardRun(args) {
   return 0;
 }
 
-export default {
+const command: CommandEntry = {
   needsBank: false,
   stdin: false,
-  /** @param {string[]} args */
   async run(args) {
     const [sub, ...rest] = args;
     if (sub === 'run') return guardRun(rest);
@@ -43,11 +40,14 @@ export default {
       console.error(usageError('guard', USAGE));
       return 2;
     }
+    const subName = sub as 'list' | 'show';
     try {
-      return await (await SUBS[sub]()).main(rest, { bank: BANK, root: ROOT });
+      return await (await SUBS[subName]()).main(rest, { bank: BANK, root: ROOT });
     } catch (e) {
-      console.error(`bank: guard ${sub}: ${(e as Error).message}`);
+      console.error(`bank: guard ${subName}: ${(e as Error).message}`);
       return 1;
     }
   },
 };
+
+export default command;
