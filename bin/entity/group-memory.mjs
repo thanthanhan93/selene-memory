@@ -225,14 +225,6 @@ export function clearProcessedInbox(name, rawSnapshot, bank = BANK) {
   });
 }
 
-function writeCases(name, cases, bank) {
-  const f = casesPath(name, bank);
-  mkdirSync(dirname(f), { recursive: true });
-  const tmp = `${f}.tmp-${process.pid}`;
-  writeFileSync(tmp, cases.map(c => JSON.stringify(c)).join('\n') + (cases.length ? '\n' : ''));
-  renameSync(tmp, f);
-}
-
 /** @param {{ path: string, content: string }[]} writes */
 function replaceFilesTogether(writes) {
   const files = writes.map(w => {
@@ -272,35 +264,6 @@ function replaceFilesTogether(writes) {
 }
 
 const normText = s => String(s ?? '').trim().toLowerCase().replace(/\s+/g, ' ');
-const droppedMatch = (c, text, lesson) => {
-  const ct = normText(c.text), cl = normText(c.lesson), nt = normText(text), nl = normText(lesson);
-  return (ct !== '' && (ct === nt || ct === nl)) || (cl !== '' && (cl === nt || cl === nl));
-};
-
-/** @param {string} name @param {{ text?: string, lesson?: string, at?: string, status?: string }} [spec] @param {string} [bank] */
-export function recordCase(name, { text = '', lesson = '', at, status = 'active' } = {}, bank = BANK) {
-  const cases = readCases(name, bank);
-  const nt = normText(text);
-  const nl = normText(lesson);
-  const dropped = cases.find(c => c && c.status === 'dropped' && droppedMatch(c, text, lesson));
-  if (dropped) return dropped;
-  const active = cases.find(c => c && c.status !== 'dropped' && (
-    nt !== ''
-      ? normText(c.text) === nt
-      : normText(c.text) === '' && nl !== '' && normText(c.lesson) === nl
-  ));
-  if (active) {
-    active.count = (Number(active.count) || 1) + 1;
-    active.at = at;
-    active.lesson = lesson;
-    writeCases(name, cases, bank);
-    return active;
-  }
-  const entry = { at, text, lesson, count: 1, status };
-  cases.push(entry);
-  writeCases(name, cases, bank);
-  return entry;
-}
 
 const normLine = s => normText(String(s).replace(/^-\s+/, ''));
 /** @param {Array<Record<string, any>>} cases @param {string} line */
@@ -317,10 +280,6 @@ export function findDroppedCase(cases, line) {
     }
   }
   return null;
-}
-
-export function isDroppedLine(cases, line) {
-  return Boolean(findDroppedCase(cases, line));
 }
 
 function readDropTarget(path, rel) {

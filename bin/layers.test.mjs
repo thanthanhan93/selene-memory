@@ -29,8 +29,6 @@ export const EXPORT_ALLOWLIST = [
   { file: 'bin/entity/bot.mjs', name: 'BOT_SOUL_GENERATED_LINE', reason: 'test asserts generated SOUL header text' },
   { file: 'bin/entity/bot.mjs', name: 'readBotConfig', reason: 'test verifies bot config parsing and defaults' },
   { file: 'bin/entity/group-memory.mjs', name: 'readInbox', reason: 'test checks malformed inbox lines are skipped' },
-  { file: 'bin/entity/group-memory.mjs', name: 'recordCase', reason: 'kept for backward compatibility and existing tests/data' },
-  { file: 'bin/entity/group-memory.mjs', name: 'isDroppedLine', reason: 'kept for backward compatibility; delegates to findDroppedCase' },
   { file: 'bin/entity/guard-lint.mjs', name: 'witnessProblem', reason: 'test checks witness validation rules directly' },
   { file: 'bin/entity/guard-signal.mjs', name: 'SIGNAL_KINDS', reason: GUARD_SIGNAL_REASON },
   { file: 'bin/entity/guard-signal.mjs', name: 'DETAIL_MAX', reason: GUARD_SIGNAL_REASON },

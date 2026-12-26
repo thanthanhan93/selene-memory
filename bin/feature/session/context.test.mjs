@@ -594,5 +594,5 @@ test('context rules with no bank explains the fix on stderr only and exits 0', (
   const r = spawnBank(['context', 'rules'], { env: envOf(base, bank), cwd: base });
   assert.equal(r.status, 0);
   assert.equal(r.stdout, '');
-  assert.equal(r.stderr, `bank: no bank at ${bank}; clone luna-knowledge-bank there or set MEMORY_BANK\n`);
+  assert.equal(r.stderr, `bank: no bank at ${bank}; clone selene-bank there or set MEMORY_BANK\n`);
 });
