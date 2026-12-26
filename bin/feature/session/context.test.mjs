@@ -6,7 +6,13 @@ import { SCRIPT, mkrepo, put, spawnBank, tmp } from '../../testkit.mjs';
 import { spawnProc } from '../../testkit/proc.mjs';
 import { writeRoleEntry } from '../../entity/role-map.mjs';
 
-const envOf = (home, bank, extra = {}) => ({ ...process.env, HOME: home, MEMORY_BANK: bank, ...extra });
+const STUB_BIN = tmp('ctx-stub-');
+const STUB_LOG = join(STUB_BIN, 'stub.log');
+writeFileSync(join(STUB_BIN, 'gh'), `#!/bin/sh\nprintf 'gh %s\\n' "$*" >> "${STUB_LOG}"\nexit 1\n`, { mode: 0o755 });
+writeFileSync(join(STUB_BIN, 'orca'), `#!/bin/sh\nprintf 'orca %s\\n' "$*" >> "${STUB_LOG}"\nexit 1\n`, { mode: 0o755 });
+process.env.PATH = `${STUB_BIN}:${process.env.PATH}`;
+
+const envOf = (home, bank, extra = {}) => ({ ...process.env, HOME: home, MEMORY_BANK: bank, BANK_ORCA_TIMEOUT_MS: '30000', ...extra });
 const markSpawning = bank => put(bank, '.cache/role-map-spawning', `${new Date().toISOString()}\n`);
 const section = (heading, marker, n, width) => `${heading}\n` + Array.from({ length: n }, (_, i) => `- ${marker} line ${i} ${'x'.repeat(width)}`).join('\n') + '\n';
 
@@ -22,8 +28,8 @@ function fixture(prefix) {
 
 function fakeOrca(dir, workers) {
   mkdirSync(dir, { recursive: true });
-  const bin = join(dir, 'orca');
-  writeFileSync(bin, `#!/bin/sh\ncat <<'EOF'\n${JSON.stringify({ ok: true, result: { workers } })}\nEOF\n`);
+  const bin = join(dir, 'orca'), log = join(dir, 'orca.log');
+  writeFileSync(bin, `#!/bin/sh\nprintf '%s\\n' "$*" >> "${log}"\ncat <<'EOF'\n${JSON.stringify({ ok: true, result: { workers } })}\nEOF\n`);
   chmodSync(bin, 0o755);
   return dir;
 }
@@ -326,6 +332,7 @@ test('missing bank prints nothing exit 0; usage and errors keep exact exit codes
 });
 
 test('role resolution: lead and worker handles, fail-open miss logging, session-handle map, and delayed registration poll', async t => {
+  writeFileSync(STUB_LOG, '');
   const { home, bank, repo } = fixture('ctx-roles-');
   put(bank, 'me.md', '## Replies\n- ME_REPLY\n\n## Before acting\n- ME_WORK\n');
   put(bank, 'groups/cds/guide.md', '## Guide\n- GUIDE_LINE\n');
@@ -402,6 +409,7 @@ test('role resolution: lead and worker handles, fail-open miss logging, session-
   assert.equal(roleMiss.status, 0);
   assert.deepEqual(json(roleMiss), { hit: false, role: null, mode: 'main' });
   assert.equal(env.MEMORY_BANK, bank);
+  assert.match(readFileSync(STUB_LOG, 'utf8'), /^orca orchestration worker-list --limit 100 --full --json$/m);
 });
 
 test('Orca dispatched and pending workers default to worker context; unmatched pending, bots and owners stay main', () => {
@@ -471,6 +479,9 @@ test('Orca dispatched and pending workers default to worker context; unmatched p
   assert.match(run(['context', 'glossary'], botEnv, botCwd).stdout, /ME_REPLY_MARK/);
   assert.match(run(['context', 'protocol', '--part', '1'], botEnv, botCwd).stdout, /# Group memory protocol/);
   assert.match(run(['context', 'glossary', '--inbox'], botEnv, botCwd).stdout, /INBOX_MARK/);
+  const orcaLog = join(binDir, 'orca.log');
+  assert.ok(existsSync(orcaLog), 'orca calls recorded by fake stub');
+  assert.match(readFileSync(orcaLog, 'utf8'), /^orchestration worker-list --limit 100 --full --json$/m);
 });
 
 test('bots: OneBot one group, Orcafy multi group, static Reviewer worker mode, and repo outside every group', () => {
@@ -570,7 +581,9 @@ test('context lead loads dropped me sections and inbox only for a promoted worke
   assert.equal(started.stdout, '');
 
   const promoted = { ...env, ORCA_TERMINAL_HANDLE: 'term_promoted_lead', ORCA_AGENT_LAUNCH: 'launch-worker-first' };
-  assert.equal(JSON.parse(spawnBank(['context', 'role'], { env: promoted, cwd: repo }).stdout).mode, 'worker');
+  const promotedRole = spawnBank(['context', 'role'], { env: promoted, cwd: repo });
+  assert.equal(promotedRole.status, 0, promotedRole.stderr);
+  assert.equal(JSON.parse(promotedRole.stdout).mode, 'worker', promotedRole.stderr);
   const leadPromo = spawnBank(['context', 'lead'], { env: promoted, cwd: repo });
   assert.equal(leadPromo.status, 0, leadPromo.stderr);
   assert.match(leadPromo.stdout, /# Group memory protocol/);
@@ -586,6 +599,9 @@ test('context lead loads dropped me sections and inbox only for a promoted worke
   assert.match(spawnBank(['context', 'protocol', '--part', '1'], { env: promoted, cwd: repo }).stdout, /# Group memory protocol/);
   assert.match(spawnBank(['context', 'glossary', '--inbox'], { env: promoted, cwd: repo }).stdout, /INBOX_LEAD/);
   assert.equal(spawnBank(['context', 'lead'], { env: promoted, cwd: repo }).stdout, '');
+  const orcaLog = join(binDir, 'orca.log');
+  assert.ok(existsSync(orcaLog), 'orca calls recorded by fake stub');
+  assert.match(readFileSync(orcaLog, 'utf8'), /^orchestration worker-list --limit 100 --full --json$/m);
 });
 
 test('context rules with no bank explains the fix on stderr only and exits 0', () => {

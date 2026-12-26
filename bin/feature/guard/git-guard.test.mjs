@@ -1,12 +1,18 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { dirname, join } from 'node:path';
+import { existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { SCRIPT, tmp, g, mkrepo } from '../../testkit.mjs';
 import { KINDS } from '../../entity/backlog.mjs';
 
-test('git-guard: blocks checkout/switch away from main in main checkout, allows in worktrees, file restore, self-switch; allows push on main and in worktree without gh stub', () => {
+const STUB_BIN = tmp('gg-stub-');
+const STUB_LOG = join(STUB_BIN, 'stub.log');
+writeFileSync(join(STUB_BIN, 'gh'), `#!/bin/sh\nprintf 'gh %s\\n' "$*" >> "${STUB_LOG}"\nexit 1\n`, { mode: 0o755 });
+writeFileSync(join(STUB_BIN, 'orca'), `#!/bin/sh\nprintf 'orca %s\\n' "$*" >> "${STUB_LOG}"\nexit 1\n`, { mode: 0o755 });
+process.env.PATH = `${STUB_BIN}:${process.env.PATH}`;
+
+test('git-guard: blocks checkout/switch away from main in main checkout, allows in worktrees, file restore, self-switch; allows push on main and in worktree through the gh stub', () => {
   const repo = mkrepo('r', 'main');
   const wt = join(tmp(), 'wt');
   g(repo, 'worktree', 'add', '-q', wt, '-b', 'feat');
@@ -36,6 +42,8 @@ test('git-guard: blocks checkout/switch away from main in main checkout, allows 
   assert.equal(bad.status, 0); assert.equal(bad.stdout, '');
   assert.equal(hook('git push', repo), '');
   assert.equal(hook('git push', wt), '');
+  assert.ok(existsSync(STUB_LOG), 'gh calls recorded in stub log');
+  assert.match(readFileSync(STUB_LOG, 'utf8'), /^gh pr list --head feat --state all --json number,state,baseRefName,mergedAt$/m);
   isDeny(hook('echo hi && git switch feat', repo), /main checkout stays on main/);
 });
 
@@ -80,7 +88,7 @@ test('git-guard: push is denied only when gh lists a MERGED PR and no OPEN one; 
   const pr = (...states) => JSON.stringify(states.map((state, i) => ({ number: i + 1, state, baseRefName: 'main', mergedAt: state === 'MERGED' ? '2026-11-01T00:00:00Z' : null })));
   /** @param {string} json @param {string} cwd @param {string} [command] @param {Record<string, string>} [env] */
   const push = (json, cwd, command = 'git push', env = {}) => {
-    const r = spawnSync('node', [SCRIPT, 'git-guard'], {
+    const r = spawnSync(process.execPath, [SCRIPT, 'git-guard'], {
       input: JSON.stringify({ hook_event_name: 'PreToolUse', tool_name: 'Bash', tool_input: { command }, cwd }),
       env: { ...process.env, PATH: `${shim}:${process.env.PATH}`, GH_JSON: json, ...env },
       encoding: 'utf8'
@@ -99,7 +107,11 @@ test('git-guard: push is denied only when gh lists a MERGED PR and no OPEN one; 
   assert.notEqual(push(pr('MERGED', 'CLOSED'), wt), '', 'merged plus closed, no open: denies (changed from allow)');
   assert.equal(push('not json', wt), '', 'gh failure allows');
   assert.equal(push(pr('MERGED'), repo), '', 'main branch is never gh-checked');
-  assert.equal(push(pr('MERGED'), wt, 'git push', { PATH: dirname(process.execPath) + ':/usr/bin:/bin' }), '', 'gh missing from PATH allows');
+  const gitPath = process.env.PATH.split(':').map(d => join(d, 'git')).find(p => existsSync(p)) || '';
+  assert.ok(gitPath, 'git resolved on the test PATH');
+  const isolated = tmp('gg-path-');
+  symlinkSync(gitPath, join(isolated, 'git'));
+  assert.equal(push(pr('MERGED'), wt, 'git push', { PATH: isolated }), '', 'gh missing from PATH allows');
   rmSync(argsLog, { force: true });
   assert.equal(push(pr('MERGED'), dash), '', 'branch starting with - allows');
   assert.equal(existsSync(argsLog), false, 'branch starting with - never spawns gh');

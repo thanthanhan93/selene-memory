@@ -28,7 +28,7 @@ const agyDir = (input = {}) => {
   return join(homedir(), '.gemini', 'antigravity-cli');
 };
 
-const reportError = (cwd, prefix, detail) => {
+const reportError = (prefix, detail) => {
   const msg = String(detail ?? '').replace(/\s+/g, ' ').trim();
   console.error(prefix, msg);
 };
@@ -279,7 +279,7 @@ async function main() {
   const raw = await new Promise(ok => { let s = ''; process.stdin.setEncoding('utf8'); process.stdin.on('data', x => s += x); process.stdin.on('end', () => ok(s)); });
   const input = parse(raw);
   if (process.env.BANK_DUMP_EVENTS) {
-    try { mkdirSync(process.env.BANK_DUMP_EVENTS, { recursive: true }); writeFileSync(join(process.env.BANK_DUMP_EVENTS, `${Date.now()}-${process.pid}.json`), JSON.stringify(input, null, 2)); } catch (e) { reportError(input.cwd, 'bank: event dump:', e.message); }
+    try { mkdirSync(process.env.BANK_DUMP_EVENTS, { recursive: true }); writeFileSync(join(process.env.BANK_DUMP_EVENTS, `${Date.now()}-${process.pid}.json`), JSON.stringify(input, null, 2)); } catch (e) { reportError('bank: event dump:', e.message); }
   }
   const handler = HANDLERS[input.hookEventName], c0 = adapterCfg();
   if (!handler || c0 === null) return;
@@ -288,7 +288,7 @@ async function main() {
     const extraWait = process.env.ORCA_TERMINAL_HANDLE && process.env.ORCA_AGENT_LAUNCH && argv[0] === 'context' ? (Number(process.env.BANK_ROLE_MAP_WAIT_MS) || c0.roleWaitMs) : 0;
     const timeout = (Number(process.env.BANK_ADAPTER_TIMEOUT_MS) || c0.adapterMs) + extraWait;
     return new Promise(ok => {
-      const c = execFile(process.execPath, [script, ...argv], { cwd: input.cwd || process.cwd(), timeout }, (e, out) => { if (e) reportError(input.cwd, 'bank:', `${argv[0]}: ${e.message}`); ok(e ? '' : out.trim()); });
+      const c = execFile(process.execPath, [script, ...argv], { cwd: input.cwd || process.cwd(), timeout }, (e, out) => { if (e) reportError('bank:', `${argv[0]}: ${e.message}`); ok(e ? '' : out.trim()); });
       c.stdin.on('error', () => {});
       c.stdin.end(JSON.stringify(ev));
     });
@@ -297,7 +297,7 @@ async function main() {
   try {
     reply = await handler({ run, ev, input });
   } catch (e) {
-    reportError(input.cwd, 'bank: adapter:', e instanceof Error ? e.message : e);
+    reportError('bank: adapter:', e instanceof Error ? e.message : e);
   }
   if (reply) process.stdout.write(JSON.stringify(reply));
 }

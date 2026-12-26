@@ -280,6 +280,45 @@ test('ledger filters: --action, --role, and --item <KEY>', () => {
   assert.doesNotMatch(byDroppedKey.stdout, /added|reviewed/);
 });
 
+test('ledger add --item <KEY> stores the full item id; an unknown key is stored as given', () => {
+  const { bank, repo, proj } = makeEnvSandbox();
+  const bd = join(bank, 'work', proj, 'backlog');
+  mkdirSync(bd, { recursive: true });
+  writeFileSync(join(bd, 'sm-23-fix-ledger.md'), '---\nkey: SM-23\nkind: fix\nstatus: ready\n---\n# Fix ledger\n');
+  const env = cleanCliEnv(bank);
+
+  const addKey = runBank(['ledger', 'add', '--action', 'review', '--item', 'SM-23', '--detail', 'by key'], { cwd: repo, env });
+  assert.equal(addKey.status, 0, addKey.stderr);
+  const rows = readActions({ project: proj, bank });
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0].item, 'sm-23-fix-ledger');
+
+  for (const item of ['SM-23', 'sm-23-fix-ledger']) {
+    const read = runBank(['ledger', '--item', item], { cwd: repo, env });
+    assert.equal(read.status, 0, read.stderr);
+    assert.match(read.stdout, /by key/, item);
+  }
+
+  const addUnknown = runBank(['ledger', 'add', '--action', 'note', '--item', 'NO-SUCH-99', '--detail', 'unknown kept'], { cwd: repo, env });
+  assert.equal(addUnknown.status, 0, addUnknown.stderr);
+  const all = readActions({ project: proj, bank });
+  assert.equal(all.length, 2);
+  assert.equal(all.find(r => r.detail === 'unknown kept')?.item, 'NO-SUCH-99');
+});
+
+test('ledger add still records the item as given when item lookup fails', () => {
+  const { bank, repo, proj } = makeEnvSandbox();
+  const wd = join(bank, 'work', proj);
+  mkdirSync(wd, { recursive: true });
+  writeFileSync(join(wd, 'backlog'), 'not a directory\n');
+  const r = runBank(['ledger', 'add', '--action', 'note', '--item', 'SM-23', '--detail', 'lookup failed'], { cwd: repo, env: cleanCliEnv(bank) });
+  assert.equal(r.status, 0, r.stderr);
+  const rows = readActions({ project: proj, bank });
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0].item, 'SM-23');
+  assert.equal(rows[0].detail, 'lookup failed');
+});
+
 test('ledger add exits 2 outside a repo or on bad project name, and exits 0 silently on missing bank', () => {
   const { root, bank } = makeEnvSandbox();
   const outside = tmp();
