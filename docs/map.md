@@ -8,7 +8,7 @@ In a worktree run `node bin/bank.mjs`; the installed `bank` runs the linked chec
 
 Run one test: `HOME=$(mktemp -d) MEMORY_BANK=$(mktemp -d) node --test <file>`. Full suite: `npm test`.
 
-| task | start at | verify |
+| task | read first | verify |
 | --- | --- | --- |
 | Add a CLI command or flag | `bin/registry.mjs` (`COMMANDS`) | `bin/help.test.mjs` |
 | Backlog verbs, ticket close | `bin/feature/work/backlog.mjs` | `bin/feature/work/backlog.test.mjs` |
@@ -17,7 +17,7 @@ Run one test: `HOME=$(mktemp -d) MEMORY_BANK=$(mktemp -d) node --test <file>`. F
 | Hook or adapter wiring | `hooks/hooks.json` | `adapters/claude/hooks.test.mjs` |
 | Add or change a guard | `prompts/protocol/guard.md` | `node bin/bank.mjs check` |
 | Group learn | `bin/feature/group/learn.mjs` | `bin/feature/group/learn.test.mjs` |
-| Group proposals, decide | `bin/feature/group/proposals.mjs` | `bin/feature/group/proposals.test.mjs` |
+| Group proposals, decide, report | `bin/feature/group/proposals.mjs`, `bin/feature/group/report.mjs` | `bin/feature/group/proposals.test.mjs`, `bin/feature/group/report.test.mjs` |
 | Search, sync, check | `bin/feature/bank/` | the matching `bin/feature/bank/*.test.mjs` |
 | Setup, uninstall | `bin/feature/setup/setup.mjs` | `bin/feature/setup/setup.test.mjs` |
 | pstack playbook | `prompts/pstack/bank.md` | the check in [pstack standards](policies/pstack-integration-standards.md) |
@@ -50,7 +50,7 @@ Behaviour is in `bin/`; the adapters and the Orca plugin are front ends to it.
 - **Ledger:** tool, subagent and stop hooks → `bank ledger-hook` → `processLedgerHook` → `appendAction` → `work/<p>/ledger/`. [Spec](spec/memory/README.md#5-ledger-roles-and-hooks)
 - **Bank sync:** session end (agy: every `Stop`) → `bank sync --bg` → `syncBank` → secret scan, commit, rebase, push. [Spec](spec/memory/README.md#9-sync)
 - **Ticket close:** `bank backlog sync` → `syncBacklog` → `gh` finds the merged PR → `closeItem` → `done/`. [Spec](spec/memory/README.md#4-backlog-sync)
-- **Group learn:** `bank group learn` → `runLearn` → `readOwnerMessages` → `scanMessages` → `sortDirectives` → `applyDirectives` → cases, `groups/learn/`, and guide and howto only with `autoApply`; later `group decide` → `applyDecisionsBatch`. [Spec](spec/memory/README.md#group-learn)
+- **Group learn:** `bank group learn` → `runLearn` → `learnGroup` → `readOwnerMessages` → `scanMessages` → `sortDirectives` → `applyPoints` (propose-only: `proposeOnly: true`); writes evidence (`owner-evidence/`), `group-learn/events-state.json`, `group-learn/incidents.jsonl`, `group-learn/receipts/`, and `groups/learn/`; `bank group report` → `runReport` summarizes them; later `group decide` → `applyDecisionsBatch`. [Owner events](owner-events-contract.md), [Spec](spec/memory/README.md#group-learn)
 - **Plugin:** `plugin/worker.mjs` handlers → `plugin/lib/` → `bin/entity/`; a ticket move runs `bank backlog status`. [Spec](spec/plugin/README.md)
 
 ## Data and storage layout
@@ -63,7 +63,7 @@ Behaviour is in `bin/`; the adapters and the Orca plugin are front ends to it.
 | `<bank>/work/<p>/log/` | session logs | `bin/entity/log.mjs`, `bin/entity/log-list.mjs` |
 | `<bank>/me.md`, `groups/<g>/` | `group.json`, `guide.md`, `howto/`, `inbox.jsonl`, `cases.jsonl` | `bin/entity/group-memory.mjs` |
 | `<bank>/groups/learn/<day>.jsonl` | proposals and decisions | `bin/entity/learn-proposals.mjs`, `bin/entity/learn-decisions.mjs` |
-| `<bank>/.cache/` | rebuildable or local state: search db, sync cache, role map, guard signals and state, learn cursor, locks | `bin/entity/cache.mjs` and the writing entity |
+| `<bank>/.cache/` | rebuildable or local state: search db, sync cache, role map, guard signals and state, learn cursor, `owner-evidence/<16-hex>.json`, `group-learn/events-state.json`, `group-learn/incidents.jsonl`, `group-learn/receipts/<date>-<runId>.json`, `learn-index.json`, locks | `bin/entity/cache.mjs` and the writing entity |
 | `~/.config/luna-bank/` | `framework` and `bank` links, staged `plugin-source`, bot SOUL hashes | `bin/feature/setup/` |
 
 `<p>` is the main checkout's folder name (`project()` in `bin/infra/git.mjs`), so all worktrees of a repo share it.
@@ -84,4 +84,5 @@ Behaviour is in `bin/`; the adapters and the Orca plugin are front ends to it.
 - A new file the plugin board reads must be added to `bankFingerprint` (`plugin/lib/rev.mjs`), or the status bar and board do not refresh.
 - `prompts/skills/utility/gemini-research/scripts/ask-gemini.mjs` is a symlink; edit `tools/ask-gemini/`.
 - A test-only export needs an `EXPORT_ALLOWLIST` entry in `bin/layers.test.mjs`.
+- `bin/feature/group/schedule.mjs` points to `prompts/learn/cron.md` (the old morning prompt was removed).
 - Usage errors go through `usageError` (`bin/infra/help.mjs`) and exit 2 (`bank context` exits 0, `sync --msg` without a path exits 1); a hook command that fails while handling its event exits 0, bad arguments still exit 2.
