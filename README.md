@@ -5,7 +5,7 @@ Group memory bank CLI (`bank`): shared group context, inbox and lesson drop, sea
 ## Prerequisites
 
 - Node.js >= 22.5 and `git` on `PATH`.
-- Optional CLIs: Claude Code (`claude` on `PATH`, config at `~/.claude` or `$CLAUDE_CONFIG_DIR`), opencode (config at `~/.config/opencode`), agy (config at `~/.gemini`). `bank setup` wires each one whose folder or binary it finds and skips the rest.
+- Optional CLIs: Claude Code (`claude` on `PATH`, config at `~/.claude` or `$CLAUDE_CONFIG_DIR`), opencode (config at `~/.config/opencode`), agy (config at `~/.gemini`). `bank setup` always creates `~/.claude/CLAUDE.md` and the Claude skill links; the `claude` binary only runs the Claude and pstack plugin install commands (setup prints those commands when it is missing). It wires opencode only when `~/.config/opencode` exists and agy only when `~/.gemini` exists.
 
 ## Install
 
