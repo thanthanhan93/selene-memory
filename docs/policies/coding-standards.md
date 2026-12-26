@@ -21,7 +21,7 @@ Scope: `bin/`, `tools/`, `plugin/`. Reviewers and implementers check code agains
 - A `bin/cmd/` file is a thin descriptor that imports only `feature/`; `bin/registry.mjs` owns command names, help lines and the descriptor shape; a new command is one descriptor + one domain module.
 - `bin/feature/` is one folder per domain; a domain imports lower layers, never the `bin/feature/` root. The only cross-domain edges are `bank/check` -> `guard`, `bank/check` -> `session` and `setup` -> `bank/check`. Code two domains share moves down to `entity/`.
 - `bin/` never imports `plugin/`.
-- `plugin/` (`plugin/lib/`, `plugin/ui/`): its worker reads files only under `groups/`, `knowledge/` and bank-root `me.md` (read-only) for the Bank view, hides `groups/learn/`, changes tickets only through `bank backlog status`, and imports `bin/entity/` and `bin/infra/` with no second parser.
+- `plugin/` (`plugin/lib/`, `plugin/ui/`): the Bank view (`files`, `file`, `bankSearch`, `openFile`) is read-only, reads only `groups/`, `knowledge/` and bank-root `me.md`, and hides `groups/learn/`; Hoc (`learnDays`, `learnDay`, `learnFile`, `learnSearch`, `learnDecide`, `learnApplyRecs`) reads `groups/learn/` and git history of `me.md`, `groups/<group>/guide.md` and `groups/<group>/howto/<name>.md`, and writes those targets plus `groups/<group>/cases.jsonl` and the decision on `learnDecide`/`learnApplyRecs` only through `applyDecisionsBatch` in `bin/entity/learn-decisions.mjs`. The worker changes tickets only through `bank backlog status` and imports `bin/entity/` and `bin/infra/` with no second parser.
 - `bin/layers.test.mjs` enforces the layer direction, the cross-domain edges, the allowed `bin/` folders and the unused and test-only export checks.
 
 ### Tools
