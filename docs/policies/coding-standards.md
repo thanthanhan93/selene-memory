@@ -42,6 +42,7 @@ A tool is a script a developer, CI or an agent runs from the checkout; the bank 
 - Lint: CI step `Lint` in `.github/workflows/ci.yml` runs `node_modules/.bin/eslint .` and fails on any error; the rule set is the six rules in `eslint.config.mjs`.
 
 ## Comments
+- Every non-test production file under `bin/` starts with one line `// <what this file owns or does>.` (line 2 after a shebang).
 - Keep only: external dependency, platform or protocol rules with their source; public API doc comments; legal headers, `prettier-ignore`, and issue/RFC links.
 - Fix everything else by rename, extract or type, never by a comment; review rejects trailing comments, narration and commented-out code.
 

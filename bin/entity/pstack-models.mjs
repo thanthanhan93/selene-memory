@@ -1,4 +1,4 @@
-// pstack-models entity: the one owner of prompts/pstack/models.md and the Roles/Presets in prompts/protocol/dispatch.md (parse, render sheets, registry lint), plus prompts/pstack/version.
+// pstack-models entity: the one owner of prompts/pstack/models.md, the dispatch Roles/Presets and prompts/pstack/version.
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { mds, safePath } from '../infra/fs.mjs';

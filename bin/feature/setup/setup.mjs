@@ -1,3 +1,4 @@
+// Setup command: installs bank links, hooks, skills, plugins and pstack into the supported CLIs.
 import { existsSync, lstatSync, mkdirSync, readdirSync, readlinkSync, realpathSync, rmdirSync, symlinkSync, unlinkSync, readFileSync, writeFileSync } from 'node:fs';
 import { basename, join, dirname, resolve, sep } from 'node:path';
 import { spawnSync } from 'node:child_process';

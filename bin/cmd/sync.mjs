@@ -1,3 +1,4 @@
+// Command descriptor for `bank sync`: parses --msg and --bg and runs the bank sync.
 import { usageError } from '../infra/help.mjs';
 
 export default {

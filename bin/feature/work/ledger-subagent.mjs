@@ -1,3 +1,4 @@
+// Ledger subagent handlers: record subagent start, dispatch, stop and role rows.
 import { readdirSync } from 'node:fs';
 import { branch, project } from '../../infra/git.mjs';
 import { appendAction, GENERIC_ROLE, readActions, withLedgerLock } from '../../entity/action-ledger.mjs';

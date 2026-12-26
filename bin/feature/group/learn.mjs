@@ -1,3 +1,4 @@
+// Group learn: reads owner messages and inbox items, asks the model and writes proposals and reports.
 import { createHash, randomUUID } from 'node:crypto';
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';

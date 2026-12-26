@@ -1,4 +1,4 @@
-// Guard match prefilter: owns the `match-*` field names and the prefilter semantics. Used by: bin/feature/guard/guard-check.mjs, guard dispatcher.
+// Guard match prefilter: the one owner of the `match-*` field names and prefilter semantics.
 import { relative, matchesGlob } from 'node:path';
 import { MATCH_KEYS } from './guard.mjs';
 

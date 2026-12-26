@@ -1,3 +1,4 @@
+// Recent command: lists recent session logs across projects.
 import { existsSync } from 'node:fs';
 import { BANK, NO_BANK } from '../../infra/roots.mjs';
 import { cap } from '../../infra/fs.mjs';

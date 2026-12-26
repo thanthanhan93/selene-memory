@@ -1,3 +1,4 @@
+// Learn incidents entity: the one owner of correction incident records, classification and reads.
 import { createHash } from 'node:crypto';
 import { chmodSync, existsSync, mkdirSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';

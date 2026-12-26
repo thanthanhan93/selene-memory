@@ -1,3 +1,4 @@
+// Orca CLI infra: runs orca JSON calls with timeouts and parses their errors.
 import { execFile, execFileSync } from 'node:child_process';
 import { cfg } from './config.mjs';
 

@@ -1,4 +1,4 @@
-// Guard entity: the one owner of guards/<scope>/<id>/GUARD.md (declaration read, content-hash version), the cell map (routed moment and effect pairs) and the effect names.
+// Guard entity: the one owner of GUARD.md declarations, the cell map (routed moment and effect pairs) and the effect names.
 import { join } from 'node:path';
 import { readFileSync, existsSync } from 'node:fs';
 import { createHash } from 'node:crypto';

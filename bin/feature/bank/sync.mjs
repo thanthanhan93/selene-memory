@@ -1,3 +1,4 @@
+// Bank sync: commits and pushes bank changes with secret checks and a background mode.
 import { readFileSync, existsSync, rmSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { execFile as execFileCb } from 'node:child_process';

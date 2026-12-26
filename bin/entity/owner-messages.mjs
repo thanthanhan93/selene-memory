@@ -1,3 +1,4 @@
+// Owner messages entity: the one owner of reading owner messages from the Claude, opencode and agy stores.
 import { readFileSync, readdirSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { HOME } from '../infra/roots.mjs';

@@ -1,3 +1,4 @@
+// Git infra: runs git with config timeouts, reports failures and probes repo state.
 import { basename, dirname, resolve, sep } from 'node:path';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { existsSync, readdirSync, readFileSync, readlinkSync, realpathSync } from 'node:fs';

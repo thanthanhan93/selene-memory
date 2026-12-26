@@ -1,3 +1,4 @@
+// Group report: builds learn metrics from proposals, incidents, events and receipts.
 import { BANK } from '../../infra/roots.mjs';
 import { usageError } from '../../infra/help.mjs';
 import { listAllProposals } from '../../entity/learn-proposals.mjs';

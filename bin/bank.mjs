@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+// CLI entry point: resolves the command, loads its module and runs it.
 import { existsSync } from 'node:fs';
 import { COMMANDS } from './registry.mjs';
 import { formatMainHelp, formatCommandHelp, usageError } from './infra/help.mjs';

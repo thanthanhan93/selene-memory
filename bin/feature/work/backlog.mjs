@@ -1,3 +1,4 @@
+// Backlog command: implements the backlog subcommands over the backlog entity.
 import { existsSync, mkdirSync, writeFileSync, rmSync, linkSync, unlinkSync, readFileSync } from 'node:fs';
 import { join, relative } from 'node:path';
 import { randomUUID } from 'node:crypto';

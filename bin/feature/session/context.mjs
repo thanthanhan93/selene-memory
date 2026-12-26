@@ -1,3 +1,4 @@
+// Context command: prints session context blocks for agents, hooks and subagents.
 import { existsSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { BANK, NO_BANK } from '../../infra/roots.mjs';

@@ -1,3 +1,4 @@
+// Secrets infra: the one owner of secret patterns, hit scanning and redaction.
 /** @type {[string, RegExp][]} */
 export const SECRET_PATTERNS = [
   ['aws key', /\bAKIA[0-9A-Z]{16}\b/], ['github token', /\b(gh[pousr]_[A-Za-z0-9]{36,}|github_pat_\w{20,})/],

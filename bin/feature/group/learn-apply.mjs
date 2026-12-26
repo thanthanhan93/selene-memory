@@ -1,3 +1,4 @@
+// Group learn apply: resolves proposal points against guide and howto files and applies them.
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { guidePath, howtoDir, findDroppedCase, mePath } from '../../entity/group-memory.mjs';

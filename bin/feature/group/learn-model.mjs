@@ -1,3 +1,4 @@
+// Group learn model: owns prompt rendering, request size limits and model invocation for learn runs.
 import { createHash } from 'node:crypto';
 import { existsSync, lstatSync, mkdtempSync, readFileSync, realpathSync, rmSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';

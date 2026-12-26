@@ -1,3 +1,4 @@
+// Session log entity: the one owner of log file names, frontmatter close stamps and open/closed times.
 import { readFileSync, writeFileSync, existsSync } from 'node:fs';
 import { parse, setFm } from '../infra/frontmatter.mjs';
 

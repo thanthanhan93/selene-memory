@@ -1,4 +1,4 @@
-// Guard lint: the one owner of the GUARD.md lint messages. Used by: bank check.
+// Guard lint: the one owner of the GUARD.md lint messages.
 import { basename } from 'node:path';
 import { GUARD_FILE, CELLS, UNROUTED, EVENTS, EFFECTS, MATCH_KEYS, GUARD_ID_RE, GUARD_ID_MAX, GUARD_BODY_MAX } from './guard.mjs';
 import { fieldProblems } from './note.mjs';

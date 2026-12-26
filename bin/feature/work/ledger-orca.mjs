@@ -1,3 +1,4 @@
+// Ledger Orca handlers: record Orca agent launches, worker starts, worker done and PR opens.
 import { existsSync, readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { branch, project } from '../../infra/git.mjs';

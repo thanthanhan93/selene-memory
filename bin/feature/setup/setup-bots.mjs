@@ -1,3 +1,4 @@
+// Setup bots step: installs managed Orca bots and syncs their generated souls.
 import { createHash } from 'node:crypto';
 import { lstatSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';

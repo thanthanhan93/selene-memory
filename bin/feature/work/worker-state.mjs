@@ -1,3 +1,4 @@
+// Worker state: derives Orca worker states and flags from ledger rows, backlog items and Orca.
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { BANK } from '../../infra/roots.mjs';

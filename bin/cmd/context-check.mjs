@@ -1,3 +1,4 @@
+// Command descriptor for `bank context-check`: reads a hook event on stdin.
 import { contextCheck } from '../feature/session/context-check.mjs';
 import { usageError } from '../infra/help.mjs';
 

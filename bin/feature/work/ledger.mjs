@@ -1,3 +1,4 @@
+// Ledger command: queries ledger rows and appends one entry.
 import { existsSync } from 'node:fs';
 import { BANK, NO_BANK } from '../../infra/roots.mjs';
 import { project } from '../../infra/git.mjs';

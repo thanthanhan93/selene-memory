@@ -1,3 +1,4 @@
+// Command registry: the one owner of command names, help descriptors and lazy loaders.
 /** @typedef {import('./infra/help.mjs').CommandHelp} CommandHelp */
 
 /** @type {CommandHelp[]} */

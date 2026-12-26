@@ -1,3 +1,4 @@
+// Learn cursor entity: the one owner of group-learn cursor files, message fingerprints and issue dedupe.
 import { existsSync, readFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { join } from 'node:path';

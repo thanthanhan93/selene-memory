@@ -1,3 +1,4 @@
+// Group schedule: creates, updates, previews and removes the Orca morning learn schedule.
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { cfg } from '../../infra/config.mjs';

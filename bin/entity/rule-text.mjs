@@ -1,3 +1,4 @@
+// Rule text entity: the one owner of guide line matching, insertion and me.md section edits.
 const ME_LEARNED_HEADING = '## Newly learned';
 
 /** @param {unknown} s */

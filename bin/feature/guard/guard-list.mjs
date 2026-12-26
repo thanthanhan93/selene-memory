@@ -1,4 +1,4 @@
-// Guard list: prints one row per guard with its signal counts and last fire. Used by: bin/cmd/guard.mjs (lazy).
+// Guard list: prints one row per guard with its signal counts and last fire.
 import { existsSync } from 'node:fs';
 import { readGuards } from '../../entity/guard.mjs';
 import { readSignals } from '../../entity/guard-signal.mjs';

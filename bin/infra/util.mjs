@@ -1,3 +1,4 @@
+// Util infra: one-line text clipping and JSON read/write helpers.
 import { readFileSync } from 'node:fs';
 import { writeAtomic } from './fs.mjs';
 

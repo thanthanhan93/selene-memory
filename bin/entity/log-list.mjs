@@ -1,3 +1,4 @@
+// Session log list entity: the one owner of recent session log entries and lines.
 import { statSync } from 'node:fs';
 import { join } from 'node:path';
 import { BANK } from '../infra/roots.mjs';

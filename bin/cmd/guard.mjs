@@ -1,4 +1,4 @@
-// Router for `bank guard`: `run` is the hook hot path (silent, exit 0), the other subs load their feature lazily. Used by: bin/bank.mjs via bin/registry.mjs.
+// Router for `bank guard`: `run` is the hook hot path (silent, exit 0), the other subs load their feature lazily.
 import { BANK, ROOT } from '../infra/roots.mjs';
 import { usageError } from '../infra/help.mjs';
 import { readStdin } from '../infra/stdin.mjs';

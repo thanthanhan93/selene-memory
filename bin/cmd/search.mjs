@@ -1,3 +1,4 @@
+// Command descriptor for `bank search`: loads the search feature on first use.
 export default {
   needsBank: false,
   stdin: false,

@@ -1,3 +1,4 @@
+// Setup pstack step: installs and pins pstack and renders per-CLI model override sheets.
 import { cpSync, existsSync, mkdirSync, mkdtempSync, lstatSync, readdirSync, readlinkSync, rmSync, readFileSync, statSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, join, dirname, resolve, relative, sep } from 'node:path';

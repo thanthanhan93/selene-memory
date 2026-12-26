@@ -1,4 +1,4 @@
-// Guard check decision: match prefilter, then isolated check.mjs, plus the fixtures runner. Used by: guard dispatcher.
+// Guard check decision: match prefilter, then isolated check.mjs, plus the fixtures runner.
 import { existsSync, mkdtempSync, readdirSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
