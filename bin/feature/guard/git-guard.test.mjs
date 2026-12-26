@@ -237,8 +237,7 @@ test('git-guard: a heredoc fed to a shell is matched as commands; << inside quot
   ]) assert.equal(decision(c), '', c);
 });
 
-/** Runs the hook with a `gh` stub that reports one PR for every branch, merged unless `state` says otherwise, and logs its calls.
- * @param {string} command @param {string} cwd @param {string} [state] */
+/** @param {string} command @param {string} cwd @param {string} [state] */
 function judge(command, cwd, state = 'MERGED') {
   const shim = tmp('ghshim-'), log = join(shim, 'calls.log');
   const prs = JSON.stringify([{ number: 1, state, baseRefName: 'main', mergedAt: state === 'MERGED' ? '2026-01-01T00:00:00Z' : null }]);
@@ -251,7 +250,7 @@ function judge(command, cwd, state = 'MERGED') {
   const out = r.stdout ? JSON.parse(r.stdout).hookSpecificOutput : {};
   return { denied: out.permissionDecision === 'deny', reason: out.permissionDecisionReason || '', context: out.additionalContext || '', ghCalls: existsSync(log) ? readFileSync(log, 'utf8') : '' };
 }
-/** A main checkout on its default branch plus a worktree on `feat`. @param {string} [branch] */
+/** @param {string} [branch] */
 function checkouts(branch = 'main') {
   const main = mkrepo('r-lines', branch), wt = join(tmp(), 'wt');
   g(main, 'worktree', 'add', '-q', wt, '-b', 'feat');

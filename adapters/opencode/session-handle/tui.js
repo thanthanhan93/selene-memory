@@ -1,4 +1,3 @@
-// opencode TUI plugin: binds the tab's active session id to ORCA_TERMINAL_HANDLE before the first turn.
 import { existsSync, linkSync, mkdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';

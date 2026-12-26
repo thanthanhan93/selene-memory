@@ -7,7 +7,7 @@ import { botRoleFromCwd, isValidHandle, markWorkerSession, orcaTerminalHandle, p
 import { isReview, parseReportFields, reviewRow, sameReviewReport } from './ledger-report.mjs';
 
 const GENERIC_WORKER_TYPES = new Set(['poteto-agent']);
-/** Role a later dispatch row cannot beat: unknown, the generic subagent role, or a generic worker type. @param {unknown} role */
+/** @param {unknown} role */
 const isRefinableRole = role => role === '?' || role === GENERIC_ROLE || GENERIC_WORKER_TYPES.has(/** @type {string} */ (role));
 const AGENT_TYPE_ROLES = /** @type {Record<string, string>} */ ({
   'thermo-nuclear-code-quality-review-subagent': 'reviewer',
@@ -16,8 +16,7 @@ const AGENT_TYPE_ROLES = /** @type {Record<string, string>} */ ({
 
 /** @typedef {{ bank: string, cwd: string, env: NodeJS.ProcessEnv, cli: string }} HookCtx */
 
-/** Ledger role of a CLI agent type: its bank role, `GENERIC_ROLE` for any other agent type, `?` when empty.
- * @param {unknown} raw */
+/** @param {unknown} raw */
 function normalizeRole(raw) {
   const clean = String(raw ?? '').replace(/^(?:luna-bank|pstack):/, '').trim().toLowerCase();
   if (!clean) return '?';

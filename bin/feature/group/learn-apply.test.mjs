@@ -222,7 +222,6 @@ test('SM-44/SM-45/SM-34 synthetic fixture covers e1-e5, decision history and rec
     writeFileSync(dayFile, rows.map(r => JSON.stringify(r)).join('\n') + '\n');
   }
 
-  // SM-45 decision history checks
   for (const c of FIXTURE.sm45Cases) {
     const got = resolveDecisionHistory(FIXTURE.priorProposals, {
       target: c.target,
@@ -303,10 +302,8 @@ test('SM-44/SM-45/SM-34 synthetic fixture covers e1-e5, decision history and rec
   });
 
   assert.equal(code, 0);
-  // e4 mirrored to both groups scanned only once
   assert.equal(scanCalls, 1);
 
-  // Every proposed change remains waiting for Học even though autoApply is true
   assert.equal(readFileSync(join(bank, 'groups', 'alpha', 'guide.md'), 'utf8'), '# alpha\n');
   const day = today(new Date(FIXTURE.now));
   const stored = readDayProposals(day, { bank });
@@ -321,7 +318,6 @@ test('SM-44/SM-45/SM-34 synthetic fixture covers e1-e5, decision history and rec
   assert.equal(p5.priorDecision.status, 'rejected');
   assert.equal(p5.recommendation, 'reject');
 
-  // SM-34 receipt printed and readable
   const match = /Receipt: (.+)/.exec(output.join(''));
   assert.ok(match, 'expected Receipt line on stdout');
   assert.equal(existsSync(match[1]), true);
@@ -384,7 +380,6 @@ test('shared-bot other_group handoff warns when unaccepted and rejects inbox han
   assert.equal(code, 0);
   assert.match(printed.join(''), /handed off by alpha, beta and accepted by no group/);
 
-  // other_group on an inbox item is rejected by validation and keeps the inbox line
   const inboxLine = JSON.stringify({ at: '2026-12-25T11:00:00.000Z', text: 'belongs to beta only' }) + '\n';
   writeFileSync(join(bank, 'groups', 'alpha', 'inbox.jsonl'), inboxLine);
   const inboxOut = [];

@@ -241,15 +241,12 @@ test('learn-reader day view renders all 6 states, enforces 2 actions on waiting 
   const { B } = loadReader();
   await B.ready;
 
-  // neverRun
   const neverHtml = B.learnDayHtml(null, { expanded: new Set(), busy: false, neverRun: true });
   assert.ok(neverHtml.includes('Chưa có lần học nào'));
 
-  // empty
   const emptyHtml = B.learnDayHtml(makeDay({ state: 'empty', count: 0, waiting: 0, recommendedCount: 0, lines: [] }), { expanded: new Set(), busy: false });
   assert.ok(emptyHtml.includes('Ngày này trống'));
 
-  // empty with outside edits
   const emptyOutsideHtml = B.learnDayHtml(makeDay({
     state: 'empty',
     count: 0,
@@ -262,14 +259,12 @@ test('learn-reader day view renders all 6 states, enforces 2 actions on waiting 
   assert.equal(emptyOutsideHtml.includes('Thay đổi chưa duyệt'), false);
   assert.equal(emptyOutsideHtml.includes('Chưa duyệt'), false);
 
-  // waiting
   const waitHtml = B.learnDayHtml(makeDay(), { expanded: new Set(), busy: false });
   assert.ok(waitHtml.includes('Làm theo gợi ý (1)'));
   assert.equal(countButtons(waitHtml, 'data-learn-decide="accepted"'), 2);
   assert.equal(countButtons(waitHtml, 'data-learn-decide="rejected"'), 2);
   assert.equal(/Hoàn lại|Xét lại|<input|<textarea/i.test(waitHtml), false);
 
-  // waiting with failed write reason
   const retryData = makeDay({
     recommendedCount: 0,
     lines: [{
@@ -281,7 +276,6 @@ test('learn-reader day view renders all 6 states, enforces 2 actions on waiting 
   assert.ok(retryHtml.includes('class="bad"'));
   assert.ok(retryHtml.includes('before text not found'));
 
-  // partly with one decided row expanded + unapproved changes
   const partlyData = makeDay({
     state: 'partly',
     waiting: 1,
@@ -302,7 +296,6 @@ test('learn-reader day view renders all 6 states, enforces 2 actions on waiting 
   assert.equal(/<script>/i.test(partlyHtml), false);
   assert.ok(partlyHtml.includes('&lt;script&gt;bad&lt;/script&gt;'));
 
-  // done (zero action buttons)
   const doneData = makeDay({
     state: 'done',
     waiting: 0,
@@ -317,7 +310,6 @@ test('learn-reader day view renders all 6 states, enforces 2 actions on waiting 
   assert.equal(countButtons(doneHtml, 'data-learn-recs='), 0);
   assert.equal(/Hoàn lại|Xét lại/i.test(doneHtml), false);
 
-  // failed (zero action buttons)
   const failedData = makeDay({
     state: 'failed',
     waiting: 0,

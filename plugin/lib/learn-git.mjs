@@ -230,7 +230,6 @@ export function listUnapprovedFiles({ bank = BANK, proposalsByFile = null, limit
             validateWriteTarget(line, bank);
             if (!cur.targets.includes(line)) cur.targets.push(line);
           } catch {
-            // Skip paths that are not valid learn write targets (e.g. groups/learn/*).
           }
         }
       }

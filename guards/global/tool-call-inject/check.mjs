@@ -1,4 +1,3 @@
-// Owner of the budget text for tool-call-inject: names the subagent's read-call cap at spawn, as tool-cap-block counts and blocks it.
 import { capFor } from '../tool-cap-block/caps.mjs';
 
 export default (event) => {

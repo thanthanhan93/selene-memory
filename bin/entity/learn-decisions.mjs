@@ -288,8 +288,6 @@ function buildCasesContent(cases) {
 }
 
 /**
- * Compute cases.jsonl writes (without executing yet) for adding/removing dropped cases.
- * Returns empty array for `op === 'delete'` (rejecting a delete keeps the rule, never drops it).
  * @param {Record<string, any>} proposal
  * @param {'add'|'remove'} action
  * @param {string} at
@@ -401,7 +399,6 @@ function lockNamesForProposal(proposal) {
 }
 
 /**
- * Acquires group write locks in sorted order to avoid deadlocks.
  * @template T
  * @param {string[]} names
  * @param {string} bank
@@ -419,8 +416,6 @@ function withSortedGroupLocks(names, bank, fn) {
 }
 
 /**
- * Applies a decision to a single proposal while the caller already holds proposals + group locks.
- * Returns `{ ok, status, message?, stale? }`.
  * @param {Record<string, any>} proposal
  * @param {string} status
  * @param {{ reason?: string, at: string, bank: string, onlyIfWaiting: boolean }} opts
@@ -484,8 +479,6 @@ function applySingleLocked(proposal, status, { reason, at, bank, onlyIfWaiting }
     return { number: proposal.number, ok: true, status };
   } catch (e) {
     const message = /** @type {Error} */ (e).message;
-    // Only return a `waiting` proposal to `waiting` with failure reason on failed accept.
-    // When changing an existing `accepted` or `rejected` decision fails, preserve the old decision intact.
     if (status === 'accepted' && prevStatus === 'waiting') {
       proposal.decision = { status: 'waiting', at, reason: message };
     }

@@ -1,4 +1,3 @@
-// Owner of the cap logic for tool-cap-block: counts read attempts per subagent (agent_id) and blocks reads once the cap is reached.
 import { appendFileSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { capFor, isRead } from './caps.mjs';

@@ -1,4 +1,3 @@
-// Owner of the cap logic for tool-cap-warn: counts successful read calls per subagent (agent_id), warns once at 80 percent of the cap.
 import { appendFileSync, closeSync, openSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { capFor, isRead } from '../tool-cap-block/caps.mjs';

@@ -167,7 +167,6 @@ test('runLearn writes durable receipt for empty and non-empty runs and orders pr
   writeFileSync(join(bank, 'me.md'), '# Me\n');
   const day = today(new Date(NOW));
 
-  // Valid empty receipt
   const emptyOut = [];
   const emptyCode = await runLearn(['--now', new Date(NOW).toISOString(), '--since', '0'], {
     bank, out: s => emptyOut.push(s), reader: () => [], ask: async () => { throw new Error('should not call'); },
@@ -181,7 +180,6 @@ test('runLearn writes durable receipt for empty and non-empty runs and orders pr
   assert.deepEqual(emptyReceipt.groups.map(g => g.created), [[], []]);
   assert.equal(readReceipt(day, 'nonexistent', bank), null);
 
-  // Non-empty run with proposals + me.md ordered last
   const out = [];
   const code = await runLearn(['--now', new Date(NOW).toISOString(), '--since', '0'], {
     bank,
@@ -235,7 +233,6 @@ test('runLearn writes durable receipt for empty and non-empty runs and orders pr
     process.env.MEMORY_BANK = origBank;
   }
 
-  // Resume includes previouslyCommitted waiting proposals
   const resumeOut = [];
   const resumeCode = await runLearn(['--now', new Date(NOW + 60000).toISOString(), '--since', new Date(NOW).toISOString()], {
     bank, out: s => resumeOut.push(s), reader: () => [], ask: async () => { throw new Error('should not call'); },
@@ -771,7 +768,6 @@ test('incomplete scan/sort through runLearn exits 1 with partial receipt, preser
   assert.equal(scanReceipt.groups[0].created.length, 2);
   assert.equal(readFileSync(join(dir, 'inbox.jsonl'), 'utf8'), '');
 
-  // Second run: empty success distinguishes status 'empty' and includes only relevant previouslyCommitted refs
   const otherDir = join(bank, 'groups', 'other');
   mkdirSync(otherDir, { recursive: true });
   writeFileSync(join(otherDir, 'group.json'), JSON.stringify({ repos: [], bots: [] }));
@@ -900,7 +896,6 @@ test('privacy canary stays out of raw day JSONL, cases.jsonl, and receipt while 
     assert.equal(raw.includes(replyCanary), false);
   }
 
-  // CLI hydration
   const env = { ...process.env, HOME: home, MEMORY_BANK: bank };
   const cli = await spawnProc(process.execPath, [SCRIPT, 'group', 'proposals', '--day', day, '--json'], { env, cwd: repo, t }).done;
   assert.equal(cli.code, 0);
@@ -909,19 +904,16 @@ test('privacy canary stays out of raw day JSONL, cases.jsonl, and receipt while 
   assert.equal(cliRows[0].targets[0].agentReply, `reply ${replyCanary}`);
   assert.match(cliRows[0].sources[0].evidenceRef, /^ev:[0-9a-f]{16}$/);
 
-  // Học reader hydration
   const hydratedDay = learnDay({ day }, { bank });
   assert.equal(hydratedDay.lines[0].targets[0].ownerWords, `rule ${ownerCanary}`);
   assert.equal(hydratedDay.lines[0].missingEvidence, undefined);
 
-  // Missing evidence visibly flagged
   const ref = evRefFor('claude:ses-priv:ev-priv');
   rmSync(join(bank, '.cache', 'owner-evidence', `${ref.slice(3)}.json`));
   const missingDay = learnDay({ day }, { bank });
   assert.equal(missingDay.lines[0].missingEvidence, true);
   assert.deepEqual(missingDay.lines[0].missingEvidenceRefs, [ref]);
 
-  // Legacy read without ev:<hex> still works
   const legacyDay = '2026-12-10';
   writeFileSync(proposalDayPath(legacyDay, bank), JSON.stringify({
     day: legacyDay,

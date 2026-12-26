@@ -1,4 +1,3 @@
-// prompt-refs contract: every repo or framework-install path (file or directory, with or without extension) in CLAUDE.md, docs/policies and prompts exists at the repo root, and no scanned file names a retired command or an unknown bank subcommand. Used by: node --test bin/
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync, readFileSync, readdirSync, realpathSync, statSync } from 'node:fs';

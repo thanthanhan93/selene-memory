@@ -1,4 +1,4 @@
-// opencode v2 plugin for the memory bank; opencode loads only .js/.ts plugin files.
+// opencode loads only .js/.ts plugin files.
 import { execFile } from 'node:child_process';
 import { mkdirSync, readdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';

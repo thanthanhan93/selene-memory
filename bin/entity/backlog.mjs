@@ -495,8 +495,6 @@ function parentRecords(proj, bank = BANK) {
 }
 
 /**
- * Plans missing parent colors in one project without writing. An active group is an open parent or one with open children.
- * Errors: active groups sharing a color (only those involving target when set), a missing parent, an exhausted palette.
  * @param {string} proj @param {string | null} [target] plan and check only this parent @param {string} [bank]
  * @returns {{ assignments: { id: string, file: string, color: string }[], errors: string[] }}
  */
@@ -529,7 +527,7 @@ function planParentColors(proj, target = null, bank = BANK) {
   }
   return { assignments, errors };
 }
-/** Writes planned colors; a parent colored since planning keeps its color, one closed since planning gets it on its done record. @param {string} proj @param {{ id: string, file: string, color: string }[]} assignments @param {string} [bank] */
+/** @param {string} proj @param {{ id: string, file: string, color: string }[]} assignments @param {string} [bank] */
 function writeParentColors(proj, assignments, bank = BANK) {
   for (const assignment of assignments) withItemLock(proj, assignment.id, () => {
     const file = existsSync(assignment.file) ? assignment.file : resolveItemFile(proj, assignment.id, bank)?.file;

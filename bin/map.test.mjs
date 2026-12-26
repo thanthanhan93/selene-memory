@@ -1,4 +1,3 @@
-// map contract: every repo path, bare file name, relative link (with its heading) and scoped code symbol cited in docs/map.md exists. Used by: node --test bin/
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';

@@ -500,7 +500,6 @@ function claimVerb(/** @type {BacklogCtx} */ X, /** @type {string} */ a) {
 
 const START_USAGE = 'usage: bank backlog start <id> --assignee <agent> [--by <author>]';
 
-/** Resolves origin's default branch; an unset origin/HEAD falls back to the usual names. */
 function originDefaultBranch(/** @type {string} */ root) {
   const head = git('symbolic-ref', '--short', 'refs/remotes/origin/HEAD', { cwd: root });
   if (head.startsWith('origin/')) return head.slice('origin/'.length);
@@ -508,14 +507,12 @@ function originDefaultBranch(/** @type {string} */ root) {
   return '';
 }
 
-/** Runs `git fetch origin` and resolves the start ref `origin/<default-branch>`; a failed fetch warns on stderr and keeps the last-fetched refs, so an offline rerun still starts. */
 function ensureOriginBase(/** @type {string} */ root) {
   if (!gitChecked('fetch', 'origin', { cwd: root, long: true }).ok) console.error('bank: backlog start: warning: git fetch origin failed; starting from the last-fetched origin refs');
   const name = originDefaultBranch(root);
   return name ? { ok: true, base: `origin/${name}` } : { ok: false, error: `no origin remote with a default-branch ref under ${root}` };
 }
 
-/** Creates or reuses `.worktrees/<id>` on branch `<id>`, branched from `base` (a full ref like `origin/<default-branch>`); never resets or deletes an existing worktree or its commits. */
 function ensureWorktree(/** @type {string} */ root, /** @type {string} */ id, /** @type {string} */ base) {
   const wt = join(root, '.worktrees', id);
   if (existsSync(wt)) {
@@ -528,7 +525,6 @@ function ensureWorktree(/** @type {string} */ root, /** @type {string} */ id, /*
   return existsSync(wt) && branch(wt) === id ? { ok: true, wt } : { ok: false, error: `git worktree add failed (branch '${id}' may be checked out elsewhere)` };
 }
 
-/** Start preconditions, all checked before anything changes. */
 function startPrecheck(/** @type {BacklogCtx} */ X, /** @type {string} */ id) {
   const { proj, p } = X;
   const cwdProject = project();
@@ -545,7 +541,6 @@ function startPrecheck(/** @type {BacklogCtx} */ X, /** @type {string} */ id) {
   return { ok: true, status: STATUSES.includes(fmStatus) ? fmStatus : '' };
 }
 
-/** One command for a bot or coordinator starting a ticket: fetch, worktree, claim, assign, running; prints the absolute worktree path. */
 async function startVerb(/** @type {BacklogCtx} */ X, /** @type {string} */ a) {
   const { hasFlag, flag } = X;
   if (badToken(flag('--assignee'))) { console.error(usageError('backlog', START_USAGE)); return 2; }

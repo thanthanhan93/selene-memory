@@ -25,7 +25,6 @@ const firstLine = r => (r.stderr || r.stdout || '').split(/\r?\n/).map(s => s.tr
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 
 /**
- * Removes `.git/index.lock` only when the git-process probe positively finds no git process working in the bank and the lock is older than `sync.index_lock_stale_ms`; a failed or timed-out probe keeps the lock.
  * @param {string} bank
  * @returns {boolean}
  */
@@ -86,8 +85,7 @@ async function changedPaths() {
 const gitNetworkMs = () => cfg('timeouts.git_network_ms');
 const NET_BUF_CAP = 1 << 20;
 /**
- * One network git step with its own limit: execFile's timeout kills only the direct child, and a
- * hung git-remote-http can outlive it. Runs detached (own process group); on timeout SIGKILLs the group.
+ * execFile's timeout kills only the direct child, and a hung git-remote-http can outlive it.
  * @param {string[]} args
  * @param {string} step
  * @returns {Promise<{ status: number, stdout: string, stderr: string, timedOut: boolean, error?: Error }>}

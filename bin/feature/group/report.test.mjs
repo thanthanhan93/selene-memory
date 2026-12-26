@@ -194,15 +194,12 @@ test('buildLearnReport does not mix confirmedViolations with corrections, filter
     baseline: { opportunities: 10, confirmedViolations: 1 },
   });
 
-  // improvement compares confirmedViolations (0/10) vs baseline.confirmedViolations (1/10) -> -0.1, NOT corrections (1/10)
   assert.equal(r.improvement.comparable, true);
   assert.equal(r.improvement.delta, -0.1);
 
-  // global sourceCoverage filters out claude:old:1, keeps opencode:in:2 and timeless agy:notime:3
   assert.deepEqual(r.sourceCoverage.sources, { claude: 0, opencode: 1, agy: 1, inbox: 0 });
   assert.equal(r.sourceCoverage.eventsSeen, 2);
 
-  // creation window counts only the 2026-12-24 proposal; decision window counts the 2026-12-20 proposal accepted on 2026-12-24
   assert.equal(r.proposals.newCount, 1);
   assert.equal(r.proposals.waitingCount, 1);
   assert.equal(r.proposals.decidedCount, 1);
