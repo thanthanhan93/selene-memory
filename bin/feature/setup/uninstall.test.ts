@@ -270,15 +270,14 @@ test('uninstall keeps user-created symlinks into this repo and removes the links
   ]) assert.throws(() => lstatSync(p), { code: 'ENOENT' }, p);
 });
 
-test('uninstall removes a bank CLI link that points to an old framework bin/bank.mjs entry', () => {
+test('uninstall removes a bank CLI link that points to the old bin/bank.mjs entry', () => {
   const home = tmp('setup-old-cli-'), bank = join(home, 'bank');
   seedPinnedPstack(home);
   const env = claudeEnv(home, { bank });
   assert.equal(run(env, 'setup').status, 0);
-  const old = oldFramework();
   const linkPath = join(home, '.local/bin/bank');
   unlinkSync(linkPath);
-  symlinkSync(join(old, 'bin/bank.mjs'), linkPath);
+  symlinkSync(join(ROOT_DIR, 'bin/bank.mjs'), linkPath);
   const r = run(env, 'uninstall');
   assert.equal(r.status, 0, r.stdout + r.stderr);
   assert.equal(existsSync(linkPath), false);
