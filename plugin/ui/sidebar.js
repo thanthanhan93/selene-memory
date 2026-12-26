@@ -16,16 +16,14 @@
     decisions: '<circle cx="8" cy="8" r="5.500"/><path d="M5.500 8.200l1.800 1.800 3.300-3.700"/>',
   };
   const DEFAULT_FILES = [
-    { kind: 'me', file: 'me.md', label: 'Hồ sơ', icon: 'me', cls: 'k-me', rank: 0 },
-    { kind: 'guide', file: 'guide.md', label: 'Hướng dẫn', icon: 'guide', cls: 'k-guide', rank: 1 },
-    { kind: 'knowledge', file: 'overview.md', label: 'Tổng quan', icon: 'overview', cls: 'k-overview', rank: 2 },
-    { kind: 'knowledge', file: 'decisions.md', label: 'Quyết định', icon: 'decisions', cls: 'k-decisions', rank: 3 },
-    { kind: 'gfile', file: 'group.json', label: 'Cấu hình', icon: 'config', cls: 'k-config', rank: 4 },
-    { kind: 'gfile', file: 'cases.jsonl', label: 'Bài học', icon: 'cases', cls: 'k-cases', rank: 5 },
-    { kind: 'gfile', file: 'inbox.jsonl', label: 'Inbox', icon: 'inbox', cls: 'k-inbox', rank: 6 },
+    { pattern: /^me\.md$/, label: 'Hồ sơ', icon: 'me', cls: 'k-me', rank: 0 },
+    { pattern: /^groups\/[^/]+\/guide\.md$/, label: 'Hướng dẫn', icon: 'guide', cls: 'k-guide', rank: 1 },
+    { pattern: /^knowledge\/[^/]+\/overview\.md$/, label: 'Tổng quan', icon: 'overview', cls: 'k-overview', rank: 2 },
+    { pattern: /^knowledge\/[^/]+\/decisions\.md$/, label: 'Quyết định', icon: 'decisions', cls: 'k-decisions', rank: 3 },
+    { pattern: /^groups\/[^/]+\/group\.json$/, label: 'Cấu hình', icon: 'config', cls: 'k-config', rank: 4 },
+    { pattern: /^groups\/[^/]+\/cases\.jsonl$/, label: 'Bài học', icon: 'cases', cls: 'k-cases', rank: 5 },
+    { pattern: /^groups\/[^/]+\/inbox\.jsonl$/, label: 'Inbox', icon: 'inbox', cls: 'k-inbox', rank: 6 },
   ];
-  /** @type {Map<string, (typeof DEFAULT_FILES)[number]>} */
-  const DEFAULT_BY_KEY = new Map(DEFAULT_FILES.map(d => [`${d.kind}:${d.file}`, d]));
   const DEFAULTS = {
     tab: 'bank',
     learnMode: 'days',
@@ -60,7 +58,7 @@
   /** @param {any} f */
   const baseName = f => String(f.path || '').slice(String(f.path || '').lastIndexOf('/') + 1);
   /** @param {any} f */
-  const defaultOf = f => DEFAULT_BY_KEY.get(`${f.kind}:${baseName(f)}`) ?? null;
+  const defaultOf = f => DEFAULT_FILES.find(d => d.pattern.test(String(f.path || ''))) ?? null;
   /** @param {any} f */
   const rankOf = f => { const d = defaultOf(f); return d ? d.rank : Infinity; };
   /** @param {any} f */

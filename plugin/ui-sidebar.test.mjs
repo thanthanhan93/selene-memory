@@ -377,6 +377,49 @@ test('sidebar shows knowledge decisions.md first when the repo has no overview.m
   assert.ok(at('data-f="knowledge/api/aaa.md"') < at('data-f="knowledge/api/zeta.md"'));
 });
 
+const NESTED_FILES = [
+  { path: 'groups/alpha/guide.md', kind: 'guide', group: 'alpha', repo: '', name: 'guide', date: '2026-01-01', summary: '', dead: false },
+  { path: 'groups/alpha/group.json', kind: 'gfile', group: 'alpha', repo: '', name: 'group', date: '2026-01-01', summary: '', dead: false },
+  { path: 'groups/alpha/sub/group.json', kind: 'gfile', group: 'alpha', repo: '', name: 'group', date: '2026-01-02', summary: '', dead: false },
+  { path: 'knowledge/api/overview.md', kind: 'knowledge', group: 'alpha', repo: 'api', name: 'overview', date: '2026-01-04', summary: '', dead: false },
+  { path: 'knowledge/api/decisions.md', kind: 'knowledge', group: 'alpha', repo: 'api', name: 'decisions', date: '2026-01-04', summary: '', dead: false },
+  { path: 'knowledge/api/aaa.md', kind: 'knowledge', group: 'alpha', repo: 'api', name: 'aaa', date: '2026-01-04', summary: '', dead: false },
+  { path: 'knowledge/api/nested/decisions.md', kind: 'knowledge', group: 'alpha', repo: 'api', name: 'decisions', date: '2026-01-05', summary: '', dead: false },
+  { path: 'knowledge/api/nested/overview.md', kind: 'knowledge', group: 'alpha', repo: 'api', name: 'overview', date: '2026-01-05', summary: '', dead: false },
+  { path: 'knowledge/api/zeta.md', kind: 'knowledge', group: 'alpha', repo: 'api', name: 'zeta', date: '2026-01-06', summary: '', dead: false },
+];
+
+test('nested notes named like default files render and sort as ordinary notes', async () => {
+  const { B, listeners } = loadSidebar(NESTED_FILES);
+  await B.ready;
+  const click = listeners.get('click')[0];
+  click({ target: { closest: () => ({ dataset: { tw: 'g:alpha' } }) } });
+  click({ target: { closest: () => ({ dataset: { tw: 'k:alpha:api' } }) } });
+  const html = B.sidebarHtml();
+  for (const [path, name] of [['knowledge/api/nested/decisions.md', 'Decisions'], ['knowledge/api/nested/overview.md', 'Overview']]) {
+    const row = rowOf(html, path);
+    assert.equal(row.startsWith(`<button class="nv fr" data-f="${path}"`), true, path);
+    assert.equal(row.includes('sys'), false, path);
+    assert.equal(row.includes('<svg'), false, path);
+    assert.equal(row.includes('<span class="tag">'), false, path);
+    assert.ok(row.includes(`<span class="el">${name}</span><span class="num">`), path);
+  }
+  const groupRow = rowOf(html, 'groups/alpha/sub/group.json');
+  assert.equal(groupRow.startsWith('<button class="nv fr" data-f="groups/alpha/sub/group.json"'), true);
+  assert.equal(groupRow.includes('sys'), false);
+  assert.equal(groupRow.includes('<svg'), false);
+  assert.equal(groupRow.includes('<span class="tag">'), false);
+  assert.ok(groupRow.includes('<span class="num">'));
+  const at = s => html.indexOf(s);
+  assert.ok(at('data-f="groups/alpha/guide.md"') < at('data-f="groups/alpha/sub/group.json"'));
+  assert.ok(at('>File khác<') < at('data-f="groups/alpha/sub/group.json"'));
+  assert.ok(at('data-f="knowledge/api/overview.md"') < at('data-f="knowledge/api/decisions.md"'));
+  assert.ok(at('data-f="knowledge/api/decisions.md"') < at('data-f="knowledge/api/aaa.md"'));
+  assert.ok(at('data-f="knowledge/api/aaa.md"') < at('data-f="knowledge/api/nested/decisions.md"'));
+  assert.ok(at('data-f="knowledge/api/nested/decisions.md"') < at('data-f="knowledge/api/nested/overview.md"'));
+  assert.ok(at('data-f="knowledge/api/nested/overview.md"') < at('data-f="knowledge/api/zeta.md"'));
+});
+
 test('sidebar page has no theme toggle and follows the stored theme and storage sync', async () => {
   const page = readFileSync(new URL('./ui/sidebar.html', import.meta.url), 'utf8');
   assert.equal(page.includes('id="thm"'), false);
