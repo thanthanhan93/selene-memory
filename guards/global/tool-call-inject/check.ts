@@ -1,6 +1,7 @@
-import { capFor } from '../tool-cap-block/caps.mjs';
+import { capFor } from '../tool-cap-block/caps.ts';
+import type { CheckResult, HookEvent } from '../tool-cap-block/caps.ts';
 
-export default (event) => {
+export default (event: HookEvent): CheckResult => {
   try {
     if (!String(event.agent_id || '')) return { fire: false };
     const cap = capFor(event.agent_type);
