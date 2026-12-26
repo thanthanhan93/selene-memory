@@ -6,6 +6,9 @@ import { spawnSync } from 'node:child_process';
 import { SCRIPT, tmp, g, mkrepo } from '../../testkit.mjs';
 import { KINDS } from '../../entity/backlog.mjs';
 
+const STUB_BIN = tmp('gg-stub-');
+const STUB_LOG = join(STUB_BIN, 'stub.log');
+
 test('git-guard: blocks checkout/switch away from main in main checkout, allows in worktrees, file restore, self-switch; allows push on main and in worktree without gh stub', () => {
   const repo = mkrepo('r', 'main');
   const wt = join(tmp(), 'wt');
@@ -36,6 +39,8 @@ test('git-guard: blocks checkout/switch away from main in main checkout, allows 
   assert.equal(bad.status, 0); assert.equal(bad.stdout, '');
   assert.equal(hook('git push', repo), '');
   assert.equal(hook('git push', wt), '');
+  assert.ok(existsSync(STUB_LOG), 'gh calls recorded in stub log');
+  assert.match(readFileSync(STUB_LOG, 'utf8'), /^gh pr list --head feat --state all --json number,state,baseRefName,mergedAt$/m);
   isDeny(hook('echo hi && git switch feat', repo), /main checkout stays on main/);
 });
 
