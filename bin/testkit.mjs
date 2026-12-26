@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { spawnSync, execFileSync } from 'node:child_process';
 import { after } from 'node:test';
 import { today } from './infra/time.mjs';
+import { TEST_ORCA_TIMEOUT_MS } from './testkit/env.mjs';
 
 export const SCRIPT = new URL('./bank.mjs', import.meta.url).pathname;
 export const GUARD_DEADLINE_MS = process.env.BANK_TEST_GUARD_DEADLINE_MS ?? '5000';
@@ -13,6 +14,7 @@ process.env.GIT_AUTHOR_EMAIL ??= 't@t';
 process.env.GIT_COMMITTER_NAME ??= 't';
 process.env.GIT_COMMITTER_EMAIL ??= 't@t';
 for (const k of Object.keys(process.env)) if (/^(BANK_|ORCA_|XDG_|CLAUDE_CONFIG_DIR$)/.test(k)) delete process.env[k];
+process.env.BANK_ORCA_TIMEOUT_MS = TEST_ORCA_TIMEOUT_MS;
 
 const made = [];
 export const tmp = (prefix = 'bank-t-') => { const d = realpathSync(mkdtempSync(join(tmpdir(), prefix))); made.push(d); return d; };

@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { SCRIPT, tmp, mkrepo, g } from './testkit.mjs';
 import { spawnProc } from './testkit/proc.mjs';
+import { TEST_ORCA_TIMEOUT_MS } from './testkit/env.mjs';
 import { readActions } from './entity/action-ledger.mjs';
 
 const LATE_MS = Number(process.env.BANK_TEST_LATE_MS ?? 300);
@@ -18,7 +19,7 @@ function childEnv(bank, extra = {}) {
   const stubs = join(tmp('hook-stubs-'), 'bin');
   mkdirSync(stubs, { recursive: true });
   for (const name of ['orca', 'gh']) writeFileSync(join(stubs, name), '#!/bin/sh\nexit 1\n', { mode: 0o755 });
-  return { PATH: `${stubs}:${process.env.PATH}`, HOME: tmp('hook-home-'), TMPDIR: tmp('hook-tmp-'), MEMORY_BANK: bank, ...extra };
+  return { PATH: `${stubs}:${process.env.PATH}`, HOME: tmp('hook-home-'), TMPDIR: tmp('hook-tmp-'), MEMORY_BANK: bank, BANK_ORCA_TIMEOUT_MS: TEST_ORCA_TIMEOUT_MS, ...extra };
 }
 
 /** @param {import('node:test').TestContext} t @param {string[]} args @param {{ env: NodeJS.ProcessEnv, cwd: string, input?: string, delayMs?: number }} o */
