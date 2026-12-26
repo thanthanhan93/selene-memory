@@ -1,7 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { chmodSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { spawnSync } from 'node:child_process';
+import { chmodSync, mkdirSync, readFileSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { mkrepo, put, tmp } from '../../bin/testkit.mjs';
 import { readRoleEntry, writeRoleEntry } from '../../bin/entity/role-map.mjs';
@@ -433,4 +434,70 @@ test('an adapter error log line carries the event and session it receives', asyn
   assert.ok(line, `expected error line, got ${JSON.stringify(lines)}`);
   assert.match(line, /\[event=session\.get\]/);
   assert.match(line, /\[session=ses_demo_log_line\]/);
+});
+
+const SERVER_CHILD = (adapterUrl) => `
+import plugin from ${JSON.stringify(adapterUrl)};
+const repo = process.env.OC_TEST_REPO;
+const sid = process.env.OC_TEST_SID;
+const hooks = {};
+const ctx = {
+  location: { directory: repo },
+  session: {
+    hook: (name, fn) => { hooks[name] = fn; },
+    get: async () => ({ location: { directory: repo }, agent: 'build' }),
+    context: async () => ({ data: [] }),
+  },
+  tool: { hook: () => {} },
+  permission: { hook: () => {} },
+  event: { subscribe: () => ({ async *[Symbol.asyncIterator]() {} }) },
+};
+const dispose = await plugin.setup(ctx);
+const e = { sessionID: sid, system: [] };
+try { await hooks.context(e); } finally { await dispose(); }
+process.stdout.write(JSON.stringify(e.system.map(x => x.text).join('\\n')));
+`;
+
+test('opencode adapter reads its session handles from MEMORY_BANK, the config bank link, or ~/bank', () => {
+  const adapterUrl = new URL('./bank.js', import.meta.url).href;
+  const sid = 'ses_root_oc';
+  const handle = 'term_root_oc';
+  const repo = mkrepo('oc-root-proj', 'main');
+  const makeBank = (bank) => {
+    put(bank, 'me.md', '## Replies\n- REPLIES_ROOT\n\n## Decisions\n- DECISIONS_ROOT\n\n## Before acting\n- WORK_ROOT\n');
+    put(bank, 'groups/cds/group.json', JSON.stringify({ repos: [repo], bots: [] }));
+    put(bank, 'groups/cds/guide.md', '## Guide\n- GUIDE_ROOT\n');
+    writeRoleEntry(handle, 'implementer', { bank });
+    put(bank, '.cache/opencode-session-handles/' + sid + '.json', JSON.stringify({ sessionId: sid, handle, writtenAt: new Date().toISOString() }));
+  };
+  const nodeBin = dirname(process.execPath);
+  const baseEnv = () => {
+    const env = { ...process.env, PATH: `${nodeBin}:${process.env.PATH}`, OC_TEST_REPO: repo, OC_TEST_SID: sid };
+    for (const k of ['MEMORY_BANK', 'ORCA_TERMINAL_HANDLE', 'ORCA_AGENT_LAUNCH', 'ORCA_AGENT_SESSION_ID', 'ORCA_STRUCTURED_SESSION', 'BANK_DISPATCH']) delete env[k];
+    return env;
+  };
+
+  const bank1 = join(tmp('oc-root-membank-'), 'bank');
+  makeBank(bank1);
+  const env1 = { ...baseEnv(), HOME: join(tmp('oc-root-membank-home-'), 'home'), MEMORY_BANK: bank1 };
+
+  const bank2 = join(tmp('oc-root-link-'), 'bank');
+  makeBank(bank2);
+  const home2 = join(tmp('oc-root-link-home-'), 'home');
+  mkdirSync(join(home2, '.config', 'luna-bank'), { recursive: true });
+  symlinkSync(bank2, join(home2, '.config', 'luna-bank', 'bank'));
+  const env2 = { ...baseEnv(), HOME: home2 };
+
+  const home3 = join(tmp('oc-root-default-home-'), 'home');
+  const bank3 = join(home3, 'bank');
+  makeBank(bank3);
+  const env3 = { ...baseEnv(), HOME: home3 };
+
+  for (const [name, env] of [['MEMORY_BANK', env1], ['config link', env2], ['default ~/bank', env3]]) {
+    const r = spawnSync(process.execPath, ['--input-type=module', '-e', SERVER_CHILD(adapterUrl), 'serve'], { cwd: repo, env, encoding: 'utf8', timeout: 15000 });
+    assert.equal(r.status, 0, `${name}: ${r.stderr}`);
+    const text = JSON.parse(r.stdout);
+    assert.match(text, /WORK_ROOT/, name);
+    assert.doesNotMatch(text, /REPLIES_ROOT|DECISIONS_ROOT/, name);
+  }
 });
