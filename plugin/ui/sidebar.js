@@ -6,13 +6,24 @@
   const DAY_PAGE = 30;
   const RETRY_MS = 5000;
   const DAY_STATE = { waiting: 'chờ', partly: 'một phần', done: 'xong', empty: 'trống', failed: 'lỗi' };
-  const SYSTEM_LABELS = {
-    me: { 'me.md': 'Hồ sơ' },
-    guide: { 'guide.md': 'Hướng dẫn' },
-    gfile: { 'group.json': 'Cấu hình', 'cases.jsonl': 'Bài học', 'inbox.jsonl': 'Inbox' },
-    knowledge: { 'overview.md': 'Tổng quan' },
+  const ICONS = {
+    me: '<circle cx="8" cy="5" r="2.5"/><path d="M3 13.5c.5-3 2.500-4.500 5-4.500s4.500 1.500 5 4.500"/>',
+    guide: '<path d="M8 4C6.500 3 4.500 2.700 2.500 3v9.500c2-.3 4 0 5.500 1 1.500-1 3.500-1.300 5.500-1V3C11.500 2.700 9.500 3 8 4zM8 4v9.500"/>',
+    config: '<path d="M2.500 5h11M2.500 11h11"/><circle cx="6" cy="5" r="1.600"/><circle cx="10" cy="11" r="1.600"/>',
+    cases: '<path d="M5.500 4h8M5.500 8h8M5.500 12h8M2.500 4h.01M2.500 8h.01M2.500 12h.01"/>',
+    inbox: '<path d="M2.500 9l2-6h7l2 6v4h-11zM2.500 9h3l1 2h3l1-2h3"/>',
+    overview: '<rect x="2.500" y="2.500" width="11" height="11" rx="1.500"/><path d="M2.500 6.500h11M6.500 6.500v7"/>',
+    decisions: '<circle cx="8" cy="8" r="5.500"/><path d="M5.500 8.200l1.800 1.800 3.300-3.700"/>',
   };
-  const GROUP_SYSTEM_ORDER = ['guide.md', 'group.json', 'cases.jsonl', 'inbox.jsonl'];
+  const DEFAULT_FILES = [
+    { pattern: /^me\.md$/, label: 'Hồ sơ', icon: 'me', cls: 'k-me', rank: 0 },
+    { pattern: /^groups\/[^/]+\/guide\.md$/, label: 'Hướng dẫn', icon: 'guide', cls: 'k-guide', rank: 1 },
+    { pattern: /^knowledge\/[^/]+\/overview\.md$/, label: 'Tổng quan', icon: 'overview', cls: 'k-overview', rank: 2 },
+    { pattern: /^knowledge\/[^/]+\/decisions\.md$/, label: 'Quyết định', icon: 'decisions', cls: 'k-decisions', rank: 3 },
+    { pattern: /^groups\/[^/]+\/group\.json$/, label: 'Cấu hình', icon: 'config', cls: 'k-config', rank: 4 },
+    { pattern: /^groups\/[^/]+\/cases\.jsonl$/, label: 'Bài học', icon: 'cases', cls: 'k-cases', rank: 5 },
+    { pattern: /^groups\/[^/]+\/inbox\.jsonl$/, label: 'Inbox', icon: 'inbox', cls: 'k-inbox', rank: 6 },
+  ];
   const DEFAULTS = {
     tab: 'bank',
     learnMode: 'days',
@@ -47,17 +58,15 @@
   /** @param {any} f */
   const baseName = f => String(f.path || '').slice(String(f.path || '').lastIndexOf('/') + 1);
   /** @param {any} f */
-  const systemLabel = f => {
-    const labels = SYSTEM_LABELS[/** @type {'me' | 'guide' | 'gfile' | 'knowledge'} */ (f.kind)];
-    const name = baseName(f);
-    return labels && Object.hasOwn(labels, name) ? /** @type {Record<string, string>} */ (labels)[name] : '';
-  };
+  const defaultOf = f => DEFAULT_FILES.find(d => d.pattern.test(String(f.path || ''))) ?? null;
   /** @param {any} f */
-  const fname = f => (systemLabel(f) ? baseName(f) : f.kind === 'gfile' ? ({ inbox: 'Inbox', group: 'Repo và bot' }[/** @type {'inbox' | 'group'} */ (f.name)] || f.name) : f.name === 'overview' ? 'Tổng quan' : pretty(f.name));
+  const rankOf = f => { const d = defaultOf(f); return d ? d.rank : Infinity; };
+  /** @param {any} f */
+  const fname = f => (defaultOf(f) ? baseName(f) : f.kind === 'gfile' ? ({ inbox: 'Inbox', group: 'Repo và bot' }[/** @type {'inbox' | 'group'} */ (f.name)] || f.name) : pretty(f.name));
   /** @param {any} a @param {any} b */
   const byName = (a, b) => fname(a).localeCompare(fname(b));
   /** @param {any} a @param {any} b */
-  const byKn = (a, b) => Number(b.name === 'overview') - Number(a.name === 'overview') || byName(a, b);
+  const byKn = (a, b) => rankOf(a) - rankOf(b) || byName(a, b);
   /** @param {any} f */
   const curAttr = f => (current && current === f.path ? ' aria-current="true"' : '');
   /** @param {string} mode @param {string} key */
@@ -122,9 +131,10 @@
 
   /** @param {any} f */
   const fileRow = f => {
-    const label = systemLabel(f);
-    const meta = label ? `<span class="tag">${esc(label)}</span>` : `<span class="num">${esc(B.dm(f.date))}</span>`;
-    return `<button class="nv fr${label ? ' sys' : ''}" data-f="${esc(f.path)}"${curAttr(f)} title="${esc(f.path)}"><b><span class="el${f.dead ? ' old' : ''}">${esc(label ? baseName(f) : fname(f))}</span>${meta}</b></button>`;
+    const d = defaultOf(f);
+    const meta = d ? `<span class="tag">${esc(d.label)}</span>` : `<span class="num">${esc(B.dm(f.date))}</span>`;
+    const icon = d ? `<svg class="ic" viewBox="0 0 16 16" aria-hidden="true">${ICONS[/** @type {keyof typeof ICONS} */ (d.icon)]}</svg>` : '';
+    return `<button class="nv fr${d ? ` sys ${d.cls}` : ''}" data-f="${esc(f.path)}"${curAttr(f)} title="${esc(f.path)}"><b>${icon}<span class="el${f.dead ? ' old' : ''}">${esc(d ? baseName(f) : fname(f))}</span>${meta}</b></button>`;
   };
 
   /** @param {string} label @param {string} cls @param {any[]} list */
@@ -152,9 +162,9 @@
     const head = group ? '' : `<button class="tg1" data-tw="${esc(key)}" aria-expanded="${on}">${B.car(on)}<span class="el">${esc(gLabel(g))}</span><span class="num">${total}</span></button>`;
     if (!on) return head;
     const system = [...node.guides, ...node.gfiles]
-      .filter(f => systemLabel(f))
-      .sort((a, b) => GROUP_SYSTEM_ORDER.indexOf(baseName(a)) - GROUP_SYSTEM_ORDER.indexOf(baseName(b)));
-    const other = node.gfiles.filter(f => !systemLabel(f));
+      .filter(f => defaultOf(f))
+      .sort((a, b) => rankOf(a) - rankOf(b));
+    const other = node.gfiles.filter(f => !defaultOf(f));
     const repos = [...node.knowledgeByRepo.keys()].sort();
     const kn = repoHtml(g, node.knowledgeByRepo, repos);
     return `${head}<div class="tgb">`

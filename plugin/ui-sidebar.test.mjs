@@ -51,6 +51,14 @@ function loadSidebar(files = [], requestImpl, storage = {}) {
   return { B: /** @type {any} */ (window).Bank, document, el, listeners, pluginListeners, storageData, triggerStorage: key => storageListener?.({ key }) };
 }
 
+const rowOf = (html, path) => {
+  const at = html.indexOf(`data-f="${path}"`);
+  assert.notEqual(at, -1, `row ${path}`);
+  const start = html.lastIndexOf('<button', at);
+  const close = html.indexOf('</button>', at);
+  return html.slice(start, close);
+};
+
 const SAMPLE_FILES = [
   { path: 'groups/alpha/guide.md', kind: 'guide', group: 'alpha', repo: '', name: 'guide', date: '2026-01-01', summary: '', dead: false },
   { path: 'groups/alpha/howto/deploy.md', kind: 'howto', group: 'alpha', repo: '', name: 'deploy', date: '2026-01-02', summary: 'How to deploy', dead: false },
@@ -123,7 +131,7 @@ test('sidebar pins me.md at the top with the system label, outside groups and un
   const { B, listeners } = loadSidebar(SYSTEM_FILES);
   await B.ready;
   let html = B.sidebarHtml();
-  assert.ok(html.includes('class="nv fr sys" data-f="me.md"'));
+  assert.ok(html.includes('class="nv fr sys k-me" data-f="me.md"'));
   assert.ok(html.includes('<span class="el">me.md</span><span class="tag">Hồ sơ</span>'));
   assert.ok(html.indexOf('data-f="me.md"') < html.indexOf('data-tw="g:alpha"'));
   listeners.get('click')[0]({ target: { closest: () => ({ dataset: { tw: 'g:alpha' } }) } });
@@ -148,12 +156,12 @@ test('sidebar renders system files with exact filenames, labels, highlight class
   click({ target: { closest: () => ({ dataset: { tw: 'g:alpha' } }) } });
   click({ target: { closest: () => ({ dataset: { tw: 'k:alpha:api' } }) } });
   const html = B.sidebarHtml();
-  const pairs = [['guide.md', 'Hướng dẫn'], ['group.json', 'Cấu hình'], ['cases.jsonl', 'Bài học'], ['inbox.jsonl', 'Inbox']];
-  for (const [name, label] of pairs) {
-    assert.ok(html.includes(`class="nv fr sys" data-f="groups/alpha/${name}"`), name);
+  const pairs = [['guide.md', 'Hướng dẫn', 'k-guide'], ['group.json', 'Cấu hình', 'k-config'], ['cases.jsonl', 'Bài học', 'k-cases'], ['inbox.jsonl', 'Inbox', 'k-inbox']];
+  for (const [name, label, cls] of pairs) {
+    assert.ok(html.includes(`class="nv fr sys ${cls}" data-f="groups/alpha/${name}"`), name);
     assert.ok(html.includes(`<span class="el">${name}</span><span class="tag">${label}</span>`), name);
   }
-  assert.ok(html.includes('class="nv fr sys" data-f="knowledge/api/overview.md"'));
+  assert.ok(html.includes('class="nv fr sys k-overview" data-f="knowledge/api/overview.md"'));
   assert.ok(html.includes('<span class="el">overview.md</span><span class="tag">Tổng quan</span>'));
   assert.ok(html.includes('class="nv fr" data-f="groups/alpha/notes.md"'));
   assert.ok(html.includes('<span class="el">notes</span><span class="num">'));
@@ -280,8 +288,136 @@ test('sidebar hides a dead me.md until dead notes are shown, then keeps it pinne
   assert.ok(B.sidebarHtml().includes('Hiện note đã bỏ (1)'));
   listeners.get('click')[0]({ target: { closest: () => ({ dataset: { deadToggle: '1' } }) } });
   const html = B.sidebarHtml();
-  assert.ok(html.includes('class="nv fr sys" data-f="me.md"'));
+  assert.ok(html.includes('class="nv fr sys k-me" data-f="me.md"'));
   assert.ok(html.includes('<span class="el old">me.md</span>'));
+});
+
+const ICON_FILES = [
+  { path: 'me.md', kind: 'me', group: '', repo: '', name: 'me', date: '2026-01-06', summary: '', dead: false },
+  { path: 'groups/alpha/guide.md', kind: 'guide', group: 'alpha', repo: '', name: 'guide', date: '2026-01-01', summary: '', dead: false },
+  { path: 'groups/alpha/group.json', kind: 'gfile', group: 'alpha', repo: '', name: 'group', date: '2026-01-01', summary: '', dead: false },
+  { path: 'groups/alpha/cases.jsonl', kind: 'gfile', group: 'alpha', repo: '', name: 'cases', date: '2026-01-01', summary: '', dead: false },
+  { path: 'groups/alpha/inbox.jsonl', kind: 'gfile', group: 'alpha', repo: '', name: 'inbox', date: '2026-01-01', summary: '', dead: false },
+  { path: 'groups/alpha/notes.md', kind: 'gfile', group: 'alpha', repo: '', name: 'notes', date: '2026-01-02', summary: '', dead: false },
+  { path: 'knowledge/api/overview.md', kind: 'knowledge', group: 'alpha', repo: 'api', name: 'overview', date: '2026-01-04', summary: '', dead: false },
+  { path: 'knowledge/api/decisions.md', kind: 'knowledge', group: 'alpha', repo: 'api', name: 'decisions', date: '2026-01-04', summary: '', dead: false },
+  { path: 'knowledge/api/zeta.md', kind: 'knowledge', group: 'alpha', repo: 'api', name: 'zeta', date: '2026-01-05', summary: '', dead: false },
+];
+
+test('sidebar draws one aria-hidden kind icon before the name on each default row and none on ordinary notes', async () => {
+  const { B, listeners } = loadSidebar(ICON_FILES);
+  await B.ready;
+  const click = listeners.get('click')[0];
+  click({ target: { closest: () => ({ dataset: { tw: 'g:alpha' } }) } });
+  click({ target: { closest: () => ({ dataset: { tw: 'k:alpha:api' } }) } });
+  const html = B.sidebarHtml();
+  const defaults = [
+    'me.md',
+    'groups/alpha/guide.md',
+    'groups/alpha/group.json',
+    'groups/alpha/cases.jsonl',
+    'groups/alpha/inbox.jsonl',
+    'knowledge/api/overview.md',
+    'knowledge/api/decisions.md',
+  ];
+  const icons = new Set();
+  for (const path of defaults) {
+    const row = rowOf(html, path);
+    assert.equal((row.match(/aria-hidden="true"/g) || []).length, 1, path);
+    const m = /<svg class="ic" viewBox="0 0 16 16" aria-hidden="true">(.*?)<\/svg>/.exec(row);
+    assert.ok(m, path);
+    assert.ok(row.indexOf('<svg') < row.indexOf('<span class="el"'), path);
+    icons.add(m[1]);
+  }
+  assert.equal(icons.size, defaults.length);
+  for (const path of ['groups/alpha/notes.md', 'knowledge/api/zeta.md']) {
+    const row = rowOf(html, path);
+    assert.equal(row.includes('<svg'), false, path);
+    assert.equal(row.includes('aria-hidden'), false, path);
+  }
+});
+
+test('sidebar shows knowledge decisions.md directly under overview.md with its label and kind class', async () => {
+  const files = [
+    { path: 'knowledge/api/overview.md', kind: 'knowledge', group: 'alpha', repo: 'api', name: 'overview', date: '2026-01-04', summary: '', dead: false },
+    { path: 'knowledge/api/decisions.md', kind: 'knowledge', group: 'alpha', repo: 'api', name: 'decisions', date: '2026-01-04', summary: '', dead: false },
+    { path: 'knowledge/api/aaa.md', kind: 'knowledge', group: 'alpha', repo: 'api', name: 'aaa', date: '2026-01-04', summary: '', dead: false },
+    { path: 'knowledge/api/zeta.md', kind: 'knowledge', group: 'alpha', repo: 'api', name: 'zeta', date: '2026-01-05', summary: '', dead: false },
+  ];
+  const { B, listeners } = loadSidebar(files);
+  await B.ready;
+  const click = listeners.get('click')[0];
+  click({ target: { closest: () => ({ dataset: { tw: 'g:alpha' } }) } });
+  click({ target: { closest: () => ({ dataset: { tw: 'k:alpha:api' } }) } });
+  const html = B.sidebarHtml();
+  assert.ok(html.includes('class="nv fr sys k-decisions" data-f="knowledge/api/decisions.md"'));
+  assert.ok(html.includes('<span class="el">decisions.md</span><span class="tag">Quyết định</span>'));
+  const at = s => html.indexOf(s);
+  assert.ok(at('data-f="knowledge/api/overview.md"') < at('data-f="knowledge/api/decisions.md"'));
+  assert.ok(at('data-f="knowledge/api/decisions.md"') < at('data-f="knowledge/api/aaa.md"'));
+  assert.ok(at('data-f="knowledge/api/aaa.md"') < at('data-f="knowledge/api/zeta.md"'));
+});
+
+test('sidebar shows knowledge decisions.md first when the repo has no overview.md', async () => {
+  const files = [
+    { path: 'knowledge/api/decisions.md', kind: 'knowledge', group: 'alpha', repo: 'api', name: 'decisions', date: '2026-01-04', summary: '', dead: false },
+    { path: 'knowledge/api/aaa.md', kind: 'knowledge', group: 'alpha', repo: 'api', name: 'aaa', date: '2026-01-04', summary: '', dead: false },
+    { path: 'knowledge/api/zeta.md', kind: 'knowledge', group: 'alpha', repo: 'api', name: 'zeta', date: '2026-01-05', summary: '', dead: false },
+  ];
+  const { B, listeners } = loadSidebar(files);
+  await B.ready;
+  const click = listeners.get('click')[0];
+  click({ target: { closest: () => ({ dataset: { tw: 'g:alpha' } }) } });
+  click({ target: { closest: () => ({ dataset: { tw: 'k:alpha:api' } }) } });
+  const html = B.sidebarHtml();
+  assert.ok(html.includes('class="nv fr sys k-decisions" data-f="knowledge/api/decisions.md"'));
+  assert.ok(html.includes('<span class="el">decisions.md</span><span class="tag">Quyết định</span>'));
+  const at = s => html.indexOf(s);
+  assert.ok(at('data-f="knowledge/api/decisions.md"') < at('data-f="knowledge/api/aaa.md"'));
+  assert.ok(at('data-f="knowledge/api/aaa.md"') < at('data-f="knowledge/api/zeta.md"'));
+});
+
+const NESTED_FILES = [
+  { path: 'groups/alpha/guide.md', kind: 'guide', group: 'alpha', repo: '', name: 'guide', date: '2026-01-01', summary: '', dead: false },
+  { path: 'groups/alpha/group.json', kind: 'gfile', group: 'alpha', repo: '', name: 'group', date: '2026-01-01', summary: '', dead: false },
+  { path: 'groups/alpha/sub/group.json', kind: 'gfile', group: 'alpha', repo: '', name: 'group', date: '2026-01-02', summary: '', dead: false },
+  { path: 'knowledge/api/overview.md', kind: 'knowledge', group: 'alpha', repo: 'api', name: 'overview', date: '2026-01-04', summary: '', dead: false },
+  { path: 'knowledge/api/decisions.md', kind: 'knowledge', group: 'alpha', repo: 'api', name: 'decisions', date: '2026-01-04', summary: '', dead: false },
+  { path: 'knowledge/api/aaa.md', kind: 'knowledge', group: 'alpha', repo: 'api', name: 'aaa', date: '2026-01-04', summary: '', dead: false },
+  { path: 'knowledge/api/nested/decisions.md', kind: 'knowledge', group: 'alpha', repo: 'api', name: 'decisions', date: '2026-01-05', summary: '', dead: false },
+  { path: 'knowledge/api/nested/overview.md', kind: 'knowledge', group: 'alpha', repo: 'api', name: 'overview', date: '2026-01-05', summary: '', dead: false },
+  { path: 'knowledge/api/zeta.md', kind: 'knowledge', group: 'alpha', repo: 'api', name: 'zeta', date: '2026-01-06', summary: '', dead: false },
+];
+
+test('nested notes named like default files render and sort as ordinary notes', async () => {
+  const { B, listeners } = loadSidebar(NESTED_FILES);
+  await B.ready;
+  const click = listeners.get('click')[0];
+  click({ target: { closest: () => ({ dataset: { tw: 'g:alpha' } }) } });
+  click({ target: { closest: () => ({ dataset: { tw: 'k:alpha:api' } }) } });
+  const html = B.sidebarHtml();
+  for (const [path, name] of [['knowledge/api/nested/decisions.md', 'Decisions'], ['knowledge/api/nested/overview.md', 'Overview']]) {
+    const row = rowOf(html, path);
+    assert.equal(row.startsWith(`<button class="nv fr" data-f="${path}"`), true, path);
+    assert.equal(row.includes('sys'), false, path);
+    assert.equal(row.includes('<svg'), false, path);
+    assert.equal(row.includes('<span class="tag">'), false, path);
+    assert.ok(row.includes(`<span class="el">${name}</span><span class="num">`), path);
+  }
+  const groupRow = rowOf(html, 'groups/alpha/sub/group.json');
+  assert.equal(groupRow.startsWith('<button class="nv fr" data-f="groups/alpha/sub/group.json"'), true);
+  assert.equal(groupRow.includes('sys'), false);
+  assert.equal(groupRow.includes('<svg'), false);
+  assert.equal(groupRow.includes('<span class="tag">'), false);
+  assert.ok(groupRow.includes('<span class="num">'));
+  const at = s => html.indexOf(s);
+  assert.ok(at('data-f="groups/alpha/guide.md"') < at('data-f="groups/alpha/sub/group.json"'));
+  assert.ok(at('>File khác<') < at('data-f="groups/alpha/sub/group.json"'));
+  assert.ok(at('data-f="knowledge/api/overview.md"') < at('data-f="knowledge/api/decisions.md"'));
+  assert.ok(at('data-f="knowledge/api/decisions.md"') < at('data-f="knowledge/api/aaa.md"'));
+  assert.ok(at('data-f="knowledge/api/aaa.md"') < at('data-f="knowledge/api/nested/decisions.md"'));
+  assert.ok(at('data-f="knowledge/api/nested/decisions.md"') < at('data-f="knowledge/api/nested/overview.md"'));
+  assert.ok(at('data-f="knowledge/api/nested/overview.md"') < at('data-f="knowledge/api/zeta.md"'));
 });
 
 test('sidebar page has no theme toggle and follows the stored theme and storage sync', async () => {
