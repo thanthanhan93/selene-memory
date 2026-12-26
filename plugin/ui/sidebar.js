@@ -1,5 +1,5 @@
 (() => {
-  const B = /** @type {any} */ (window).Bank;
+  const B = /** @type {import('../protocol.ts').BankUi} */ (/** @type {any} */ (window).Bank);
   const { $, esc } = B;
   const GLOBAL = 'global';
   const MAX_SHOWN = 60;

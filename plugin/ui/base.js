@@ -1,5 +1,5 @@
 (() => {
-  const B = {};
+  const B = /** @type {import('../protocol.ts').BankUi} */ ({});
   /** @type {any} */ (window).Bank = B;
 
   B.SCHEMA = 2;

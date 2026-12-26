@@ -1,5 +1,5 @@
 (() => {
-  const B = /** @type {any} */ (window).Bank;
+  const B = /** @type {import('../protocol.ts').BankUi} */ (/** @type {any} */ (window).Bank);
   const { $, esc } = B;
   const TYPE = { guide: 'g', howto: 'h', gfile: 'x', knowledge: 'k' };
   const DEFAULTS = { path: '', history: /** @type {string[]} */ ([]), index: -1, scroll: 0, seenId: '' };

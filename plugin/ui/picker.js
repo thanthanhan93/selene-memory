@@ -1,5 +1,5 @@
 (() => {
-  const B = /** @type {any} */ (window).Bank;
+  const B = /** @type {import('../protocol.ts').BankUi} */ (/** @type {any} */ (window).Bank);
   const { esc, S, lc, gLabel } = B;
   const open = new Set();
   let shown = false, pinned = false, filter = '';

@@ -1,5 +1,5 @@
 (() => {
-  const B = /** @type {any} */ (window).Bank;
+  const B = /** @type {import('../protocol.ts').BankUi} */ (/** @type {any} */ (window).Bank);
   const { esc } = B;
   const ME_GROUP_KEY = '__me__';
   const ME_GROUP_LABEL = 'Chung cho mọi repo';

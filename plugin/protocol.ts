@@ -397,8 +397,8 @@ export interface LearnDecision {
 }
 
 export interface LearnPriorDecision {
-  day: string;
-  number: number;
+  day?: string;
+  number?: number;
   status?: string;
   at?: string;
   reason?: string;
@@ -566,3 +566,8 @@ export interface Responses {
 }
 
 export type RequestName = keyof Requests;
+
+export interface BankUi {
+  request: <K extends RequestName>(name: K, input: Requests[K]) => Promise<Responses[K]>;
+  [key: string]: any;
+}

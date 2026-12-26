@@ -103,6 +103,10 @@ function readPackedRef(dir: string, ref: string): string {
   return '';
 }
 
+/**
+ * Resolves git HEAD directly from `.git` files (HEAD, loose ref, packed-refs) without spawning git.
+ * Handles both normal `.git` directories and worktree `.git` pointer files.
+ */
 export function gitHead(bank: string = BANK): string {
   try {
     const dotGit = join(bank, '.git');
@@ -141,6 +145,11 @@ export function gitHead(bank: string = BANK): string {
   }
 }
 
+/**
+ * Git commit history for a single learn write target, cached by (bank, HEAD).
+ * For `me.md`, only `+`/`-` diff lines are returned; for commits before `firstDay` (or when no proposals exist yet),
+ * `me.md` returns counts only (zero text) and no file's commits are marked unapproved.
+ */
 export function fileGitHistory(
   target: string,
   { bank = BANK, proposals = [], limit = 20, firstDay = '' }: { bank?: string; proposals?: Array<Record<string, any>>; limit?: number; firstDay?: string } = {},
@@ -195,6 +204,11 @@ export function fileGitHistory(
   });
 }
 
+/**
+ * Detects commits touching learn write targets whose diff lines do not match accepted proposals.
+ * Commits before `firstDay` (or when `firstDay` is empty) are never marked unapproved.
+ * Raw git data is cached by (bank, HEAD).
+ */
 export function listUnapprovedFiles(
   { bank = BANK, proposalsByFile = null, limit = 30, firstDay = '' }: {
     bank?: string;
