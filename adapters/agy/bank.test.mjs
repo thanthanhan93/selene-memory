@@ -6,7 +6,7 @@ import { dirname, join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { fileURLToPath } from 'node:url';
 import { mkrepo, put, tmp } from '../../bin/testkit.mjs';
-import { readRoleEntry, writeRoleEntry } from '../../bin/entity/role-map.mjs';
+import { readRoleEntry, writeRoleEntry } from '../../bin/entity/role-map.ts';
 import { ledgerSandbox, readLedger } from '../test-helpers.mjs';
 
 // adapters/agy/fixtures has no recorded PreInvocation, PostToolUse invoke_subagent, or child Stop transcripts; the events and transcripts here follow the agy hook input and transcript shapes.

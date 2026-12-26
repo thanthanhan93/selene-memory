@@ -1,6 +1,6 @@
-import { BANK } from '../../bin/infra/roots.mjs';
-import { DATE_RE } from '../../bin/infra/time.mjs';
-import { validateWriteTarget } from '../../bin/entity/learn-decisions.mjs';
+import { BANK } from '../../bin/infra/roots.ts';
+import { DATE_RE } from '../../bin/infra/time.ts';
+import { validateWriteTarget } from '../../bin/entity/learn-decisions.ts';
 import { describePath } from './bank-list.mjs';
 import { openReader } from './open-board.mjs';
 

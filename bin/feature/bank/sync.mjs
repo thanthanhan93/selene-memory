@@ -3,17 +3,17 @@ import { readFileSync, existsSync, rmSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { execFile as execFileCb } from 'node:child_process';
 import { promisify } from 'node:util';
-import { BANK } from '../../infra/roots.mjs';
-import { cfg } from '../../infra/config.mjs';
-import { project, gitLongMs, gitProcessIn } from '../../infra/git.mjs';
-import { takeLock, lockToken, releaseLock } from '../../infra/lock.mjs';
-import { cacheRoot, initCacheDir } from '../../entity/cache.mjs';
-import { spawnBankBg } from '../../infra/bg.mjs';
-import { isDir } from '../../infra/fs.mjs';
-import { secretHits } from '../../infra/secrets.mjs';
-import { today } from '../../infra/time.mjs';
-import { spawnDetached } from '../../infra/detach.mjs';
-import { usageError } from '../../infra/help.mjs';
+import { BANK } from '../../infra/roots.ts';
+import { cfg } from '../../infra/config.ts';
+import { project, gitLongMs, gitProcessIn } from '../../infra/git.ts';
+import { takeLock, lockToken, releaseLock } from '../../infra/lock.ts';
+import { cacheRoot, initCacheDir } from '../../entity/cache.ts';
+import { spawnBankBg } from '../../infra/bg.ts';
+import { isDir } from '../../infra/fs.ts';
+import { secretHits } from '../../infra/secrets.ts';
+import { today } from '../../infra/time.ts';
+import { spawnDetached } from '../../infra/detach.ts';
+import { usageError } from '../../infra/help.ts';
 
 /** @param {string} text */
 const secretIn = text => secretHits(text)[0]?.name;

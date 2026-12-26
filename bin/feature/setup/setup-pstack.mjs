@@ -4,11 +4,11 @@ import { tmpdir } from 'node:os';
 import { basename, join, dirname, resolve, relative, sep } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { isDeepStrictEqual } from 'node:util';
-import { HOME, ROOT } from '../../infra/roots.mjs';
-import { gitLongMs } from '../../infra/git.mjs';
-import { cfg } from '../../infra/config.mjs';
-import { orcaClaudeProfilesDir } from '../../entity/bot.mjs';
-import { parseModels, renderSheet, readPstackVersion, versionProblems, DISPATCH_REL, PSTACK_MODELS_REL, PSTACK_VERSION_REL, GENERATED_LINE } from '../../entity/pstack-models.mjs';
+import { HOME, ROOT } from '../../infra/roots.ts';
+import { gitLongMs } from '../../infra/git.ts';
+import { cfg } from '../../infra/config.ts';
+import { orcaClaudeProfilesDir } from '../../entity/bot.ts';
+import { parseModels, renderSheet, readPstackVersion, versionProblems, DISPATCH_REL, PSTACK_MODELS_REL, PSTACK_VERSION_REL, GENERATED_LINE } from '../../entity/pstack-models.ts';
 
 /**
  * @typedef {{

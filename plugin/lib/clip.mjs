@@ -1,4 +1,4 @@
-import { cfg } from '../../bin/infra/config.mjs';
+import { cfg } from '../../bin/infra/config.ts';
 import { mask } from './mask.mjs';
 
 /** Masks `text` and cuts it to the byte budget of one answer part; `truncated` says it was cut. */

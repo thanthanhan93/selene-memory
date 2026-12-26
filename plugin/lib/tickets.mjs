@@ -1,8 +1,8 @@
 import { existsSync } from 'node:fs';
-import { BANK } from '../../bin/infra/roots.mjs';
-import { projectList } from '../../bin/entity/project.mjs';
-import { bdir, deriveLane, doneChecker, items } from '../../bin/entity/backlog.mjs';
-import { readSyncCache, syncKey } from '../../bin/entity/cache.mjs';
+import { BANK } from '../../bin/infra/roots.ts';
+import { projectList } from '../../bin/entity/project.ts';
+import { bdir, deriveLane, doneChecker, items } from '../../bin/entity/backlog.ts';
+import { readSyncCache, syncKey } from '../../bin/entity/cache.ts';
 import { mask } from './mask.mjs';
 
 const OWNER_WAIT = /^(owner|user)\b(?! moved)/i;

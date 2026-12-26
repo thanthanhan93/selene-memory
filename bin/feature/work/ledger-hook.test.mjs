@@ -5,9 +5,9 @@ import { spawnSync } from 'node:child_process';
 import { join } from 'node:path';
 import { SCRIPT, tmp, mkrepo, g } from '../../testkit.mjs';
 import { spawnProc } from '../../testkit/proc.mjs';
-import { readActions, withLedgerLock } from '../../entity/action-ledger.mjs';
-import { writeRoleEntry, readRoleEntry, readSessionRoles, sessionHandleDir, sessionHandlePath } from '../../entity/role-map.mjs';
-import { linkText } from '../../entity/backlog.mjs';
+import { readActions, withLedgerLock } from '../../entity/action-ledger.ts';
+import { writeRoleEntry, readRoleEntry, readSessionRoles, sessionHandleDir, sessionHandlePath } from '../../entity/role-map.ts';
+import { linkText } from '../../entity/backlog.ts';
 
 function makeSandbox() {
   const root = tmp();

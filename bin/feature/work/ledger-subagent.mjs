@@ -1,9 +1,9 @@
 // Ledger subagent handlers: record subagent start, dispatch, stop and role rows.
 import { readdirSync } from 'node:fs';
-import { branch, project } from '../../infra/git.mjs';
-import { appendAction, GENERIC_ROLE, readActions, withLedgerLock } from '../../entity/action-ledger.mjs';
-import { bdir, claimedBy } from '../../entity/backlog.mjs';
-import { botRoleFromCwd, isValidHandle, markWorkerSession, orcaTerminalHandle, parseLeadKickoff, readRoleEntry, readSessionHandle, readSessionRoles, roleFromSpec, roleMode, writeRoleEntry } from '../../entity/role-map.mjs';
+import { branch, project } from '../../infra/git.ts';
+import { appendAction, GENERIC_ROLE, readActions, withLedgerLock } from '../../entity/action-ledger.ts';
+import { bdir, claimedBy } from '../../entity/backlog.ts';
+import { botRoleFromCwd, isValidHandle, markWorkerSession, orcaTerminalHandle, parseLeadKickoff, readRoleEntry, readSessionHandle, readSessionRoles, roleFromSpec, roleMode, writeRoleEntry } from '../../entity/role-map.ts';
 import { isReview, parseReportFields, reviewRow, sameReviewReport } from './ledger-report.mjs';
 
 const GENERIC_WORKER_TYPES = new Set(['poteto-agent']);

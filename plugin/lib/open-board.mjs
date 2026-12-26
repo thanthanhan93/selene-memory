@@ -1,6 +1,6 @@
 import { appendFile, mkdir, readFile, stat, writeFile } from 'node:fs/promises';
 import { dirname, isAbsolute, relative, resolve } from 'node:path';
-import { git } from '../../bin/infra/git.mjs';
+import { git } from '../../bin/infra/git.ts';
 
 export const BOARD_FILE = 'Bank.bankboard';
 export const READER_FILE = 'Bank.bankread';

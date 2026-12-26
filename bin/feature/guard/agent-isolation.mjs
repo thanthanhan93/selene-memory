@@ -1,5 +1,5 @@
 // Agent isolation hook: strips the isolation field from worker Agent tool calls on stdin.
-import { isWorkerRole } from '../../entity/role-map.mjs';
+import { isWorkerRole } from '../../entity/role-map.ts';
 
 /** @param {string} type */
 const stripType = type => type === 'explore' || isWorkerRole(type.replace(/^luna-bank:/, ''));

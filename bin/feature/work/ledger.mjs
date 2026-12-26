@@ -1,12 +1,12 @@
 // Ledger command: queries ledger rows and appends one entry.
 import { existsSync } from 'node:fs';
-import { BANK, NO_BANK } from '../../infra/roots.mjs';
-import { project } from '../../infra/git.mjs';
-import { prsByHead } from '../../infra/gh.mjs';
-import { isProjectName } from '../../entity/project.mjs';
-import { resolveItemFile } from '../../entity/backlog.mjs';
-import { appendAction, parseSinceMs, readActions } from '../../entity/action-ledger.mjs';
-import { usageError } from '../../infra/help.mjs';
+import { BANK, NO_BANK } from '../../infra/roots.ts';
+import { project } from '../../infra/git.ts';
+import { prsByHead } from '../../infra/gh.ts';
+import { isProjectName } from '../../entity/project.ts';
+import { resolveItemFile } from '../../entity/backlog.ts';
+import { appendAction, parseSinceMs, readActions } from '../../entity/action-ledger.ts';
+import { usageError } from '../../infra/help.ts';
 
 const USAGE = 'usage: bank ledger [--item <id|key>] [--action <action>] [--role <role>] [--since <date|Nd>] [--actor <handle>] [--session <id>] [--project <name>] | ledger add --action <action> [--item <id>] [--detail <text>] [--branch <b>] [--cli <c>] [--session <id>] [--project <name>] [--actor <handle>] [--role <role>]';
 const VALUE_FLAGS = new Set(['--action', '--item', '--detail', '--branch', '--cli', '--session', '--project', '--actor', '--role', '--since']);

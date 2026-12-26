@@ -4,8 +4,8 @@ import { rmSync, mkdirSync, writeFileSync, existsSync, utimesSync } from 'node:f
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { g, tmp, mkrepo, spawnBank } from '../../testkit.mjs';
-import { today } from '../../infra/time.mjs';
-import { writeRoleEntry } from '../../entity/role-map.mjs';
+import { today } from '../../infra/time.ts';
+import { writeRoleEntry } from '../../entity/role-map.ts';
 /** @param {string} sid */
 const markerOf = sid => join(tmpdir(), `bank-ctx-guard-${sid.replace(/\W/g, '')}`);
 

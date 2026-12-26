@@ -1,4 +1,4 @@
-import { cfg } from '../bin/infra/config.mjs';
+import { cfg } from '../bin/infra/config.ts';
 import { board } from './lib/board.mjs';
 import { resetLearnGitCache } from './lib/learn-git.mjs';
 import {

@@ -4,7 +4,7 @@ SM-43 defines the versioned contract for identifying one real owner event once a
 
 ## Event Shape (`OWNER_EVENT_VERSION = 1`)
 
-Built by `buildOwnerEvent()` in `bin/entity/owner-events.mjs`:
+Built by `buildOwnerEvent()` in `bin/entity/owner-events.ts`:
 
 - `version`: `1`
 - `sourceId`: `${source}:${session ?? 'unknown'}:${sourceEventId}`

@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { spawnSync, execFileSync } from 'node:child_process';
 import { after } from 'node:test';
-import { today } from './infra/time.mjs';
+import { today } from './infra/time.ts';
 import { TEST_ORCA_TIMEOUT_MS } from './testkit/env.mjs';
 
 export const SCRIPT = new URL('./bank.mjs', import.meta.url).pathname;
@@ -87,7 +87,7 @@ export const putGuard = (bank, scope, id, { fm = {}, body = 'msg', check, fixtur
 };
 /** @param {string} bank @param {string} project @param {object[]} recs @param {{ sid?: string, now?: Date }} [opts] */
 export const putSignals = async (bank, project, recs, { sid = 'abcdef12', now = new Date() } = {}) => {
-  const { appendSignal } = await import('./entity/guard-signal.mjs');
+  const { appendSignal } = await import('./entity/guard-signal.ts');
   for (const r of recs) appendSignal(r, { bank, project, sid, now });
 };
 

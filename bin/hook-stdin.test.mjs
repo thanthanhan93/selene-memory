@@ -6,7 +6,7 @@ import { spawnSync } from 'node:child_process';
 import { SCRIPT, tmp, mkrepo, g } from './testkit.mjs';
 import { spawnProc } from './testkit/proc.mjs';
 import { TEST_ORCA_TIMEOUT_MS } from './testkit/env.mjs';
-import { readActions } from './entity/action-ledger.mjs';
+import { readActions } from './entity/action-ledger.ts';
 
 const LATE_MS = Number(process.env.BANK_TEST_LATE_MS ?? 300);
 const LIMIT_MS = Number(process.env.BANK_TEST_CHILD_MS ?? 30000);

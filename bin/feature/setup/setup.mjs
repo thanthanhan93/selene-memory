@@ -3,18 +3,18 @@ import { existsSync, lstatSync, mkdirSync, readdirSync, readlinkSync, realpathSy
 import { basename, join, dirname, resolve, sep } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { styleText } from 'node:util';
-import { BANK, HOME, CFG, ROOT } from '../../infra/roots.mjs';
-import { cfg } from '../../infra/config.mjs';
-import { realOrSelf, underDir } from '../../infra/fs.mjs';
-import { gitMs, worktrees } from '../../infra/git.mjs';
-import { lockPath, lockToken, releaseLock, takeLock } from '../../infra/lock.mjs';
-import { AGY_HOOK_KEY, agyHooksFile, agyHookSpec } from '../../entity/agy-hooks.mjs';
-import { readGroups } from '../../entity/group-memory.mjs';
+import { BANK, HOME, CFG, ROOT } from '../../infra/roots.ts';
+import { cfg } from '../../infra/config.ts';
+import { realOrSelf, underDir } from '../../infra/fs.ts';
+import { gitMs, worktrees } from '../../infra/git.ts';
+import { lockPath, lockToken, releaseLock, takeLock } from '../../infra/lock.ts';
+import { AGY_HOOK_KEY, agyHooksFile, agyHookSpec } from '../../entity/agy-hooks.ts';
+import { readGroups } from '../../entity/group-memory.ts';
 import { check } from '../bank/check.mjs';
 import { pstackPinStep, pstackStep, pstackSheetsStep } from './setup-pstack.mjs';
 import { botsStep } from './setup-bots.mjs';
 import { pluginStep } from './setup-plugin.mjs';
-import { usageError } from '../../infra/help.mjs';
+import { usageError } from '../../infra/help.ts';
 
 const FRAMEWORK_SKILLS_DIR = join(ROOT, 'prompts', 'skills');
 const FRAMEWORK_COMMANDS_DIR = join(ROOT, 'prompts', 'commands');

@@ -2,11 +2,11 @@
 import { rmSync, existsSync, writeFileSync, openSync, fstatSync, readSync, closeSync, readFileSync, readdirSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { BANK } from '../../infra/roots.mjs';
-import { project } from '../../infra/git.mjs';
-import { say, stopBlock } from '../../infra/hook.mjs';
-import { botRoleFromCwd, isValidHandle, isWorkerRole, markWorkerSession, orcaTerminalHandle, parseLeadKickoff, readRoleEntry, readSessionRoles, writeRoleEntry } from '../../entity/role-map.mjs';
-import { cfg } from '../../infra/config.mjs';
+import { BANK } from '../../infra/roots.ts';
+import { project } from '../../infra/git.ts';
+import { say, stopBlock } from '../../infra/hook.ts';
+import { botRoleFromCwd, isValidHandle, isWorkerRole, markWorkerSession, orcaTerminalHandle, parseLeadKickoff, readRoleEntry, readSessionRoles, writeRoleEntry } from '../../entity/role-map.ts';
+import { cfg } from '../../infra/config.ts';
 const CTX_TAIL = 1 << 20;
 const TURN_EVENTS = new Set(['UserPromptSubmit', 'opencode']);
 const COMPACT_NOTE = 'Leave out of the summary any context size or token count and any advice to run /handoff or /compact taken from a "Context <N>k tokens" warning: it measured the context before this compaction.\n';
@@ -48,7 +48,7 @@ function collect(h, out) {
   const isWorker = handle ? entry?.mode === 'worker' : isWorkerRole(botRoleFromCwd(typeof h.cwd === 'string' && h.cwd ? h.cwd : process.cwd()));
   if (isWorker) return;
   const turn = TURN_EVENTS.has(/** @type {string} */ (h.hook_event_name));
-  const sessionRole = h.session_id ? readSessionRoles(BANK).get(h.session_id) : undefined;
+  const sessionRole = h.session_id ? readSessionRoles(BANK).get(/** @type {string} */ (h.session_id)) : undefined;
   let lead = entry?.role === 'lead' || sessionRole === 'lead';
   if (!lead && turn && typeof h.prompt === 'string' && parseLeadKickoff(h.prompt) !== null) {
     lead = true;

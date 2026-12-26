@@ -9,7 +9,7 @@ const HERE = fileURLToPath(new URL('.', import.meta.url));
 const repoFW = resolve(HERE, '../../..');
 const FW = process.env.BANK_FRAMEWORK || (existsSync(join(repoFW, 'bin/bank.mjs')) ? repoFW : join(homedir(), '.config/luna-bank/framework'));
 const load = rel => import(pathToFileURL(join(FW, rel)).href);
-const { parse } = await load('bin/infra/frontmatter.mjs');
+const { parse } = await load('bin/infra/frontmatter.ts');
 const { runFixtures, decide } = await load('bin/feature/guard/guard-check.mjs');
 
 const { fm } = parse(readFileSync(join(HERE, 'GUARD.md'), 'utf8'));

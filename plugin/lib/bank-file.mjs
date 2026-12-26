@@ -1,8 +1,8 @@
 import { dayOf, describePath, locatePath, readBankFile } from './bank-list.mjs';
 import { statSync } from 'node:fs';
 import { join } from 'node:path';
-import { BANK } from '../../bin/infra/roots.mjs';
-import { cfg } from '../../bin/infra/config.mjs';
+import { BANK } from '../../bin/infra/roots.ts';
+import { cfg } from '../../bin/infra/config.ts';
 import { invalid, maskedClip } from './clip.mjs';
 import { mask } from './mask.mjs';
 

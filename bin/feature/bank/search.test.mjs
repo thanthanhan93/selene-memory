@@ -6,7 +6,7 @@ import { tmp, mkput, spawnBank } from '../../testkit.mjs';
 import { spawnProc } from '../../testkit/proc.mjs';
 import { DatabaseSync } from 'node:sqlite';
 import { search, searchFull, indexAll, formatPlain, ftsQuery, VI_ONLY, hasTerms, rrf, chunkNote } from './search.mjs';
-import { cfg } from '../../infra/config.mjs';
+import { cfg } from '../../infra/config.ts';
 const MIN_COS = cfg('search.min_cosine_similarity');
 
 const put = mkput(0);

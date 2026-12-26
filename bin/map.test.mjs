@@ -3,13 +3,13 @@ import assert from 'node:assert/strict';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
-import { ROOT } from './infra/roots.mjs';
+import { ROOT } from './infra/roots.ts';
 
 const REPO_ROOTS = ['bin/', 'docs/', 'tools/', 'config/', 'guards/', 'prompts/', 'hooks/', 'adapters/', 'plugin/', '.claude-plugin/'];
 const DATA_NAMES = new Set(['group.json', 'guide.md', 'inbox.jsonl', 'cases.jsonl', 'overview.md', 'SOUL.md', 'learn-index.json']);
 const LINK_RE = /\[[^\]]+\]\(([^)]+)\)/g;
 const CODE_RE = /`([^`]+)`/g;
-const FILE_NAME_RE = /^[A-Za-z0-9_.-]+\.(mjs|js|md|json)$/;
+const FILE_NAME_RE = /^[A-Za-z0-9_.-]+\.(mjs|ts|js|md|json)$/;
 const PLACEHOLDER_RE = /[<*{}$…]/;
 const SKIP_DIRS = new Set(['node_modules', '.git', '.worktrees', '.cache']);
 const SYMBOL_SECTIONS = new Set(['Change recipes', 'Mental model and main flows']);
@@ -96,7 +96,7 @@ function collectIdentifiers(dir, out) {
   for (const e of readdirSync(dir, { withFileTypes: true })) {
     if (e.isDirectory()) {
       if (!SKIP_DIRS.has(e.name)) collectIdentifiers(join(dir, e.name), out);
-    } else if ((e.name.endsWith('.mjs') || e.name.endsWith('.js')) && e.name !== 'map.test.mjs') {
+    } else if ((e.name.endsWith('.mjs') || e.name.endsWith('.ts') || e.name.endsWith('.js')) && e.name !== 'map.test.mjs') {
       const text = readFileSync(join(dir, e.name), 'utf8');
       for (const m of text.matchAll(IDENT_RE)) out.add(m[0]);
     }

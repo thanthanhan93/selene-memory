@@ -3,8 +3,8 @@ import assert from 'node:assert/strict';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmp, spawnBank } from '../../testkit.mjs';
-import { recordProposalsWithRefs, readDayProposals } from '../../entity/learn-proposals.mjs';
-import { today } from '../../infra/time.mjs';
+import { recordProposalsWithRefs, readDayProposals } from '../../entity/learn-proposals.ts';
+import { today } from '../../infra/time.ts';
 
 const DAY = today(new Date('2026-12-21T12:00:00.000Z'));
 const AT = '2026-12-21T12:00:00.000Z';

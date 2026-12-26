@@ -1,11 +1,11 @@
 import { createHash } from 'node:crypto';
 import { readdirSync, statSync } from 'node:fs';
 import { join } from 'node:path';
-import { BANK } from '../../bin/infra/roots.mjs';
-import { bdir } from '../../bin/entity/backlog.mjs';
-import { syncCachePath } from '../../bin/entity/cache.mjs';
-import { groupsRoot } from '../../bin/entity/group-memory.mjs';
-import { learnIndexPath, learnProposalsDir } from '../../bin/entity/learn-proposals.mjs';
+import { BANK } from '../../bin/infra/roots.ts';
+import { bdir } from '../../bin/entity/backlog.ts';
+import { syncCachePath } from '../../bin/entity/cache.ts';
+import { groupsRoot } from '../../bin/entity/group-memory.ts';
+import { learnIndexPath, learnProposalsDir } from '../../bin/entity/learn-proposals.ts';
 import { backlogProjects } from './tickets.mjs';
 
 /** @param {string} path */

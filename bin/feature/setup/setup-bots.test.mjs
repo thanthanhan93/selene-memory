@@ -3,8 +3,8 @@ import assert from 'node:assert/strict';
 import { existsSync, linkSync, lstatSync, mkdirSync, readFileSync, readlinkSync, readdirSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { snapshotTree } from '../../testkit.mjs';
-import { bodyOf } from '../../infra/frontmatter.mjs';
-import { BOT_SOUL_GENERATED_LINE } from '../../entity/bot.mjs';
+import { bodyOf } from '../../infra/frontmatter.ts';
+import { BOT_SOUL_GENERATED_LINE } from '../../entity/bot.ts';
 import { BASE, ROOT_DIR, claudeBin, run, seedPinnedPstack, tmp } from './setup-helpers.mjs';
 
 const TEMPLATE = bodyOf(readFileSync(join(ROOT_DIR, 'prompts', 'bots', 'bot.md'), 'utf8')).trim();

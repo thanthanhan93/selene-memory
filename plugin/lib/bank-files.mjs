@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { BANK } from '../../bin/infra/roots.mjs';
+import { BANK } from '../../bin/infra/roots.ts';
 import { invalid } from './clip.mjs';
 import { mask } from './mask.mjs';
 import { dayOf, listBankFiles, readBankFile } from './bank-list.mjs';

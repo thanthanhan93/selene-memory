@@ -3,8 +3,8 @@ import assert from 'node:assert/strict';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { mkbank, tmp, putGuard, putSignals, run } from '../../testkit.mjs';
-import { readGuards } from '../../entity/guard.mjs';
-import { readSignals } from '../../entity/guard-signal.mjs';
+import { readGuards } from '../../entity/guard.ts';
+import { readSignals } from '../../entity/guard-signal.ts';
 import { showLines, main } from './guard-show.mjs';
 
 const NOW = new Date('2026-11-02T10:00:00Z');

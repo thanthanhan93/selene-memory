@@ -1,13 +1,13 @@
 import { createHash } from 'node:crypto';
 import { existsSync, statSync } from 'node:fs';
-import { cfg } from '../../bin/infra/config.mjs';
-import { BANK } from '../../bin/infra/roots.mjs';
-import { DATE_RE } from '../../bin/infra/time.mjs';
+import { cfg } from '../../bin/infra/config.ts';
+import { BANK } from '../../bin/infra/roots.ts';
+import { DATE_RE } from '../../bin/infra/time.ts';
 import {
   applyDecisionsBatch,
   totalWaitingProposals,
   validateWriteTarget,
-} from '../../bin/entity/learn-decisions.mjs';
+} from '../../bin/entity/learn-decisions.ts';
 import {
   hydrateProposal,
   learnIndexPath,
@@ -17,7 +17,7 @@ import {
   proposalDayPath,
   readDayProposals,
   readLearnIndex,
-} from '../../bin/entity/learn-proposals.mjs';
+} from '../../bin/entity/learn-proposals.ts';
 import { invalid } from './clip.mjs';
 import { fileGitHistory, gitHead, listUnapprovedFiles } from './learn-git.mjs';
 

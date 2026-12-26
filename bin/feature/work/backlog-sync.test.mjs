@@ -4,7 +4,7 @@ import { spawnSync } from 'node:child_process';
 import { existsSync, readFileSync, realpathSync, writeFileSync, mkdirSync, chmodSync, rmSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { mkrepo, put, tmp, SCRIPT, spawnBank } from '../../testkit.mjs';
-import { today } from '../../infra/time.mjs';
+import { today } from '../../infra/time.ts';
 const BASE = process.env.PATH || '/usr/bin:/bin';
 
 const MOD = new URL('./backlog-sync.mjs', import.meta.url).href;
@@ -37,7 +37,7 @@ writeFileSync(RUNNER, `import { syncBacklog } from ${JSON.stringify(MOD)}; conso
 
 const mod = await import('./backlog-sync.mjs');
 const { syncBacklog } = mod;
-const { readActions } = await import('../../entity/action-ledger.mjs');
+const { readActions } = await import('../../entity/action-ledger.ts');
 
 /** @param {{ link?: boolean, item?: string, cache?: Record<string, unknown>, isolated?: boolean }} [opts] */
 const setup = ({ link = true, item = '# a\n\nTodo:\n', cache, isolated = false } = {}) => {

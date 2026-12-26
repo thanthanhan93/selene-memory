@@ -8,7 +8,7 @@ import { fileURLToPath } from 'node:url';
 import { buildTestEnv } from './test-run.mjs';
 import { mkrepo, put, spawnBank, tmp } from '../bin/testkit.mjs';
 import { TEST_ORCA_TIMEOUT_MS } from '../bin/testkit/env.mjs';
-import { cfgDefault } from '../bin/infra/config.mjs';
+import { cfgDefault } from '../bin/infra/config.ts';
 import { callerConfig, claudeEnv, run, seedPinnedPstack } from '../bin/feature/setup/setup-helpers.mjs';
 
 const RUNNER = fileURLToPath(new URL('./test-run.mjs', import.meta.url));

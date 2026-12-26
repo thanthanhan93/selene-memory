@@ -1,7 +1,7 @@
 // Router for `bank guard`: `run` is the hook hot path (silent, exit 0), the other subs load their feature lazily.
-import { BANK, ROOT } from '../infra/roots.mjs';
-import { usageError } from '../infra/help.mjs';
-import { readStdin } from '../infra/stdin.mjs';
+import { BANK, ROOT } from '../infra/roots.ts';
+import { usageError } from '../infra/help.ts';
+import { readStdin } from '../infra/stdin.ts';
 
 const SUBS = {
   list: () => import('../feature/guard/guard-list.mjs'),

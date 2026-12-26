@@ -4,11 +4,11 @@ import { existsSync, lstatSync, mkdtempSync, readFileSync, realpathSync, rmSync 
 import { spawnSync } from 'node:child_process';
 import { basename, join, resolve } from 'node:path';
 import { tmpdir } from 'node:os';
-import { ROOT } from '../../infra/roots.mjs';
-import { cfg } from '../../infra/config.mjs';
-import { realOrSelf, underDir } from '../../infra/fs.mjs';
-import { repoRoot } from '../../infra/git.mjs';
-import { mePath } from '../../entity/group-memory.mjs';
+import { ROOT } from '../../infra/roots.ts';
+import { cfg } from '../../infra/config.ts';
+import { realOrSelf, underDir } from '../../infra/fs.ts';
+import { repoRoot } from '../../infra/git.ts';
+import { mePath } from '../../entity/group-memory.ts';
 
 export const DEFAULT_PROMPTS_DIR = join(ROOT, 'prompts', 'learn');
 const AGY_MAX_MESSAGE_BYTES = 191580;

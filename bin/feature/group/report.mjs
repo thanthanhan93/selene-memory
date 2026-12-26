@@ -1,10 +1,10 @@
 // Group report: builds learn metrics from proposals, incidents, events and receipts.
-import { BANK } from '../../infra/roots.mjs';
-import { usageError } from '../../infra/help.mjs';
-import { listAllProposals } from '../../entity/learn-proposals.mjs';
-import { readIncidents, summarizeIncidents } from '../../entity/learn-incidents.mjs';
-import { readEventsState } from '../../entity/owner-events.mjs';
-import { countReceipts } from '../../entity/learn-receipt.mjs';
+import { BANK } from '../../infra/roots.ts';
+import { usageError } from '../../infra/help.ts';
+import { listAllProposals } from '../../entity/learn-proposals.ts';
+import { readIncidents, summarizeIncidents } from '../../entity/learn-incidents.ts';
+import { readEventsState } from '../../entity/owner-events.ts';
+import { countReceipts } from '../../entity/learn-receipt.ts';
 
 const REPORT_USAGE = 'usage: bank group report [--group <name>] [--since <iso|Nd|Nh>] [--now <iso>] [--json]';
 

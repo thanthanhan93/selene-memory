@@ -3,10 +3,10 @@ import { createHash, randomUUID } from 'node:crypto';
 import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join, relative, resolve } from 'node:path';
 import { spawnSync } from 'node:child_process';
-import { CFG, HOME, ROOT } from '../../infra/roots.mjs';
-import { cfg } from '../../infra/config.mjs';
-import { withLock } from '../../infra/lock.mjs';
-import { readJson, tryJson } from '../../infra/util.mjs';
+import { CFG, HOME, ROOT } from '../../infra/roots.ts';
+import { cfg } from '../../infra/config.ts';
+import { withLock } from '../../infra/lock.ts';
+import { readJson, tryJson } from '../../infra/util.ts';
 
 const PLUGIN_KEY = 'luna-bank@luna-bank';
 const MARKETPLACE_NAME = 'luna-bank';

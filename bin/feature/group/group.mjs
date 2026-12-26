@@ -1,12 +1,12 @@
 // Group command: routes inbox, drop, learn, explain, decide, proposals, report and schedule subcommands.
-import { BANK } from '../../infra/roots.mjs';
-import { repoRoot } from '../../infra/git.mjs';
-import { readGroups, resolveGroup, appendInbox, dropLesson } from '../../entity/group-memory.mjs';
+import { BANK } from '../../infra/roots.ts';
+import { repoRoot } from '../../infra/git.ts';
+import { readGroups, resolveGroup, appendInbox, dropLesson } from '../../entity/group-memory.ts';
 import { runLearn } from './learn.mjs';
 import { runExplain, runDecide, runProposals } from './proposals.mjs';
 import { runSchedule } from './schedule.mjs';
 import { runReport } from './report.mjs';
-import { usageError } from '../../infra/help.mjs';
+import { usageError } from '../../infra/help.ts';
 
 const USAGE = 'usage: bank group <inbox <text...>|drop <text...>|learn|explain|decide|proposals|report|schedule>';
 

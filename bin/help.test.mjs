@@ -4,7 +4,7 @@ import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { COMMANDS } from './registry.mjs';
-import { formatCommandHelp } from './infra/help.mjs';
+import { formatCommandHelp } from './infra/help.ts';
 import { spawnBank, tmp, mkbank, mkrepo, snapshotTree } from './testkit.mjs';
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));

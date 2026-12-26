@@ -1,5 +1,5 @@
 // Command registry: the one owner of command names, help descriptors and lazy loaders.
-/** @typedef {import('./infra/help.mjs').CommandHelp} CommandHelp */
+/** @typedef {import('./infra/help.ts').CommandHelp} CommandHelp */
 
 /** @type {CommandHelp[]} */
 export const COMMANDS = [

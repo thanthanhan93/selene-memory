@@ -3,14 +3,14 @@ import { readFileSync, rmSync, existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { createHash } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
-import { parse, FM_RE, bodyOf } from '../../infra/frontmatter.mjs';
-import { knowledgeFiles, isInvalid, stripInvalidFacts } from '../../entity/note.mjs';
-import { searchSources } from '../../entity/layers.mjs';
+import { parse, FM_RE, bodyOf } from '../../infra/frontmatter.ts';
+import { knowledgeFiles, isInvalid, stripInvalidFacts } from '../../entity/note.ts';
+import { searchSources } from '../../entity/layers.ts';
 export { knowledgeFiles };
-import { cacheRoot, dbPath, initCacheDir } from '../../entity/cache.mjs';
-import { BANK, NO_BANK } from '../../infra/roots.mjs';
-import { cfg } from '../../infra/config.mjs';
-import { usageError } from '../../infra/help.mjs';
+import { cacheRoot, dbPath, initCacheDir } from '../../entity/cache.ts';
+import { BANK, NO_BANK } from '../../infra/roots.ts';
+import { cfg } from '../../infra/config.ts';
+import { usageError } from '../../infra/help.ts';
 
 const embedModel = () => cfg('external.embed_model');
 

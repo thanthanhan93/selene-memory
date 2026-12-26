@@ -3,12 +3,12 @@ import assert from 'node:assert/strict';
 import { mkbank, tmp, mkrepo, GUARD_DEADLINE_MS } from '../../testkit.mjs';
 import { mkdirSync, writeFileSync, existsSync, renameSync, readFileSync, copyFileSync, symlinkSync } from 'node:fs';
 import { join } from 'node:path';
-import { readGuards } from '../../entity/guard.mjs';
-import { readSignals } from '../../entity/guard-signal.mjs';
-import { tally } from '../../entity/guard-view.mjs';
+import { readGuards } from '../../entity/guard.ts';
+import { readSignals } from '../../entity/guard-signal.ts';
+import { tally } from '../../entity/guard-view.ts';
 import { dispatch } from './guard-dispatch.mjs';
 import { decide } from './guard-check.mjs';
-import { writeRoleEntry, readSessionRoles, roleMode } from '../../entity/role-map.mjs';
+import { writeRoleEntry, readSessionRoles, roleMode } from '../../entity/role-map.ts';
 /** @param {string} sid @param {string} bank */
 const isWorkerSession = (sid, bank) => { const r = readSessionRoles(bank).get(sid); return r === 'worker' || roleMode(r) === 'worker'; };
 
@@ -710,7 +710,7 @@ const stageCapTable = (/** @type {string} */ bank) => {
   mkdirSync(dir, { recursive: true });
   mkdirSync(infra, { recursive: true });
   copyFileSync(new URL('../../../guards/global/tool-cap-block/caps.mjs', import.meta.url), join(dir, 'caps.mjs'));
-  copyFileSync(new URL('../../../bin/infra/shell-line.mjs', import.meta.url), join(infra, 'shell-line.mjs'));
+  copyFileSync(new URL('../../../bin/infra/shell-line.ts', import.meta.url), join(infra, 'shell-line.ts'));
 };
 
 T('role map: main-role sessions are uncapped while their subagents and workers remain capped', async () => {

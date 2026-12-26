@@ -1,12 +1,12 @@
 // Group schedule: creates, updates, previews and removes the Orca morning learn schedule.
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
-import { cfg } from '../../infra/config.mjs';
-import { writeAtomic } from '../../infra/fs.mjs';
-import { usageError } from '../../infra/help.mjs';
-import { orcaCall } from '../../infra/orca.mjs';
-import { CFG, HOME } from '../../infra/roots.mjs';
-import { orcaBotsDir } from '../../entity/bot.mjs';
+import { cfg } from '../../infra/config.ts';
+import { writeAtomic } from '../../infra/fs.ts';
+import { usageError } from '../../infra/help.ts';
+import { orcaCall } from '../../infra/orca.ts';
+import { CFG, HOME } from '../../infra/roots.ts';
+import { orcaBotsDir } from '../../entity/bot.ts';
 
 const SCHEDULE_USAGE = 'usage: bank group schedule --bot <name> [--time <HH:MM>] [--timezone <tz>] [--model <id>] [--agent <id>] [--report-dir <path>] [--dry] [--remove]';
 const TIME_RE = /^(?:[01]\d|2[0-3]):[0-5]\d$/;

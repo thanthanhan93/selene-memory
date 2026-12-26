@@ -1,9 +1,9 @@
 // Recent command: lists recent session logs across projects.
 import { existsSync } from 'node:fs';
-import { BANK, NO_BANK } from '../../infra/roots.mjs';
-import { cap } from '../../infra/fs.mjs';
-import { recentLines } from '../../entity/log-list.mjs';
-import { usageError } from '../../infra/help.mjs';
+import { BANK, NO_BANK } from '../../infra/roots.ts';
+import { cap } from '../../infra/fs.ts';
+import { recentLines } from '../../entity/log-list.ts';
+import { usageError } from '../../infra/help.ts';
 
 /** @param {number} days */
 function recent(days) {

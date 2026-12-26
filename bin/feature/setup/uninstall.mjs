@@ -2,17 +2,17 @@
 import { existsSync, lstatSync, readdirSync, readFileSync, readlinkSync, realpathSync, rmSync, unlinkSync, rmdirSync, writeFileSync } from 'node:fs';
 import { basename, join, resolve, sep } from 'node:path';
 import { spawnSync } from 'node:child_process';
-import { BANK, HOME, CFG, ROOT } from '../../infra/roots.mjs';
-import { cfg } from '../../infra/config.mjs';
-import { tryJson } from '../../infra/util.mjs';
-import { AGY_HOOK_KEY, agyHooksFile } from '../../entity/agy-hooks.mjs';
-import { GENERATED_LINE } from '../../entity/pstack-models.mjs';
-import { discoverManagedBots, orcaBotsDir } from '../../entity/bot.mjs';
+import { BANK, HOME, CFG, ROOT } from '../../infra/roots.ts';
+import { cfg } from '../../infra/config.ts';
+import { tryJson } from '../../infra/util.ts';
+import { AGY_HOOK_KEY, agyHooksFile } from '../../entity/agy-hooks.ts';
+import { GENERATED_LINE } from '../../entity/pstack-models.ts';
+import { discoverManagedBots, orcaBotsDir } from '../../entity/bot.ts';
 import { soulStateFile } from './setup-bots.mjs';
 import { pluginSourceDir } from './setup-plugin.mjs';
 import { claudeRulesSheet, opencodeJson, opencodeSheet, pstackSheets, orcaClaudeProfileHomes, ORCA_PROFILE_SHEET_TARGET, PSTACK_RULES_LINK_TARGET } from './setup-pstack.mjs';
 import { commandLinkName, frameworkSkills, opencodeAgentLinks, opencodeCommandLinks, setupLockDir, skillsHome } from './setup.mjs';
-import { usageError } from '../../infra/help.mjs';
+import { usageError } from '../../infra/help.ts';
 
 const OPENCODE_SESSION_HANDLE_PLUGIN = './bank-session-handle';
 const PSTACK_OC_PLUGIN_RE = /^github:michael-denyer\/pstack-claude(?:$|#)/;

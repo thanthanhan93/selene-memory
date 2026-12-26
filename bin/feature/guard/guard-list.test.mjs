@@ -3,8 +3,8 @@ import assert from 'node:assert/strict';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { mkbank, tmp, putGuard, putSignals, run } from '../../testkit.mjs';
-import { readGuards } from '../../entity/guard.mjs';
-import { readSignals, signalDir } from '../../entity/guard-signal.mjs';
+import { readGuards } from '../../entity/guard.ts';
+import { readSignals, signalDir } from '../../entity/guard-signal.ts';
 import { listLines, main, rowsOf } from './guard-list.mjs';
 import { main as showMain } from './guard-show.mjs';
 
