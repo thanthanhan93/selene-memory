@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Tool: drives the Gemini macOS app via orca computer and prints the answer. Run: node tools/ask-gemini/ask-gemini.mjs [prompt]. Used by: skill gemini-research.
+// Tool: drives the Gemini macOS app via orca computer and prints the answer. Run: node tools/ask-gemini/ask-gemini.mjs [prompt]. Used by: owner (gemini-research skill).
 import { execFile } from 'node:child_process';
 import { realpathSync } from 'node:fs';
 import { tmpdir } from 'node:os';

@@ -1,3 +1,4 @@
+// Tool: runs *.test.mjs suites with isolated HOME and MEMORY_BANK. Run: npm test. Used by: CI, owner.
 import { mkdtempSync, readdirSync, realpathSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
