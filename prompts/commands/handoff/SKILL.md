@@ -2,7 +2,6 @@
 name: handoff
 description: Write settled, pending, and next points to a handoff file and print a ready /compact line pointing to it.
 argument-hint: "What will the next turn focus on?"
-disable-model-invocation: true
 ---
 
 Arguments, when given, name what the next turn will focus on; tailor the handoff to that.
