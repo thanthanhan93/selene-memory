@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { chmodSync, mkdirSync, readFileSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, copyFileSync, mkdirSync, readFileSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { mkrepo, put, tmp } from '../../bin/testkit.mjs';
@@ -500,4 +500,41 @@ test('opencode adapter reads its session handles from MEMORY_BANK, the config ba
     assert.match(text, /WORK_ROOT/, name);
     assert.doesNotMatch(text, /REPLIES_ROOT|DECISIONS_ROOT/, name);
   }
+});
+
+test('opencode adapter imports and setup succeeds when config/defaults.json is missing, while roots still throws for CLI', () => {
+  const root = tmp('oc-nocfg-');
+  const src = dirname(new URL(import.meta.url).pathname);
+  mkdirSync(join(root, 'adapters/opencode'), { recursive: true });
+  mkdirSync(join(root, 'bin/infra'), { recursive: true });
+  copyFileSync(join(src, 'bank.js'), join(root, 'adapters/opencode/bank.js'));
+  for (const f of ['config.mjs', 'detach.mjs', 'roots.mjs']) copyFileSync(join(src, '../../bin/infra', f), join(root, 'bin/infra', f));
+  const adapter = pathToFileURL(join(root, 'adapters/opencode/bank.js')).href;
+  const child = `
+import plugin from ${JSON.stringify(adapter)};
+const hooks = {};
+const ctx = {
+  location: { directory: process.cwd() },
+  session: { hook: (n, f) => { hooks[n] = f; }, get: async () => ({ location: { directory: process.cwd() }, agent: 'build' }), context: async () => ({ data: [] }) },
+  tool: { hook: () => {} },
+  permission: { hook: () => {} },
+  event: { subscribe: () => ({ async *[Symbol.asyncIterator]() {} }) },
+};
+const dispose = await plugin.setup(ctx);
+const e = { sessionID: 'ses_nocfg', system: [] };
+await hooks.context(e);
+await dispose();
+process.stdout.write(JSON.stringify({ system: e.system }));
+`;
+  const env = { ...process.env, HOME: join(root, 'home'), MEMORY_BANK: join(root, 'bank') };
+  for (const k of ['ORCA_TERMINAL_HANDLE', 'ORCA_AGENT_LAUNCH', 'ORCA_AGENT_SESSION_ID', 'BANK_DISPATCH']) delete env[k];
+  const r = spawnSync(process.execPath, ['--input-type=module', '-e', child], { cwd: root, env, encoding: 'utf8', timeout: 15000 });
+  assert.equal(r.status, 0, r.stderr);
+  assert.deepEqual(JSON.parse(r.stdout), { system: [] });
+  assert.match(r.stderr, /bank: config:.*config\/defaults\.json/);
+
+  const roots = pathToFileURL(join(root, 'bin/infra/roots.mjs')).href;
+  const c = spawnSync(process.execPath, ['--input-type=module', '-e', `await import(${JSON.stringify(roots)});`], { cwd: root, env, encoding: 'utf8', timeout: 15000 });
+  assert.notEqual(c.status, 0);
+  assert.match(c.stderr, /config\/defaults\.json missing or unparsable/);
 });
