@@ -2,7 +2,7 @@
 
 ## Surfaces
 
-- **Right sidebar panel (`bank`)**: moon icon, `entry: "ui/sidebar.html"`, `whenHidden: "keep"`. Renders a single-pass grouped tree (`group` -> `guide`, `howto`, other files, `knowledge` by repo; global knowledge last), group filter, and debounced worker search (`bankSearch`).
+- **Right sidebar panel (`bank`)**: moon icon, `entry: "ui/sidebar.html"`, `whenHidden: "keep"`, no theme toggle. Renders a single-pass tree: `me.md` pinned at the top outside groups, `groups/learn/` hidden, each `group` -> fixed system files (`guide.md`, `group.json`, `cases.jsonl`, `inbox.jsonl`) then `howto`, `knowledge` by repo, and other files, then `Dùng chung` grouped by `global` and ungrouped repos. System files show their exact filename, a Vietnamese label hint and a highlight; invalidated notes (`dead`) are hidden by default with a scoped count toggle; group filter and debounced worker search (`bankSearch`).
 - **Kanban editor (`board`)**: `Bank.bankboard`, `entry: "ui/tab.html"`, `frame: "isolated"`. Displays the ticket board, picker, search, drag/drop status moves, and ticket detail pane. Clicking a Bank file link opens it in the reader tab via `openFile`.
 - **Reader editor (`reader`)**: `Bank.bankread`, `entry: "ui/reader.html"`, `frame: "isolated"`. Opens clicked Bank files (`.md`, `.json`, `.jsonl`) in a single editor tab with Back/Forward history navigation and clickable internal file links.
 
@@ -26,7 +26,7 @@ Both workspace files (`Bank.bankboard`, `Bank.bankread`) are created in the focu
 
 - Manifest version 2, `engines.orca: ">=1.4.300"`, `execution: "trusted-worker"`.
 - Capabilities: `storage:own`, `workspace:read`, `workspace:write`. No new capabilities are added.
-- The worker serves files only under `groups/` and `knowledge/` (`.md`, `.json`, `.jsonl`) and rejects `..`, absolute paths, and symlinks leaving those folders. `me.md` and `work/` are never served.
+- The worker serves files under `groups/`, `knowledge/` and bank-root `me.md` (`.md`, `.json`, `.jsonl`), excludes `groups/learn/` and `work/`, and rejects `..`, absolute paths, and symlinks leaving those folders.
 - All text sent to the UI is masked; the UI escapes all rendered text and opens only `http(s)` links externally.
 
 ## Performance budget

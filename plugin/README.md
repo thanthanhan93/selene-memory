@@ -25,7 +25,7 @@ Dragging a card (or the status control in the ticket detail) changes the real ti
 
 - `board`, `ticket`, `log`: the kanban, a ticket with its session log names, one session log.
 - `move`: runs `process.execPath <repo>/bin/bank.mjs backlog status <id> <status> --project <p>` with `MEMORY_BANK` set; under Electron it sets `ELECTRON_RUN_AS_NODE=1`, so a Dock-launched Orca needs no `node` on its PATH. Done is refused both ways; a refusal comes back as the command's message.
-- `files`, `file`, `bankSearch`: the Bank sidebar and reader. `file` serves only files under `groups/` and `knowledge/` (`.md`, `.json`, `.jsonl`) and refuses `..`, absolute paths and links that leave those folders. `me.md` and `work/` are never served.
+- `files`, `file`, `bankSearch`: the Bank sidebar and reader. `file` serves files under `groups/`, `knowledge/` and bank-root `me.md` (`.md`, `.json`, `.jsonl`), excludes `groups/learn/` and `work/`, and refuses `..`, absolute paths and links that leave those folders.
 - `openFile`, `currentFile`: validates a Bank file path with `describePath`, creates/opens the single `Bank.bankread` editor tab, posts `bank.open` with `{ path }` so an already-open reader switches in place, and returns `{ path }` on mount to avoid races.
 - Every text sent to any frame is masked; the UI escapes it and opens only http(s) links.
 

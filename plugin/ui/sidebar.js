@@ -6,6 +6,13 @@
   const DAY_PAGE = 30;
   const RETRY_MS = 5000;
   const DAY_STATE = { waiting: 'chờ', partly: 'một phần', done: 'xong', empty: 'trống', failed: 'lỗi' };
+  const SYSTEM_LABELS = {
+    me: { 'me.md': 'Hồ sơ' },
+    guide: { 'guide.md': 'Hướng dẫn' },
+    gfile: { 'group.json': 'Cấu hình', 'cases.jsonl': 'Bài học', 'inbox.jsonl': 'Inbox' },
+    knowledge: { 'overview.md': 'Tổng quan' },
+  };
+  const GROUP_SYSTEM_ORDER = ['guide.md', 'group.json', 'cases.jsonl', 'inbox.jsonl'];
   const DEFAULTS = {
     tab: 'bank',
     learnMode: 'days',
@@ -15,6 +22,7 @@
     current: '',
     currentLearn: /** @type {{ mode: string, key: string } | null} */ (null),
     scroll: 0,
+    showDead: false,
   };
 
   const store = B.stateStore('state:sidebar', DEFAULTS);
@@ -28,7 +36,7 @@
   let learnRev = '';
   let learnDaysShown = DAY_PAGE;
   let currentLearn = /** @type {{ mode: string, key: string } | null} */ (null);
-  let rev = '', lastQ = '', lastGroup = '', lastTab = 'bank', group = '', q = '', current = '', pollMs = 0, timer = 0, busy = false, restoredScroll = false;
+  let rev = '', lastQ = '', lastGroup = '', lastTab = 'bank', group = '', q = '', current = '', pollMs = 0, timer = 0, busy = false, restoredScroll = false, showDead = false;
 
   /** @param {string} n */
   const pretty = n => n.replace(/[-_]+/g, ' ').replace(/^./, c => c.toUpperCase());
@@ -37,7 +45,15 @@
   /** @param {string} d */
   const dmy = d => (d && d.length >= 10 ? `${d.slice(8, 10)}/${d.slice(5, 7)}/${d.slice(0, 4)}` : d || '');
   /** @param {any} f */
-  const fname = f => (f.kind === 'guide' ? 'Hướng dẫn chung' : f.kind === 'gfile' ? ({ inbox: 'Inbox', group: 'Repo và bot' }[/** @type {'inbox' | 'group'} */ (f.name)] || f.name) : f.name === 'overview' ? 'Tổng quan' : pretty(f.name));
+  const baseName = f => String(f.path || '').slice(String(f.path || '').lastIndexOf('/') + 1);
+  /** @param {any} f */
+  const systemLabel = f => {
+    const labels = SYSTEM_LABELS[/** @type {'me' | 'guide' | 'gfile' | 'knowledge'} */ (f.kind)];
+    const name = baseName(f);
+    return labels && Object.hasOwn(labels, name) ? /** @type {Record<string, string>} */ (labels)[name] : '';
+  };
+  /** @param {any} f */
+  const fname = f => (systemLabel(f) ? baseName(f) : f.kind === 'gfile' ? ({ inbox: 'Inbox', group: 'Repo và bot' }[/** @type {'inbox' | 'group'} */ (f.name)] || f.name) : f.name === 'overview' ? 'Tổng quan' : pretty(f.name));
   /** @param {any} a @param {any} b */
   const byName = (a, b) => fname(a).localeCompare(fname(b));
   /** @param {any} a @param {any} b */
@@ -59,25 +75,31 @@
     current,
     currentLearn,
     scroll: ($('#slist') && $('#slist').scrollTop) || 0,
+    showDead,
   }, debounce);
 
   /** Single-pass grouping so large banks redraw in O(n). @param {any[]} list */
   function buildTree(list) {
     /** @type {Map<string, { guides: any[], howtos: any[], gfiles: any[], knowledgeByRepo: Map<string, any[]> }>} */
     const groups = new Map();
-    /** @type {any[]} */
-    const globals = [];
+    /** @type {{ knowledgeByRepo: Map<string, any[]> }} */
+    const shared = { knowledgeByRepo: new Map() };
+    let me = /** @type {any} */ (null);
     const ensure = (/** @type {string} */ g) => {
       let node = groups.get(g);
       if (!node) { node = { guides: [], howtos: [], gfiles: [], knowledgeByRepo: new Map() }; groups.set(g, node); }
       return node;
     };
+    const sharedRepo = (/** @type {string} */ r) => {
+      let arr = shared.knowledgeByRepo.get(r);
+      if (!arr) { arr = []; shared.knowledgeByRepo.set(r, arr); }
+      return arr;
+    };
     for (const f of list) {
+      if (f.kind === 'me') { if (!me) me = f; continue; }
       if (f.kind === 'knowledge') {
-        if (f.repo === GLOBAL) { globals.push(f); continue; }
-        const g = f.group || '';
-        if (!g) { globals.push(f); continue; }
-        const node = ensure(g);
+        if (f.repo === GLOBAL || !f.group) { sharedRepo(f.repo).push(f); continue; }
+        const node = ensure(f.group);
         let arr = node.knowledgeByRepo.get(f.repo);
         if (!arr) { arr = []; node.knowledgeByRepo.set(f.repo, arr); }
         arr.push(f);
@@ -94,17 +116,31 @@
       node.gfiles.sort(byName);
       for (const arr of node.knowledgeByRepo.values()) arr.sort(byKn);
     }
-    globals.sort(byKn);
-    return { groups, globals };
+    for (const arr of shared.knowledgeByRepo.values()) arr.sort(byKn);
+    return { groups, shared, me };
   }
 
   /** @param {any} f */
-  const fileRow = f => `<button class="nv fr" data-f="${esc(f.path)}"${curAttr(f)} title="${esc(f.path)}"><b><span class="el${f.dead ? ' old' : ''}">${esc(fname(f))}</span><span class="num">${esc(B.dm(f.date))}</span></b></button>`;
+  const fileRow = f => {
+    const label = systemLabel(f);
+    const meta = label ? `<span class="tag">${esc(label)}</span>` : `<span class="num">${esc(B.dm(f.date))}</span>`;
+    return `<button class="nv fr${label ? ' sys' : ''}" data-f="${esc(f.path)}"${curAttr(f)} title="${esc(f.path)}"><b><span class="el${f.dead ? ' old' : ''}">${esc(label ? baseName(f) : fname(f))}</span>${meta}</b></button>`;
+  };
 
   /** @param {string} label @param {string} cls @param {any[]} list */
   function sectionHtml(label, cls, list) {
     if (!list.length) return '';
     return `<div class="${cls}"><div class="tg2 ty">${esc(label)}</div>${list.map(fileRow).join('')}</div>`;
+  }
+
+  /** @param {string} scope @param {Map<string, any[]>} byRepo @param {string[]} repos */
+  function repoHtml(scope, byRepo, repos) {
+    return repos.map(r => {
+      const arr = byRepo.get(r) || [];
+      const rk = `k:${scope}:${r}`;
+      const ro = openSet.has(rk);
+      return `<button class="tg2 rp1" data-tw="${esc(rk)}" aria-expanded="${ro}">${B.car(ro)}<span class="el">${esc(r)}</span><span class="num">${arr.length}</span></button>${ro ? arr.map(fileRow).join('') : ''}`;
+    }).join('');
   }
 
   /** @param {string} g @param {{ guides: any[], howtos: any[], gfiles: any[], knowledgeByRepo: Map<string, any[]> }} node */
@@ -115,19 +151,41 @@
     const total = node.guides.length + node.howtos.length + node.gfiles.length + knCount;
     const head = group ? '' : `<button class="tg1" data-tw="${esc(key)}" aria-expanded="${on}">${B.car(on)}<span class="el">${esc(gLabel(g))}</span><span class="num">${total}</span></button>`;
     if (!on) return head;
+    const system = [...node.guides, ...node.gfiles]
+      .filter(f => systemLabel(f))
+      .sort((a, b) => GROUP_SYSTEM_ORDER.indexOf(baseName(a)) - GROUP_SYSTEM_ORDER.indexOf(baseName(b)));
+    const other = node.gfiles.filter(f => !systemLabel(f));
     const repos = [...node.knowledgeByRepo.keys()].sort();
-    const kn = repos.map(r => {
-      const arr = node.knowledgeByRepo.get(r) || [];
-      const rk = `k:${g}:${r}`;
-      const ro = openSet.has(rk);
-      return `<button class="tg2 rp1" data-tw="${esc(rk)}" aria-expanded="${ro}">${B.car(ro)}<span class="el">${esc(r)}</span><span class="num">${arr.length}</span></button>${ro ? arr.map(fileRow).join('') : ''}`;
-    }).join('');
+    const kn = repoHtml(g, node.knowledgeByRepo, repos);
     return `${head}<div class="tgb">`
-      + node.guides.map(fileRow).join('')
+      + system.map(fileRow).join('')
       + sectionHtml('Howto', 'ty-h', node.howtos)
       + (kn ? `<div class="ty-k"><div class="tg2 ty">Knowledge</div>${kn}</div>` : '')
-      + sectionHtml('File khác', 'ty-x', node.gfiles)
+      + sectionHtml('File khác', 'ty-x', other)
       + `</div>`;
+  }
+
+  /** @param {{ knowledgeByRepo: Map<string, any[]> }} shared */
+  function sharedHtml(shared) {
+    const repos = [...shared.knowledgeByRepo.keys()].sort((a, b) => (a === GLOBAL ? -1 : b === GLOBAL ? 1 : a.localeCompare(b)));
+    const total = [...shared.knowledgeByRepo.values()].reduce((n, l) => n + l.length, 0);
+    if (!total) return '';
+    const key = `g:${GLOBAL}`;
+    const on = !!group || openSet.has(key);
+    const head = group ? '' : `<button class="tg1" data-tw="${esc(key)}" aria-expanded="${on}">${B.car(on)}<span class="el">${esc(gLabel(GLOBAL))}</span><span class="num">${total}</span></button>`;
+    if (!on) return head;
+    return `${head}<div class="tgb">${repoHtml(GLOBAL, shared.knowledgeByRepo, repos)}</div>`;
+  }
+
+  /** @param {any[]} list */
+  function deadToggleHtml(list) {
+    const dead = list.filter(f => f.dead && (
+      !group ? true
+        : group === GLOBAL ? f.kind === 'knowledge' && (f.repo === GLOBAL || !f.group)
+          : f.group === group
+    )).length;
+    if (!dead) return '';
+    return `<button class="more-btn" data-dead-toggle="1" aria-pressed="${showDead}">${showDead ? `Ẩn note đã bỏ (${dead})` : `Hiện note đã bỏ (${dead})`}</button>`;
   }
 
   /** @param {any[]} list @param {number} total */
@@ -210,9 +268,11 @@
       return;
     }
     sel.hidden = false;
-    const { groups, globals } = buildTree(files);
+    const visible = showDead ? files : files.filter(f => !f.dead);
+    const { groups, shared } = buildTree(visible);
     const names = [...groups.keys()].sort();
-    const opts = [['', 'Tất cả nhóm'], ...names.map(g => [g, gLabel(g)]), ...(globals.length ? [[GLOBAL, gLabel(GLOBAL)]] : [])];
+    const sharedCount = [...shared.knowledgeByRepo.values()].reduce((n, l) => n + l.length, 0);
+    const opts = [['', 'Tất cả nhóm'], ...names.map(g => [g, gLabel(g)]), ...(sharedCount ? [[GLOBAL, gLabel(GLOBAL)]] : [])];
     sel.innerHTML = opts.map(([v, label]) => `<option value="${esc(v)}"${v === group ? ' selected' : ''}>${esc(label)}</option>`).join('');
   }
 
@@ -224,20 +284,19 @@
       return learnSubToggleHtml() + body;
     }
     if (q.trim() && results) return searchHtml(results.results || [], results.total || 0);
-    const { groups, globals } = buildTree(files);
+    const visible = showDead ? files : files.filter(f => !f.dead);
+    const { groups, shared, me } = buildTree(visible);
     const names = [...groups.keys()].sort();
     const parts = [];
+    if (me) parts.push(fileRow(me));
     for (const g of names) {
       if (group && group !== g) continue;
       parts.push(groupHtml(g, /** @type {any} */ (groups.get(g))));
     }
-    if ((!group || group === GLOBAL) && globals.length) {
-      const key = `g:${GLOBAL}`;
-      const on = !!group || openSet.has(key);
-      const head = group ? '' : `<button class="tg1" data-tw="${esc(key)}" aria-expanded="${on}">${B.car(on)}<span class="el">${esc(gLabel(GLOBAL))}</span><span class="num">${globals.length}</span></button>`;
-      parts.push(`${head}${on ? `<div class="tgb">${globals.map(fileRow).join('')}</div>` : ''}`);
-    }
-    return parts.join('') || `<p class="none">${files.length ? 'Chưa có file nào ở đây.' : 'Bank chưa có file nào.'}</p>`;
+    const sharedBlock = sharedHtml(shared);
+    if ((!group || group === GLOBAL) && sharedBlock) parts.push(sharedBlock);
+    const tree = parts.join('') || `<p class="none">${visible.length ? 'Chưa có file nào ở đây.' : 'Bank chưa có file nào.'}</p>`;
+    return tree + deadToggleHtml(files);
   };
 
   B.render = () => {
@@ -245,7 +304,6 @@
     const sq = $('#sq');
     if (sq && sq.value !== q) sq.value = q;
     renderFilter();
-    B.renderThemeMenu();
     const list = $('#slist');
     if (list) list.innerHTML = B.sidebarHtml();
   };
@@ -273,7 +331,7 @@
   B.setLearnData = (/** @type {any} */ next) => { learnData = next; B.render(); };
   B.setLearnResults = (/** @type {any} */ next) => { learnResults = next; B.render(); };
   B.setTab = (/** @type {string} */ next) => { tab = next === 'learn' ? 'learn' : 'bank'; persist(); B.render(); };
-  B.getState = () => ({ tab, learnMode, group, q, open: [...openSet], current, currentLearn, scroll: ($('#slist') && $('#slist').scrollTop) || 0 });
+  B.getState = () => ({ tab, learnMode, group, q, open: [...openSet], current, currentLearn, scroll: ($('#slist') && $('#slist').scrollTop) || 0, showDead });
 
   B.refresh = async (force = false) => {
     if (busy) return;
@@ -361,7 +419,7 @@
   });
 
   document.addEventListener('click', (/** @type {any} */ e) => {
-    const b = e.target.closest('[data-stab],[data-lmode],[data-learn-day],[data-learn-file],[data-learn-more-days],[data-f],[data-tw]');
+    const b = e.target.closest('[data-stab],[data-lmode],[data-learn-day],[data-learn-file],[data-learn-more-days],[data-dead-toggle],[data-f],[data-tw]');
     if (!b) return;
     if (b.dataset.stab) {
       const next = b.dataset.stab === 'learn' ? 'learn' : 'bank';
@@ -382,6 +440,10 @@
       selectLearn('day', b.dataset.learnDay);
     } else if (b.dataset.learnFile) {
       selectLearn('file', b.dataset.learnFile);
+    } else if (b.dataset.deadToggle) {
+      showDead = !showDead;
+      persist();
+      B.render();
     } else if (b.dataset.f) {
       selectFile(b.dataset.f);
     } else if (b.dataset.tw) {
@@ -416,14 +478,13 @@
     });
   }
 
-  B.bindThemeMenu(() => B.render());
-
   B.ready = Promise.all([B.initTheme(() => B.render()), store.load()]).then(([, saved]) => {
     tab = saved.tab === 'learn' ? 'learn' : 'bank';
     learnMode = saved.learnMode === 'files' ? 'files' : 'days';
     group = typeof saved.group === 'string' ? saved.group : '';
     q = typeof saved.q === 'string' ? saved.q : '';
     current = typeof saved.current === 'string' ? saved.current : '';
+    showDead = saved.showDead === true;
     currentLearn = saved.currentLearn && (saved.currentLearn.mode === 'day' || saved.currentLearn.mode === 'file') && typeof saved.currentLearn.key === 'string'
       ? { mode: saved.currentLearn.mode, key: saved.currentLearn.key }
       : null;

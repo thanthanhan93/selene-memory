@@ -35,6 +35,26 @@ function parseThemes(css) {
   return out;
 }
 
+function mix(a, b, p) {
+  const A = hexToRgb(a), B = hexToRgb(b);
+  return `#${A.map((v, i) => Math.round(v * p + B[i] * (1 - p)).toString(16).padStart(2, '0')).join('')}`;
+}
+
+test('sidebar system-row highlight keeps text and tag contrast at WCAG AA in light and dark themes', () => {
+  const css = readFileSync(new URL('./ui/theme.css', import.meta.url), 'utf8');
+  const sidebarCss = readFileSync(new URL('./ui/sidebar.css', import.meta.url), 'utf8');
+  const m = /\.nv\.fr\.sys\{background:color-mix\(in srgb,var\(--pri\) (\d+)%,var\(--bg\)\)\}/.exec(sidebarCss);
+  assert.ok(m);
+  const share = Number(m[1]) / 100;
+  const themes = parseThemes(css);
+  for (const name of ['indigo', 'light', 'dark', 'paper', 'sea']) {
+    const t = themes[name];
+    const bg = mix(t['--pri'], t['--bg'], share);
+    assert.ok(contrast(t['--fg'], bg) >= 4.5, `${name}: fg on system row ${contrast(t['--fg'], bg).toFixed(2)}`);
+    assert.ok(contrast(t['--soft'], bg) >= 4.5, `${name}: soft on system row ${contrast(t['--soft'], bg).toFixed(2)}`);
+  }
+});
+
 test('all 9 fixed themes meet WCAG AA (>= 4.5) for primary text, soft text, and primary button contrast', () => {
   const css = readFileSync(new URL('./ui/theme.css', import.meta.url), 'utf8');
   const themes = parseThemes(css);
