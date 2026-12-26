@@ -171,7 +171,7 @@ test('applyPoints defers valid sibling proposals from a failed event and drops o
   assert.ok(!files.get('guide').text.includes('Should be deferred.'));
 });
 
-test('ADD refused by isDroppedLine without priorDecision counts as processed and clears inbox', async () => {
+test('ADD refused by findDroppedCase without priorDecision counts as processed and clears inbox', async () => {
   const { bank, dir } = setup();
   dropLesson('cds', 'Old dropped lesson.', { bank, now: NOW });
   writeFileSync(join(dir, 'inbox.jsonl'), JSON.stringify({ at: '2026-12-25T11:00:00.000Z', text: 're-propose dropped' }) + '\n');
