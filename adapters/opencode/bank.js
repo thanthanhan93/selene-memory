@@ -4,7 +4,9 @@ import { mkdirSync, readdirSync, readFileSync, realpathSync, writeFileSync } fro
 import { join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { detachBg } from '../../bin/infra/detach.mjs';
-import { BANK } from '../../bin/infra/roots.mjs';
+
+let BANK = '';
+try { ({ BANK } = await import('../../bin/infra/roots.mjs')); } catch {}
 
 const REAL_URL = pathToFileURL(realpathSync(fileURLToPath(import.meta.url))).href;
 const SCRIPT = fileURLToPath(new URL('../../bin/bank.mjs', REAL_URL));
