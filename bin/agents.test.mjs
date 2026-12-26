@@ -4,8 +4,8 @@ import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { ROOT } from './infra/roots.ts';
 import { parse } from './infra/frontmatter.ts';
-import { ROLES } from './entity/role-map.mjs';
-import { parseModels, PSTACK_MODELS_REL, DISPATCH_REL } from './entity/pstack-models.mjs';
+import { ROLES } from './entity/role-map.ts';
+import { parseModels, PSTACK_MODELS_REL, DISPATCH_REL } from './entity/pstack-models.ts';
 
 const AGENTS_DIR = join(ROOT, 'prompts', 'agents');
 const EXPECTED = ['implementer', 'researcher', 'reviewer', 'thinker'];

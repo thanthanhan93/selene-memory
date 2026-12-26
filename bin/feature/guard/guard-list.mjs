@@ -1,8 +1,8 @@
 // Guard list: prints one row per guard with its signal counts and last fire.
 import { existsSync } from 'node:fs';
-import { readGuards } from '../../entity/guard.mjs';
-import { readSignals } from '../../entity/guard-signal.mjs';
-import { tally } from '../../entity/guard-view.mjs';
+import { readGuards } from '../../entity/guard.ts';
+import { readSignals } from '../../entity/guard-signal.ts';
+import { tally } from '../../entity/guard-view.ts';
 import { BANK, NO_BANK, ROOT } from '../../infra/roots.ts';
 import { clip } from '../../infra/fs.ts';
 import { one } from '../../infra/util.ts';

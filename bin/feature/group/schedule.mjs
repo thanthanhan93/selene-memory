@@ -6,7 +6,7 @@ import { writeAtomic } from '../../infra/fs.ts';
 import { usageError } from '../../infra/help.ts';
 import { orcaCall } from '../../infra/orca.ts';
 import { CFG, HOME } from '../../infra/roots.ts';
-import { orcaBotsDir } from '../../entity/bot.mjs';
+import { orcaBotsDir } from '../../entity/bot.ts';
 
 const SCHEDULE_USAGE = 'usage: bank group schedule --bot <name> [--time <HH:MM>] [--timezone <tz>] [--model <id>] [--agent <id>] [--report-dir <path>] [--dry] [--remove]';
 const TIME_RE = /^(?:[01]\d|2[0-3]):[0-5]\d$/;

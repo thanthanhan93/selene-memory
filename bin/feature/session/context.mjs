@@ -4,9 +4,9 @@ import { fileURLToPath } from 'node:url';
 import { BANK, NO_BANK } from '../../infra/roots.ts';
 import { cfg } from '../../infra/config.ts';
 import { load2, clip, cap } from '../../infra/fs.ts';
-import { orcaTerminalHandle, isOrcaDispatched, isValidHandle, readSessionHandle, resolveSessionRole, writeRoleEntry, markWorkerSession, botRoleFromCwd } from '../../entity/role-map.mjs';
-import { botContext } from '../../entity/bot.mjs';
-import { groupContextBlocks, groupListText, guideText, groupNotebook, groupDir, inboxText, meDroppedSectionsText } from '../../entity/group-memory.mjs';
+import { orcaTerminalHandle, isOrcaDispatched, isValidHandle, readSessionHandle, resolveSessionRole, writeRoleEntry, markWorkerSession, botRoleFromCwd } from '../../entity/role-map.ts';
+import { botContext } from '../../entity/bot.ts';
+import { groupContextBlocks, groupListText, guideText, groupNotebook, groupDir, inboxText, meDroppedSectionsText } from '../../entity/group-memory.ts';
 import { usageError } from '../../infra/help.ts';
 
 const GROUP_PROTOCOL = new URL('../../../prompts/group-protocol.md', import.meta.url);

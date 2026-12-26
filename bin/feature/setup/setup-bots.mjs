@@ -4,7 +4,7 @@ import { lstatSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { CFG } from '../../infra/roots.ts';
 import { tryJson } from '../../infra/util.ts';
-import { discoverManagedBots, orcaBotsDir, renderBotSoul } from '../../entity/bot.mjs';
+import { discoverManagedBots, orcaBotsDir, renderBotSoul } from '../../entity/bot.ts';
 
 /**
  * @typedef {{

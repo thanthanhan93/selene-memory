@@ -1,9 +1,9 @@
 // Group learn apply: resolves proposal points against guide and howto files and applies them.
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
-import { guidePath, howtoDir, findDroppedCase, mePath } from '../../entity/group-memory.mjs';
-import { INCIDENT_CAUSES, compareEventToRejection } from '../../entity/learn-incidents.mjs';
-import { appendLine, findLineIndex, hasLine, replaceLine, stripDash } from '../../entity/rule-text.mjs';
+import { guidePath, howtoDir, findDroppedCase, mePath } from '../../entity/group-memory.ts';
+import { INCIDENT_CAUSES, compareEventToRejection } from '../../entity/learn-incidents.ts';
+import { appendLine, findLineIndex, hasLine, replaceLine, stripDash } from '../../entity/rule-text.ts';
 import { clipText } from './learn-model.mjs';
 
 const HOWTO_RE = /^[a-z0-9]+(-[a-z0-9]+)*\.md$/;

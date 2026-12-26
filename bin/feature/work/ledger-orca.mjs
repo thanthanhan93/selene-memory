@@ -3,9 +3,9 @@ import { existsSync, readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { branch, project } from '../../infra/git.ts';
 import { orcaJson } from '../../infra/orca.ts';
-import { appendAction, readActions, withLedgerLock } from '../../entity/action-ledger.mjs';
-import { isProjectName } from '../../entity/project.mjs';
-import { isValidHandle, orcaTerminalHandle, readLaunchEntry, readRoleEntry, roleFromSpec, roleMode, writeLaunchEntry, writeRoleEntry } from '../../entity/role-map.mjs';
+import { appendAction, readActions, withLedgerLock } from '../../entity/action-ledger.ts';
+import { isProjectName } from '../../entity/project.ts';
+import { isValidHandle, orcaTerminalHandle, readLaunchEntry, readRoleEntry, roleFromSpec, roleMode, writeLaunchEntry, writeRoleEntry } from '../../entity/role-map.ts';
 import { hasFlag, readFlag, resolveToken } from '../../infra/shell-parse.ts';
 import { hasVerdict, isReview, parseReportFields, reviewRow, sameReviewReport } from './ledger-report.mjs';
 import { claimedItem, dispatchItem, terminalItem } from './ledger-subagent.mjs';
@@ -258,7 +258,7 @@ export function handleOrcaWorkerStart(seg, prevSeg, heredocs, event, { bank, cwd
   const recordedIds = new Set();
   if (failed) {
     for (const row of readActions({ project: proj, bank })) {
-      if (row.action === 'dispatch' && row.meta?.dispatch_id) recordedIds.add(row.meta.dispatch_id);
+      if (row.action === 'dispatch' && row.meta?.dispatch_id) recordedIds.add(/** @type {string} */ (row.meta.dispatch_id));
     }
   }
   const baseItem = dispatchItem(proj, bank, br || '', cwd, specText);

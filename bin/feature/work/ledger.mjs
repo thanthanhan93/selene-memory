@@ -3,9 +3,9 @@ import { existsSync } from 'node:fs';
 import { BANK, NO_BANK } from '../../infra/roots.ts';
 import { project } from '../../infra/git.ts';
 import { prsByHead } from '../../infra/gh.ts';
-import { isProjectName } from '../../entity/project.mjs';
-import { resolveItemFile } from '../../entity/backlog.mjs';
-import { appendAction, parseSinceMs, readActions } from '../../entity/action-ledger.mjs';
+import { isProjectName } from '../../entity/project.ts';
+import { resolveItemFile } from '../../entity/backlog.ts';
+import { appendAction, parseSinceMs, readActions } from '../../entity/action-ledger.ts';
 import { usageError } from '../../infra/help.ts';
 
 const USAGE = 'usage: bank ledger [--item <id|key>] [--action <action>] [--role <role>] [--since <date|Nd>] [--actor <handle>] [--session <id>] [--project <name>] | ledger add --action <action> [--item <id>] [--detail <text>] [--branch <b>] [--cli <c>] [--session <id>] [--project <name>] [--actor <handle>] [--role <role>]';

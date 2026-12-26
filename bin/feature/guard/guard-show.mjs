@@ -1,9 +1,9 @@
 // Guard show: prints one guard's declaration, counts per version, message and check source.
 import { existsSync, readdirSync } from 'node:fs';
 import { basename, join } from 'node:path';
-import { readGuards, checkFile } from '../../entity/guard.mjs';
-import { readSignals } from '../../entity/guard-signal.mjs';
-import { findGuard, tally, byVersion, eventsOf } from '../../entity/guard-view.mjs';
+import { readGuards, checkFile } from '../../entity/guard.ts';
+import { readSignals } from '../../entity/guard-signal.ts';
+import { findGuard, tally, byVersion, eventsOf } from '../../entity/guard-view.ts';
 import { BANK, NO_BANK, ROOT } from '../../infra/roots.ts';
 import { load2 } from '../../infra/fs.ts';
 import { one } from '../../infra/util.ts';

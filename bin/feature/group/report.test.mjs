@@ -3,11 +3,11 @@ import assert from 'node:assert/strict';
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmp } from '../../testkit.mjs';
-import { recordProposalsWithRefs } from '../../entity/learn-proposals.mjs';
-import { applyDecisionsBatch } from '../../entity/learn-decisions.mjs';
-import { classifyCorrectionIncident, recordCorrectionIncident } from '../../entity/learn-incidents.mjs';
-import { updateEventGroupState } from '../../entity/owner-events.mjs';
-import { LEARN_RECEIPT_VERSION, writeReceipt } from '../../entity/learn-receipt.mjs';
+import { recordProposalsWithRefs } from '../../entity/learn-proposals.ts';
+import { applyDecisionsBatch } from '../../entity/learn-decisions.ts';
+import { classifyCorrectionIncident, recordCorrectionIncident } from '../../entity/learn-incidents.ts';
+import { updateEventGroupState } from '../../entity/owner-events.ts';
+import { LEARN_RECEIPT_VERSION, writeReceipt } from '../../entity/learn-receipt.ts';
 import { buildLearnReport, runReport } from './report.mjs';
 
 const NOW = Date.parse('2026-12-25T12:00:00.000Z');

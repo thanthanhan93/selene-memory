@@ -9,8 +9,8 @@ import {
   readDayProposals,
   listProposalDays,
   listProposalsByFile,
-} from '../../entity/learn-proposals.mjs';
-import { applyDecisionsBatch } from '../../entity/learn-decisions.mjs';
+} from '../../entity/learn-proposals.ts';
+import { applyDecisionsBatch } from '../../entity/learn-decisions.ts';
 
 const EXPLAIN_USAGE = 'usage: bank group explain --day <YYYY-MM-DD> [--file <path>]';
 const DECIDE_USAGE = `usage: bank group decide --day <YYYY-MM-DD> --status <${PROPOSAL_STATUSES.join('|')}> --numbers <n,...> [--reason <text>] [--at <iso>]`;

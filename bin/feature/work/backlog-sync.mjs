@@ -4,9 +4,9 @@ import { BANK } from '../../infra/roots.ts';
 import { today } from '../../infra/time.ts';
 import { prsByHead, defaultBranch, prCi } from '../../infra/gh.ts';
 import { parse, setFm } from '../../infra/frontmatter.ts';
-import { items, linkOf, closeItem, okId, ITEM_KEY_RE, resolveItemFile, isOpen, doneChecker, mutateItem, deriveLane, intentOf } from '../../entity/backlog.mjs';
-import { appendAction } from '../../entity/action-ledger.mjs';
-import { readSyncCache, writeSyncCache, syncKey } from '../../entity/cache.mjs';
+import { items, linkOf, closeItem, okId, ITEM_KEY_RE, resolveItemFile, isOpen, doneChecker, mutateItem, deriveLane, intentOf } from '../../entity/backlog.ts';
+import { appendAction } from '../../entity/action-ledger.ts';
+import { readSyncCache, writeSyncCache, syncKey } from '../../entity/cache.ts';
 
 export function syncBacklog(/** @type {string} */ proj) {
   const moved = [], lines = [], cache = /** @type {Record<string, Record<string, unknown>>} */ (readSyncCache(BANK)), now = new Date().toISOString();

@@ -4,9 +4,9 @@ import { chmodSync, existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import { join } from 'node:path';
 import { SCRIPT, tmp, mkrepo, g } from '../../testkit.mjs';
-import { writeRoleEntry } from '../../entity/role-map.mjs';
-import { appendAction, readActions } from '../../entity/action-ledger.mjs';
-import { linkText } from '../../entity/backlog.mjs';
+import { writeRoleEntry } from '../../entity/role-map.ts';
+import { appendAction, readActions } from '../../entity/action-ledger.ts';
+import { linkText } from '../../entity/backlog.ts';
 import { formatLedgerLines } from './ledger.mjs';
 
 /** @param {string} [proj] */

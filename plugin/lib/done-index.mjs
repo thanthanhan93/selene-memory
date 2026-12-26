@@ -2,8 +2,8 @@ import { readdirSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { BANK } from '../../bin/infra/roots.ts';
 import { parse } from '../../bin/infra/frontmatter.ts';
-import { KINDS, bdir, colorOf, donePr, listDoneIn, parentOf, titleOf } from '../../bin/entity/backlog.mjs';
-import { readSyncCache, syncCachePath, syncKey } from '../../bin/entity/cache.mjs';
+import { KINDS, bdir, colorOf, donePr, listDoneIn, parentOf, titleOf } from '../../bin/entity/backlog.ts';
+import { readSyncCache, syncCachePath, syncKey } from '../../bin/entity/cache.ts';
 import { mask } from './mask.mjs';
 
 /** @typedef {{ project: string, id: string, key: string, title: string, kind: string, date: string, pr: number | null, prState: string | null, parent: string, color: string }} DoneRecord */

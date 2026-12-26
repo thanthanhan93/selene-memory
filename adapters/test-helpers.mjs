@@ -1,8 +1,8 @@
 import { chmodSync, mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { mkrepo, tmp, g } from '../bin/testkit.mjs';
-import { linkText } from '../bin/entity/backlog.mjs';
-import { readActions } from '../bin/entity/action-ledger.mjs';
+import { linkText } from '../bin/entity/backlog.ts';
+import { readActions } from '../bin/entity/action-ledger.ts';
 
 export function ledgerSandbox(prefix = 'adapter-') {
   const root = tmp(prefix);

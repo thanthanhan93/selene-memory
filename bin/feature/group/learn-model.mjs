@@ -8,7 +8,7 @@ import { ROOT } from '../../infra/roots.ts';
 import { cfg } from '../../infra/config.ts';
 import { realOrSelf, underDir } from '../../infra/fs.ts';
 import { repoRoot } from '../../infra/git.ts';
-import { mePath } from '../../entity/group-memory.mjs';
+import { mePath } from '../../entity/group-memory.ts';
 
 export const DEFAULT_PROMPTS_DIR = join(ROOT, 'prompts', 'learn');
 const AGY_MAX_MESSAGE_BYTES = 191580;

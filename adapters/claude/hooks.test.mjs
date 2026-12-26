@@ -5,7 +5,7 @@ import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { COMMANDS } from '../../bin/registry.mjs';
-import { readRoleEntry, writeRoleEntry } from '../../bin/entity/role-map.mjs';
+import { readRoleEntry, writeRoleEntry } from '../../bin/entity/role-map.ts';
 import { ledgerSandbox, readLedger } from '../test-helpers.mjs';
 
 // adapters/claude/fixtures/Stop.json and the UserPromptSubmit and PostToolUse Agent events in this file were not recorded from the Claude CLI; they follow the Claude Code hook input shape.

@@ -2,7 +2,7 @@
 import { existsSync } from 'node:fs';
 import { BANK, NO_BANK } from '../../infra/roots.ts';
 import { cap } from '../../infra/fs.ts';
-import { recentLines } from '../../entity/log-list.mjs';
+import { recentLines } from '../../entity/log-list.ts';
 import { usageError } from '../../infra/help.ts';
 
 /** @param {number} days */

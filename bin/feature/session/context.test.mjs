@@ -4,7 +4,7 @@ import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'n
 import { join } from 'node:path';
 import { SCRIPT, mkrepo, put, spawnBank, tmp } from '../../testkit.mjs';
 import { spawnProc } from '../../testkit/proc.mjs';
-import { writeRoleEntry } from '../../entity/role-map.mjs';
+import { writeRoleEntry } from '../../entity/role-map.ts';
 
 const STUB_BIN = tmp('ctx-stub-');
 const STUB_LOG = join(STUB_BIN, 'stub.log');

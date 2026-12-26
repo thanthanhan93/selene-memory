@@ -7,7 +7,7 @@ import {
   applyDecisionsBatch,
   totalWaitingProposals,
   validateWriteTarget,
-} from '../../bin/entity/learn-decisions.mjs';
+} from '../../bin/entity/learn-decisions.ts';
 import {
   hydrateProposal,
   learnIndexPath,
@@ -17,7 +17,7 @@ import {
   proposalDayPath,
   readDayProposals,
   readLearnIndex,
-} from '../../bin/entity/learn-proposals.mjs';
+} from '../../bin/entity/learn-proposals.ts';
 import { invalid } from './clip.mjs';
 import { fileGitHistory, gitHead, listUnapprovedFiles } from './learn-git.mjs';
 

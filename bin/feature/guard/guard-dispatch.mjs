@@ -2,11 +2,11 @@
 import { BANK, ROOT } from '../../infra/roots.ts';
 import { cfg } from '../../infra/config.ts';
 import { project } from '../../infra/git.ts';
-import { readGuards, CELLS, CLIS, MOMENT_OF } from '../../entity/guard.mjs';
-import { cacheRoot } from '../../entity/cache.mjs';
-import { appendSignal } from '../../entity/guard-signal.mjs';
-import { matchGuard, matchError } from '../../entity/guard-match.mjs';
-import { orcaTerminalHandle, resolveSessionRole, markWorkerSession } from '../../entity/role-map.mjs';
+import { readGuards, CELLS, CLIS, MOMENT_OF } from '../../entity/guard.ts';
+import { cacheRoot } from '../../entity/cache.ts';
+import { appendSignal } from '../../entity/guard-signal.ts';
+import { matchGuard, matchError } from '../../entity/guard-match.ts';
+import { orcaTerminalHandle, resolveSessionRole, markWorkerSession } from '../../entity/role-map.ts';
 import { existsSync, mkdirSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';

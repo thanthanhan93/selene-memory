@@ -19,7 +19,7 @@ const TARGETS = [
 const bank = mkdtempSync(join(tmpdir(), 'sm33-bench-learn-'));
 process.env.MEMORY_BANK = bank;
 
-const { readLearnIndex } = await import('../bin/entity/learn-proposals.mjs');
+const { readLearnIndex } = await import('../bin/entity/learn-proposals.ts');
 const { learnDays, learnDay, learnFile, learnSearch } = await import('../plugin/lib/learn.mjs');
 const { resetLearnGitCache } = await import('../plugin/lib/learn-git.mjs');
 

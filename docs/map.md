@@ -33,7 +33,7 @@ Run one test: `HOME=$(mktemp -d) MEMORY_BANK=$(mktemp -d) node --test <file>`. F
 4. Verify: `bin/help.test.mjs`, `bin/prompt-refs.test.mjs`, `bin/layers.test.mjs`.
 
 ### Add or change a role or model
-`prompts/pstack/models.md` → `prompts/protocol/dispatch.md` → `ROLE_MODES` in `bin/entity/role-map.mjs` → `.claude-plugin/plugin.json` → `bin/agents.test.mjs`.
+`prompts/pstack/models.md` → `prompts/protocol/dispatch.md` → `ROLE_MODES` in `bin/entity/role-map.ts` → `.claude-plugin/plugin.json` → `bin/agents.test.mjs`.
 
 ### Add or change a guard
 `prompts/protocol/guard.md` → `guards/global/<id>/` with fixtures → `node bin/bank.mjs check`.
@@ -57,13 +57,13 @@ Behaviour is in `bin/`; the adapters and the Orca plugin are front ends to it.
 
 | store | holds | owner |
 | --- | --- | --- |
-| `<bank>/knowledge/<project>/*.md`, `overview.md` | facts notes | `bin/entity/note.mjs` |
-| `<bank>/work/<p>/backlog/` | `<id>.md`, `<id>.claim`, `done/<id>-<date>.md` | `bin/entity/backlog.mjs` |
-| `<bank>/work/<p>/ledger/<YYYY-MM>.jsonl` | action rows, append-only | `bin/entity/action-ledger.mjs` |
-| `<bank>/work/<p>/log/` | session logs | `bin/entity/log.mjs`, `bin/entity/log-list.mjs` |
-| `<bank>/me.md`, `groups/<g>/` | `group.json`, `guide.md`, `howto/`, `inbox.jsonl`, `cases.jsonl` | `bin/entity/group-memory.mjs` |
-| `<bank>/groups/learn/<day>.jsonl` | proposals and decisions | `bin/entity/learn-proposals.mjs`, `bin/entity/learn-decisions.mjs` |
-| `<bank>/.cache/` | rebuildable or local state: search db, sync cache, role map, guard signals and state, learn cursor, `owner-evidence/<16-hex>.json`, `group-learn/events-state.json`, `group-learn/incidents.jsonl`, `group-learn/receipts/<date>-<runId>.json`, `learn-index.json`, locks | `bin/entity/cache.mjs` and the writing entity |
+| `<bank>/knowledge/<project>/*.md`, `overview.md` | facts notes | `bin/entity/note.ts` |
+| `<bank>/work/<p>/backlog/` | `<id>.md`, `<id>.claim`, `done/<id>-<date>.md` | `bin/entity/backlog.ts` |
+| `<bank>/work/<p>/ledger/<YYYY-MM>.jsonl` | action rows, append-only | `bin/entity/action-ledger.ts` |
+| `<bank>/work/<p>/log/` | session logs | `bin/entity/log.ts`, `bin/entity/log-list.ts` |
+| `<bank>/me.md`, `groups/<g>/` | `group.json`, `guide.md`, `howto/`, `inbox.jsonl`, `cases.jsonl` | `bin/entity/group-memory.ts` |
+| `<bank>/groups/learn/<day>.jsonl` | proposals and decisions | `bin/entity/learn-proposals.ts`, `bin/entity/learn-decisions.ts` |
+| `<bank>/.cache/` | rebuildable or local state: search db, sync cache, role map, guard signals and state, learn cursor, `owner-evidence/<16-hex>.json`, `group-learn/events-state.json`, `group-learn/incidents.jsonl`, `group-learn/receipts/<date>-<runId>.json`, `learn-index.json`, locks | `bin/entity/cache.ts` and the writing entity |
 | `~/.config/luna-bank/` | `framework` and `bank` links, staged `plugin-source`, bot SOUL hashes | `bin/feature/setup/` |
 
 `<p>` is the main checkout's folder name (`project()` in `bin/infra/git.ts`), so all worktrees of a repo share it.
@@ -80,7 +80,7 @@ Behaviour is in `bin/`; the adapters and the Orca plugin are front ends to it.
 - Prompt paths and report lines are parsed: `prompts/commands/lead/SKILL.md`, `/lead <id>`, `prompts/agents/<role>.md` (`roleFromSpec`, `parseLeadKickoff`), `VERDICT:`/`REVIEWED:` (`parseReportFields`). Renaming one drops role or review rows silently.
 - `bank context` truncates the `glossary`, `protocol` and `rules` outputs, and Claude's subagent block, at 10000 chars or `context.slice_max_chars`, whichever is lower.
 - `bank check` fails on a `prompts/protocol/*.md` file named in neither `prompts/group-protocol.md` nor `CLAUDE.md` (`backlog.md` excepted), and on a model name outside the `Models` table in role, pstack or dispatch prompts.
-- The opencode session-handle file is written by `adapters/opencode/session-handle/tui.js` and read by both `adapters/opencode/bank.js` and `bin/entity/role-map.mjs`, each with its own path code.
+- The opencode session-handle file is written by `adapters/opencode/session-handle/tui.js` and read by both `adapters/opencode/bank.js` and `bin/entity/role-map.ts`, each with its own path code.
 - A new file the plugin board reads must be added to `bankFingerprint` (`plugin/lib/rev.mjs`), or the status bar and board do not refresh.
 - `prompts/skills/utility/gemini-research/scripts/ask-gemini.mjs` is a symlink; edit `tools/ask-gemini/`.
 - A test-only export needs an `EXPORT_ALLOWLIST` entry in `bin/layers.test.mjs`.

@@ -4,7 +4,7 @@ import { existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync
 import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { SCRIPT, tmp, g, mkrepo } from '../../testkit.mjs';
-import { KINDS } from '../../entity/backlog.mjs';
+import { KINDS } from '../../entity/backlog.ts';
 
 const STUB_BIN = tmp('gg-stub-');
 const STUB_LOG = join(STUB_BIN, 'stub.log');

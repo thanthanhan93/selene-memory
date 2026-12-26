@@ -4,8 +4,8 @@ import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'n
 import { join } from 'node:path';
 import { tmp, put, mkrepo, g, mkbank, spawnBank } from '../../testkit.mjs';
 import { today as localToday } from '../../infra/time.ts';
-import { readActions } from '../../entity/action-ledger.mjs';
-import { linkText } from '../../entity/backlog.mjs';
+import { readActions } from '../../entity/action-ledger.ts';
+import { linkText } from '../../entity/backlog.ts';
 
 function mkBin() {
   const bin = join(tmp(), 'bin');

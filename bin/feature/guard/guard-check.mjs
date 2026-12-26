@@ -2,8 +2,8 @@
 import { existsSync, mkdtempSync, readdirSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { CHECK_FILES, FIXTURE_NAME_RE, checkFile } from '../../entity/guard.mjs';
-import { hasMatch, matchError, matchGuard } from '../../entity/guard-match.mjs';
+import { CHECK_FILES, FIXTURE_NAME_RE, checkFile } from '../../entity/guard.ts';
+import { hasMatch, matchError, matchGuard } from '../../entity/guard-match.ts';
 import { cfg } from '../../infra/config.ts';
 import { redact } from '../../infra/secrets.ts';
 import { one, readJson } from '../../infra/util.ts';

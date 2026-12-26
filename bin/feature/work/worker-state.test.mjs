@@ -4,8 +4,8 @@ import { mkdirSync, writeFileSync, chmodSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmp, put, mkrepo, mkbank, spawnBank } from '../../testkit.mjs';
 import { workerStates, workerFlags } from './worker-state.mjs';
-import { appendAction } from '../../entity/action-ledger.mjs';
-import { linkText } from '../../entity/backlog.mjs';
+import { appendAction } from '../../entity/action-ledger.ts';
+import { linkText } from '../../entity/backlog.ts';
 
 const SHOW = {
   dispatch: {

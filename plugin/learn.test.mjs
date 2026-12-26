@@ -10,8 +10,8 @@ import { statusBarSummary } from './lib/status-bar.mjs';
 const {
   explainProposals,
   recordProposalsWithRefs,
-} = await import('../bin/entity/learn-proposals.mjs');
-const { applyDecisionsBatch } = await import('../bin/entity/learn-decisions.mjs');
+} = await import('../bin/entity/learn-proposals.ts');
+const { applyDecisionsBatch } = await import('../bin/entity/learn-decisions.ts');
 const { fileGitHistory, gitHead, listUnapprovedFiles, resetLearnGitCache } = await import('./lib/learn-git.mjs');
 const { default: activate, deactivate } = await import('./worker.mjs');
 

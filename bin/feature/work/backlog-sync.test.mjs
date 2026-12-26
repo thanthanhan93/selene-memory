@@ -37,7 +37,7 @@ writeFileSync(RUNNER, `import { syncBacklog } from ${JSON.stringify(MOD)}; conso
 
 const mod = await import('./backlog-sync.mjs');
 const { syncBacklog } = mod;
-const { readActions } = await import('../../entity/action-ledger.mjs');
+const { readActions } = await import('../../entity/action-ledger.ts');
 
 /** @param {{ link?: boolean, item?: string, cache?: Record<string, unknown>, isolated?: boolean }} [opts] */
 const setup = ({ link = true, item = '# a\n\nTodo:\n', cache, isolated = false } = {}) => {

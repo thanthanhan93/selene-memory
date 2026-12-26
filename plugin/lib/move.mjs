@@ -5,8 +5,8 @@ import { BANK, ROOT } from '../../bin/infra/roots.ts';
 import { cfg } from '../../bin/infra/config.ts';
 import { load2 } from '../../bin/infra/fs.ts';
 import { parse } from '../../bin/infra/frontmatter.ts';
-import { STATUSES, itemPath, okId } from '../../bin/entity/backlog.mjs';
-import { isProjectName } from '../../bin/entity/project.mjs';
+import { STATUSES, itemPath, okId } from '../../bin/entity/backlog.ts';
+import { isProjectName } from '../../bin/entity/project.ts';
 import { invalid } from './clip.mjs';
 import { backlogProjects } from './tickets.mjs';
 

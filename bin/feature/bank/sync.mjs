@@ -7,7 +7,7 @@ import { BANK } from '../../infra/roots.ts';
 import { cfg } from '../../infra/config.ts';
 import { project, gitLongMs, gitProcessIn } from '../../infra/git.ts';
 import { takeLock, lockToken, releaseLock } from '../../infra/lock.ts';
-import { cacheRoot, initCacheDir } from '../../entity/cache.mjs';
+import { cacheRoot, initCacheDir } from '../../entity/cache.ts';
 import { spawnBankBg } from '../../infra/bg.ts';
 import { isDir } from '../../infra/fs.ts';
 import { secretHits } from '../../infra/secrets.ts';

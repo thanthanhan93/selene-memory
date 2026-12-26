@@ -1,7 +1,7 @@
 // Ledger hook: reads dispatch and outcome hook events and records ledger rows.
 import { existsSync } from 'node:fs';
 import { BANK } from '../../infra/roots.ts';
-import { writeSpawningMarker } from '../../entity/role-map.mjs';
+import { writeSpawningMarker } from '../../entity/role-map.ts';
 import { hasFlag, splitCommandSegments } from '../../infra/shell-parse.ts';
 import { usageError } from '../../infra/help.ts';
 import { readStdin } from '../../infra/stdin.ts';

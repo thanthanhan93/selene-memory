@@ -11,16 +11,16 @@ import {
   readGroups, readCases, casesPath,
   snapshotInboxRaw, snapshotInboxItems, clearProcessedInbox,
   withGroupWriteLock, missingGroupError, groupNames,
-} from '../../entity/group-memory.mjs';
+} from '../../entity/group-memory.ts';
 import {
   readCursor, writeCursor, dedupeIssues, attachPendingSince,
   mergeSeen, messageFingerprint,
-} from '../../entity/learn-cursor.mjs';
-import { readOwnerMessages } from '../../entity/owner-messages.mjs';
-import { buildOwnerEvent, evRefFor, storeEvidence, updateEventGroupState } from '../../entity/owner-events.mjs';
-import { listAllProposals, recordProposalsWithRefs, orderDayProposals, resolveDecisionHistory } from '../../entity/learn-proposals.mjs';
-import { classifyCorrectionIncident, recordCorrectionIncident } from '../../entity/learn-incidents.mjs';
-import { LEARN_RECEIPT_VERSION, writeReceipt } from '../../entity/learn-receipt.mjs';
+} from '../../entity/learn-cursor.ts';
+import { readOwnerMessages } from '../../entity/owner-messages.ts';
+import { buildOwnerEvent, evRefFor, storeEvidence, updateEventGroupState } from '../../entity/owner-events.ts';
+import { listAllProposals, recordProposalsWithRefs, orderDayProposals, resolveDecisionHistory } from '../../entity/learn-proposals.ts';
+import { classifyCorrectionIncident, recordCorrectionIncident } from '../../entity/learn-incidents.ts';
+import { LEARN_RECEIPT_VERSION, writeReceipt } from '../../entity/learn-receipt.ts';
 import {
   DEFAULT_PROMPTS_DIR, loadLearnPrompts, askModel, parseModelSpec, addTokens,
   buildInGroup, scanMessages, sortDirectives, clipText, oneLine,
