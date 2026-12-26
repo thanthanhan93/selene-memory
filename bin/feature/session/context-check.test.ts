@@ -6,17 +6,13 @@ import { join } from 'node:path';
 import { g, tmp, mkrepo, spawnBank } from '../../testkit.ts';
 import { today } from '../../infra/time.ts';
 import { writeRoleEntry } from '../../entity/role-map.ts';
-/** @param {string} sid */
-const markerOf = sid => join(tmpdir(), `bank-ctx-guard-${sid.replace(/\W/g, '')}`);
+const markerOf = (sid: string) => join(tmpdir(), `bank-ctx-guard-${sid.replace(/\W/g, '')}`);
 
 test('context-check: warns at 200k on main thread only, Stop only in a hook loop once, never fails', () => {
   const d = tmp(), f = join(d, 't.jsonl');
-  /** @param {number} tok @param {boolean} [side] */
-  const a = (tok, side = false) => JSON.stringify({ type: 'assistant', isSidechain: side, message: { usage: { input_tokens: 10, cache_read_input_tokens: tok - 10, cache_creation_input_tokens: 0 } } });
-  /** @param {string} input */
-  const cg = input => spawnBank(['context-check'], { input });
-  /** @param {string[]} lines @param {Record<string, unknown>} [h] */
-  const guard = (lines, h = {}) => { writeFileSync(f, lines.join('\n') + '\n'); const r = cg(JSON.stringify({ hook_event_name: 'UserPromptSubmit', transcript_path: f, session_id: `s${Math.random()}`.replace('.', ''), ...h })); assert.equal(r.status, 0); return r.stdout; };
+  const a = (tok: number, side: boolean = false) => JSON.stringify({ type: 'assistant', isSidechain: side, message: { usage: { input_tokens: 10, cache_read_input_tokens: tok - 10, cache_creation_input_tokens: 0 } } });
+  const cg = (input: string) => spawnBank(['context-check'], { input });
+  const guard = (lines: string[], h: Record<string, unknown> = {}) => { writeFileSync(f, lines.join('\n') + '\n'); const r = cg(JSON.stringify({ hook_event_name: 'UserPromptSubmit', transcript_path: f, session_id: `s${Math.random()}`.replace('.', ''), ...h })); assert.equal(r.status, 0); return r.stdout; };
   assert.equal(guard([a(195000)]), '', 'silent below 200k');
   assert.match(JSON.parse(guard([a(40000), a(205000)])).hookSpecificOutput.additionalContext, /Context 205k tokens/);
   assert.equal(guard([a(205000), a(40000)]), '');
@@ -41,14 +37,10 @@ test('context-check: turn 1 before the transcript file exists prints nothing', (
 
 test('context-check: stops at compact boundary, PreCompact resets Stop-loop marker', () => {
   const d = tmp(), f = join(d, 't.jsonl');
-  /** @param {number} tok */
-  const a = tok => JSON.stringify({ type: 'assistant', message: { usage: { input_tokens: 10, cache_read_input_tokens: tok - 10, cache_creation_input_tokens: 0 } } });
-  /** @param {number} postTokens */
-  const cb = postTokens => JSON.stringify({ type: 'system', subtype: 'compact_boundary', compactMetadata: { postTokens } });
-  /** @param {string | Record<string, unknown>} input */
-  const cg = input => spawnBank(['context-check'], { input: typeof input === 'string' ? input : JSON.stringify(input) });
-  /** @param {string[]} lines @param {Record<string, unknown>} [h] */
-  const guard = (lines, h = {}) => { writeFileSync(f, lines.join('\n') + '\n'); const r = cg(JSON.stringify({ hook_event_name: 'UserPromptSubmit', transcript_path: f, session_id: `s${Math.random()}`.replace('.', ''), ...h })); assert.equal(r.status, 0); return r.stdout; };
+  const a = (tok: number) => JSON.stringify({ type: 'assistant', message: { usage: { input_tokens: 10, cache_read_input_tokens: tok - 10, cache_creation_input_tokens: 0 } } });
+  const cb = (postTokens: number) => JSON.stringify({ type: 'system', subtype: 'compact_boundary', compactMetadata: { postTokens } });
+  const cg = (input: string | Record<string, unknown>) => spawnBank(['context-check'], { input: typeof input === 'string' ? input : JSON.stringify(input) });
+  const guard = (lines: string[], h: Record<string, unknown> = {}) => { writeFileSync(f, lines.join('\n') + '\n'); const r = cg(JSON.stringify({ hook_event_name: 'UserPromptSubmit', transcript_path: f, session_id: `s${Math.random()}`.replace('.', ''), ...h })); assert.equal(r.status, 0); return r.stdout; };
   assert.equal(guard([a(205000), cb(10000)]), '');
   assert.match(JSON.parse(guard([a(205000), cb(10000), a(201000)])).hookSpecificOutput.additionalContext, /Context 201k tokens/);
   const sid = `loop-compact-${process.pid}`, mark = markerOf(sid);
@@ -67,12 +59,9 @@ test('context-check: stops at compact boundary, PreCompact resets Stop-loop mark
 
 test('context-check: assistant usage older than the last PreCompact is stale, a newer one warns', () => {
   const f = join(tmp(), 't.jsonl'), sid = `stale${process.pid}`;
-  /** @param {number} tok @param {number} ms */
-  const at = (tok, ms) => JSON.stringify({ type: 'assistant', timestamp: new Date(ms).toISOString(), message: { usage: { input_tokens: 10, cache_read_input_tokens: tok - 10, cache_creation_input_tokens: 0 } } });
-  /** @param {Record<string, unknown>} input */
-  const cg = input => spawnBank(['context-check'], { input: JSON.stringify(input) });
-  /** @param {string[]} lines */
-  const guard = lines => { writeFileSync(f, lines.join('\n') + '\n'); return cg({ hook_event_name: 'UserPromptSubmit', transcript_path: f, session_id: sid }).stdout; };
+  const at = (tok: number, ms: number) => JSON.stringify({ type: 'assistant', timestamp: new Date(ms).toISOString(), message: { usage: { input_tokens: 10, cache_read_input_tokens: tok - 10, cache_creation_input_tokens: 0 } } });
+  const cg = (input: Record<string, unknown>) => spawnBank(['context-check'], { input: JSON.stringify(input) });
+  const guard = (lines: string[]) => { writeFileSync(f, lines.join('\n') + '\n'); return cg({ hook_event_name: 'UserPromptSubmit', transcript_path: f, session_id: sid }).stdout; };
   const stamp = join(tmpdir(), `bank-ctx-compact-${sid}`);
   rmSync(stamp, { force: true });
   try {
@@ -86,10 +75,8 @@ test('context-check: assistant usage older than the last PreCompact is stale, a 
 
 test('context-check: bank log nudge at turn 10/20 with no log, silent when a log newer than session start exists', () => {
   const bank = tmp(), repo = mkrepo('nudge-proj'), logdir = join(bank, 'work', 'nudge-proj', 'log');
-  /** @param {Record<string, unknown>} payload */
-  const cg = payload => spawnBank(['context-check'], { input: JSON.stringify(payload), env: { ...process.env, MEMORY_BANK: bank } });
-  /** @param {string} sid */
-  const turn = sid => { const r = cg({ hook_event_name: 'UserPromptSubmit', session_id: sid, cwd: repo }); assert.equal(r.status, 0); return r.stdout; };
+  const cg = (payload: Record<string, unknown>) => spawnBank(['context-check'], { input: JSON.stringify(payload), env: { ...process.env, MEMORY_BANK: bank } });
+  const turn = (sid: string) => { const r = cg({ hook_event_name: 'UserPromptSubmit', session_id: sid, cwd: repo }); assert.equal(r.status, 0); return r.stdout; };
   const sid = `nudge${process.pid}`, tf = join(tmpdir(), `bank-turns-${sid}`);
   rmSync(tf, { force: true });
   try {
@@ -117,8 +104,7 @@ test('context-check: turn counter only on UserPromptSubmit; token warn path unch
   const bank = tmp(), repo = mkrepo('turn-only-proj');
   const sid = `stopsid${process.pid}`, tf = join(tmpdir(), `bank-turns-${sid}`);
   rmSync(tf, { force: true });
-  /** @param {Record<string, unknown>} payload */
-  const cg = payload => spawnBank(['context-check'], { input: JSON.stringify(payload), env: { ...process.env, MEMORY_BANK: bank, BANK_TURN_NUDGE_TURNS: '2' } });
+  const cg = (payload: Record<string, unknown>) => spawnBank(['context-check'], { input: JSON.stringify(payload), env: { ...process.env, MEMORY_BANK: bank, BANK_TURN_NUDGE_TURNS: '2' } });
   try {
     for (let i = 0; i < 3; i++) assert.equal(cg({ hook_event_name: 'Stop', stop_hook_active: true, session_id: sid, cwd: repo, tokens: 1000 }).stdout, '');
     assert.equal(cg({ hook_event_name: 'PreCompact', session_id: sid, cwd: repo }).stdout.includes('user turns'), false);
@@ -132,8 +118,7 @@ test('context-check: turn counter only on UserPromptSubmit; token warn path unch
 test('context-check: turn 10 nudge plus 200k token warning print one JSON envelope with both texts', () => {
   const bank = tmp(), repo = mkrepo('both-proj'), f = join(tmp(), 't.jsonl');
   writeFileSync(f, JSON.stringify({ type: 'assistant', message: { usage: { input_tokens: 10, cache_read_input_tokens: 204990, cache_creation_input_tokens: 0 } } }) + '\n');
-  /** @param {Record<string, unknown>} payload */
-  const cg = payload => spawnBank(['context-check'], { input: JSON.stringify(payload), env: { ...process.env, MEMORY_BANK: bank } });
+  const cg = (payload: Record<string, unknown>) => spawnBank(['context-check'], { input: JSON.stringify(payload), env: { ...process.env, MEMORY_BANK: bank } });
   const sid = `both${process.pid}`, tf = join(tmpdir(), `bank-turns-${sid}`);
   rmSync(tf, { force: true });
   try {
@@ -147,10 +132,8 @@ test('context-check: turn 10 nudge plus 200k token warning print one JSON envelo
 });
 
 test('context-check: opencode tokens message carries the context-check: prefix, Claude message carries none', () => {
-  /** @param {Record<string, unknown>} h */
-  const cc = h => spawnBank(['context-check'], { input: JSON.stringify({ session_id: `pfx${process.pid}`, tokens: 205000, ...h }) });
-  /** @param {import('node:child_process').SpawnSyncReturns<string>} r */
-  const ctx = r => JSON.parse(r.stdout).hookSpecificOutput.additionalContext;
+  const cc = (h: Record<string, unknown>) => spawnBank(['context-check'], { input: JSON.stringify({ session_id: `pfx${process.pid}`, tokens: 205000, ...h }) });
+  const ctx = (r: import('node:child_process').SpawnSyncReturns<string>) => JSON.parse(r.stdout).hookSpecificOutput.additionalContext;
   assert.match(ctx(cc({ hook_event_name: 'opencode' })), /^context-check: Context 205k tokens\. Write bank log/);
   assert.match(ctx(cc({ hook_event_name: 'UserPromptSubmit' })), /^Context 205k tokens\./);
 });
@@ -166,18 +149,15 @@ test('context-check: empty, malformed and non-object stdin print nothing and exi
 test('context-check: BANK_CTX_WARN_TOKENS=1000 warns on a 10k-token transcript', () => {
   const f = join(tmp(), 't.jsonl');
   writeFileSync(f, JSON.stringify({ type: 'assistant', message: { usage: { input_tokens: 10, cache_read_input_tokens: 9990, cache_creation_input_tokens: 0 } } }) + '\n');
-  /** @param {Record<string, string>} env */
-  const cg = env => spawnBank(['context-check'], { input: JSON.stringify({ hook_event_name: 'UserPromptSubmit', transcript_path: f, session_id: `warnenv${process.pid}${Math.random()}`.replace('.', '') }), env: { ...process.env, ...env } });
+  const cg = (env: Record<string, string>) => spawnBank(['context-check'], { input: JSON.stringify({ hook_event_name: 'UserPromptSubmit', transcript_path: f, session_id: `warnenv${process.pid}${Math.random()}`.replace('.', '') }), env: { ...process.env, ...env } });
   assert.equal(cg({}).stdout, '');
   assert.match(JSON.parse(cg({ BANK_CTX_WARN_TOKENS: '1000' }).stdout).hookSpecificOutput.additionalContext, /Context 10k tokens/);
 });
 
 test('context-check: BANK_TURN_NUDGE_TURNS=2 nudges on turn 2 and the message says "2 user turns"', () => {
   const bank = tmp(), repo = mkrepo('nudge2-proj');
-  /** @param {Record<string, unknown>} payload */
-  const cg = payload => spawnBank(['context-check'], { input: JSON.stringify(payload), env: { ...process.env, MEMORY_BANK: bank, BANK_TURN_NUDGE_TURNS: '2' } });
-  /** @param {string} sid */
-  const turn = sid => { const r = cg({ hook_event_name: 'UserPromptSubmit', session_id: sid, cwd: repo }); assert.equal(r.status, 0); return r.stdout; };
+  const cg = (payload: Record<string, unknown>) => spawnBank(['context-check'], { input: JSON.stringify(payload), env: { ...process.env, MEMORY_BANK: bank, BANK_TURN_NUDGE_TURNS: '2' } });
+  const turn = (sid: string) => { const r = cg({ hook_event_name: 'UserPromptSubmit', session_id: sid, cwd: repo }); assert.equal(r.status, 0); return r.stdout; };
   const sid = `nudge2${process.pid}`, tf = join(tmpdir(), `bank-turns-${sid}`);
   rmSync(tf, { force: true });
   try {
@@ -190,8 +170,7 @@ test('context-check: BANK_TURN_NUDGE_TURNS=2 nudges on turn 2 and the message sa
 
 test('context-check: the turn nudge counts opencode calls, the bank decides the threshold', () => {
   const bank = tmp(), repo = mkrepo('nudge-cli-proj');
-  /** @param {Record<string, unknown>} payload */
-  const cg = payload => spawnBank(['context-check'], { input: JSON.stringify(payload), env: { ...process.env, MEMORY_BANK: bank, BANK_TURN_NUDGE_TURNS: '3' } });
+  const cg = (payload: Record<string, unknown>) => spawnBank(['context-check'], { input: JSON.stringify(payload), env: { ...process.env, MEMORY_BANK: bank, BANK_TURN_NUDGE_TURNS: '3' } });
   const sid = `nudge-opencode${process.pid}`, tf = join(tmpdir(), `bank-turns-${sid}`);
   rmSync(tf, { force: true });
   try {
@@ -211,8 +190,7 @@ test('context-check: the turn nudge counts opencode calls, the bank decides the 
 test('context-check: opencode warns once per session until PreCompact, below warn_tokens stays silent', () => {
   const sid = `oconce${process.pid}`, stamp = join(tmpdir(), `bank-ctx-compact-${sid}`);
   rmSync(markerOf(sid), { force: true });
-  /** @param {Record<string, unknown>} h */
-  const cg = h => spawnBank(['context-check'], { input: JSON.stringify({ hook_event_name: 'opencode', session_id: sid, ...h }) });
+  const cg = (h: Record<string, unknown>) => spawnBank(['context-check'], { input: JSON.stringify({ hook_event_name: 'opencode', session_id: sid, ...h }) });
   try {
     assert.equal(cg({ tokens: 199000 }).stdout, '', 'below warn_tokens stays silent');
     const first = cg({ tokens: 205000 });
@@ -232,8 +210,7 @@ test('context-check: lead opencode handoff warns once per session until PreCompa
   const bank = tmp(), handle = `term_oc_lead_${process.pid}`, sid = `oclead${process.pid}`, stamp = join(tmpdir(), `bank-ctx-compact-${sid}`);
   writeRoleEntry(handle, 'lead', { bank });
   rmSync(markerOf(sid), { force: true });
-  /** @param {Record<string, unknown>} h */
-  const cg = h => spawnBank(['context-check'], { input: JSON.stringify({ hook_event_name: 'opencode', session_id: sid, ...h }), env: { ...process.env, MEMORY_BANK: bank, ORCA_TERMINAL_HANDLE: handle } });
+  const cg = (h: Record<string, unknown>) => spawnBank(['context-check'], { input: JSON.stringify({ hook_event_name: 'opencode', session_id: sid, ...h }), env: { ...process.env, MEMORY_BANK: bank, ORCA_TERMINAL_HANDLE: handle } });
   try {
     assert.equal(cg({ tokens: 219000 }).stdout, '', 'below lead_handoff_tokens stays silent');
     const first = cg({ tokens: 225000 });
@@ -251,8 +228,7 @@ test('context-check: lead opencode handoff warns once per session until PreCompa
 test('context-check: opencode call at a nudge turn after a warning prints the turn nudge without the size warning', () => {
   const bank = tmp(), repo = mkrepo('oc-nudge'), sid = `ocnudge${process.pid}`;
   rmSync(markerOf(sid), { force: true });
-  /** @param {Record<string, unknown>} h */
-  const cg = h => spawnBank(['context-check'], { input: JSON.stringify({ hook_event_name: 'opencode', session_id: sid, cwd: repo, ...h }), env: { ...process.env, MEMORY_BANK: bank, BANK_TURN_NUDGE_TURNS: '2' } });
+  const cg = (h: Record<string, unknown>) => spawnBank(['context-check'], { input: JSON.stringify({ hook_event_name: 'opencode', session_id: sid, cwd: repo, ...h }), env: { ...process.env, MEMORY_BANK: bank, BANK_TURN_NUDGE_TURNS: '2' } });
   try {
     assert.match(JSON.parse(cg({ tokens: 205000 }).stdout).hookSpecificOutput.additionalContext, /Context 205k tokens/);
     const second = cg({ tokens: 205000 });
@@ -353,18 +329,14 @@ test('context-check: a bot.json-only bot folder behaves like a bank-bot.json bot
   }
 });
 
-/** @param {number} tok */
-const usage = tok => JSON.stringify({ type: 'assistant', isSidechain: false, message: { usage: { input_tokens: 10, cache_read_input_tokens: tok - 10, cache_creation_input_tokens: 0 } } });
+const usage = (tok: number) => JSON.stringify({ type: 'assistant', isSidechain: false, message: { usage: { input_tokens: 10, cache_read_input_tokens: tok - 10, cache_creation_input_tokens: 0 } } });
 
-/** @param {string} sid */
-const cleanup = sid => { rmSync(markerOf(sid), { force: true }); rmSync(join(tmpdir(), `bank-turns-${sid.replace(/\W/g, '')}`), { force: true }); };
+const cleanup = (sid: string) => { rmSync(markerOf(sid), { force: true }); rmSync(join(tmpdir(), `bank-turns-${sid.replace(/\W/g, '')}`), { force: true }); };
 
-/** @param {string[]} roles */
-function sessionsFor(roles) {
+function sessionsFor(roles: string[]) {
   const bank = tmp(), repo = mkrepo('cc-lead'), d = tmp(), f = join(d, 't.jsonl');
   for (const role of roles) writeRoleEntry(`term_${role}`, role, { bank });
-  /** @param {string} role @param {Record<string, unknown>} h @param {number} tok @param {Record<string, string>} [env] */
-  const run = (role, h, tok, env = {}) => {
+  const run = (role: string, h: Record<string, unknown>, tok: number, env: Record<string, string> = {}) => {
     writeFileSync(f, usage(tok) + '\n');
     return spawnBank(['context-check'], { input: JSON.stringify({ transcript_path: f, cwd: repo, ...h }), env: { ...process.env, MEMORY_BANK: bank, ORCA_TERMINAL_HANDLE: `term_${role}`, ...env } });
   };
@@ -480,10 +452,8 @@ test('context-check: parses agy PLANNER_RESPONSE tokens and created_at post-comp
   const bank = tmp(), repo = mkrepo('cc-agy-tr'), f = join(tmp(), 'transcript.jsonl');
   const sid = `agy-tr-${process.pid}`;
   const stamp = join(tmpdir(), `bank-ctx-compact-${sid.replace(/\W/g, '')}`);
-  /** @param {number} tok @param {number} ms */
-  const planner = (tok, ms) => JSON.stringify({ type: 'PLANNER_RESPONSE', created_at: new Date(ms).toISOString(), input_tokens: 1000, cache_read_tokens: tok - 1000 });
-  /** @param {string[]} lines @param {Record<string, unknown>} h */
-  const run = (lines, h) => {
+  const planner = (tok: number, ms: number) => JSON.stringify({ type: 'PLANNER_RESPONSE', created_at: new Date(ms).toISOString(), input_tokens: 1000, cache_read_tokens: tok - 1000 });
+  const run = (lines: string[], h: Record<string, unknown>) => {
     writeFileSync(f, lines.join('\n') + '\n');
     return spawnBank(['context-check'], { input: JSON.stringify({ transcript_path: f, session_id: sid, cwd: repo, ...h }), env: { ...process.env, MEMORY_BANK: bank, ORCA_TERMINAL_HANDLE: 'term_agy_l' } });
   };
@@ -509,8 +479,7 @@ test('context-check: parses agy PLANNER_RESPONSE tokens and created_at post-comp
 test('context-check: kickoff prompts mark a session as lead across PostToolUse and Stop without role-map handle; casual mentions do not', () => {
   const bank = tmp(), repo = mkrepo('cc-kickoff'), f = join(tmp(), 't.jsonl');
   writeFileSync(f, usage(225000) + '\n');
-  /** @param {string} sid @param {Record<string, unknown>} h */
-  const run = (sid, h) => spawnBank(['context-check'], { input: JSON.stringify({ transcript_path: f, session_id: sid, cwd: repo, ...h }), env: { ...process.env, MEMORY_BANK: bank, ORCA_TERMINAL_HANDLE: '' } });
+  const run = (sid: string, h: Record<string, unknown>) => spawnBank(['context-check'], { input: JSON.stringify({ transcript_path: f, session_id: sid, cwd: repo, ...h }), env: { ...process.env, MEMORY_BANK: bank, ORCA_TERMINAL_HANDLE: '' } });
   const kickoffs = [
     ['owner', '/lead lbf-327 cheap'],
     ['bot', 'Read ~/.config/luna-bank/framework/prompts/commands/lead/SKILL.md and act as that role.'],
