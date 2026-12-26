@@ -45,6 +45,21 @@ test('botRoleFromCwd: keeps the Mac ~/.orca/bots layout', () => {
   });
 });
 
+test('botRoleFromCwd: recognises bank-bot.json and bot.json bots and returns null for neither', () => {
+  const home = tmp('role-map-home-');
+  const bankBot = join(home, '.orca', 'bots', 'demo');
+  const orcaBot = join(home, '.orca', 'bots', 'plain');
+  const empty = join(home, '.orca', 'bots', 'empty');
+  for (const d of [bankBot, orcaBot, empty]) mkdirSync(d, { recursive: true });
+  writeFileSync(join(bankBot, 'bank-bot.json'), '{}');
+  writeFileSync(join(orcaBot, 'bot.json'), '{}');
+  withEnv({ ORCA_USER_DATA_PATH: undefined, BANK_ORCA_BOTS_DIR: undefined }, () => {
+    assert.equal(botRoleFromCwd(bankBot, home), 'bot');
+    assert.equal(botRoleFromCwd(orcaBot, home), 'bot');
+    assert.equal(botRoleFromCwd(empty, home), null);
+  });
+});
+
 test('botRoleFromCwd: returns null for a folder outside both bot roots', () => {
   const data = tmp('role-map-data-');
   mkdirSync(join(data, 'bots'), { recursive: true });

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { rmSync, mkdirSync, writeFileSync, existsSync, utimesSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { tmp, mkrepo, spawnBank } from '../../testkit.mjs';
+import { g, tmp, mkrepo, spawnBank } from '../../testkit.mjs';
 import { today } from '../../infra/time.mjs';
 import { writeRoleEntry } from '../../entity/role-map.mjs';
 /** @param {string} sid */
@@ -324,6 +324,32 @@ test('context-check: reviewer bot skips turn nudge without handle; dispatcher bo
   } finally {
     rmSync(join(tmpdir(), `bank-turns-${sidRev}`), { force: true });
     rmSync(join(tmpdir(), `bank-turns-${sidDisp}`), { force: true });
+  }
+});
+
+test('context-check: a bot.json-only bot folder behaves like a bank-bot.json bot and is not a worker', () => {
+  const bank = tmp(), home = tmp();
+  const managed = join(home, '.orca', 'bots', 'demo'), plain = join(home, '.orca', 'bots', 'plain');
+  for (const d of [managed, plain]) {
+    mkdirSync(d, { recursive: true });
+    g(d, 'init', '-q');
+    g(d, 'commit', '-q', '--allow-empty', '-m', 'i');
+  }
+  writeFileSync(join(managed, 'bank-bot.json'), '{}');
+  writeFileSync(join(plain, 'bot.json'), '{}');
+  const envBase = { ...process.env, HOME: home, MEMORY_BANK: bank, BANK_TURN_NUDGE_TURNS: '2', ORCA_TERMINAL_HANDLE: '' };
+  const managedSid = `ccbjmanaged${process.pid}`, plainSid = `ccbjplain${process.pid}`;
+  try {
+    for (const [cwd, sid] of [[managed, managedSid], [plain, plainSid]]) {
+      const run = () => spawnBank(['context-check'], { input: JSON.stringify({ hook_event_name: 'UserPromptSubmit', session_id: sid, cwd }), env: envBase });
+      assert.equal(run().stdout, '', `${cwd} turn 1 silent`);
+      const second = run();
+      assert.equal(second.status, 0, second.stderr);
+      assert.match(JSON.parse(second.stdout).hookSpecificOutput.additionalContext, /2 user turns this session, no bank log written yet/, cwd);
+      assert.equal(existsSync(join(tmpdir(), `bank-turns-${sid}`)), true, cwd);
+    }
+  } finally {
+    for (const sid of [managedSid, plainSid]) rmSync(join(tmpdir(), `bank-turns-${sid}`), { force: true });
   }
 });
 

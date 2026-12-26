@@ -6,7 +6,7 @@ import { cfg } from '../infra/config.mjs';
 import { orcaJson } from '../infra/orca.mjs';
 import { tryJson, writeJson } from '../infra/util.mjs';
 import { cacheRoot, initCacheDir } from './cache.mjs';
-import { BOTS, BOT_CONFIG_FILE, orcaBotsDir } from './bot.mjs';
+import { BOTS, BOT_CONFIG_FILE, ORCA_BOT_MANIFEST_FILE, orcaBotsDir } from './bot.mjs';
 
 const ROLE_MODES = /** @type {Record<string, 'main' | 'worker'>} */ ({
   lead: 'main',
@@ -226,7 +226,9 @@ export function botRoleFromCwd(cwd, home = homedir()) {
   const dirName = rel.split(sep)[0];
   const lower = dirName.toLowerCase();
   if (BOT_NAMES.has(lower)) return lower;
-  return existsSync(join(botsRoot, dirName, BOT_CONFIG_FILE)) ? 'bot' : null;
+  const botDir = join(botsRoot, dirName);
+  const isBot = existsSync(join(botDir, BOT_CONFIG_FILE)) || existsSync(join(botDir, ORCA_BOT_MANIFEST_FILE));
+  return isBot ? 'bot' : null;
 }
 
 /** @param {{ handle?: string, cwd?: string, home?: string, bank?: string, waitMs?: number, pollMs?: number, poll?: boolean, logMiss?: boolean, source?: string }} [opts] */

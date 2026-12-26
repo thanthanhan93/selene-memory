@@ -533,6 +533,28 @@ test('bots: OneBot one group, Orcafy multi group, static Reviewer worker mode, a
   assert.equal(runAt(['context', 'protocol', '--part', '2'], outside).stdout, '');
 });
 
+test('bots: a bot.json-only Orca bot folder resolves to role bot and main mode like a bank-bot.json bot', () => {
+  const base = tmp('ctx-botjson-');
+  const home = join(base, 'home'), bank = join(base, 'bank'), repo = mkrepo('ctx-botjson-repo');
+  mkdirSync(home, { recursive: true });
+  const managed = join(home, '.orca/bots/demo'), plain = join(home, '.orca/bots/plain');
+  for (const d of [managed, plain]) mkdirSync(d, { recursive: true });
+  writeFileSync(join(managed, 'bank-bot.json'), JSON.stringify({ name: 'Demo', repos: [repo], preset: 'cheap' }));
+  writeFileSync(join(plain, 'bot.json'), JSON.stringify({ name: 'Plain' }));
+  put(bank, 'me.md', '## Replies\n- ME_REPLY_BOTJSON\n\n## Before acting\n- ME_WORK_BOTJSON\n');
+  put(bank, 'groups/cds/group.json', JSON.stringify({ repos: [repo], bots: [managed, plain] }));
+  put(bank, 'groups/cds/guide.md', '## Guide\n- GUIDE_BOTJSON\n');
+  const env = envOf(home, bank, { ORCA_TERMINAL_HANDLE: '', ORCA_AGENT_SESSION_ID: '', ORCA_USER_DATA_PATH: '', BANK_ORCA_BOTS_DIR: '' });
+  const runAt = (args, cwd) => spawnBank(args, { env, cwd });
+  for (const cwd of [managed, plain]) {
+    const role = runAt(['context', 'role'], cwd);
+    assert.equal(role.status, 0, role.stderr);
+    assert.deepEqual(JSON.parse(role.stdout), { hit: true, role: 'bot', mode: 'main', context: ['rules', 'protocol', 'glossary'] });
+    assert.match(runAt(['context', 'glossary'], cwd).stdout, /# How I work \(me\.md\)[\s\S]*ME_REPLY_BOTJSON/);
+    assert.match(runAt(['context', 'protocol', '--part', '1'], cwd).stdout, /# Group memory protocol/);
+  }
+});
+
 test('context lead loads dropped me sections and inbox only for a promoted worker, then persists the lead role', () => {
   const { base, home, bank, repo } = fixture('ctx-lead-');
   const binDir = join(base, 'bin');

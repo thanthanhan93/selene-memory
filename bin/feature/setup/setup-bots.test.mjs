@@ -90,6 +90,27 @@ test('bank setup leaves bots without bank-bot.json and every bot MEMORY.md and m
   assert.equal(existsSync(join(home, 'bank', 'work', 'global', 'bots')), false);
 });
 
+test("bank setup ignores a bot folder holding only Orca's bot.json and leaves it untouched", () => {
+  const home = prepareHome();
+  const plain = join(home, '.orca', 'bots', 'plain');
+  const hand = join(home, '.orca', 'bots', 'hand');
+  mkdirSync(plain, { recursive: true });
+  mkdirSync(hand, { recursive: true });
+  writeFileSync(join(plain, 'bot.json'), JSON.stringify({ name: 'Plain Bot', repos: ['/repos/one'] }));
+  writeFileSync(join(hand, 'bot.json'), JSON.stringify({ name: 'Hand Bot', repos: ['/repos/one'] }));
+  writeFileSync(join(hand, 'SOUL.md'), '# hand kept\n\nbytes  \n');
+  const managed = seedBot(home, 'demo', { repos: ['/repos/one'] });
+  const plainBefore = snapshotTree(plain);
+  const handBefore = snapshotTree(hand);
+
+  const r = run(setupEnv(home), 'setup');
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  assert.equal(existsSync(join(plain, 'SOUL.md')), false);
+  assert.deepEqual(snapshotTree(plain), plainBefore);
+  assert.deepEqual(snapshotTree(hand), handBefore);
+  assert.ok(existsSync(join(managed, 'SOUL.md')));
+});
+
 test('bank setup --dry lists created and updated SOUL.md files and writes nothing', () => {
   const home = prepareHome();
   const fresh = seedBot(home, 'fresh', { repos: ['/repos/one'] });
