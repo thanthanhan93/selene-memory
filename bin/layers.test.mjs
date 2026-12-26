@@ -11,7 +11,7 @@ const { parseForESLint } = req('@babel/eslint-parser');
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const ALLOWED_BIN_DIRS = new Set(['cmd', 'feature', 'entity', 'infra', 'testkit']);
-const ALLOWED_BIN_ROOT_FILES = new Set(['bank.mjs', 'registry.mjs']);
+const ALLOWED_BIN_ROOT_FILES = new Set(['bank.ts', 'bank.mjs', 'registry.ts']);
 const SCAN_DIRS = ['bin', 'tools', 'guards', 'adapters', 'plugin'];
 const SKIP_DIRS = new Set(['node_modules', '.cache', '.worktrees', '.git']);
 
@@ -52,20 +52,20 @@ export const EXPORT_ALLOWLIST = [
   { file: 'bin/entity/backlog.ts', name: 'Ticket', reason: 'core domain type for callers and later phases' },
   { file: 'bin/entity/group-memory.ts', name: 'GroupConfig', reason: 'core domain type for callers and later phases' },
   { file: 'bin/entity/guard.ts', name: 'Guard', reason: 'core domain type for callers and later phases' },
-  { file: 'bin/feature/bank/check.mjs', name: 'protocolProblems', reason: CHECK_REASON },
-  { file: 'bin/feature/bank/check.mjs', name: 'checkData', reason: CHECK_REASON },
-  { file: 'bin/feature/bank/check.mjs', name: 'formatCheck', reason: CHECK_REASON },
-  { file: 'bin/feature/group/learn-model.mjs', name: 'askAgy', reason: 'test checks agy stream-json stdin handling' },
-  { file: 'bin/feature/group/learn-model.mjs', name: 'measureRequestBytes', reason: 'test checks full serialized request byte framing for agy and claude' },
-  { file: 'bin/feature/group/learn-model.mjs', name: 'requestByteLimit', reason: 'test checks configured request limit and agy ceiling cap' },
-  { file: 'bin/feature/group/report.mjs', name: 'buildLearnReport', reason: 'pure report builder exported for direct unit testing' },
-  { file: 'bin/feature/group/learn-model.mjs', name: 'parseScanNdjson', reason: 'test checks strict NDJSON scan validation directly' },
-  { file: 'bin/feature/group/learn-model.mjs', name: 'parseSortResponse', reason: 'test checks strict JSON sort validation directly' },
-  { file: 'bin/feature/group/learn.mjs', name: 'learnGroup', reason: 'test drives single-group learn flow directly' },
-  { file: 'bin/feature/setup/setup-pstack.mjs', name: 'orcaClaudeProfilesDir', reason: 'test checks ORCA_USER_DATA_PATH override' },
-  { file: 'bin/feature/work/ledger.mjs', name: 'formatLedgerLines', reason: 'test checks ledger column and empty-state formatting' },
+  { file: 'bin/feature/bank/check.ts', name: 'protocolProblems', reason: CHECK_REASON },
+  { file: 'bin/feature/bank/check.ts', name: 'checkData', reason: CHECK_REASON },
+  { file: 'bin/feature/bank/check.ts', name: 'formatCheck', reason: CHECK_REASON },
+  { file: 'bin/feature/group/learn-model.ts', name: 'askAgy', reason: 'test checks agy stream-json stdin handling' },
+  { file: 'bin/feature/group/learn-model.ts', name: 'measureRequestBytes', reason: 'test checks full serialized request byte framing for agy and claude' },
+  { file: 'bin/feature/group/learn-model.ts', name: 'requestByteLimit', reason: 'test checks configured request limit and agy ceiling cap' },
+  { file: 'bin/feature/group/report.ts', name: 'buildLearnReport', reason: 'pure report builder exported for direct unit testing' },
+  { file: 'bin/feature/group/learn-model.ts', name: 'parseScanNdjson', reason: 'test checks strict NDJSON scan validation directly' },
+  { file: 'bin/feature/group/learn-model.ts', name: 'parseSortResponse', reason: 'test checks strict JSON sort validation directly' },
+  { file: 'bin/feature/group/learn.ts', name: 'learnGroup', reason: 'test drives single-group learn flow directly' },
+  { file: 'bin/feature/setup/setup-pstack.ts', name: 'orcaClaudeProfilesDir', reason: 'test checks ORCA_USER_DATA_PATH override' },
+  { file: 'bin/feature/work/ledger.ts', name: 'formatLedgerLines', reason: 'test checks ledger column and empty-state formatting' },
   { file: 'bin/infra/config.ts', name: 'cfgDefault', reason: 'not used in its own file; kept next to config.ts entry() so tests read defaults.json through one owner' },
-  { file: 'bin/infra/help.ts', name: 'CommandHelp', reason: 'bin/registry.mjs JSDoc import types the COMMANDS descriptors' },
+  { file: 'bin/infra/help.ts', name: 'CommandHelp', reason: 'bin/registry.ts JSDoc import types the COMMANDS descriptors' },
   { file: 'bin/infra/lock.ts', name: 'refreshLock', reason: 'tools/ask-gemini refreshes its lock heartbeat through it' },
   { file: 'bin/infra/secrets.ts', name: 'SECRET_PATTERNS', reason: 'test looks up individual regex patterns by label' },
   { file: 'bin/infra/shell-line.ts', name: 'Command', reason: 'guards/global/tool-cap-block/caps.mjs JSDoc import types its readsFile helper' },
@@ -78,12 +78,13 @@ const isTestHelper = rel =>
   rel.endsWith('.test.ts') ||
   rel.startsWith('bin/testkit/') ||
   rel === 'bin/testkit.mjs' ||
-  rel === 'bin/feature/setup/setup-helpers.mjs' ||
+  rel === 'bin/feature/setup/setup-helpers.ts' ||
   rel === 'adapters/opencode/harness.mjs';
 
 const isExportCheckExcluded = rel =>
+  rel === 'bin/bank.ts' ||
   rel === 'bin/bank.mjs' ||
-  rel === 'bin/registry.mjs' ||
+  rel === 'bin/registry.ts' ||
   rel.startsWith('bin/cmd/');
 
 function walk(dir, out = []) {
@@ -197,7 +198,7 @@ function analyzeModule(file, rel) {
 }
 
 function layerRank(rel) {
-  if (rel === 'bin/bank.mjs' || rel === 'bin/registry.mjs' || rel.startsWith('bin/cmd/')) return { rank: 0, name: 'cmd' };
+  if (rel === 'bin/bank.ts' || rel === 'bin/bank.mjs' || rel === 'bin/registry.ts' || rel.startsWith('bin/cmd/')) return { rank: 0, name: 'cmd' };
   if (rel.startsWith('bin/feature/')) return { rank: 1, name: 'feature' };
   if (rel.startsWith('bin/entity/')) return { rank: 2, name: 'entity' };
   if (rel.startsWith('bin/infra/')) return { rank: 3, name: 'infra' };
@@ -213,9 +214,9 @@ function isAllowedCrossDomain(fromRel, toRel) {
   const fromDomain = featureDomain(fromRel);
   const toDomain = featureDomain(toRel);
   if (!fromDomain || !toDomain || fromDomain === toDomain) return true;
-  if (fromRel === 'bin/feature/bank/check.mjs' && toDomain === 'guard') return true;
-  if (fromRel === 'bin/feature/bank/check.mjs' && toDomain === 'session') return true;
-  if (fromDomain === 'setup' && toRel === 'bin/feature/bank/check.mjs') return true;
+  if (fromRel === 'bin/feature/bank/check.ts' && toDomain === 'guard') return true;
+  if (fromRel === 'bin/feature/bank/check.ts' && toDomain === 'session') return true;
+  if (fromDomain === 'setup' && toRel === 'bin/feature/bank/check.ts') return true;
   return false;
 }
 
@@ -488,11 +489,11 @@ test('layers: .test.ts files are test helpers, not production modules', t => {
 
 test('layers: enforces allowed cross-domain feature/ edges only', t => {
   const dir = makeFixture(t, {
-    'bin/cmd/run.mjs': "import { check } from '../feature/bank/check.mjs';\nimport { setup } from '../feature/setup/install.mjs';\nimport { bad } from '../feature/group/mod.mjs';\nexport const r = () => [check, setup, bad];\n",
+    'bin/cmd/run.mjs': "import { check } from '../feature/bank/check.ts';\nimport { setup } from '../feature/setup/install.mjs';\nimport { bad } from '../feature/group/mod.mjs';\nexport const r = () => [check, setup, bad];\n",
     'bin/feature/guard/g.mjs': 'export const g = 1;\n',
     'bin/feature/session/s.mjs': 'export const s = 1;\n',
-    'bin/feature/bank/check.mjs': "import { g } from '../guard/g.mjs';\nimport { s } from '../session/s.mjs';\nexport const check = () => [g, s];\n",
-    'bin/feature/setup/install.mjs': "import { check } from '../bank/check.mjs';\nexport const setup = () => check;\n",
+    'bin/feature/bank/check.ts': "import { g } from '../guard/g.mjs';\nimport { s } from '../session/s.mjs';\nexport const check = () => [g, s];\n",
+    'bin/feature/setup/install.mjs': "import { check } from '../bank/check.ts';\nexport const setup = () => check;\n",
     'bin/feature/group/mod.mjs': "import { s } from '../session/s.mjs';\nexport const bad = () => s;\n",
   });
   const v = checkLayers(dir, { allowlist: [] });
@@ -534,10 +535,11 @@ test('layers: flags a bin export imported only by a tools/ file', t => {
   ]);
 });
 
-test('layers: rejects loose production files directly in bin/ while allowing bank.mjs, registry.mjs, and testkit.mjs', t => {
+test('layers: rejects loose production files directly in bin/ while allowing bank.ts, bank.mjs, registry.ts, and testkit.mjs', t => {
   const dir = makeFixture(t, {
-    'bin/bank.mjs': "import { x } from './extra.mjs';\nexport const b = () => x;\n",
-    'bin/registry.mjs': 'export const r = 1;\n',
+    'bin/bank.ts': "import { x } from './extra.mjs';\nexport const b = () => x;\n",
+    'bin/bank.mjs': "import './bank.ts';\n",
+    'bin/registry.ts': 'export const r = 1;\n',
     'bin/testkit.mjs': 'export const tk = 1;\n',
     'bin/extra.mjs': 'export const x = 1;\n',
   });

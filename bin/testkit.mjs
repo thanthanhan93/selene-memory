@@ -6,7 +6,7 @@ import { after } from 'node:test';
 import { today } from './infra/time.ts';
 import { TEST_ORCA_TIMEOUT_MS } from './testkit/env.mjs';
 
-export const SCRIPT = new URL('./bank.mjs', import.meta.url).pathname;
+export const SCRIPT = new URL('./bank.ts', import.meta.url).pathname;
 export const GUARD_DEADLINE_MS = process.env.BANK_TEST_GUARD_DEADLINE_MS ?? '5000';
 process.env.MEMORY_BANK = '/nonexistent/bank-test-memory-bank';
 process.env.GIT_AUTHOR_NAME ??= 't';

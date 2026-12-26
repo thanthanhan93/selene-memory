@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { existsSync, readFileSync, readdirSync, realpathSync, statSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { ROOT_DIR, claudeEnv, run, seedPinnedPstack, tmp as setupTmp } from './feature/setup/setup-helpers.mjs';
+import { ROOT_DIR, claudeEnv, run, seedPinnedPstack, tmp as setupTmp } from './feature/setup/setup-helpers.ts';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const SCAN_TARGETS = ['CLAUDE.md', 'docs/policies', 'prompts'];

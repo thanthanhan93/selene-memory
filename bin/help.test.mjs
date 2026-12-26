@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { COMMANDS } from './registry.mjs';
+import { COMMANDS } from './registry.ts';
 import { formatCommandHelp } from './infra/help.ts';
 import { spawnBank, tmp, mkbank, mkrepo, snapshotTree } from './testkit.mjs';
 

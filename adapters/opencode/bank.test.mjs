@@ -6,7 +6,7 @@ import { dirname, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { mkrepo, put, tmp } from '../../bin/testkit.mjs';
 import { readRoleEntry, writeRoleEntry } from '../../bin/entity/role-map.ts';
-import { BASE, ROOT_DIR, claudeBin, run, seedPinnedPstack } from '../../bin/feature/setup/setup-helpers.mjs';
+import { BASE, ROOT_DIR, claudeBin, run, seedPinnedPstack } from '../../bin/feature/setup/setup-helpers.ts';
 import { fx, ev, withEnv, pollUntil, loadPlugin, contextText } from './harness.mjs';
 import { ledgerSandbox, readLedger } from '../test-helpers.mjs';
 

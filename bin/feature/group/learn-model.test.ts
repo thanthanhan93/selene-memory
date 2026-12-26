@@ -1,0 +1,614 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { chmodSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { tmp } from '../../testkit.mjs';
+import { cfg } from '../../infra/config.ts';
+import {
+  DEFAULT_PROMPTS_DIR,
+  askAgy,
+  addTokens,
+  loadLearnPrompts,
+  measureRequestBytes,
+  parseModelSpec,
+  parseScanNdjson,
+  parseSortResponse,
+  requestByteLimit,
+  scanMessages,
+  sortDirectives,
+} from './learn-model.ts';
+import { loadFiles } from './learn-apply.ts';
+
+const scanModel = parseModelSpec(cfg('group_memory.learn_scan_model'), 'group_memory.learn_scan_model').model;
+
+function setup() {
+  const base = tmp('group-learn-model-');
+  const bank = join(base, 'bank');
+  const repo = join(base, 'repo');
+  const dir = join(bank, 'groups', 'cds');
+  mkdirSync(repo, { recursive: true });
+  mkdirSync(join(dir, 'howto'), { recursive: true });
+  writeFileSync(join(dir, 'group.json'), JSON.stringify({ repos: [repo], bots: [] }));
+  writeFileSync(join(dir, 'guide.md'), '# Guide\n\n- Run the smoke test before opening a PR.\n');
+  writeFileSync(join(dir, 'howto', 'ops.md'), '# Ops\n\n- Check the queue before a deploy.\n');
+  writeFileSync(join(dir, 'cases.jsonl'), '');
+  writeFileSync(join(dir, 'inbox.jsonl'), '');
+  writeFileSync(join(bank, 'me.md'), '# How I work (me.md)\n\n- Keep replies short.\n');
+  return { base, bank, repo, dir };
+}
+
+const msg = (n, repo, text, before = '') => ({ n, ms: 1000 + n, d: '2026-12-23T00:00', cli: 'claude', cwd: repo, before, msg: text, sourceId: `claude:s:${n}`, evidenceRef: `ev:${String(n).padStart(16, '0')}` });
+
+const makeProposal = (overrides = {}) => ({
+  id: 'p1',
+  kind: 'proposal',
+  evidenceIds: ['ev:0000000000000001'],
+  reason: 'Lần sau agent sẽ làm đúng.',
+  op: 'add',
+  target: 'guide',
+  before: '',
+  text: 'Check the setting before asking.',
+  answers: ['yes', 'yes', 'yes', 'yes'],
+  title: 'Kiểm tra cài đặt',
+  situation: 'Agent hỏi khi chưa kiểm tra.',
+  rule: 'Kiểm tra trước khi hỏi.',
+  recommendation: 'accept',
+  ...overrides,
+});
+
+test('parseScanNdjson accepts valid NDJSON and rejects fences, arrays, bad reasons and missing/duplicate/unknown ids', () => {
+  const ok = parseScanNdjson('{"id":"1","result":"keep","reason":"correction"}\n{"id":"2","result":"skip","reason":""}', ['1', '2']);
+  assert.equal(ok.ok, true);
+  assert.equal(ok.results.length, 2);
+
+  assert.equal(parseScanNdjson('', ['1']).ok, false);
+  assert.equal(parseScanNdjson('```json\n{"id":"1","result":"skip","reason":""}\n```', ['1']).ok, false);
+  assert.equal(parseScanNdjson('[{"id":"1","result":"skip","reason":""}]', ['1']).ok, false);
+  assert.equal(parseScanNdjson('{"id":"1","result":"skip","reason":"why"}', ['1']).ok, false);
+  assert.equal(parseScanNdjson('{"id":"1","result":"keep","reason":"   "}', ['1']).ok, false);
+  assert.equal(parseScanNdjson('{"id":"9","result":"skip","reason":""}', ['1']).ok, false);
+  assert.equal(parseScanNdjson('{"id":"1","result":"skip","reason":""}\n{"id":"1","result":"skip","reason":""}', ['1']).ok, false);
+  assert.equal(parseScanNdjson('{"id":"1","result":"skip","reason":""}', ['1', '2']).ok, false);
+});
+
+test('parseSortResponse validates links, kinds, proposals, new howto guidePointer and follow-up requests', () => {
+  const baseCtx = {
+    eventIds: ['1'],
+    evidenceIds: new Set(['ev:0000000000000001', 'cat:me', 'cat:guide', 'dec:2026-12-20#1']),
+    catalogIds: new Set(['cat:me', 'cat:guide']),
+    ruleIds: new Set(['guide#L3']),
+    targetIds: new Set(['me', 'guide', 'howto:ops.md']),
+    group: 'cds',
+    otherGroups: ['beta'],
+    inboxEventIds: new Set(['i1']),
+    allowFollowup: true,
+  };
+
+  const valid = parseSortResponse(JSON.stringify({
+    events: [{ id: '1', pointIds: ['p1'] }],
+    points: [makeProposal()],
+    requests: [],
+  }), baseCtx);
+  assert.equal(valid.ok, true);
+
+  const badRec = parseSortResponse(JSON.stringify({
+    events: [{ id: '1', pointIds: ['p1'] }],
+    points: [makeProposal({ answers: ['yes', 'yes', 'unknown', 'yes'], recommendation: 'accept' })],
+    requests: [],
+  }), baseCtx);
+  assert.equal(badRec.ok, false);
+
+  const badHowto = parseSortResponse(JSON.stringify({
+    events: [{ id: '1', pointIds: ['p1'] }],
+    points: [makeProposal({ target: 'howto:deploy-check.md' })],
+    requests: [],
+  }), baseCtx);
+  assert.equal(badHowto.ok, false);
+
+  const okHowto = parseSortResponse(JSON.stringify({
+    events: [{ id: '1', pointIds: ['p1'] }],
+    points: [makeProposal({
+      target: 'howto:deploy-check.md',
+      guidePointer: '- When deploying, read ~/bank/groups/cds/howto/deploy-check.md first.',
+    })],
+    requests: [],
+  }), baseCtx);
+  assert.equal(okHowto.ok, true);
+
+  assert.equal(parseSortResponse(JSON.stringify({
+    events: [{ id: '1', pointIds: ['p1'] }],
+    points: [makeProposal({ op: 'edit', before: '' })],
+    requests: [],
+  }), baseCtx).ok, false);
+  assert.equal(parseSortResponse(JSON.stringify({
+    events: [{ id: '1', pointIds: ['p1'] }],
+    points: [makeProposal({ op: 'add', before: '- Old.' })],
+    requests: [],
+  }), baseCtx).ok, false);
+  assert.equal(parseSortResponse(JSON.stringify({
+    events: [{ id: '1', pointIds: ['p1'] }],
+    points: [makeProposal({ op: 'delete', before: '- Old.', text: '- Old.' })],
+    requests: [],
+  }), baseCtx).ok, false);
+
+  assert.equal(parseSortResponse(JSON.stringify({
+    events: [{ id: '1', pointIds: ['p1'] }],
+    points: [makeProposal({ id: 'p1' }), makeProposal({ id: 'p2' })],
+    requests: [],
+  }), baseCtx).ok, false);
+
+  assert.equal(parseSortResponse(JSON.stringify({
+    events: [{ id: '1', pointIds: ['p1'] }],
+    points: [makeProposal({ evidenceIds: ['ev:invented'] })],
+    requests: [],
+  }), baseCtx).ok, false);
+
+  assert.equal(parseSortResponse(JSON.stringify({
+    events: [{ id: 'i1', pointIds: ['p1'] }],
+    points: [{ id: 'p1', kind: 'other_group', group: 'beta', evidenceIds: [], reason: 'Khác nhóm.' }],
+    requests: [],
+  }), { ...baseCtx, eventIds: ['i1'] }).ok, false);
+
+  assert.equal(parseSortResponse(JSON.stringify({
+    events: [{ id: '1', pointIds: ['p1'] }],
+    points: [makeProposal()],
+    requests: [{ pointId: 'p1', evidenceId: 'cat:me', question: 'Already in me?' }],
+  }), baseCtx).ok, false);
+
+  assert.equal(parseSortResponse(JSON.stringify({
+    events: [{ id: '1', pointIds: ['p1'] }],
+    points: [{ id: 'p1', kind: 'unclear', evidenceIds: [], reason: 'Cần kiểm tra me.md.' }],
+    requests: [{ pointId: 'p1', evidenceId: 'cat:me', question: 'Already in me?' }],
+  }), baseCtx).ok, true);
+
+  assert.equal(parseSortResponse(JSON.stringify({
+    events: [{ id: '1', pointIds: ['p1'] }],
+    points: [{ id: 'p1', kind: 'unclear', evidenceIds: [], reason: 'Cần kiểm tra me.md.' }],
+    requests: [{ pointId: 'p1', evidenceId: 'cat:me', question: 'Already in me?' }],
+  }), { ...baseCtx, allowFollowup: false }).ok, false);
+});
+
+test('loadLearnPrompts embeds lesson.md in scan and sort prompts', () => {
+  const lesson = readFileSync(join(DEFAULT_PROMPTS_DIR, 'lesson.md'), 'utf8').trimEnd();
+  const { scan, sort } = loadLearnPrompts(DEFAULT_PROMPTS_DIR);
+  assert.ok(scan.includes(lesson));
+  assert.ok(sort.includes(lesson));
+  assert.ok(!scan.includes('{lesson}'));
+  assert.ok(!sort.includes('{lesson}'));
+});
+
+test('scanMessages retries invalid NDJSON within learn_validation_retries and reports oversized singleton', async () => {
+  const { repo } = setup();
+  const group = { repos: [repo], bots: [] };
+  const prompts = loadLearnPrompts(DEFAULT_PROMPTS_DIR);
+  let calls = 0;
+  const res = await scanMessages({
+    messages: [msg(1, repo, 'always run lint')],
+    group,
+    scanProse: prompts.scan,
+    scanSpec: { cli: 'claude', model: 'm' },
+    ask: async () => {
+      calls++;
+      if (calls === 1) return { text: 'not ndjson', cost: 0.01 };
+      return { text: '{"id":"1","result":"keep","reason":"durable lint rule"}', cost: 0.01 };
+    },
+  });
+  assert.equal(calls, 2);
+  assert.equal(res.flags.length, 1);
+  assert.equal(res.unprocessed.length, 0);
+
+  const origErr = console.error;
+  console.error = () => {};
+  const prevMax = process.env.BANK_GROUP_LEARN_REQUEST_MAX_BYTES;
+  process.env.BANK_GROUP_LEARN_REQUEST_MAX_BYTES = '4000';
+  let askCalled = 0;
+  try {
+    const over = await scanMessages({
+      messages: [msg(2, repo, 'x'.repeat(5000)), msg(3, repo, 'tiny ok')],
+      group,
+      scanProse: prompts.scan,
+      scanSpec: { cli: 'claude', model: 'm' },
+      ask: async () => {
+        askCalled++;
+        return { text: '{"id":"3","result":"skip","reason":""}', cost: 0 };
+      },
+    });
+    assert.equal(askCalled, 1);
+    assert.equal(over.unprocessed.length, 1);
+    assert.equal(over.unprocessed[0].code, 'oversized_singleton');
+    assert.equal(over.unprocessed[0].n, 2);
+  } finally {
+    console.error = origErr;
+    if (prevMax === undefined) delete process.env.BANK_GROUP_LEARN_REQUEST_MAX_BYTES;
+    else process.env.BANK_GROUP_LEARN_REQUEST_MAX_BYTES = prevMax;
+  }
+});
+
+test('sortDirectives preserves resolved point and both links during follow-up and marks unfit evidence notChecked', async () => {
+  const { bank, repo } = setup();
+  const group = { repos: [repo], bots: [] };
+  const files = loadFiles('cds', bank);
+  const prompts = loadLearnPrompts(DEFAULT_PROMPTS_DIR);
+  const messages = [msg(1, repo, 'two lessons in one')];
+  const flags = [{ n: 1, words: 'two lessons in one', lesson: 'two lessons' }];
+  let callNum = 0;
+  const res = await sortDirectives({
+    name: 'cds',
+    bank,
+    group,
+    messages,
+    flags,
+    inboxItems: [],
+    files,
+    cases: [],
+    sortProse: prompts.sort,
+    sortSpec: { cli: 'claude', model: 'm' },
+    ask: async () => {
+      callNum++;
+      if (callNum === 1) {
+        return {
+          text: JSON.stringify({
+            events: [{ id: '1', pointIds: ['p1', 'p2'] }],
+            points: [
+              makeProposal({ id: 'p1', text: 'First rule.' }),
+              { id: 'p2', kind: 'unclear', evidenceIds: [], reason: 'Cần xem me.md.' },
+            ],
+            requests: [{ pointId: 'p2', evidenceId: 'cat:me', question: 'Already covered in me.md?' }],
+          }),
+          cost: 0,
+        };
+      }
+      return {
+        text: JSON.stringify({
+          events: [{ id: '1', pointIds: ['p2'] }],
+          points: [
+            makeProposal({ id: 'p2', text: 'Second rule.' }),
+          ],
+          requests: [],
+        }),
+        cost: 0,
+      };
+    },
+  });
+  assert.equal(callNum, 2);
+  assert.deepEqual(res.events, [{ id: '1', pointIds: ['p1', 'p2'] }]);
+  assert.equal(res.points.length, 2);
+  assert.equal(res.points.find(p => p.id === 'p1').text, 'First rule.');
+  assert.equal(res.points.find(p => p.id === 'p2').text, 'Second rule.');
+
+  const prevEvMax = process.env.BANK_GROUP_LEARN_EVIDENCE_MAX_BYTES;
+  process.env.BANK_GROUP_LEARN_EVIDENCE_MAX_BYTES = '10';
+  try {
+    const resTooBig = await sortDirectives({
+      name: 'cds',
+      bank,
+      group,
+      messages,
+      flags,
+      inboxItems: [],
+      files,
+      cases: [],
+      sortProse: prompts.sort,
+      sortSpec: { cli: 'claude', model: 'm' },
+      ask: async () => ({
+        text: JSON.stringify({
+          events: [{ id: '1', pointIds: ['p1'] }],
+          points: [{ id: 'p1', kind: 'unclear', evidenceIds: [], reason: 'Cần xem me.md.' }],
+          requests: [{ pointId: 'p1', evidenceId: 'cat:me', question: 'Check me.md?' }],
+        }),
+        cost: 0,
+      }),
+    });
+    assert.ok(resTooBig.points[0].notChecked?.some(x => x.includes('cat:me')));
+  } finally {
+    if (prevEvMax === undefined) delete process.env.BANK_GROUP_LEARN_EVIDENCE_MAX_BYTES;
+    else process.env.BANK_GROUP_LEARN_EVIDENCE_MAX_BYTES = prevEvMax;
+  }
+});
+
+test('sortDirectives deduplicates identical proposals across chunks and keeps distinct ones separate', async () => {
+  const { bank, repo } = setup();
+  const group = { repos: [repo], bots: [] };
+  const files = loadFiles('cds', bank);
+  const prompts = loadLearnPrompts(DEFAULT_PROMPTS_DIR);
+  const messages = [msg(1, repo, 'check first'), msg(2, repo, 'check first again'), msg(3, repo, 'different exception')];
+  const flags = messages.map(m => ({ n: m.n, words: m.msg, lesson: m.msg }));
+  const prevMax = process.env.BANK_GROUP_LEARN_SORT_MAX_ITEMS;
+  process.env.BANK_GROUP_LEARN_SORT_MAX_ITEMS = '1';
+  let callNum = 0;
+  try {
+    const res = await sortDirectives({
+      name: 'cds',
+      bank,
+      group,
+      messages,
+      flags,
+      inboxItems: [],
+      files,
+      cases: [],
+      sortProse: prompts.sort,
+      sortSpec: { cli: 'claude', model: 'm' },
+      ask: async () => {
+        callNum++;
+        if (callNum === 1) {
+          return { text: JSON.stringify({ events: [{ id: '1', pointIds: ['p1'] }], points: [makeProposal({ id: 'p1', evidenceIds: ['ev:0000000000000001'], text: 'Check setting first.' })], requests: [] }), cost: 0 };
+        }
+        if (callNum === 2) {
+          return { text: JSON.stringify({ events: [{ id: '2', pointIds: ['p1'] }], points: [makeProposal({ id: 'p1', evidenceIds: ['ev:0000000000000002'], text: 'Check setting first.' })], requests: [] }), cost: 0 };
+        }
+        return { text: JSON.stringify({ events: [{ id: '3', pointIds: ['p1'] }], points: [makeProposal({ id: 'p1', evidenceIds: ['ev:0000000000000003'], text: 'Check setting first except dry runs.' })], requests: [] }), cost: 0 };
+      },
+    });
+    assert.equal(callNum, 3);
+    assert.equal(res.points.length, 2);
+    const merged = res.points.find(p => p.text === 'Check setting first.');
+    assert.deepEqual(merged.eventIds, ['1', '2']);
+    assert.deepEqual(merged.evidenceIds, ['ev:0000000000000001', 'ev:0000000000000002']);
+    const distinct = res.points.find(p => p.text === 'Check setting first except dry runs.');
+    assert.deepEqual(distinct.eventIds, ['3']);
+  } finally {
+    if (prevMax === undefined) delete process.env.BANK_GROUP_LEARN_SORT_MAX_ITEMS;
+    else process.env.BANK_GROUP_LEARN_SORT_MAX_ITEMS = prevMax;
+  }
+});
+
+test('measureRequestBytes accounts for agy JSON framing and requestByteLimit caps at 191580', () => {
+  const prevMax = process.env.BANK_GROUP_LEARN_REQUEST_MAX_BYTES;
+  process.env.BANK_GROUP_LEARN_REQUEST_MAX_BYTES = '300000';
+  try {
+    assert.equal(requestByteLimit('agy'), 191580);
+    assert.equal(requestByteLimit('claude'), 300000);
+    const rawBytes = measureRequestBytes('claude', 'sys', 'hi\n"q"');
+    const agyBytes = measureRequestBytes('agy', 'sys', 'hi\n"q"');
+    assert.ok(agyBytes > rawBytes);
+  } finally {
+    if (prevMax === undefined) delete process.env.BANK_GROUP_LEARN_REQUEST_MAX_BYTES;
+    else process.env.BANK_GROUP_LEARN_REQUEST_MAX_BYTES = prevMax;
+  }
+});
+
+test('askAgy sends stream-json over stdin within exact serialized limit and refuses oversized payload', () => {
+  const binDir = tmp('agy-bin-');
+  const stub = join(binDir, 'agy');
+  writeFileSync(stub, `#!/usr/bin/env node
+const fs = require('node:fs');
+const raw = fs.readFileSync(0, 'utf8');
+const line = JSON.parse(raw);
+process.stdout.write(JSON.stringify({ event: 'result', result: { status: 'SUCCESS', response: String(line.message.content.length), usage: { input_tokens: 1, output_tokens: 2, thinking_tokens: 3, cache_read_tokens: 4, total_tokens: 10 } } }) + '\\n');
+`);
+  chmodSync(stub, 0o755);
+  const origPath = process.env.PATH;
+  process.env.PATH = `${binDir}:${origPath || ''}`;
+  try {
+    const ok = askAgy({ model: scanModel, system: 'sys', input: 'hello' });
+    assert.equal(ok.tokens.total, 10);
+    assert.throws(() => askAgy({ model: scanModel, system: 'sys', input: 'a'.repeat(192000) }), /agy message is \d+ bytes/);
+  } finally {
+    process.env.PATH = origPath;
+  }
+});
+
+test('addTokens sums token counters and handles null', () => {
+  assert.equal(addTokens(null, null), null);
+  assert.deepEqual(addTokens({ input: 2, total: 2 }, { input: 3, output: 1, total: 4 }), {
+    input: 5, output: 1, thinking: 0, cacheRead: 0, total: 6,
+  });
+});
+
+test('follow-up budget probe includes Unresolved points per event line', async () => {
+  const { bank, repo } = setup();
+  const group = { repos: [repo], bots: [] };
+  const files = loadFiles('cds', bank);
+  const prompts = loadLearnPrompts(DEFAULT_PROMPTS_DIR);
+  const messages = [msg(1, repo, 'check me.md before adding rule')];
+  const flags = [{ n: 1, words: 'check me.md before adding rule', lesson: 'check me.md' }];
+  const system = prompts.sort.replaceAll('{group}', 'cds').replaceAll('{guide_max_chars}', String(cfg('group_memory.guide_max_chars')));
+
+  const meText = 'x'.repeat(200);
+  writeFileSync(join(bank, 'me.md'), meText);
+  let capturedInput = '';
+  let callNum = 0;
+  await sortDirectives({
+    name: 'cds', bank, group, messages, flags, inboxItems: [], files, cases: [],
+    sortProse: prompts.sort, sortSpec: { cli: 'claude', model: 'm' },
+    ask: async req => {
+      callNum++;
+      if (callNum === 1) {
+        return {
+          text: JSON.stringify({
+            events: [{ id: '1', pointIds: ['p1'] }],
+            points: [{ id: 'p1', kind: 'unclear', evidenceIds: [], reason: 'Need me.md.' }],
+            requests: [{ pointId: 'p1', evidenceId: 'cat:me', question: 'Covered?' }],
+          }),
+          cost: 0,
+        };
+      }
+      capturedInput = req.input;
+      return {
+        text: JSON.stringify({
+          events: [{ id: '1', pointIds: ['p1'] }],
+          points: [{ id: 'p1', kind: 'unclear', evidenceIds: [], reason: 'Still unclear.' }],
+          requests: [],
+        }),
+        cost: 0,
+      };
+    },
+  });
+  const fullBytes = measureRequestBytes('claude', system, capturedInput);
+  const unresolvedLine = capturedInput.split('\n').find(l => l.startsWith('Unresolved points per event:'));
+  assert.ok(unresolvedLine, 'expected Unresolved points per event line in follow-up input');
+  const limitBetween = fullBytes - 1;
+  assert.ok(limitBetween > fullBytes - Buffer.byteLength(unresolvedLine, 'utf8'));
+
+  const prevMax = process.env.BANK_GROUP_LEARN_REQUEST_MAX_BYTES;
+  process.env.BANK_GROUP_LEARN_REQUEST_MAX_BYTES = String(limitBetween);
+  let callsBounded = 0;
+  try {
+    const resBounded = await sortDirectives({
+      name: 'cds', bank, group, messages, flags, inboxItems: [], files, cases: [],
+      sortProse: prompts.sort, sortSpec: { cli: 'claude', model: 'm' },
+      ask: async req => {
+        callsBounded++;
+        assert.ok(measureRequestBytes('claude', req.system, req.input) <= limitBetween, 'request exceeded byte limit');
+        return {
+          text: JSON.stringify({
+            events: [{ id: '1', pointIds: ['p1'] }],
+            points: [{ id: 'p1', kind: 'unclear', evidenceIds: [], reason: 'Need me.md.' }],
+            requests: [{ pointId: 'p1', evidenceId: 'cat:me', question: 'Covered?' }],
+          }),
+          cost: 0,
+        };
+      },
+    });
+    assert.equal(callsBounded, 1);
+    assert.ok(resBounded.points[0].notChecked?.some(x => x.includes('cat:me')));
+  } finally {
+    if (prevMax === undefined) delete process.env.BANK_GROUP_LEARN_REQUEST_MAX_BYTES;
+    else process.env.BANK_GROUP_LEARN_REQUEST_MAX_BYTES = prevMax;
+  }
+});
+
+test('bot files (SOUL.md/MEMORY.md) are indexed in catalog, absent skipped, unreadable warned', async () => {
+  const { base, bank, repo } = setup();
+  const botOk = join(base, 'bot-ok');
+  const botBad = join(base, 'bot-bad');
+  const botMissing = join(base, 'bot-missing');
+  mkdirSync(botOk, { recursive: true });
+  writeFileSync(join(botOk, 'SOUL.md'), 'soul text\n');
+  mkdirSync(join(botBad, 'MEMORY.md'), { recursive: true });
+
+  const errs = [];
+  const origErr = console.error;
+  console.error = (...a) => { errs.push(a.join(' ')); };
+  let sortInput = '';
+  try {
+    const files = loadFiles('cds', bank);
+    const prompts = loadLearnPrompts(DEFAULT_PROMPTS_DIR);
+    await sortDirectives({
+      name: 'cds',
+      bank,
+      group: { repos: [repo], bots: [botOk, botBad, botMissing] },
+      messages: [msg(1, repo, 'check bot')],
+      flags: [{ n: 1, words: 'check bot', lesson: 'check bot' }],
+      inboxItems: [],
+      files,
+      cases: [],
+      sortProse: prompts.sort,
+      sortSpec: { cli: 'claude', model: 'm' },
+      ask: async req => {
+        sortInput = req.input;
+        return {
+          text: JSON.stringify({
+            events: [{ id: '1', pointIds: ['p1'] }],
+            points: [{ id: 'p1', kind: 'drop', evidenceIds: [], reason: 'no change' }],
+            requests: [],
+          }),
+          cost: 0,
+        };
+      },
+    });
+  } finally {
+    console.error = origErr;
+  }
+  assert.ok(sortInput.includes('cat:bot:0:SOUL.md'));
+  assert.equal(sortInput.includes('bot-missing'), false);
+  assert.ok(errs.some(e => e.includes(join(botBad, 'MEMORY.md'))));
+});
+
+test('prompt and model spec validation rejects missing/empty lesson.md, unknown placeholders, unknown CLI and empty model', () => {
+  const { base } = setup();
+  const makeDir = (name: string, files: Record<string, string>) => {
+    const d = join(base, name);
+    mkdirSync(d, { recursive: true });
+    for (const [f, content] of Object.entries(files)) writeFileSync(join(d, f), content);
+    return d;
+  };
+  assert.throws(() => loadLearnPrompts(makeDir('p1', { 'scan.md': 's', 'sort.md': 't' })), /lesson\.md/);
+  assert.throws(() => loadLearnPrompts(makeDir('p2', { 'lesson.md': '  \n', 'scan.md': 's', 'sort.md': 't' })), /lesson\.md/);
+  assert.throws(() => loadLearnPrompts(makeDir('p3', { 'lesson.md': '{nope}', 'scan.md': 's', 'sort.md': 't' })), /\{nope\}/);
+  assert.throws(() => loadLearnPrompts(makeDir('p4', { 'lesson.md': 'ok', 'scan.md': '{bogus}', 'sort.md': 't' })), /\{bogus\}/);
+  assert.throws(() => loadLearnPrompts(makeDir('p5', { 'lesson.md': 'ok', 'scan.md': 's', 'sort.md': '{bad_key}' })), /\{bad_key\}/);
+
+  assert.throws(() => parseModelSpec('bogus:x', 'group_memory.learn_scan_model'), /unknown CLI "bogus"/);
+  assert.throws(() => parseModelSpec('claude:', 'group_memory.learn_sort_model'), /empty model/);
+  assert.throws(() => parseModelSpec('   ', 'group_memory.learn_scan_model'), /empty model/);
+});
+
+test('repo docs catalog includes deduplicated AGENTS.md/CLAUDE.md and rejects symlinks outside repo root', async () => {
+  const { base, bank, repo } = setup();
+  const outside = join(base, 'outside-secret.md');
+  writeFileSync(outside, 'OUTSIDE_SYMLINK_SECRET\n');
+  const agentsCanary = 'AGENTS_DOC_CANARY_9911';
+  writeFileSync(join(repo, 'AGENTS.md'), `# Agents\n\n${agentsCanary}\n`);
+  writeFileSync(join(repo, 'CLAUDE.md'), `# Agents\n\n${agentsCanary}\n`);
+
+  const repo2 = join(base, 'repo2');
+  mkdirSync(repo2, { recursive: true });
+  symlinkSync(outside, join(repo2, 'AGENTS.md'));
+  const claude2Canary = 'CLAUDE_DOC_CANARY_2233';
+  writeFileSync(join(repo2, 'CLAUDE.md'), `# Repo2\n\n${claude2Canary}\n`);
+
+  let sortInput = '';
+  const files = loadFiles('cds', bank);
+  const prompts = loadLearnPrompts(DEFAULT_PROMPTS_DIR);
+  await sortDirectives({
+    name: 'cds',
+    bank,
+    group: { repos: [repo, repo2], bots: [] },
+    messages: [msg(1, repo, 'check repo docs')],
+    flags: [{ n: 1, words: 'check repo docs', lesson: 'check repo docs' }],
+    inboxItems: [],
+    files,
+    cases: [],
+    sortProse: prompts.sort,
+    sortSpec: { cli: 'claude', model: 'm' },
+    ask: async req => {
+      sortInput = req.input;
+      return {
+        text: JSON.stringify({
+          events: [{ id: '1', pointIds: ['p1'] }],
+          points: [{ id: 'p1', kind: 'drop', evidenceIds: [], reason: 'already documented' }],
+          requests: [],
+        }),
+        cost: 0,
+      };
+    },
+  });
+
+  assert.ok(sortInput.includes('cat:repo:0:AGENTS.md'));
+  assert.equal(sortInput.includes('cat:repo:1:CLAUDE.md') && sortInput.includes('# repo doc repo/CLAUDE.md'), false);
+  assert.equal((sortInput.match(new RegExp(agentsCanary, 'g')) || []).length, 1);
+  assert.ok(sortInput.includes(claude2Canary));
+  assert.equal(sortInput.includes('OUTSIDE_SYMLINK_SECRET'), false);
+});
+
+test('parseSortResponse validates optional repeat cause and preserves valid value', () => {
+  const ctx = {
+    eventIds: ['1'],
+    evidenceIds: new Set(),
+    catalogIds: new Set(),
+    ruleIds: new Set(['guide#L3']),
+    targetIds: new Set(['me', 'guide']),
+    group: 'cds',
+    otherGroups: [],
+    inboxEventIds: new Set(),
+    allowFollowup: false,
+  };
+  const makeRepeat = extra => JSON.stringify({
+    events: [{ id: '1', pointIds: ['r1'] }],
+    points: [{ id: 'r1', kind: 'repeat', signal: 'correction', existingRuleId: 'guide#L3', evidenceIds: [], reason: 'repeated', ...extra }],
+    requests: [],
+  });
+
+  assert.equal(parseSortResponse(makeRepeat({}), ctx).ok, true);
+  assert.equal(parseSortResponse(makeRepeat({ cause: null }), ctx).ok, true);
+  const valid = parseSortResponse(makeRepeat({ cause: 'violation' }), ctx);
+  assert.equal(valid.ok, true);
+  assert.equal(valid.points[0].cause, 'violation');
+  assert.equal(parseSortResponse(makeRepeat({ cause: 'not_applicable' }), ctx).ok, true);
+  assert.equal(parseSortResponse(makeRepeat({ cause: 'unknown' }), ctx).ok, true);
+
+  const invalid = parseSortResponse(makeRepeat({ cause: 'guess' }), ctx);
+  assert.equal(invalid.ok, false);
+  assert.ok(invalid.errors.some(e => e.includes('repeat cause must be violation|unknown|not_applicable')));
+});

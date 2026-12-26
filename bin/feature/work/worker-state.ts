@@ -1,0 +1,364 @@
+// Worker state: derives Orca worker states and flags from ledger rows, backlog items and Orca.
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { BANK } from '../../infra/roots.ts';
+import { cfg } from '../../infra/config.ts';
+import { writeAtomic } from '../../infra/fs.ts';
+import { orcaJsonAsync } from '../../infra/orca.ts';
+import { DATE_RE } from '../../infra/time.ts';
+import { cacheRoot, initCacheDir } from '../../entity/cache.ts';
+import { items as readBacklogItems, claimedBy, worktreeBranch } from '../../entity/backlog.ts';
+import { readActions } from '../../entity/action-ledger.ts';
+
+const TERMINAL_STATES = new Set(['succeeded', 'failed', 'stopped']);
+const SHOW_CACHE_FILE = 'orca-worker-show.json';
+
+type ShowInfo = { depth: number; creatorDispatchId: string | null; followUpOf?: string | null; dispatchedAt: string | null };
+const showMemCache: Map<string, ShowInfo> = new Map();
+
+/** @param {string} bank @returns {Record<string, ShowInfo>} */
+function readShowDiskCache(bank) {
+  const f = join(cacheRoot(bank), SHOW_CACHE_FILE);
+  let out = {};
+  try {
+    const v = JSON.parse(readFileSync(f, 'utf8'));
+    if (v && typeof v === 'object' && !Array.isArray(v)) out = v;
+  } catch (e) {
+    const err = /** @type {NodeJS.ErrnoException} */ (e);
+    if (err?.code !== 'ENOENT') console.error(`bank: ${f}: ${err.message}`);
+  }
+  return out;
+}
+
+/** @param {string} bank @param {Record<string, ShowInfo>} obj */
+function writeShowDiskCache(bank, obj) {
+  initCacheDir(bank);
+  writeAtomic(join(cacheRoot(bank), SHOW_CACHE_FILE), JSON.stringify(obj, null, 1) + '\n');
+}
+
+/** @param {string} [workspace] */
+function stripWorkspacePrefix(workspace) {
+  if (!workspace) return '';
+  const idx = workspace.indexOf('::');
+  return idx >= 0 ? workspace.slice(idx + 2) : workspace;
+}
+
+/** @param {string | null | undefined} ts @returns {number | null} */
+function parseTimestampMs(ts) {
+  if (!ts) return null;
+  const s = String(ts).trim();
+  const isSqliteUtc = s.length === 19 && DATE_RE.test(s.slice(0, 10)) && /^ \d{2}:\d{2}:\d{2}$/.test(s.slice(10));
+  const normalized = isSqliteUtc ? `${s.replace(' ', 'T')}Z` : s;
+  const ms = Date.parse(normalized);
+  return Number.isNaN(ms) ? null : ms;
+}
+
+type SessionNode = {
+  dispatchId: string;
+  state: string;
+  liveness: string;
+  _depth: number;
+  _itemId: string;
+  _creatorRootId: string | null;
+};
+
+/** @param {(args: string[]) => any} orca @param {(w: any) => boolean} isOpenWorker @param {number} stopPages @returns {Promise<any[] | null>} */
+async function listAllWorkers(orca, isOpenWorker, stopPages) {
+  const out = [];
+  const seenIds = new Set();
+  const seenCursors = new Set();
+  /** @type {string | null} */
+  let cursor = null;
+  let pagesWithoutOpen = 0;
+  for (;;) {
+    const args = cursor ? ['orchestration', 'worker-list', '--cursor', cursor] : ['orchestration', 'worker-list'];
+    const res = await orca(args);
+    if (!res || !Array.isArray(res.workers)) {
+      if (!cursor) return null;
+      break;
+    }
+    let pageHasOpen = false;
+    for (const w of res.workers) {
+      if (!w?.dispatchId || seenIds.has(w.dispatchId)) continue;
+      seenIds.add(w.dispatchId);
+      out.push(w);
+      if (isOpenWorker(w)) pageHasOpen = true;
+    }
+    pagesWithoutOpen = pageHasOpen ? 0 : pagesWithoutOpen + 1;
+    if (pagesWithoutOpen >= stopPages) break;
+    const next = typeof res.nextCursor === 'string' && res.nextCursor ? res.nextCursor : null;
+    if (!next || seenCursors.has(next)) break;
+    seenCursors.add(next);
+    cursor = next;
+  }
+  return out;
+}
+
+function foldFollowUpChains(records: Array<{ w: any; show: ShowInfo }>, metaByDispatch: Map<string, { t: string; terminal: string }>): { sessions: Map<string, SessionNode>; rootByMember: Map<string, string> } {
+  const byId = new Map(records.map(r => [r.w.dispatchId, r]));
+  /** @param {string} id */
+  const chainRootOf = id => {
+    let cur = id;
+    const seen = new Set([cur]);
+    for (;;) {
+      const parent = byId.get(cur)?.show.followUpOf;
+      if (!parent || !byId.has(parent) || seen.has(parent)) return cur;
+      seen.add(parent);
+      cur = parent;
+    }
+  };
+
+  /** @type {Map<string, string>} */
+  const rootByMember = new Map();
+  /** @type {Map<string, Array<{ w: any, show: ShowInfo }>>} */
+  const chains = new Map();
+  for (const rec of records) {
+    const rootId = chainRootOf(rec.w.dispatchId);
+    rootByMember.set(rec.w.dispatchId, rootId);
+    let list = chains.get(rootId);
+    if (!list) chains.set(rootId, list = []);
+    list.push(rec);
+  }
+
+  /** @type {Map<string, SessionNode>} */
+  const sessions = new Map();
+  for (const [rootId, members] of chains) {
+    members.sort((a, b) => {
+      if (a.w.dispatchId === rootId) return -1;
+      if (b.w.dispatchId === rootId) return 1;
+      const am = parseTimestampMs(a.show.dispatchedAt) ?? parseTimestampMs(metaByDispatch.get(a.w.dispatchId)?.t) ?? Number.MAX_SAFE_INTEGER;
+      const bm = parseTimestampMs(b.show.dispatchedAt) ?? parseTimestampMs(metaByDispatch.get(b.w.dispatchId)?.t) ?? Number.MAX_SAFE_INTEGER;
+      return am - bm || a.w.dispatchId.localeCompare(b.w.dispatchId);
+    });
+    const root = members[0];
+    const latest = members[members.length - 1];
+    const creatorRaw = root.show.creatorDispatchId ?? null;
+    sessions.set(rootId, {
+      dispatchId: rootId,
+      state: latest.w.state,
+      liveness: latest.w.liveness,
+      _depth: root.show.depth,
+      _itemId: root.w.itemId,
+      _creatorRootId: creatorRaw ? (rootByMember.get(creatorRaw) || creatorRaw) : null,
+    });
+  }
+  return { sessions, rootByMember };
+}
+
+export async function workerStates(proj: string, { bank = BANK, orca = orcaJsonAsync, items }: { bank?: string; orca?: typeof orcaJsonAsync; items?: any[] } = {}) {
+  const itemList = items ?? readBacklogItems(proj, { states: false });
+  const byCheckout = new Map();
+  const byOwner = new Map();
+  /** @type {Map<string, string>} */
+  const statusById = new Map();
+  for (const it of itemList) {
+    if (it.checkout) byCheckout.set(it.checkout, it.id);
+    if (it.owner) byOwner.set(it.owner, it.id);
+    statusById.set(it.id, it.status);
+  }
+
+  /** @param {string} worktree */
+  const resolveItemId = worktree => {
+    if (!worktree) return '';
+    const branch = worktreeBranch(worktree);
+    if (branch) return byOwner.get(branch) || claimedBy(proj, branch, bank) || '';
+    return byCheckout.get(worktree) || '';
+  };
+
+  /** @param {any} w */
+  const belongsToOpenItem = w => {
+    const status = statusById.get(resolveItemId(stripWorkspacePrefix(w.workspace)));
+    return status === 'running' || status === 'review';
+  };
+
+  const rawWorkers = await listAllWorkers(orca, belongsToOpenItem, cfg('backlog.worker_list_stop_pages_count'));
+  if (!rawWorkers) return null;
+
+  const owners = [...byOwner.keys()];
+  const workers = [];
+  for (const w of rawWorkers) {
+    const worktree = stripWorkspacePrefix(w.workspace);
+    const branch = worktree ? worktreeBranch(worktree) : '';
+    const itemId = resolveItemId(worktree);
+    const isSibling = Boolean(branch && owners.some(o => branch.startsWith(`${o}-`)));
+    workers.push({ ...w, worktree, itemId, _candidate: Boolean(itemId || !TERMINAL_STATES.has(w.state) || isSibling) });
+  }
+  if (!workers.some(w => w.itemId)) return new Map();
+
+  /** @type {Record<string, ShowInfo> | null} */
+  let diskCache = null;
+  let diskDirty = false;
+
+  /** @param {any} w */
+  const fetchShow = async w => {
+    const terminal = TERMINAL_STATES.has(w.state);
+    const memKey = `${bank}\0${w.dispatchId}`;
+    if (terminal) {
+      if (showMemCache.has(memKey)) return showMemCache.get(memKey);
+      if (!diskCache) diskCache = readShowDiskCache(bank);
+      const cached = diskCache[w.dispatchId];
+      if (cached && Object.hasOwn(cached, 'depth') && Object.hasOwn(cached, 'creatorDispatchId') && Object.hasOwn(cached, 'followUpOf') && Object.hasOwn(cached, 'dispatchedAt')) {
+        showMemCache.set(memKey, cached);
+        return cached;
+      }
+    }
+    const res = await orca(['orchestration', 'worker-show', '--dispatch', w.dispatchId, '--full']);
+    const d = res?.dispatch;
+    if (!d) return null;
+    /** @type {ShowInfo} */
+    const info = {
+      depth: d.depth,
+      creatorDispatchId: d.creatorDispatchId ?? null,
+      followUpOf: d.followUpOf ?? null,
+      dispatchedAt: d.dispatchedAt ?? null,
+    };
+    if (terminal) {
+      showMemCache.set(memKey, info);
+      if (!diskCache) diskCache = readShowDiskCache(bank);
+      diskCache[w.dispatchId] = info;
+      diskDirty = true;
+    }
+    return info;
+  };
+
+  /** @type {Map<string, { t: string, terminal: string }>} */
+  const metaByDispatch = new Map();
+  const subagentDispatches = [];
+  const subagentDones = [];
+  for (const row of readActions({ project: proj, bank })) {
+    if (row.action === 'dispatch' && row.meta?.dispatch_id) {
+      metaByDispatch.set(/** @type {string} */ (row.meta.dispatch_id), {
+        t: String(row.t || ''),
+        terminal: String(row.meta.terminal || ''),
+      });
+    } else if (row.meta?.via === 'subagent') {
+      if (row.action === 'dispatch') subagentDispatches.push(row);
+      else if (row.action === 'unit:done') subagentDones.push(row);
+    }
+  }
+
+  /** @type {Array<{ w: any, show: ShowInfo }>} */
+  const records = [];
+  for (const w of workers) {
+    if (!w._candidate) continue;
+    const show = await fetchShow(w);
+    if (show) records.push({ w, show });
+  }
+  if (diskDirty && diskCache) writeShowDiskCache(bank, diskCache);
+
+  const { sessions, rootByMember } = foldFollowUpChains(records, metaByDispatch);
+  const out = new Map();
+  /** @type {Map<string, { state: string, liveness: string, children: Array<{ kind: 'orca' | 'subagent', state: string, liveness: string }> }>} */
+  const leadsById = new Map();
+
+  for (const session of sessions.values()) {
+    if (session._depth === 1 && session._itemId) {
+      const lead = { state: session.state, liveness: session.liveness, children: /** @type {Array<{ kind: 'orca' | 'subagent', state: string, liveness: string }>} */ ([]) };
+      leadsById.set(session.dispatchId, lead);
+      let entry = out.get(session._itemId);
+      if (!entry) out.set(session._itemId, entry = { leads: [] });
+      entry.leads.push(lead);
+    }
+  }
+
+  /** @param {SessionNode} session */
+  const boxLeadOf = session => {
+    let cur = session._creatorRootId;
+    const seen = new Set([session.dispatchId]);
+    while (cur && !seen.has(cur)) {
+      if (leadsById.has(cur)) return leadsById.get(cur);
+      seen.add(cur);
+      cur = sessions.get(cur)?._creatorRootId ?? null;
+    }
+    return null;
+  };
+
+  for (const session of sessions.values()) {
+    if (session._depth <= 1) continue;
+    const lead = boxLeadOf(session);
+    if (lead) lead.children.push({ kind: 'orca', state: session.state, liveness: session.liveness });
+  }
+
+  /** @type {Map<string, { state: string, liveness: string, children: Array<{ kind: 'orca' | 'subagent', state: string, liveness: string }> }>} */
+  const leadByTerminal = new Map();
+  for (const { w } of records) {
+    const rootId = rootByMember.get(w.dispatchId) || w.dispatchId;
+    const lead = leadsById.get(rootId);
+    if (!lead) continue;
+    const meta = metaByDispatch.get(w.dispatchId);
+    const term = (typeof w.terminal === 'string' && w.terminal) || meta?.terminal || '';
+    if (term && !leadByTerminal.has(term)) leadByTerminal.set(term, lead);
+  }
+
+  /** @type {Array<{ disp: any, done: any }>} */
+  const subagentRuns = [];
+  /** @type {Map<string, number>} */
+  const runIdxByChild = new Map();
+  for (const disp of subagentDispatches) {
+    const cs = disp.meta?.child_session;
+    if (cs) {
+      const existingIdx = runIdxByChild.get(cs);
+      if (existingIdx !== undefined) {
+        subagentRuns[existingIdx].disp = disp;
+        continue;
+      }
+      runIdxByChild.set(cs, subagentRuns.length);
+    }
+    subagentRuns.push({ disp, done: null });
+  }
+  for (const done of subagentDones) {
+    const cs = done.meta?.child_session;
+    let match;
+    if (cs) {
+      for (let i = subagentRuns.length - 1; i >= 0; i--) {
+        const r = subagentRuns[i];
+        if (!r.done && r.disp.meta?.child_session === cs) { match = r; break; }
+      }
+    }
+    if (!match && done.actor && done.actor !== '?') {
+      for (let i = subagentRuns.length - 1; i >= 0; i--) {
+        const r = subagentRuns[i];
+        if (!r.done && !r.disp.meta?.child_session && r.disp.cli === done.cli && r.disp.actor === done.actor) { match = r; break; }
+      }
+    }
+    if (match) match.done = done;
+  }
+
+  for (const { disp, done } of subagentRuns) {
+    const actor = disp.actor && disp.actor !== '?' ? String(disp.actor) : '';
+    const lead = actor ? (leadByTerminal.get(actor) || null) : null;
+    if (!lead) continue;
+    const leadLive = !TERMINAL_STATES.has(lead.state) && lead.liveness === 'live';
+    if (done) {
+      const doneStatus = String(done.meta?.status || 'stopped');
+      lead.children.push({ kind: 'subagent', state: doneStatus === 'failed' ? 'failed' : 'succeeded', liveness: 'dead' });
+    } else if (leadLive) {
+      lead.children.push({ kind: 'subagent', state: 'running', liveness: 'live' });
+    } else {
+      lead.children.push({ kind: 'subagent', state: 'stopped', liveness: 'dead' });
+    }
+  }
+
+  return out;
+}
+
+/** @param {{ leads?: Array<{ state?: string, liveness?: string, children?: Array<{ kind?: string, state?: string, liveness?: string }> }> } | null | undefined} summary @param {string} status @returns {string[]} */
+export function workerFlags(summary, status) {
+  if (status !== 'running' || !summary) return [];
+  const leads = summary.leads || [];
+  const flags = [];
+  const anyLeadLive = leads.some(l => l.liveness === 'live');
+  if (!anyLeadLive && leads.some(l => l.state === 'stopped' || l.state === 'failed')) flags.push('lead stopped');
+  let deadChildren = 0;
+  let anyLive = false;
+  for (const l of leads) {
+    if (l.liveness === 'live') anyLive = true;
+    for (const c of l.children || []) {
+      if (c.liveness === 'live') anyLive = true;
+      if (c.kind === 'orca' && (c.state === 'failed' || c.state === 'stopped')) deadChildren++;
+    }
+  }
+  if (deadChildren > 0) flags.push(`${deadChildren} worker dead`);
+  if (!anyLive) flags.push('no live worker');
+  return flags;
+}
