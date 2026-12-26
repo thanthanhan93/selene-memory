@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import { TEST_ORCA_TIMEOUT_MS } from '../bin/testkit/env.mjs';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const SKIP = new Set(['node_modules', '.cache', '.worktrees', '.git']);
@@ -18,6 +19,7 @@ export function buildTestEnv({ baseEnv = process.env, home, bank } = {}) {
   }
   env.HOME = home;
   env.MEMORY_BANK = bank;
+  env.BANK_ORCA_TIMEOUT_MS = TEST_ORCA_TIMEOUT_MS;
   return env;
 }
 

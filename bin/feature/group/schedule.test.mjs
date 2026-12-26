@@ -4,6 +4,7 @@ import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'n
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { spawnBank, tmp } from '../../testkit.mjs';
+import { TEST_ORCA_TIMEOUT_MS } from '../../testkit/env.mjs';
 
 const ROOT = fileURLToPath(new URL('../../..', import.meta.url));
 const CRON_PROMPT = join(ROOT, 'prompts', 'learn', 'cron.md');
@@ -14,12 +15,14 @@ const CRON_PROMPT = join(ROOT, 'prompts', 'learn', 'cron.md');
  * @param {any[]} [opts.automations]
  * @param {boolean} [opts.withOrca]
  * @param {Array<{ folder: string, json: any }>} [opts.botFolders]
+ * @param {number} [opts.orcaDelayMs]
  */
 function setupEnv({
   bots = [{ id: 'bot-1', name: 'demo-bot' }],
   automations = [],
   withOrca = true,
   botFolders = [{ folder: 'demo-bot', json: { id: 'bot-1', name: 'demo-bot' } }],
+  orcaDelayMs = 0,
 } = {}) {
   const home = tmp('sched-home-');
   const bank = tmp('sched-bank-');
@@ -43,6 +46,8 @@ const fs = require('node:fs');
 const stateFile = process.env.STUB_ORCA_STATE;
 const logFile = process.env.STUB_ORCA_LOG;
 const args = process.argv.slice(2);
+const delayMs = ${Math.max(0, Number(orcaDelayMs) || 0)};
+if (delayMs > 0) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, delayMs);
 fs.appendFileSync(logFile, JSON.stringify(args) + '\\n');
 const state = JSON.parse(fs.readFileSync(stateFile, 'utf8'));
 const hasJson = args.includes('--json');
@@ -137,6 +142,7 @@ process.exit(1);
     PATH: basePath,
     STUB_ORCA_STATE: stateFile,
     STUB_ORCA_LOG: logFile,
+    BANK_ORCA_TIMEOUT_MS: TEST_ORCA_TIMEOUT_MS,
   };
   const groupStateFile = join(home, '.config', 'luna-bank', 'group-schedules.json');
   const readOrcaState = () => JSON.parse(readFileSync(stateFile, 'utf8'));
@@ -410,6 +416,16 @@ test('fails loudly when group-schedules.json is invalid JSON', () => {
   assert.notEqual(r.status, 0);
   assert.ok(r.stderr.includes(s.groupStateFile), `expected stderr to include ${s.groupStateFile}, got: ${r.stderr}`);
   assert.equal(readFileSync(s.groupStateFile, 'utf8'), '{not json');
+  assert.equal(s.readOrcaState().automations.length, 0);
+});
+
+test('a slow orca past BANK_ORCA_TIMEOUT_MS exits 2 with ETIMEDOUT and changes no state', () => {
+  const s = setupEnv({ orcaDelayMs: 300 });
+  s.env.BANK_ORCA_TIMEOUT_MS = '100';
+  const r = s.run(['--bot', 'demo-bot', '--time', '07:30']);
+  assert.equal(r.status, 2, r.stderr);
+  assert.match(r.stderr, /ETIMEDOUT/);
+  assert.equal(existsSync(s.groupStateFile), false);
   assert.equal(s.readOrcaState().automations.length, 0);
 });
 
