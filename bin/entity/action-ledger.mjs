@@ -1,3 +1,4 @@
+// Action ledger entity: the one owner of per-project ledger files, entry append and read, role detection and since parsing.
 import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { BANK } from '../infra/roots.mjs';

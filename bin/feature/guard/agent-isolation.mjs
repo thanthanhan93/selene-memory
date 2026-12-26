@@ -1,3 +1,4 @@
+// Agent isolation hook: strips the isolation field from worker Agent tool calls on stdin.
 import { isWorkerRole } from '../../entity/role-map.mjs';
 
 /** @param {string} type */

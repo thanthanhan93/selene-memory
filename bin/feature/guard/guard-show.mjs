@@ -1,4 +1,4 @@
-// Guard show: prints the full block of one guard (declaration, counts per version, message, check.mjs source). Used by: bin/cmd/guard.mjs (lazy).
+// Guard show: prints one guard's declaration, counts per version, message and check.mjs source.
 import { existsSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { readGuards, CHECK_FILE } from '../../entity/guard.mjs';

@@ -1,3 +1,4 @@
+// Learn proposals entity: the one owner of proposal day files, the learn index and proposal statuses.
 import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { BANK } from '../infra/roots.mjs';

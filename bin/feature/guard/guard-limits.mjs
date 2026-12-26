@@ -1,4 +1,4 @@
-// Guard dispatcher limits: once-per-session notice markers, dispatch deadline, env overrides. Used by: bin/feature/guard/guard-dispatch.mjs.
+// Guard dispatcher limits: once-per-session notice markers, dispatch deadline and env overrides.
 import { writeFileSync, existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';

@@ -1,3 +1,4 @@
+// Backlog entity: the one owner of backlog item files, tags, claims, lanes and item lookup.
 import { existsSync, readdirSync, mkdirSync, writeFileSync, rmSync, linkSync, unlinkSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { randomUUID } from 'node:crypto';

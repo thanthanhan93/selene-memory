@@ -1,3 +1,4 @@
+// Context check hook: reads a hook event on stdin and warns when session context passes its limit.
 import { rmSync, existsSync, writeFileSync, openSync, fstatSync, readSync, closeSync, readFileSync, readdirSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';

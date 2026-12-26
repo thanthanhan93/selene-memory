@@ -1,3 +1,4 @@
+// Frontmatter infra: parses frontmatter blocks, returns bodies and sets fields.
 export const FM_RE = /^---\r?\n([\s\S]*?)\r?\n---\r?\n?/;
 /** @param {string} t */
 export const bodyOf = t => t.replace(FM_RE, '');

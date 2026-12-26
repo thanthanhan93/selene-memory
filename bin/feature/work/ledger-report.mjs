@@ -1,3 +1,4 @@
+// Ledger report parsing: owns review verdicts, finding kinds and review ledger rows.
 import { FINDING_KINDS } from '../../entity/action-ledger.mjs';
 
 const REVIEWER_ROLES = new Set(['reviewer']);

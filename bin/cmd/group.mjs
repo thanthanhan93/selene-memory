@@ -1,3 +1,4 @@
+// Command descriptor for `bank group`.
 import { groupMain } from '../feature/group/group.mjs';
 
 export default {

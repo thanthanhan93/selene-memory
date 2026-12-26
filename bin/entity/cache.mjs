@@ -1,3 +1,4 @@
+// Cache entity: the one owner of the bank .cache folder, its gitignore and the backlog sync cache.
 import { mkdirSync, writeFileSync, existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { writeAtomic } from '../infra/fs.mjs';

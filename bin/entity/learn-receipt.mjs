@@ -1,3 +1,4 @@
+// Learn receipt entity: the one owner of learn run receipt files and their validation.
 import { existsSync, mkdirSync, readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { BANK } from '../infra/roots.mjs';

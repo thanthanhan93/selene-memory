@@ -1,3 +1,4 @@
+// Owner events entity: the one owner of owner event records, evidence store and event state.
 import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';

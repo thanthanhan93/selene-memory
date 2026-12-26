@@ -1,4 +1,4 @@
-// Hook output envelope: one owner of the `additionalContext` JSON the guards print on stdout (hooks/hooks.json and opencode adapter read it).
+// Hook output envelope: the one owner of the hook JSON envelopes printed on stdout.
 /** @param {string} event @param {Record<string, unknown>} fields */
 export const hookOut = (event, fields) => ({ hookSpecificOutput: { hookEventName: event, ...fields } });
 /** @param {string} event @param {string} msg */

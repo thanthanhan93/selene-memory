@@ -1,4 +1,4 @@
-// Guard signal entity: the one owner of guard signal records, their folder and their read. Used by: the guard dispatcher and `guard list`.
+// Guard signal entity: the one owner of guard signal records, their folder and their read.
 import { appendFileSync, mkdirSync, existsSync, readFileSync, readdirSync, rmSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { BANK } from '../infra/roots.mjs';

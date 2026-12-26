@@ -1,3 +1,4 @@
+// Detach infra: the one owner of detached child spawns and the env allowlist.
 import { spawn } from 'node:child_process';
 
 const RUN_ID_ENV = 'BANK_TEST_RUN_ID';

@@ -1,4 +1,4 @@
-// agy hooks.json schema: untargeted events take flat handler lists, tool events take matcher groups (agy docs hooks.md "Supported Event Types").
+// agy hook install entity: owns the agy hooks.json path and handler spec; untargeted events take flat handler lists, tool events take matcher groups (agy docs hooks.md "Supported Event Types").
 import { join } from 'node:path';
 
 export const AGY_HOOK_KEY = 'luna-bank';

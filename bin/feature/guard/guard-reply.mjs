@@ -1,4 +1,4 @@
-// Reply composer: turns the fires of one hook event into one canonical reply. Used by: the guard dispatcher.
+// Reply composer: turns the fires of one hook event into one canonical reply.
 import { CELLS, MOMENT_OF } from '../../entity/guard.mjs';
 import { hookOut } from '../../infra/hook.mjs';
 

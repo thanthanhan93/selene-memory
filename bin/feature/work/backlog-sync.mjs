@@ -1,3 +1,4 @@
+// Backlog sync: closes backlog items whose landing PR has merged and refreshes the sync cache.
 import { existsSync } from 'node:fs';
 import { BANK } from '../../infra/roots.mjs';
 import { today } from '../../infra/time.mjs';

@@ -1,3 +1,4 @@
+// Git guard hook: denies or reminds on git commands that break bank rules.
 import { commandsIn } from '../../../guards/global/tool-cap-block/shell-line.mjs';
 import { prsByHead } from '../../infra/gh.mjs';
 import { git, project } from '../../infra/git.mjs';

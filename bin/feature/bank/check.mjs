@@ -1,3 +1,4 @@
+// Bank check: validates bank structure, notes, guards and protocol files and runs guard fixtures.
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { basename, join } from 'node:path';
 import { homedir } from 'node:os';

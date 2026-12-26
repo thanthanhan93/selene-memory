@@ -1,3 +1,4 @@
+// Background bank spawn: spawns bank.mjs detached through the detach module.
 import { spawn } from 'node:child_process';
 import { detachBg } from './detach.mjs';
 import { fileURLToPath } from 'node:url';

@@ -1,3 +1,4 @@
+// Role register command: records a terminal handle's role and optional item in the role map.
 import { BANK } from '../../infra/roots.mjs';
 import { okId } from '../../entity/backlog.mjs';
 import { ROLES, isValidHandle, roleMode, writeRoleEntry } from '../../entity/role-map.mjs';

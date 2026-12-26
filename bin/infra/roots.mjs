@@ -1,3 +1,4 @@
+// Roots infra: owns HOME, ROOT, BANK, NO_BANK and in-root path checks.
 import { realpathSync, statSync } from 'node:fs';
 import { join, dirname, resolve, sep } from 'node:path';
 import { homedir } from 'node:os';

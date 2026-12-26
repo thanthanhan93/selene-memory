@@ -1,3 +1,4 @@
+// Uninstall command: removes the links, hooks, plugin and pstack install that setup created.
 import { existsSync, lstatSync, readdirSync, readFileSync, readlinkSync, realpathSync, rmSync, unlinkSync, rmdirSync, writeFileSync } from 'node:fs';
 import { basename, join, resolve, sep } from 'node:path';
 import { spawnSync } from 'node:child_process';

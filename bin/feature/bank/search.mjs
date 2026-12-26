@@ -1,4 +1,4 @@
-// bank search: FTS5 (BM25) + ollama embeddings (cosine), merged by RRF. One SQLite file: $BANK/.cache/bank.db (rebuildable, self-gitignored).
+// Bank search: FTS5 (BM25) + ollama embeddings (cosine), merged by RRF in $BANK/.cache/bank.db.
 import { readFileSync, rmSync, existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { createHash } from 'node:crypto';

@@ -1,3 +1,4 @@
+// Group command: routes inbox, drop, learn, explain, decide, proposals, report and schedule subcommands.
 import { BANK } from '../../infra/roots.mjs';
 import { repoRoot } from '../../infra/git.mjs';
 import { readGroups, resolveGroup, appendInbox, dropLesson } from '../../entity/group-memory.mjs';

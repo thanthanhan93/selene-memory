@@ -1,3 +1,4 @@
+// Learn decisions entity: the one owner of proposal write targets, guards and decision batches.
 import { randomUUID } from 'node:crypto';
 import {
   chmodSync,

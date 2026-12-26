@@ -1,3 +1,4 @@
+// Shell parse infra: splits command segments, resolves variables and reads flags.
 const DOUBLE_QUOTE_ESCAPES = new Set(['"', '\\', '$', '`', '\n', '\r']);
 const HEREDOC_RE = /^(-?)[ \t]*(?:'([^']+)'|"([^"]+)"|\\([^\s;&|<>]+)|([A-Za-z_][A-Za-z0-9_-]*))/;
 const HEREDOC_TOKEN_RE = /^__HEREDOC_(\d+)__$/;

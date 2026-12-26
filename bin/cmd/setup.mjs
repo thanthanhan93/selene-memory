@@ -1,3 +1,4 @@
+// Command descriptor for `bank setup`.
 import { setup } from '../feature/setup/setup.mjs';
 
 export default {

@@ -1,3 +1,4 @@
+// Ledger hook: reads dispatch and outcome hook events and records ledger rows.
 import { existsSync } from 'node:fs';
 import { BANK } from '../../infra/roots.mjs';
 import { writeSpawningMarker } from '../../entity/role-map.mjs';

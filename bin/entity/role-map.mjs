@@ -1,3 +1,4 @@
+// Role map entity: the one owner of bank roles, terminal handles and session role entries.
 import { appendFileSync, existsSync, readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { isAbsolute, join, relative, resolve, sep } from 'node:path';

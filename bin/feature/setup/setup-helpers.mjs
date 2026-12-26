@@ -1,3 +1,4 @@
+// Setup test helpers: owns temp HOME, PATH and env helpers shared by setup tests.
 import { mkdirSync, writeFileSync, chmodSync, symlinkSync, readFileSync, accessSync, statSync, constants } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { SCRIPT, snapshotTree, tmp as kitTmp, spawnBank } from '../../testkit.mjs';

@@ -1,3 +1,4 @@
+// Help infra: formats main and command help and usage errors.
 const MAX_SUBCOMMAND_USAGE = 32;
 const SECTION_ORDER = ['everyday', 'maintenance', 'agent', 'hooks'];
 const SECTION_TITLES = {

@@ -1,3 +1,4 @@
+// Command descriptor for `bank log-close`: validates the file argument and stamps the log closed.
 import { closeLogFile } from '../feature/session/log-close.mjs';
 import { usageError } from '../infra/help.mjs';
 

@@ -1,4 +1,4 @@
-// Guard view entity: the one owner of the derived views of a guard (signal counts, versions); used by guard list and show.
+// Guard view entity: the one owner of the derived views of a guard (signal counts, versions).
 
 /** @param {unknown} v @returns {string[]} */
 const list = v => v == null || v === '' ? [] : /** @type {unknown[]} */ ([]).concat(v).map(String);

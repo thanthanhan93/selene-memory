@@ -1,3 +1,4 @@
+// GitHub CLI infra: queries PRs by head, default branch and PR CI state.
 import { execFileSync } from 'node:child_process';
 import { cfg } from './config.mjs';
 

@@ -1,3 +1,4 @@
+// Filesystem infra: safe paths, directory listings, atomic writes and text clipping helpers.
 import { readFileSync, readdirSync, existsSync, statSync, mkdirSync, writeFileSync, chmodSync, renameSync, unlinkSync, realpathSync } from 'node:fs';
 import { randomUUID } from 'node:crypto';
 import { basename, dirname, join, resolve, isAbsolute, sep } from 'node:path';

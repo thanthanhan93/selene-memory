@@ -1,3 +1,4 @@
+// Lock infra: owns the background lock folder, stale checks and withLock retries.
 import { mkdirSync, writeFileSync, readFileSync, statSync, renameSync, rmSync, utimesSync } from 'node:fs';
 import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';

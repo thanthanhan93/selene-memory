@@ -1,3 +1,4 @@
+// Command descriptor for `bank git-guard`: reads a hook event on stdin.
 import { gitGuard } from '../feature/guard/git-guard.mjs';
 import { usageError } from '../infra/help.mjs';
 
