@@ -14,11 +14,11 @@ const { tmp } = await load('bin/testkit.mjs');
 const { runFixtures } = await load('bin/feature/guard/guard-check.mjs');
 const ENV = 'BANK_TOOL_CAP_TABLE';
 
-const run = async (event, dir, table) => {
+const run = async (event, dir, table?: string) => {
   const old = process.env[ENV];
   if (table === undefined) delete process.env[ENV]; else process.env[ENV] = table;
   try {
-    return (await import('./check.mjs')).default(event, { state: { dir } });
+    return (await import('./check.ts')).default(event, { state: { dir } });
   } finally {
     if (old === undefined) delete process.env[ENV]; else process.env[ENV] = old;
   }
@@ -72,7 +72,7 @@ test('SubagentHandback is not counted', async () => {
 });
 
 test('reviewer, thinker, pstack:poteto-agent, self and research are warned at 80 percent of their caps', async () => {
-  for (const [type, at] of /** @type {Array<[string | undefined, number]>} */ ([['reviewer', 40], ['thinker', 40], ['pstack:poteto-agent', 64], ['self', 48], ['research', 40], ['zzz-unknown', 96]])) {
+  for (const [type, at] of [['reviewer', 40], ['thinker', 40], ['pstack:poteto-agent', 64], ['self', 48], ['research', 40], ['zzz-unknown', 96]] as Array<[string | undefined, number]>) {
     const dir = tmp(), id = 'cap-' + String(type).replace(/\W/g, '');
     for (let i = 1; i < at; i++) assert.equal((await run(ev(id, type), dir)).fire, false, `${type} call ${i}`);
     assert.equal((await run(ev(id, type), dir)).fire, true, `${type} call ${at}`);

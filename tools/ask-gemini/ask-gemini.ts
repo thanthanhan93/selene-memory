@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Tool: drives the Gemini macOS app via orca computer and prints the answer. Run: node tools/ask-gemini/ask-gemini.mjs [prompt]. Used by: owner (gemini-research skill).
+// Tool: drives the Gemini macOS app via orca computer and prints the answer. Run: node tools/ask-gemini/ask-gemini.ts [prompt]. Used by: owner (gemini-research skill).
 import { execFile } from 'node:child_process';
 import { realpathSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -41,8 +41,8 @@ const UI_STOP_ROLES = new Set(['button', 'menu button', 'popover', 'toolbar', 's
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 class GeminiError extends Error {
-  /** @param {number} exitCode @param {string} message */
-  constructor(exitCode, message) {
+  exitCode: number;
+  constructor(exitCode: number, message: string) {
     super(message);
     this.exitCode = exitCode;
   }
@@ -97,8 +97,7 @@ function isInsideSidebar(entries, pos) {
   return false;
 }
 
-/** @param {string} treeText */
-export function parseTree(treeText) {
+export function parseTree(treeText: string) {
   const entries = parseTreeEntries(treeText);
   const nodes = entries.filter((e) => !e.marker);
   if (entries.some((e, i) => e.marker && !isInsideSidebar(entries, i))) {
@@ -123,8 +122,7 @@ const CONTROL_MATCHERS = {
   signIn: (n) => /^(?:button|text)\b/.test(n.text) && /\bSign in\b/i.test(stripMeta(n.text)),
 };
 
-/** @param {ReturnType<typeof parseTree>} nodes @param {keyof typeof CONTROL_MATCHERS} kind */
-export function findControl(nodes, kind) {
+export function findControl(nodes: ReturnType<typeof parseTree>, kind: keyof typeof CONTROL_MATCHERS) {
   const match = CONTROL_MATCHERS[kind];
   if (!match) return null;
   return nodes.find(match) ?? null;
@@ -174,8 +172,7 @@ function findScrollAncestorDepth(nodes, index) {
   return -1;
 }
 
-/** @param {ReturnType<typeof parseTree>} nodes @param {string} prompt */
-export function extractAnswer(nodes, prompt) {
+export function extractAnswer(nodes: ReturnType<typeof parseTree>, prompt: string) {
   const headingIdx = findPromptHeadingIndex(nodes, prompt);
   if (headingIdx === -1) return '';
   const scrollDepth = findScrollAncestorDepth(nodes, headingIdx);
@@ -212,8 +209,7 @@ export function extractAnswer(nodes, prompt) {
   return lines.join('\n').trim();
 }
 
-/** @param {ReturnType<typeof parseTree>} nodes */
-export function extractAccountName(nodes) {
+export function extractAccountName(nodes: ReturnType<typeof parseTree>) {
   const accountBtn = findControl(nodes, 'accountMenu');
   if (accountBtn) {
     const valMatch = accountBtn.text.match(/,\s*Value:\s*([^,]+)/);
@@ -245,8 +241,7 @@ function collectQuotaScanNodes(nodes, prompt) {
   return scoped;
 }
 
-/** @param {ReturnType<typeof parseTree>} nodes @param {string} [accountName] @param {{ checkQuota?: boolean, prompt?: string }} [opts] */
-export function detectFailureState(nodes, accountName = '', { checkQuota = true, prompt = '' } = {}) {
+export function detectFailureState(nodes: ReturnType<typeof parseTree>, accountName = '', { checkQuota = true, prompt = '' }: { checkQuota?: boolean; prompt?: string } = {}) {
   const hasInput = Boolean(findControl(nodes, 'input'));
   const hasAccount = Boolean(findControl(nodes, 'accountMenu'));
   const hasSignIn = Boolean(findControl(nodes, 'signIn'));
@@ -279,20 +274,16 @@ export function detectFailureState(nodes, accountName = '', { checkQuota = true,
   return null;
 }
 
-/** @param {ReturnType<typeof parseTree>} nodes @param {string} prompt */
-export function isAnswerComplete(nodes, prompt) {
+export function isAnswerComplete(nodes: ReturnType<typeof parseTree>, prompt: string) {
   if (TRUNCATED_TREES.has(nodes)) return false;
   if (findControl(nodes, 'stop')) return false;
   return extractAnswer(nodes, prompt).length > 0;
 }
 
-/**
- * @template T
- * @param {{ lockDir?: string, waitMs?: number, pollMs?: number, staleMs?: number }} opts
- * @param {() => Promise<T>} fn
- * @returns {Promise<T>}
- */
-export async function withGeminiLock(opts, fn) {
+export async function withGeminiLock<T>(
+  opts: { lockDir?: string; waitMs?: number; pollMs?: number; staleMs?: number },
+  fn: () => Promise<T>,
+): Promise<T> {
   const lockDir = opts.lockDir ?? join(tmpdir(), 'luna-ask-gemini-lock');
   const waitMs = opts.waitMs ?? cfg('timeouts.gemini_lock_wait_ms');
   const pollMs = opts.pollMs ?? cfg('timeouts.gemini_poll_ms');
@@ -326,8 +317,7 @@ function readLockOwner(lockDir) {
   }
 }
 
-/** @param {string[]} args @param {{ stdin?: string, timeoutMs?: number }} [opts] */
-async function defaultOrcaRunner(args, { stdin, timeoutMs = cfg('timeouts.gemini_orca_ms') } = {}) {
+async function defaultOrcaRunner(args: string[], { stdin, timeoutMs = cfg('timeouts.gemini_orca_ms') }: { stdin?: string; timeoutMs?: number } = {}) {
   const cmd = process.env.ORCA_CLI_COMMAND || 'orca';
   const subcmd = args[0] === 'computer' && args[1] ? `orca computer ${args[1]}` : 'orca';
   const oneLine = (s) => String(s || '').replace(/\s+/g, ' ').trim();
@@ -800,8 +790,7 @@ async function runAskGemini(opts) {
   }
 }
 
-/** @param {Parameters<typeof runAskGemini>[0] & { noLock?: boolean, lockDir?: string, lockWaitMs?: number }} opts */
-export async function askGemini(opts) {
+export async function askGemini(opts: Parameters<typeof runAskGemini>[0] & { noLock?: boolean; lockDir?: string; lockWaitMs?: number }) {
   if (!String(opts?.prompt || '').trim()) {
     return { exitCode: EXIT.USAGE, stdout: '', stderr: 'ask-gemini: missing prompt; pass as argument or stdin.' };
   }

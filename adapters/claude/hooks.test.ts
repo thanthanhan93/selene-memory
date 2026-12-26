@@ -6,13 +6,14 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { COMMANDS } from '../../bin/registry.mjs';
 import { readRoleEntry, writeRoleEntry } from '../../bin/entity/role-map.ts';
-import { ledgerSandbox, readLedger } from '../test-helpers.mjs';
+import { ledgerSandbox, readLedger } from '../test-helpers.ts';
 
 // adapters/claude/fixtures/Stop.json and the UserPromptSubmit and PostToolUse Agent events in this file were not recorded from the Claude CLI; they follow the Claude Code hook input shape.
 
 const ROOT = fileURLToPath(new URL('../../', import.meta.url));
 const hooks = JSON.parse(readFileSync(new URL('../../hooks/hooks.json', import.meta.url), 'utf8')).hooks;
-const commands = Object.values(hooks).flatMap(groups => groups.flatMap(g => g.hooks.map(h => h.command)));
+const hookGroups: any[] = Object.values(hooks);
+const commands = hookGroups.flatMap(groups => groups.flatMap(g => g.hooks.map(h => h.command)));
 const bankArgs = commands.map(command => {
   const m = command.match(/bin\/bank\.mjs"\s+(.+)$/);
   assert.ok(m, command);
@@ -29,7 +30,7 @@ test('hooks.json wires only repo commands and no dropped PoC commands; timeouts 
     assert.equal(bankArgs.some(a => a === dropped || a.startsWith(`${dropped} `)), false, dropped);
   }
   const guardDispatchMs = JSON.parse(readFileSync(new URL('../../config/defaults.json', import.meta.url), 'utf8')).timeouts.guard_dispatch_ms.default;
-  for (const groups of Object.values(hooks)) {
+  for (const groups of hookGroups) {
     for (const group of groups) {
       for (const hook of group.hooks) {
         if (hook.timeout !== undefined) assert.ok(hook.timeout * 1000 >= 2 * guardDispatchMs, hook.command);

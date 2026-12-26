@@ -9,10 +9,8 @@ import { TEST_ORCA_TIMEOUT_MS } from '../bin/testkit/env.mjs';
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const SKIP = new Set(['node_modules', '.cache', '.worktrees', '.git']);
 
-/** @param {{ baseEnv?: NodeJS.ProcessEnv, home?: string, bank?: string }} [opts] */
-export function buildTestEnv({ baseEnv = process.env, home, bank } = {}) {
-  /** @type {Record<string, string>} */
-  const env = {};
+export function buildTestEnv({ baseEnv = process.env, home, bank }: { baseEnv?: NodeJS.ProcessEnv; home?: string; bank?: string } = {}): Record<string, string> {
+  const env: Record<string, string> = {};
   for (const [k, v] of Object.entries(baseEnv)) {
     if (/^(BANK_|ORCA_|XDG_|CLAUDE_CONFIG_DIR$|NODE_TEST_CONTEXT$)/.test(k)) continue;
     if (typeof v === 'string') env[k] = v;
@@ -23,8 +21,7 @@ export function buildTestEnv({ baseEnv = process.env, home, bank } = {}) {
   return env;
 }
 
-/** @param {string} dir @param {string} rel @param {string[]} out */
-function collectTests(dir, rel, out) {
+function collectTests(dir: string, rel: string, out: string[]): void {
   let entries;
   try { entries = readdirSync(dir, { withFileTypes: true }); } catch { return; }
   for (const e of entries.sort((a, b) => a.name.localeCompare(b.name))) {
@@ -36,8 +33,7 @@ function collectTests(dir, rel, out) {
 }
 
 function main() {
-  /** @type {string[]} */
-  const tests = [];
+  const tests: string[] = [];
   for (const top of ['bin', 'tools', 'guards', 'adapters', 'plugin']) collectTests(join(ROOT, top), top, tests);
   const home = mkdtempSync(join(tmpdir(), 'selene-test-home-'));
   const bank = mkdtempSync(join(tmpdir(), 'selene-test-bank-'));

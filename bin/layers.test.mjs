@@ -68,7 +68,6 @@ export const EXPORT_ALLOWLIST = [
   { file: 'bin/infra/help.ts', name: 'CommandHelp', reason: 'bin/registry.mjs JSDoc import types the COMMANDS descriptors' },
   { file: 'bin/infra/lock.ts', name: 'refreshLock', reason: 'tools/ask-gemini refreshes its lock heartbeat through it' },
   { file: 'bin/infra/secrets.ts', name: 'SECRET_PATTERNS', reason: 'test looks up individual regex patterns by label' },
-  { file: 'bin/infra/shell-line.ts', name: 'Command', reason: 'guards/global/tool-cap-block/caps.mjs JSDoc import types its readsFile helper' },
 ];
 
 const toPosix = p => p.split(sep).join('/');

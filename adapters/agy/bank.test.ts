@@ -7,14 +7,14 @@ import { DatabaseSync } from 'node:sqlite';
 import { fileURLToPath } from 'node:url';
 import { mkrepo, put, tmp } from '../../bin/testkit.mjs';
 import { readRoleEntry, writeRoleEntry } from '../../bin/entity/role-map.ts';
-import { ledgerSandbox, readLedger } from '../test-helpers.mjs';
+import { ledgerSandbox, readLedger } from '../test-helpers.ts';
 
 // adapters/agy/fixtures has no recorded PreInvocation, PostToolUse invoke_subagent, or child Stop transcripts; the events and transcripts here follow the agy hook input and transcript shapes.
 
 const ADAPTER = fileURLToPath(new URL('./bank.mjs', import.meta.url));
 const fixture = name => JSON.parse(readFileSync(new URL(`./fixtures/${name}.json`, import.meta.url), 'utf8'));
 
-const invoke = (bank, event, env, cwd) => new Promise((ok, no) => {
+const invoke = (bank, event, env, cwd): Promise<string> => new Promise((ok, no) => {
   const c = execFile(process.execPath, [ADAPTER], {
     cwd,
     env: { ...env, MEMORY_BANK: bank },
@@ -239,8 +239,7 @@ test('PostToolUse invoke_subagent without a model records inherit', async () => 
   assert.match(dispatches[0].detail, /model=inherit/);
 });
 
-/** @param {string} agyHome @param {string} childId @param {string} prompt @param {string} report */
-function putChildTranscript(agyHome, childId, prompt, report) {
+function putChildTranscript(agyHome: string, childId: string, prompt: string, report: string) {
   const dir = join(agyHome, 'brain', childId, '.system_generated', 'logs');
   mkdirSync(dir, { recursive: true });
   const file = join(dir, 'transcript_full.jsonl');
@@ -257,8 +256,7 @@ function putChildTranscript(agyHome, childId, prompt, report) {
   return { file, dir };
 }
 
-/** @param {'researcher-first' | 'reviewer-first'} order */
-async function runConcurrentAgySubagents(order) {
+async function runConcurrentAgySubagents(order: 'researcher-first' | 'reviewer-first') {
   const { bank, wt, proj, env } = ledgerSandbox(`agy-concurrent-${order}-`);
   const agyHome = tmp('agy-concurrent-home-');
   const db = new DatabaseSync(join(agyHome, 'conversation_summaries.db'));
@@ -299,7 +297,7 @@ async function runConcurrentAgySubagents(order) {
 }
 
 test('agy concurrent researcher and reviewer subagents ending in either order keep own prompt roles and write one review', async () => {
-  for (const order of ['researcher-first', 'reviewer-first']) {
+  for (const order of ['researcher-first', 'reviewer-first'] as const) {
     const rows = await runConcurrentAgySubagents(order);
     const dispatches = rows.filter(r => r.action === 'dispatch');
     assert.deepEqual(dispatches.map(r => r.role).sort(), ['researcher', 'reviewer'], order);

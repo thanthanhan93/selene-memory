@@ -14,7 +14,7 @@ import {
   isAnswerComplete,
   withGeminiLock,
   askGemini,
-} from './ask-gemini.mjs';
+} from './ask-gemini.ts';
 
 const NEW_CHAT_TREE = `App=com.google.GeminiMacOS (pid 91093)
 Window: "Gemini — New chat", App: Gemini.
@@ -524,7 +524,7 @@ Window: "Gemini — Summary", App: Gemini.
   );
 });
 
-const ASK_GEMINI_BIN = fileURLToPath(new URL('./ask-gemini.mjs', import.meta.url));
+const ASK_GEMINI_BIN = fileURLToPath(new URL('./ask-gemini.ts', import.meta.url));
 
 function makeFakeOrca(dir, scriptBody) {
   const scriptPath = join(dir, 'fake-orca.mjs');
@@ -533,19 +533,15 @@ function makeFakeOrca(dir, scriptBody) {
   return scriptPath;
 }
 
-/**
- * @param {string[]} args
- * @param {{ env?: Record<string, string | undefined>, stdin?: string }} [opts]
- */
-async function runAskGeminiCli(args, { env = {}, stdin } = {}) {
-  return await new Promise((resolve) => {
+async function runAskGeminiCli(args: string[], { env = {}, stdin }: { env?: Record<string, string | undefined>; stdin?: string } = {}) {
+  return await new Promise<{ exitCode: number; stdout: string; stderr: string }>((resolve) => {
     const child = execFile(
       process.execPath,
       [ASK_GEMINI_BIN, ...args],
       { env: { ...process.env, ...env }, maxBuffer: 4 * 1024 * 1024 },
       (err, stdout, stderr) => {
         resolve({
-          exitCode: err ? (err.code ?? 1) : 0,
+          exitCode: err ? ((err.code ?? 1) as number) : 0,
           stdout,
           stderr,
         });

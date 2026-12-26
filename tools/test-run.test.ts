@@ -5,13 +5,13 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { buildTestEnv } from './test-run.mjs';
+import { buildTestEnv } from './test-run.ts';
 import { mkrepo, put, spawnBank, tmp } from '../bin/testkit.mjs';
 import { TEST_ORCA_TIMEOUT_MS } from '../bin/testkit/env.mjs';
 import { cfgDefault } from '../bin/infra/config.ts';
 import { callerConfig, claudeEnv, run, seedPinnedPstack } from '../bin/feature/setup/setup-helpers.mjs';
 
-const RUNNER = fileURLToPath(new URL('./test-run.mjs', import.meta.url));
+const RUNNER = fileURLToPath(new URL('./test-run.ts', import.meta.url));
 const ENV_MODULE = fileURLToPath(new URL('../bin/testkit/env.mjs', import.meta.url));
 
 test('buildTestEnv sets temp HOME and MEMORY_BANK, sets the test orca timeout, and drops other inherited BANK_* and ORCA_* vars', () => {
@@ -88,7 +88,7 @@ test('test runner passes tests, propagates failure exit code, and removes its te
   const repo = mkdtempSync(join(tmpdir(), 'run-repo-'));
   mkdirSync(join(repo, 'tools'), { recursive: true });
   mkdirSync(join(repo, 'bin/testkit'), { recursive: true });
-  copyFileSync(RUNNER, join(repo, 'tools/test-run.mjs'));
+  copyFileSync(RUNNER, join(repo, 'tools/test-run.ts'));
   copyFileSync(ENV_MODULE, join(repo, 'bin/testkit/env.mjs'));
   const out = join(repo, 'child-env.json');
   writeFileSync(join(repo, 'bin/ok.test.mjs'), [
@@ -98,7 +98,7 @@ test('test runner passes tests, propagates failure exit code, and removes its te
   ].join('\n'));
   const callerHome = tmp('caller-run-home-');
   const env = { ...process.env, HOME: callerHome, MEMORY_BANK: '/old/bank', BANK_ORCA_TIMEOUT_MS: '1', BANK_FOO: 'x', ORCA_TERMINAL_HANDLE: 'term_x', OUT_FILE: out };
-  const pass = spawnSync(process.execPath, [join(repo, 'tools/test-run.mjs')], { env, encoding: 'utf8' });
+  const pass = spawnSync(process.execPath, [join(repo, 'tools/test-run.ts')], { env, encoding: 'utf8' });
   assert.equal(pass.status, 0, `${pass.stdout}${pass.stderr}`);
   const child = JSON.parse(readFileSync(out, 'utf8'));
   assert.ok(child.home && child.home !== callerHome);
@@ -110,7 +110,7 @@ test('test runner passes tests, propagates failure exit code, and removes its te
   assert.equal(existsSync(child.bank), false, 'temp MEMORY_BANK removed');
 
   writeFileSync(join(repo, 'bin/fail.test.mjs'), "import { test } from 'node:test';\ntest('fail', () => { throw new Error('boom'); });\n");
-  const fail = spawnSync(process.execPath, [join(repo, 'tools/test-run.mjs')], { env, encoding: 'utf8' });
+  const fail = spawnSync(process.execPath, [join(repo, 'tools/test-run.ts')], { env, encoding: 'utf8' });
   assert.notEqual(fail.status, 0);
   assert.match(`${fail.stdout}${fail.stderr}`, /boom/);
 });
@@ -119,7 +119,7 @@ test('test runner discovers and runs *.test.ts files', () => {
   const repo = mkdtempSync(join(tmpdir(), 'run-ts-repo-'));
   mkdirSync(join(repo, 'tools'), { recursive: true });
   mkdirSync(join(repo, 'bin/testkit'), { recursive: true });
-  copyFileSync(RUNNER, join(repo, 'tools/test-run.mjs'));
+  copyFileSync(RUNNER, join(repo, 'tools/test-run.ts'));
   copyFileSync(ENV_MODULE, join(repo, 'bin/testkit/env.mjs'));
   const out = join(repo, 'ts-ran.txt');
   writeFileSync(join(repo, 'bin/only.test.ts'), [
@@ -129,7 +129,7 @@ test('test runner discovers and runs *.test.ts files', () => {
     "test('ts suite', () => { writeFileSync(process.env.TS_OUT_FILE, marker); });",
   ].join('\n'));
   const env = { ...process.env, HOME: tmp('caller-ts-home-'), MEMORY_BANK: '/old/bank', TS_OUT_FILE: out };
-  const r = spawnSync(process.execPath, [join(repo, 'tools/test-run.mjs')], { env, encoding: 'utf8' });
+  const r = spawnSync(process.execPath, [join(repo, 'tools/test-run.ts')], { env, encoding: 'utf8' });
   assert.equal(r.status, 0, `${r.stdout}${r.stderr}`);
   assert.equal(readFileSync(out, 'utf8'), 'ts-ran');
 });

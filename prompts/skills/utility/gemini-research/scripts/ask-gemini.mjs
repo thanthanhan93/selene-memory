@@ -1,1 +1,1 @@
-../../../../../tools/ask-gemini/ask-gemini.mjs
+../../../../../tools/ask-gemini/ask-gemini.ts

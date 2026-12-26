@@ -1,4 +1,4 @@
-// Tool: Benchmark learn queries and views on a synthetic one-year bank. Run: node tools/bench-learn.mjs. Used by: owner.
+// Tool: Benchmark learn queries and views on a synthetic one-year bank. Run: node tools/bench-learn.ts. Used by: owner.
 import { execFileSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -44,13 +44,9 @@ function median(values) {
   return sorted.length % 2 === 1 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2;
 }
 
-/**
- * @param {() => any} fn
- * @param {{ before?: (i: number) => void }} [opts]
- */
-function measure(fn, { before } = {}) {
-  const times = [];
-  let last;
+function measure<T>(fn: () => T, { before }: { before?: (i: number) => void } = {}): { ms: number; result: T } {
+  const times: number[] = [];
+  let last: T;
   for (let i = 0; i < RUNS; i++) {
     if (before) before(i);
     const t0 = performance.now();
@@ -116,7 +112,7 @@ function loadSidebarVm() {
   for (const name of ['base.js', 'state.js', 'theme.js', 'sidebar.js']) {
     vm.runInContext(readFileSync(new URL(`../plugin/ui/${name}`, import.meta.url), 'utf8'), context, { filename: name });
   }
-  return /** @type {any} */ (window).Bank;
+  return (window as any).Bank;
 }
 
 function loadLearnReaderVm() {
@@ -130,7 +126,7 @@ function loadLearnReaderVm() {
   for (const name of ['base.js', 'learn-reader.js']) {
     vm.runInContext(readFileSync(new URL(`../plugin/ui/${name}`, import.meta.url), 'utf8'), context, { filename: name });
   }
-  return /** @type {any} */ (window).Bank;
+  return (window as any).Bank;
 }
 
 function seedSyntheticBank() {
@@ -228,7 +224,7 @@ try {
   const reader = loadLearnReaderVm();
   const learnDayHtml = measure(() => reader.learnDayHtml(singleDay.result));
 
-  const rows = [
+  const rows: [string, number, number][] = [
     ['learnDays (cold, first load)', coldDays.ms, byteLen(coldDays.result)],
     ['learnDays (cached rev, poll)', pollDays.ms, byteLen(pollDays.result)],
     ['learnDay (24-line day)', singleDay.ms, byteLen(singleDay.result)],
