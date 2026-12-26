@@ -63,6 +63,9 @@ type BacklogCtx = {
 };
 
 type FlagSource = { hasFlag: (k: string) => boolean; flag: (k: string) => string };
+type StepSuccess<T> = { ok: true } & T;
+type StepResult<T> = StepSuccess<T> | { ok: false; error: string };
+type TagResult = { ok: true; message: string } | { ok: false; error: string };
 
 function parseVerbArgs(args: string[]) {
   const positional: string[] = [];
@@ -498,13 +501,13 @@ function originDefaultBranch(root: string) {
   return '';
 }
 
-function ensureOriginBase(root: string) {
+function ensureOriginBase(root: string): StepResult<{ base: string }> {
   if (!gitChecked('fetch', 'origin', { cwd: root, long: true }).ok) console.error('bank: backlog start: warning: git fetch origin failed; starting from the last-fetched origin refs');
   const name = originDefaultBranch(root);
   return name ? { ok: true, base: `origin/${name}` } : { ok: false, error: `no origin remote with a default-branch ref under ${root}` };
 }
 
-function ensureWorktree(root: string, id: string, base: string) {
+function ensureWorktree(root: string, id: string, base: string): StepResult<{ wt: string }> {
   const wt = join(root, '.worktrees', id);
   if (existsSync(wt)) {
     const b = branch(wt);
@@ -541,11 +544,14 @@ async function startVerb(X: BacklogCtx, a: string) {
   const root = repoRoot();
   if (!root) { console.error('bank: backlog start: not a git checkout'); return 2; }
   const doneSteps: string[] = [];
-  const step = async (name: string, fn: () => Record<string, any> | Promise<Record<string, any>>): Promise<Record<string, any> | null> => {
+  const step = async <T = Record<never, never>>(name: string, fn: () => StepResult<T> | Promise<StepResult<T>>): Promise<StepSuccess<T> | null> => {
     const r = await fn();
-    if (r.ok) { doneSteps.push(name); return r; }
-    console.error(`bank: backlog start: step '${name}' failed: ${r.error}; done before the failure: ${doneSteps.join(', ') || 'none'}`);
-    return null;
+    if (r.ok === false) {
+      console.error(`bank: backlog start: step '${name}' failed: ${r.error}; done before the failure: ${doneSteps.join(', ') || 'none'}`);
+      return null;
+    }
+    doneSteps.push(name);
+    return r;
   };
   const verbCtx = (xs: string[]): BacklogCtx => ({ ...X, args: xs, ...parseVerbArgs(xs) });
   const byArgs = hasFlag('--by') ? ['--by', flag('--by')] : [];
@@ -629,14 +635,24 @@ function doneVerb(X: BacklogCtx, a: string) {
 
 const isTagSlug = (tag: unknown): tag is string => typeof tag === 'string' && /^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(tag);
 
+function parseTagResult(value: unknown): TagResult | null {
+  if (!value || typeof value !== 'object') return null;
+  const r = value as Record<string, unknown>;
+  if (r.ok === true && typeof r.message === 'string') return { ok: true, message: r.message };
+  if (r.ok === false && typeof r.error === 'string') return { ok: false, error: r.error };
+  return null;
+}
+
 /** Adds or removes one tag on the open or done item a ref names; the CLI `backlog tag` and the bank ui tag route both call it. */
-function applyTag(proj: string, ref: string, action: 'add' | 'rm', tag: string): Record<string, any> {
-  return mutateItemRef(proj, ref, content => {
+function applyTag(proj: string, ref: string, action: 'add' | 'rm', tag: string): TagResult {
+  const res = parseTagResult(mutateItemRef(proj, ref, content => {
     const tags = tagsOf(parse(content).fm);
     if (action === 'rm' && !tags.includes(tag)) return { ok: true, message: `tag ${tag} not present` };
     if (action === 'add' && tags.includes(tag)) return { ok: true, message: `tag ${tag} already present` };
     return { ok: true, content: setTags(content, action === 'add' ? [...tags, tag] : tags.filter(t => t !== tag)), message: `tag ${tag} ${action === 'add' ? 'added' : 'removed'}` };
-  });
+  }));
+  if (!res) throw new Error(`bank: backlog tag: ${ref}: mutation returned no result`);
+  return res;
 }
 
 const TAKEN_VERBS: Record<string, (X: BacklogCtx, a: string) => number> = { release: releaseVerb, drop: dropVerb, done: doneVerb };
@@ -661,7 +677,7 @@ async function backlogCmd(proj: string, [verb, ...args]: string[]) {
       console.error(usageError('backlog', 'usage: bank backlog tag add|rm <id> <lowercase-slug>')); return 2;
     }
     const result = applyTag(proj, ref, action, tag);
-    if (!result.ok) { console.error(usageError('backlog', result.error)); return 2; }
+    if (result.ok === false) { console.error(usageError('backlog', result.error)); return 2; }
     console.log(result.message); return 0;
   }
   if (!a) { console.error(usageError('backlog', `bank: backlog ${verb}: missing <id|title> (an argument starting with -- is read as a flag)`)); return 2; }

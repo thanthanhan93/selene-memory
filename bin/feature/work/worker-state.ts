@@ -18,18 +18,57 @@ type LeadState = { state: string; liveness: string; children: Array<{ kind: 'orc
 type WorkerSummary = { leads?: Array<{ state?: string; liveness?: string; children?: Array<{ kind?: string; state?: string; liveness?: string }> }> };
 type ItemLike = { id: string; checkout: string; owner: string; status: string };
 type LedgerRow = { t: string; action: string; cli: string; actor: string; meta?: Record<string, unknown> };
+type OrcaWorker = { dispatchId: string; state: string; liveness: string; workspace: string | null; terminal: string | null };
+type WorkerEntry = OrcaWorker & { worktree: string; itemId: string; _candidate: boolean };
+type WorkerRecord = { w: WorkerEntry; show: ShowInfo };
+type OrcaWorkerPage = { workers: unknown[]; nextCursor: string | null };
 const showMemCache: Map<string, ShowInfo> = new Map();
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
+}
 
 function isStringOrNull(value: unknown): value is string | null {
   return value === null || typeof value === 'string';
 }
 
 function parseShowInfo(value: unknown): ShowInfo | null {
-  if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
-  const r = value as Record<string, unknown>;
-  if (typeof r.depth !== 'number') return null;
-  if (!isStringOrNull(r.creatorDispatchId) || !isStringOrNull(r.followUpOf) || !isStringOrNull(r.dispatchedAt)) return null;
-  return { depth: r.depth, creatorDispatchId: r.creatorDispatchId, followUpOf: r.followUpOf, dispatchedAt: r.dispatchedAt };
+  if (!isRecord(value)) return null;
+  if (typeof value.depth !== 'number') return null;
+  if (!isStringOrNull(value.creatorDispatchId) || !isStringOrNull(value.followUpOf) || !isStringOrNull(value.dispatchedAt)) return null;
+  return { depth: value.depth, creatorDispatchId: value.creatorDispatchId, followUpOf: value.followUpOf, dispatchedAt: value.dispatchedAt };
+}
+
+function parseDispatchShow(res: unknown): ShowInfo | null {
+  if (!isRecord(res)) return null;
+  const d = res.dispatch;
+  if (!isRecord(d)) return null;
+  return parseShowInfo({
+    depth: d.depth,
+    creatorDispatchId: d.creatorDispatchId ?? null,
+    followUpOf: d.followUpOf ?? null,
+    dispatchedAt: d.dispatchedAt ?? null,
+  });
+}
+
+function parseWorker(value: unknown): OrcaWorker | null {
+  if (!isRecord(value)) return null;
+  if (typeof value.dispatchId !== 'string' || !value.dispatchId) return null;
+  return {
+    dispatchId: value.dispatchId,
+    state: typeof value.state === 'string' ? value.state : '',
+    liveness: typeof value.liveness === 'string' ? value.liveness : '',
+    workspace: typeof value.workspace === 'string' ? value.workspace : null,
+    terminal: typeof value.terminal === 'string' ? value.terminal : null,
+  };
+}
+
+function parseWorkerPage(value: unknown): OrcaWorkerPage | null {
+  if (!isRecord(value) || !Array.isArray(value.workers)) return null;
+  return {
+    workers: value.workers,
+    nextCursor: typeof value.nextCursor === 'string' && value.nextCursor ? value.nextCursor : null,
+  };
 }
 
 function readShowDiskCache(bank: string): Record<string, ShowInfo> {
@@ -79,29 +118,30 @@ type SessionNode = {
   _creatorRootId: string | null;
 };
 
-async function listAllWorkers(orca: (args: string[]) => Promise<any>, isOpenWorker: (w: any) => boolean, stopPages: number): Promise<any[] | null> {
-  const out: any[] = [];
+async function listAllWorkers(orca: (args: string[]) => Promise<unknown>, isOpenWorker: (w: OrcaWorker) => boolean, stopPages: number): Promise<OrcaWorker[] | null> {
+  const out: OrcaWorker[] = [];
   const seenIds = new Set<string>();
   const seenCursors = new Set<string>();
   let cursor: string | null = null;
   let pagesWithoutOpen = 0;
   for (;;) {
     const args: string[] = cursor ? ['orchestration', 'worker-list', '--cursor', cursor] : ['orchestration', 'worker-list'];
-    const res: any = await orca(args);
-    if (!res || !Array.isArray(res.workers)) {
+    const page = parseWorkerPage(await orca(args));
+    if (!page) {
       if (!cursor) return null;
       break;
     }
     let pageHasOpen = false;
-    for (const w of res.workers) {
-      if (!w?.dispatchId || seenIds.has(w.dispatchId)) continue;
+    for (const raw of page.workers) {
+      const w = parseWorker(raw);
+      if (!w || seenIds.has(w.dispatchId)) continue;
       seenIds.add(w.dispatchId);
       out.push(w);
       if (isOpenWorker(w)) pageHasOpen = true;
     }
     pagesWithoutOpen = pageHasOpen ? 0 : pagesWithoutOpen + 1;
     if (pagesWithoutOpen >= stopPages) break;
-    const next: string | null = typeof res.nextCursor === 'string' && res.nextCursor ? res.nextCursor : null;
+    const next = page.nextCursor;
     if (!next || seenCursors.has(next)) break;
     seenCursors.add(next);
     cursor = next;
@@ -109,7 +149,7 @@ async function listAllWorkers(orca: (args: string[]) => Promise<any>, isOpenWork
   return out;
 }
 
-function foldFollowUpChains(records: Array<{ w: any; show: ShowInfo }>, metaByDispatch: Map<string, { t: string; terminal: string }>): { sessions: Map<string, SessionNode>; rootByMember: Map<string, string> } {
+function foldFollowUpChains(records: WorkerRecord[], metaByDispatch: Map<string, { t: string; terminal: string }>): { sessions: Map<string, SessionNode>; rootByMember: Map<string, string> } {
   const byId = new Map(records.map(r => [r.w.dispatchId, r]));
   const chainRootOf = (id: string): string => {
     let cur = id;
@@ -123,7 +163,7 @@ function foldFollowUpChains(records: Array<{ w: any; show: ShowInfo }>, metaByDi
   };
 
   const rootByMember = new Map<string, string>();
-  const chains = new Map<string, Array<{ w: any; show: ShowInfo }>>();
+  const chains = new Map<string, WorkerRecord[]>();
   for (const rec of records) {
     const rootId = chainRootOf(rec.w.dispatchId);
     rootByMember.set(rec.w.dispatchId, rootId);
@@ -156,7 +196,7 @@ function foldFollowUpChains(records: Array<{ w: any; show: ShowInfo }>, metaByDi
   return { sessions, rootByMember };
 }
 
-export async function workerStates(proj: string, { bank = BANK, orca = orcaJsonAsync, items }: { bank?: string; orca?: typeof orcaJsonAsync; items?: ItemLike[] } = {}) {
+export async function workerStates(proj: string, { bank = BANK, orca = orcaJsonAsync, items }: { bank?: string; orca?: (args: string[]) => Promise<unknown>; items?: ItemLike[] } = {}) {
   const itemList = items ?? readBacklogItems(proj, { states: false });
   const byCheckout = new Map<string, string>();
   const byOwner = new Map<string, string>();
@@ -174,7 +214,7 @@ export async function workerStates(proj: string, { bank = BANK, orca = orcaJsonA
     return byCheckout.get(worktree) || '';
   };
 
-  const belongsToOpenItem = (w: any) => {
+  const belongsToOpenItem = (w: OrcaWorker) => {
     const status = statusById.get(resolveItemId(stripWorkspacePrefix(w.workspace)));
     return status === 'running' || status === 'review';
   };
@@ -183,7 +223,7 @@ export async function workerStates(proj: string, { bank = BANK, orca = orcaJsonA
   if (!rawWorkers) return null;
 
   const owners = [...byOwner.keys()];
-  const workers: any[] = [];
+  const workers: WorkerEntry[] = [];
   for (const w of rawWorkers) {
     const worktree = stripWorkspacePrefix(w.workspace);
     const branch = worktree ? worktreeBranch(worktree) : '';
@@ -196,11 +236,12 @@ export async function workerStates(proj: string, { bank = BANK, orca = orcaJsonA
   let diskCache: Record<string, ShowInfo> | null = null;
   let diskDirty = false;
 
-  const fetchShow = async (w: any) => {
+  const fetchShow = async (w: OrcaWorker): Promise<ShowInfo | null> => {
     const terminal = TERMINAL_STATES.has(w.state);
     const memKey = `${bank}\0${w.dispatchId}`;
     if (terminal) {
-      if (showMemCache.has(memKey)) return showMemCache.get(memKey);
+      const mem = showMemCache.get(memKey);
+      if (mem) return mem;
       if (!diskCache) diskCache = readShowDiskCache(bank);
       const cached = diskCache[w.dispatchId];
       if (cached) {
@@ -208,15 +249,7 @@ export async function workerStates(proj: string, { bank = BANK, orca = orcaJsonA
         return cached;
       }
     }
-    const res = await orca(['orchestration', 'worker-show', '--dispatch', w.dispatchId, '--full']);
-    const d = res?.dispatch;
-    if (!d || typeof d !== 'object') return null;
-    const info = parseShowInfo({
-      depth: d.depth,
-      creatorDispatchId: d.creatorDispatchId ?? null,
-      followUpOf: d.followUpOf ?? null,
-      dispatchedAt: d.dispatchedAt ?? null,
-    });
+    const info = parseDispatchShow(await orca(['orchestration', 'worker-show', '--dispatch', w.dispatchId, '--full']));
     if (!info) return null;
     if (terminal) {
       showMemCache.set(memKey, info);
@@ -243,7 +276,7 @@ export async function workerStates(proj: string, { bank = BANK, orca = orcaJsonA
     }
   }
 
-  const records: Array<{ w: any; show: ShowInfo }> = [];
+  const records: WorkerRecord[] = [];
   for (const w of workers) {
     if (!w._candidate) continue;
     const show = await fetchShow(w);
