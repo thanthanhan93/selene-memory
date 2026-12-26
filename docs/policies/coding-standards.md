@@ -9,7 +9,7 @@ Scope: `bin/`, `tools/`, `plugin/`. Reviewers and implementers check code agains
 
 ### Ownership & invariants
 - One owner per invariant: a bank file format, path or regex (`.cache` root, group paths, layer list, note format, secret pattern) lives in exactly one module; everyone else imports it. No private copies (copies cause drift and shotgun surgery).
-- A shared mechanism has one owner too: reading, writing, parsing or spawning for a stored format goes through that format's owner; every detached or own-process-group child in `bin/` spawns through `bin/infra/detach.mjs` (env allowlist, injectable spawn), the only file with a `detached:` property. A swallowed error is a decision: the fallback is set before the `try` (fail-open for probes and cleanup); an error that silently changes a stored-data result (a failed parse or write) is reported.
+- A shared mechanism has one owner too: reading, writing, parsing or spawning for a stored format goes through that format's owner; every detached or own-process-group child in `bin/` spawns through `bin/infra/detach.ts` (env allowlist, injectable spawn), the only file with a `detached:` property. A swallowed error is a decision: the fallback is set before the `try` (fail-open for probes and cleanup); an error that silently changes a stored-data result (a failed parse or write) is reported.
 
 ### Module & function shape
 - Placement test: an answer that changes when a file format changes belongs in an entity module; one that changes when a flow changes belongs in a feature module.
@@ -34,8 +34,8 @@ A tool is a script a developer, CI or an agent runs from the checkout; the bank 
 - First line: `// Tool: <what>. Run: <command>. Used by: <CI | owner>.`
 
 ## Environment & config
-- An environment assumption is an invariant: a tunable threshold, timeout, time window or default path/host/model is a key in `config/defaults.json`, overridable by env and read through `cfg()` (`bin/infra/config.mjs`). A literal scattered in code is a private copy.
-- Timeouts and git probes: give any timeout, sleep or poll an env override from the start (fixed short values flake under CPU load); code that probes git takes a generous timeout from `gitMs()` in `bin/infra/git.mjs`.
+- An environment assumption is an invariant: a tunable threshold, timeout, time window or default path/host/model is a key in `config/defaults.json`, overridable by env and read through `cfg()` (`bin/infra/config.ts`). A literal scattered in code is a private copy.
+- Timeouts and git probes: give any timeout, sleep or poll an env override from the start (fixed short values flake under CPU load); code that probes git takes a generous timeout from `gitMs()` in `bin/infra/git.ts`.
 
 ## Contracts & checks
 - Specs (`docs/spec/`): edit only when promised behaviour changes — write the spec first, then the code; a bug fix, refactor or rename edits no spec.
@@ -55,7 +55,7 @@ A tool is a script a developer, CI or an agent runs from the checkout; the bank 
 - When a prompt changes, judge its quality by a run on recorded input with the real model, outside the test suite. It costs money, so the owner decides when it runs.
 - A test that compares with an older version names, in its first comment, when it can be deleted.
 - No literal dependency versions or dates, and no network.
-- Dynamic dates: compare dates using `today()` from `bin/infra/time.mjs`, never a UTC `toISOString()` slice (production writes local dates, so UTC-sliced expectations fail between UTC and local midnight).
+- Dynamic dates: compare dates using `today()` from `bin/infra/time.ts`, never a UTC `toISOString()` slice (production writes local dates, so UTC-sliced expectations fail between UTC and local midnight).
 - Timeouts: no bare sleeps or wall-clock asserts; give timeout, sleep and poll values an env override and use it in tests (`BANK_GIT_TIMEOUT_MS`, `BANK_LOCK_STALE_MS`, ...).
 - Real processes: a `*.test.mjs` starts a child with `spawn`/`fork` only through `spawnProc` (`bin/testkit/proc.mjs`: temp HOME and MEMORY_BANK, group kill at test end, `done` instead of a deadline); `spawnSync`, `execFileSync`, `execFile`, `run` and `spawnBank` from `bin/testkit.mjs` stay allowed.
 - Every test run uses a temp HOME and a temp MEMORY_BANK, never the real `~/bank`.

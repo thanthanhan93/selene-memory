@@ -1,7 +1,7 @@
 // Guard dispatcher: runs the guards of one hook event, fails open, records every run and fire.
-import { BANK, ROOT } from '../../infra/roots.mjs';
-import { cfg } from '../../infra/config.mjs';
-import { project } from '../../infra/git.mjs';
+import { BANK, ROOT } from '../../infra/roots.ts';
+import { cfg } from '../../infra/config.ts';
+import { project } from '../../infra/git.ts';
 import { readGuards, CELLS, CLIS, MOMENT_OF } from '../../entity/guard.mjs';
 import { cacheRoot } from '../../entity/cache.mjs';
 import { appendSignal } from '../../entity/guard-signal.mjs';

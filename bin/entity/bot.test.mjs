@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmp } from '../testkit.mjs';
-import { HOME } from '../infra/roots.mjs';
+import { HOME } from '../infra/roots.ts';
 import { BOT_CONFIG_FILE, BOT_SOUL_GENERATED_LINE, discoverManagedBots, orcaBotsDir, readBotConfig, renderBotSoul } from './bot.mjs';
 
 /** @param {Record<string, string | undefined>} vars @param {() => void} fn */

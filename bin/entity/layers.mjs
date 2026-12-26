@@ -1,6 +1,6 @@
 // Search layers entity: the one owner of which bank files search indexes.
 import { join } from 'node:path';
-import { BANK } from '../infra/roots.mjs';
+import { BANK } from '../infra/roots.ts';
 import { knowledgeFiles } from './note.mjs';
 
 /** Files bank search indexes: knowledge notes, bank-relative.

@@ -4,7 +4,7 @@ import fs, { chmodSync, mkdirSync, readdirSync, readFileSync, statSync, writeFil
 import { syncBuiltinESMExports } from 'node:module';
 import { join } from 'node:path';
 import { tmp } from '../testkit.mjs';
-import { writeAtomic } from './fs.mjs';
+import { writeAtomic } from './fs.ts';
 
 test('writeAtomic writes content, creates parent dirs, and keeps the default file mode for two-arg callers', () => {
   const root = tmp('fs-atomic-default-');

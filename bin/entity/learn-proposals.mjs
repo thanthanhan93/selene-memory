@@ -1,12 +1,12 @@
 // Learn proposals entity: the one owner of proposal day files, the learn index and proposal statuses.
 import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
 import { join } from 'node:path';
-import { BANK } from '../infra/roots.mjs';
-import { cfg } from '../infra/config.mjs';
-import { writeAtomic } from '../infra/fs.mjs';
-import { withLock } from '../infra/lock.mjs';
-import { redact, secretHits } from '../infra/secrets.mjs';
-import { DATE_RE } from '../infra/time.mjs';
+import { BANK } from '../infra/roots.ts';
+import { cfg } from '../infra/config.ts';
+import { writeAtomic } from '../infra/fs.ts';
+import { withLock } from '../infra/lock.ts';
+import { redact, secretHits } from '../infra/secrets.ts';
+import { DATE_RE } from '../infra/time.ts';
 import { cacheRoot, initCacheDir } from './cache.mjs';
 import { groupsRoot } from './group-memory.mjs';
 import { readEvidence } from './owner-events.mjs';

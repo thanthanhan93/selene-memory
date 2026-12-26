@@ -1,6 +1,6 @@
 // Session log entity: the one owner of log file names, frontmatter close stamps and open/closed times.
 import { readFileSync, writeFileSync, existsSync } from 'node:fs';
-import { parse, setFm } from '../infra/frontmatter.mjs';
+import { parse, setFm } from '../infra/frontmatter.ts';
 
 const LOG_NAME_HEAD = String.raw`\d{4}-\d\d-\d\d-\d{4}-`;
 export const LOG_NAME_HEAD_RE = new RegExp('^' + LOG_NAME_HEAD);

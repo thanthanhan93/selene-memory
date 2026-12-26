@@ -4,9 +4,9 @@ import { basename, join } from 'node:path';
 import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmp, mkput, g, run, mkrepo, spawnBank, SCRIPT } from '../../testkit.mjs';
 import { spawnProc } from '../../testkit/proc.mjs';
-import { takeLock, lockToken, releaseLock } from '../../infra/lock.mjs';
-import { cfg } from '../../infra/config.mjs';
-import { today as localDate } from '../../infra/time.mjs';
+import { takeLock, lockToken, releaseLock } from '../../infra/lock.ts';
+import { cfg } from '../../infra/config.ts';
+import { today as localDate } from '../../infra/time.ts';
 
 const put = mkput(0);
 const WAIT_MS = cfg('timeouts.git_long_ms');

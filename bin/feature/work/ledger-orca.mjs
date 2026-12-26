@@ -1,12 +1,12 @@
 // Ledger Orca handlers: record Orca agent launches, worker starts, worker done and PR opens.
 import { existsSync, readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { branch, project } from '../../infra/git.mjs';
-import { orcaJson } from '../../infra/orca.mjs';
+import { branch, project } from '../../infra/git.ts';
+import { orcaJson } from '../../infra/orca.ts';
 import { appendAction, readActions, withLedgerLock } from '../../entity/action-ledger.mjs';
 import { isProjectName } from '../../entity/project.mjs';
 import { isValidHandle, orcaTerminalHandle, readLaunchEntry, readRoleEntry, roleFromSpec, roleMode, writeLaunchEntry, writeRoleEntry } from '../../entity/role-map.mjs';
-import { hasFlag, readFlag, resolveToken } from '../../infra/shell-parse.mjs';
+import { hasFlag, readFlag, resolveToken } from '../../infra/shell-parse.ts';
 import { hasVerdict, isReview, parseReportFields, reviewRow, sameReviewReport } from './ledger-report.mjs';
 import { claimedItem, dispatchItem, terminalItem } from './ledger-subagent.mjs';
 

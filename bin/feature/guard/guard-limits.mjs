@@ -2,7 +2,7 @@
 import { writeFileSync, existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { cfg } from '../../infra/config.mjs';
+import { cfg } from '../../infra/config.ts';
 
 export const DISPATCH_TIMEOUT_MS = () => cfg('timeouts.guard_dispatch_ms');
 

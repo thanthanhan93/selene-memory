@@ -1,6 +1,6 @@
 import { readFileSync, statSync } from 'node:fs';
 import { isAbsolute, resolve } from 'node:path';
-import { commandsIn } from '../../../bin/infra/shell-line.mjs';
+import { commandsIn } from '../../../bin/infra/shell-line.ts';
 
 const BURNERS = [
   /for\s*\(\s*;\s*;\s*\)\s*\{\s*(?:if\s*\(\s*Date\.now\(\)[^)]*\)\s*break;?\s*)?\}/,

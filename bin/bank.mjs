@@ -2,8 +2,8 @@
 // CLI entry point: resolves the command, loads its module and runs it.
 import { existsSync } from 'node:fs';
 import { COMMANDS } from './registry.mjs';
-import { formatMainHelp, formatCommandHelp, usageError } from './infra/help.mjs';
-import { readStdin, stdinIsTerminal } from './infra/stdin.mjs';
+import { formatMainHelp, formatCommandHelp, usageError } from './infra/help.ts';
+import { readStdin, stdinIsTerminal } from './infra/stdin.ts';
 
 const rawArgs = process.argv.slice(2);
 if (rawArgs[0] === '--help' || rawArgs[0] === '-h') {
@@ -23,7 +23,7 @@ if (args.includes('--help') || args.includes('-h')) {
 const mod = await listed.load();
 const entry = /** @type {{ needsBank?: boolean | number, stdin?: boolean, run: (args: string[], ctx: { rawStdin?: string }) => unknown }} */ (mod.default);
 if (entry.needsBank) {
-  const { BANK, NO_BANK } = await import('./infra/roots.mjs');
+  const { BANK, NO_BANK } = await import('./infra/roots.ts');
   if (!existsSync(BANK)) {
     console.error(NO_BANK);
     process.exit(typeof entry.needsBank === 'number' ? entry.needsBank : 2);

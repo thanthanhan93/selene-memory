@@ -1,6 +1,6 @@
 # Project map
 
-Paths are repo-relative. `<bank>` is the data folder (`BANK` in `bin/infra/roots.mjs`): `MEMORY_BANK`, else `~/.config/luna-bank/bank`, else `~/bank`.
+Paths are repo-relative. `<bank>` is the data folder (`BANK` in `bin/infra/roots.ts`): `MEMORY_BANK`, else `~/.config/luna-bank/bank`, else `~/bank`.
 How to write code: [coding standards](policies/coding-standards.md).
 In a worktree run `node bin/bank.mjs`; the installed `bank` runs the linked checkout.
 
@@ -66,7 +66,7 @@ Behaviour is in `bin/`; the adapters and the Orca plugin are front ends to it.
 | `<bank>/.cache/` | rebuildable or local state: search db, sync cache, role map, guard signals and state, learn cursor, `owner-evidence/<16-hex>.json`, `group-learn/events-state.json`, `group-learn/incidents.jsonl`, `group-learn/receipts/<date>-<runId>.json`, `learn-index.json`, locks | `bin/entity/cache.mjs` and the writing entity |
 | `~/.config/luna-bank/` | `framework` and `bank` links, staged `plugin-source`, bot SOUL hashes | `bin/feature/setup/` |
 
-`<p>` is the main checkout's folder name (`project()` in `bin/infra/git.mjs`), so all worktrees of a repo share it.
+`<p>` is the main checkout's folder name (`project()` in `bin/infra/git.ts`), so all worktrees of a repo share it.
 
 ## Invariants and gotchas
 
@@ -85,4 +85,4 @@ Behaviour is in `bin/`; the adapters and the Orca plugin are front ends to it.
 - `prompts/skills/utility/gemini-research/scripts/ask-gemini.mjs` is a symlink; edit `tools/ask-gemini/`.
 - A test-only export needs an `EXPORT_ALLOWLIST` entry in `bin/layers.test.mjs`.
 - `bin/feature/group/schedule.mjs` points to `prompts/learn/cron.md` (the old morning prompt was removed).
-- Usage errors go through `usageError` (`bin/infra/help.mjs`) and exit 2 (`bank context` exits 0, `sync --msg` without a path exits 1); a hook command that fails while handling its event exits 0, bad arguments still exit 2.
+- Usage errors go through `usageError` (`bin/infra/help.ts`) and exit 2 (`bank context` exits 0, `sync --msg` without a path exits 1); a hook command that fails while handling its event exits 0, bad arguments still exit 2.

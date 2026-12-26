@@ -4,7 +4,7 @@ import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, statSync, write
 import { join } from 'node:path';
 import { tmp, SCRIPT, snapshotTree } from '../../testkit.mjs';
 import { spawnProc } from '../../testkit/proc.mjs';
-import { cfg } from '../../infra/config.mjs';
+import { cfg } from '../../infra/config.ts';
 import { readGroups, dropLesson } from '../../entity/group-memory.mjs';
 import { messageFingerprint } from '../../entity/learn-cursor.mjs';
 import { readOwnerMessages } from '../../entity/owner-messages.mjs';
@@ -12,7 +12,7 @@ import { hydrateProposal, proposalDayPath, readDayProposals, recordProposalsWith
 import { learnDay } from '../../../plugin/lib/learn.mjs';
 import { readReceipt } from '../../entity/learn-receipt.mjs';
 import { readEventsState, evRefFor, readEvidence } from '../../entity/owner-events.mjs';
-import { today } from '../../infra/time.mjs';
+import { today } from '../../infra/time.ts';
 import { checkData } from '../bank/check.mjs';
 import { learnGroup, runLearn } from './learn.mjs';
 import { parseModelSpec } from './learn-model.mjs';

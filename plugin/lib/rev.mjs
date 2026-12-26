@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { readdirSync, statSync } from 'node:fs';
 import { join } from 'node:path';
-import { BANK } from '../../bin/infra/roots.mjs';
+import { BANK } from '../../bin/infra/roots.ts';
 import { bdir } from '../../bin/entity/backlog.mjs';
 import { syncCachePath } from '../../bin/entity/cache.mjs';
 import { groupsRoot } from '../../bin/entity/group-memory.mjs';

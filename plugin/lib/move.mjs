@@ -1,10 +1,10 @@
 import { execFile } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
-import { BANK, ROOT } from '../../bin/infra/roots.mjs';
-import { cfg } from '../../bin/infra/config.mjs';
-import { load2 } from '../../bin/infra/fs.mjs';
-import { parse } from '../../bin/infra/frontmatter.mjs';
+import { BANK, ROOT } from '../../bin/infra/roots.ts';
+import { cfg } from '../../bin/infra/config.ts';
+import { load2 } from '../../bin/infra/fs.ts';
+import { parse } from '../../bin/infra/frontmatter.ts';
 import { STATUSES, itemPath, okId } from '../../bin/entity/backlog.mjs';
 import { isProjectName } from '../../bin/entity/project.mjs';
 import { invalid } from './clip.mjs';

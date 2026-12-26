@@ -508,7 +508,7 @@ test('opencode adapter imports and setup succeeds when config/defaults.json is m
   mkdirSync(join(root, 'adapters/opencode'), { recursive: true });
   mkdirSync(join(root, 'bin/infra'), { recursive: true });
   copyFileSync(join(src, 'bank.js'), join(root, 'adapters/opencode/bank.js'));
-  for (const f of ['config.mjs', 'detach.mjs', 'roots.mjs']) copyFileSync(join(src, '../../bin/infra', f), join(root, 'bin/infra', f));
+  for (const f of ['config.ts', 'detach.ts', 'roots.ts']) copyFileSync(join(src, '../../bin/infra', f), join(root, 'bin/infra', f));
   const adapter = pathToFileURL(join(root, 'adapters/opencode/bank.js')).href;
   const child = `
 import plugin from ${JSON.stringify(adapter)};
@@ -533,7 +533,7 @@ process.stdout.write(JSON.stringify({ system: e.system }));
   assert.deepEqual(JSON.parse(r.stdout), { system: [] });
   assert.match(r.stderr, /bank: config:.*config\/defaults\.json/);
 
-  const roots = pathToFileURL(join(root, 'bin/infra/roots.mjs')).href;
+  const roots = pathToFileURL(join(root, 'bin/infra/roots.ts')).href;
   const c = spawnSync(process.execPath, ['--input-type=module', '-e', `await import(${JSON.stringify(roots)});`], { cwd: root, env, encoding: 'utf8', timeout: 15000 });
   assert.notEqual(c.status, 0);
   assert.match(c.stderr, /config\/defaults\.json missing or unparsable/);

@@ -1,9 +1,13 @@
 // Orca CLI infra: runs orca JSON calls with timeouts and parses their errors.
 import { execFile, execFileSync } from 'node:child_process';
-import { cfg } from './config.mjs';
+import { cfg } from './config.ts';
 
-/** @param {string} raw @returns {any} */
-function parseResult(raw) {
+interface OrcaOpts {
+  timeout?: number;
+  env?: NodeJS.ProcessEnv;
+}
+
+function parseResult(raw: string): any {
   let parsed = null;
   try {
     parsed = JSON.parse(raw);
@@ -13,8 +17,7 @@ function parseResult(raw) {
   return parsed && typeof parsed === 'object' && 'result' in parsed ? parsed.result : null;
 }
 
-/** @param {string} raw @returns {string} */
-function extractOrcaError(raw) {
+function extractOrcaError(raw: string): string {
   if (!raw.trim()) return '';
   try {
     const parsed = JSON.parse(raw);
@@ -25,8 +28,7 @@ function extractOrcaError(raw) {
   }
 }
 
-/** @param {string[]} args @param {{ timeout?: number, env?: NodeJS.ProcessEnv }} [opts] @returns {{ ok: true, result: any } | { ok: false, missing: boolean, message: string }} */
-export function orcaCall(args, { timeout = cfg('timeouts.orca_ms'), env } = {}) {
+export function orcaCall(args: string[], { timeout = cfg('timeouts.orca_ms'), env }: OrcaOpts = {}): { ok: true; result: any } | { ok: false; missing: boolean; message: string } {
   let raw = '';
   try {
     raw = execFileSync('orca', [...args, '--json'], {
@@ -37,7 +39,7 @@ export function orcaCall(args, { timeout = cfg('timeouts.orca_ms'), env } = {}) 
       maxBuffer: 1 << 28,
     });
   } catch (e) {
-    const err = /** @type {NodeJS.ErrnoException & { stdout?: string | Buffer, stderr?: string | Buffer }} */ (e);
+    const err = e as NodeJS.ErrnoException & { stdout?: string | Buffer; stderr?: string | Buffer };
     if (err.code === 'ENOENT') return { ok: false, missing: true, message: 'orca CLI not found on PATH' };
     const stdout = typeof err.stdout === 'string' ? err.stdout : err.stdout?.toString('utf8') ?? '';
     const stderr = typeof err.stderr === 'string' ? err.stderr : err.stderr?.toString('utf8') ?? '';
@@ -60,8 +62,7 @@ export function orcaCall(args, { timeout = cfg('timeouts.orca_ms'), env } = {}) 
   return { ok: true, result: 'result' in parsed ? parsed.result : parsed };
 }
 
-/** @param {string[]} args @param {{ timeout?: number, env?: NodeJS.ProcessEnv }} [opts] @returns {any} */
-export function orcaJson(args, { timeout = cfg('timeouts.orca_ms'), env } = {}) {
+export function orcaJson(args: string[], { timeout = cfg('timeouts.orca_ms'), env }: OrcaOpts = {}): any {
   let raw = '';
   try {
     raw = execFileSync('orca', [...args, '--json'], {
@@ -77,8 +78,7 @@ export function orcaJson(args, { timeout = cfg('timeouts.orca_ms'), env } = {}) 
   return parseResult(raw);
 }
 
-/** @param {string[]} args @param {{ timeout?: number, env?: NodeJS.ProcessEnv }} [opts] @returns {Promise<any>} */
-export function orcaJsonAsync(args, { timeout = cfg('timeouts.orca_ms'), env } = {}) {
+export function orcaJsonAsync(args: string[], { timeout = cfg('timeouts.orca_ms'), env }: OrcaOpts = {}): Promise<any> {
   return new Promise(resolve => {
     const child = execFile('orca', [...args, '--json'], {
       ...(env !== undefined ? { env } : {}),

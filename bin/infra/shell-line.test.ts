@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { commandsIn } from './shell-line.mjs';
+import { commandsIn } from './shell-line.ts';
 
 const cwd = '/repo';
 

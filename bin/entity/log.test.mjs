@@ -3,8 +3,8 @@ import assert from 'node:assert/strict';
 import { writeFileSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmp } from '../testkit.mjs';
-import { parse } from '../infra/frontmatter.mjs';
-import { today } from '../infra/time.mjs';
+import { parse } from '../infra/frontmatter.ts';
+import { today } from '../infra/time.ts';
 import { LOG_NAME_HEAD_RE, logSlug, logOpenMs, closedMs, setClosedFrontmatter, closeLogFile } from './log.mjs';
 
 test('LOG_NAME_HEAD_RE, logSlug, logOpenMs: <yyyy-mm-dd>-<hhmm>-<slug>.md', () => {

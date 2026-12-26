@@ -1,9 +1,9 @@
 // Backlog sync: closes backlog items whose landing PR has merged and refreshes the sync cache.
 import { existsSync } from 'node:fs';
-import { BANK } from '../../infra/roots.mjs';
-import { today } from '../../infra/time.mjs';
-import { prsByHead, defaultBranch, prCi } from '../../infra/gh.mjs';
-import { parse, setFm } from '../../infra/frontmatter.mjs';
+import { BANK } from '../../infra/roots.ts';
+import { today } from '../../infra/time.ts';
+import { prsByHead, defaultBranch, prCi } from '../../infra/gh.ts';
+import { parse, setFm } from '../../infra/frontmatter.ts';
 import { items, linkOf, closeItem, okId, ITEM_KEY_RE, resolveItemFile, isOpen, doneChecker, mutateItem, deriveLane, intentOf } from '../../entity/backlog.mjs';
 import { appendAction } from '../../entity/action-ledger.mjs';
 import { readSyncCache, writeSyncCache, syncKey } from '../../entity/cache.mjs';

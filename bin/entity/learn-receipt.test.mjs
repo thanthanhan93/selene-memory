@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync, statSync } from 'node:fs';
 import { tmp } from '../testkit.mjs';
-import { today } from '../infra/time.mjs';
+import { today } from '../infra/time.ts';
 import { LEARN_RECEIPT_VERSION, readReceipt, receiptPath, writeReceipt } from './learn-receipt.mjs';
 
 test('writeReceipt and readReceipt round-trip valid empty receipt and distinguish missing', () => {

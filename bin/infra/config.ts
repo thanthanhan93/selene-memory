@@ -3,25 +3,29 @@ import { readFileSync } from 'node:fs';
 
 export const DAY_MS = 864e5;
 
-/** @type {Record<string, any>} */
-let FILE;
+interface ConfigEntry {
+  default: string | number;
+  env?: string;
+}
 
-/** @param {unknown} s */
-const oneLine = (s) => String(s).replace(/\s*[\r\n]+\s*/g, ' ');
+type ConfigFile = Record<string, Record<string, ConfigEntry>>;
 
-function load() {
+let FILE: ConfigFile | undefined;
+
+const oneLine = (s: unknown) => String(s).replace(/\s*[\r\n]+\s*/g, ' ');
+
+function load(): ConfigFile {
   if (FILE) return FILE;
   try {
     FILE = JSON.parse(readFileSync(new URL('../../config/defaults.json', import.meta.url), 'utf8'));
   } catch (e) {
-    const err = /** @type {{ message?: string }} */ (e);
+    const err = e as { message?: string };
     throw new Error(`bank: config/defaults.json missing or unparsable: ${oneLine(err?.message ?? err)}`);
   }
   return FILE;
 }
 
-/** @param {string} key */
-function entry(key) {
+function entry(key: string): ConfigEntry {
   const file = load();
   const [group, name, ...rest] = String(key).split('.');
   const leaf = rest.length === 0 && Object.hasOwn(file, group) && Object.hasOwn(file[group], name) ? file[group][name] : undefined;
@@ -31,8 +35,7 @@ function entry(key) {
   return leaf;
 }
 
-/** @param {string} key @param {NodeJS.ProcessEnv} [env] */
-export function cfg(key, env = process.env) {
+export function cfg(key: string, env: NodeJS.ProcessEnv = process.env): any {
   const { default: dflt, env: name } = entry(key);
   const raw = env[name];
   if (typeof dflt === 'number') {
@@ -43,7 +46,6 @@ export function cfg(key, env = process.env) {
   return typeof raw === 'string' && raw !== '' ? raw : dflt;
 }
 
-/** @param {string} key */
-export function cfgDefault(key) {
+export function cfgDefault(key: string): any {
   return entry(key).default;
 }

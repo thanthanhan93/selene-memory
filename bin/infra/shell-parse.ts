@@ -3,14 +3,11 @@ const DOUBLE_QUOTE_ESCAPES = new Set(['"', '\\', '$', '`', '\n', '\r']);
 const HEREDOC_RE = /^(-?)[ \t]*(?:'([^']+)'|"([^"]+)"|\\([^\s;&|<>]+)|([A-Za-z_][A-Za-z0-9_-]*))/;
 const HEREDOC_TOKEN_RE = /^__HEREDOC_(\d+)__$/;
 
-/** @param {string} s */
-function extractHeredocs(s) {
+function extractHeredocs(s: string) {
   const lines = String(s ?? '').split(/\r?\n/);
-  const out = [];
-  /** @type {string[]} */
-  const heredocs = [];
-  /** @type {{ idx: number, delim?: string, stripTabs: boolean, lines: string[] }[]} */
-  const pending = [];
+  const out: string[] = [];
+  const heredocs: string[] = [];
+  const pending: { idx: number; delim?: string; stripTabs: boolean; lines: string[] }[] = [];
   let quote = '', esc = false;
   for (const line of lines) {
     if (pending.length > 0) {
@@ -61,17 +58,14 @@ function extractHeredocs(s) {
   return { text: out.join('\n'), heredocs };
 }
 
-/** @param {string} cmd */
-export function splitCommandSegments(cmd) {
+export function splitCommandSegments(cmd: string) {
   const { text: s, heredocs } = extractHeredocs(cmd);
-  /** @type {{ tokens: string[], op: string }[]} */
-  const segments = [{ tokens: [], op: '' }];
+  const segments: { tokens: string[]; op: string }[] = [{ tokens: [], op: '' }];
   let cur = '', quote = '', esc = false;
   const pushToken = () => {
     if (cur) { segments[segments.length - 1].tokens.push(cur); cur = ''; }
   };
-  /** @param {string} op */
-  const startNext = op => {
+  const startNext = (op: string) => {
     pushToken();
     if (segments[segments.length - 1].tokens.length) segments.push({ tokens: [], op });
     else segments[segments.length - 1].op = op;
@@ -110,14 +104,12 @@ export function splitCommandSegments(cmd) {
     cur += ch;
   }
   pushToken();
-  /** @type {Record<string, string>} */
-  const assignments = {};
+  const assignments: Record<string, string> = {};
   const parsed = segments
     .filter(seg => seg.tokens.length > 0)
     .map(seg => {
       let heredocIdx = -1;
-      /** @type {string[]} */
-      const filtered = [];
+      const filtered: string[] = [];
       for (const t of seg.tokens) {
         const m = t.match(HEREDOC_TOKEN_RE);
         if (m) heredocIdx = Number(m[1]);
@@ -135,12 +127,10 @@ export function splitCommandSegments(cmd) {
   return { segments: parsed, heredocs, assignments };
 }
 
-/** The word a command token stands for: every `$VAR` / `${VAR}` inside the token replaced by the value a VAR= assignment earlier in the same command holds (resolved transitively, iteratively), `${VAR:-default}` by the value or the default, and a variable with no tracked assignment left literal; the token itself when it has no `$`.
- * @param {string} token @param {Record<string, string> | Map<string, string>} [assignments] */
-export function resolveToken(token, assignments = {}) {
-  const read = (/** @type {string} */ name) => (assignments instanceof Map ? assignments.get(name) : assignments[name]);
-  /** @type {Set<string>} */
-  const seen = new Set();
+/** The word a command token stands for: every `$VAR` / `${VAR}` inside the token replaced by the value a VAR= assignment earlier in the same command holds (resolved transitively, iteratively), `${VAR:-default}` by the value or the default, and a variable with no tracked assignment left literal; the token itself when it has no `$`. */
+export function resolveToken(token: string, assignments: Record<string, string> | Map<string, string> = {}) {
+  const read = (name: string) => (assignments instanceof Map ? assignments.get(name) : assignments[name]);
+  const seen = new Set<string>();
   let cur = String(token ?? '');
   while (cur.includes('$')) {
     if (seen.has(cur)) return cur;
@@ -160,8 +150,7 @@ export function resolveToken(token, assignments = {}) {
   return cur;
 }
 
-/** @param {string[]} tokens @param {string} name */
-export function readFlag(tokens, name) {
+export function readFlag(tokens: string[], name: string) {
   for (let i = 0; i < tokens.length; i++) {
     if (tokens[i] === name && i + 1 < tokens.length) return tokens[i + 1];
     if (tokens[i].startsWith(`${name}=`)) return tokens[i].slice(name.length + 1);
@@ -169,7 +158,6 @@ export function readFlag(tokens, name) {
   return '';
 }
 
-/** @param {string[]} tokens @param {string} name */
-export function hasFlag(tokens, name) {
+export function hasFlag(tokens: string[], name: string) {
   return tokens.some(t => t === name || t.startsWith(`${name}=`));
 }

@@ -1,7 +1,7 @@
 // Group proposals: handles the explain, decide and proposals subcommands.
 import { readFileSync } from 'node:fs';
-import { BANK } from '../../infra/roots.mjs';
-import { usageError } from '../../infra/help.mjs';
+import { BANK } from '../../infra/roots.ts';
+import { usageError } from '../../infra/help.ts';
 import {
   PROPOSAL_STATUSES,
   explainProposals,

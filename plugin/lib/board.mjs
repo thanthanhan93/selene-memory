@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
-import { BANK } from '../../bin/infra/roots.mjs';
-import { cfg } from '../../bin/infra/config.mjs';
+import { BANK } from '../../bin/infra/roots.ts';
+import { cfg } from '../../bin/infra/config.ts';
 import { okId } from '../../bin/entity/backlog.mjs';
 import { readGroups } from '../../bin/entity/group-memory.mjs';
 import { invalid } from './clip.mjs';

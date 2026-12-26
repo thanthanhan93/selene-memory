@@ -1,9 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { SECRET_PATTERNS, secretHits } from './secrets.mjs';
+import { SECRET_PATTERNS, secretHits } from './secrets.ts';
 
-/** @param {string} label @returns {RegExp} */
-const pat = label => /** @type {[string, RegExp]} */ (SECRET_PATTERNS.find(([l]) => l === label))[1];
+const pat = (label: string): RegExp => (SECRET_PATTERNS.find(([l]) => l === label) as [string, RegExp])[1];
 
 const S = {
   'aws key': ['AK', 'IA', 'ABCD1234EFGH5678'].join(''),
@@ -49,8 +48,7 @@ for (const [label, sample] of Object.entries(NEAR)) {
   });
 }
 
-/** @param {string} s */
-const envRule = s => SECRET_PATTERNS.some(([l, re]) => l === 'env assignment' && re.test(s));
+const envRule = (s: string) => SECRET_PATTERNS.some(([l, re]) => l === 'env assignment' && re.test(s));
 
 test('secrets: env assignment flags env-style secret assignments', () => {
   const pw = 'fakepw1', tok = 'faketok1';

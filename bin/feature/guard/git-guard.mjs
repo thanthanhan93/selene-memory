@@ -1,8 +1,8 @@
 // Git guard hook: denies or reminds on git commands that break bank rules.
-import { commandsIn } from '../../infra/shell-line.mjs';
-import { prsByHead } from '../../infra/gh.mjs';
-import { git, project } from '../../infra/git.mjs';
-import { say } from '../../infra/hook.mjs';
+import { commandsIn } from '../../infra/shell-line.ts';
+import { prsByHead } from '../../infra/gh.ts';
+import { git, project } from '../../infra/git.ts';
+import { say } from '../../infra/hook.ts';
 import { claimedBy, KINDS } from '../../entity/backlog.mjs';
 
 /** @typedef {{ verb: string, args: string[], dir: string, source?: string }} GitCall one git command and the directory it runs in; `source`: its arguments as written, when it was found by matching text */

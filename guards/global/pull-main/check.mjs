@@ -1,4 +1,4 @@
-import { commandsIn } from '../../../bin/infra/shell-line.mjs';
+import { commandsIn } from '../../../bin/infra/shell-line.ts';
 
 const MERGE_TEXT = /(?:^|[;&|])\s*(?:gh|gh-axi)\s+pr\s+merge\b/;
 

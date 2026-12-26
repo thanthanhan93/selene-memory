@@ -1,6 +1,6 @@
 // Command descriptor for `bank check`.
 import { checkWithFixtures } from '../feature/bank/check.mjs';
-import { usageError } from '../infra/help.mjs';
+import { usageError } from '../infra/help.ts';
 
 export default {
   needsBank: 1,

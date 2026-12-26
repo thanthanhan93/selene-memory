@@ -6,8 +6,14 @@ import { basename, resolve } from 'node:path';
  * `words`: the command without quotes, redirects and git options before the subcommand; empty when only `text` is known;
  * `text`: its source with its heredocs; `inert`: that text is only data, else the caller matches it with a text rule;
  * `dir`: where it runs, the starting directory when that cannot be told; `stdin`: what feeds it.
- * @typedef {{ words: string[], text: string, dir: string, inert: boolean, stdin: '' | 'data' | 'file' }} Command
  */
+export interface Command {
+  words: string[];
+  text: string;
+  dir: string;
+  inert: boolean;
+  stdin: '' | 'data' | 'file';
+}
 
 const INERT = new Set(('echo printf cat head tail wc cut tr uniq sort grep rg sed awk jq diff ls rm mkdir touch cd pwd date sleep true false : test [ [[ exit gh gh-axi bank '
   + 'git-add git-branch git-checkout git-commit git-diff git-fetch git-grep git-log git-ls-files git-merge git-pull git-push git-reset git-restore git-rev-parse git-rm git-show git-stash git-status git-switch git-tag git-worktree').split(' '));
@@ -20,20 +26,14 @@ const EXECUTES = new RegExp([
 const KEYWORD = /(?:if|then|elif|else|fi|while(?!\s+(?:true|:)\s*;)|until|do|done|time|!|\{|\})(?=[\s;&|)]|$)|[\w-]+ ?\(\)(?=\s*\{)/y;
 const REDIRECT = /\d*(&>>?|<<<|<<-?|<>|[<>]&|>>|>\||[<>])(?!\()[ \t]*/y;
 
-/** @param {string} text @param {string} dir @returns {Command} */
-const whole = (text, dir) => ({ words: [], text, dir, inert: false, stdin: '' });
+const whole = (text: string, dir: string): Command => ({ words: [], text, dir, inert: false, stdin: '' });
 
-/** @param {string} line @param {string} cwd @returns {Command[]} throws on syntax it does not know */
-function split(line, cwd) {
-  /** @type {Command[]} */
-  const found = [];
-  /** @type {{ command: Command, end: string, tabs: string, quoted: boolean }[]} */
-  const heredocs = [];
+function split(line: string, cwd: string): Command[] {
+  const found: Command[] = [];
+  const heredocs: { command: Command; end: string; tabs: string; quoted: boolean }[] = [];
   let i = 0, writes = false, runs = false, piped = false;
-  /** @returns {never} */
-  const fail = () => { throw new Error('unknown shell syntax'); };
-  /** @param {RegExp} re */
-  const eat = re => {
+  const fail = (): never => { throw new Error('unknown shell syntax'); };
+  const eat = (re: RegExp) => {
     re.lastIndex = i;
     const m = re.exec(line);
     if (m) i = re.lastIndex;
@@ -41,8 +41,7 @@ function split(line, cwd) {
   };
   const blank = () => { eat(/(?:[ \t]|\\\n)*(?:#[^\n]*)?/y); };
 
-  /** @param {string | null} dir where a `$(...)` in the word runs */
-  const word = dir => {
+  const word = (dir: string | null): string => {
     const start = i;
     let text = '', quoted = false;
     for (;;) {
@@ -67,8 +66,7 @@ function split(line, cwd) {
     }
   };
 
-  /** @param {string | null} dir null when it cannot be told @param {string} close */
-  const list = (dir, close) => {
+  const list = (dir: string | null, close: string): void => {
     let before = ';', block = false, unsure = false;
     for (;;) {
       blank();
@@ -81,8 +79,7 @@ function split(line, cwd) {
       const group = !!eat(/\(/y);
       piped ||= before === '|' && (opened || group);
       if (group) { list(dir, ')'); blank(); }
-      /** @type {Command} */
-      const command = { words: [], text: '', dir: dir ?? cwd, inert: false, stdin: before === '|' ? 'data' : '' };
+      const command: Command = { words: [], text: '', dir: dir ?? cwd, inert: false, stdin: before === '|' ? 'data' : '' };
       let start = i, write = false;
       for (; !/^(?:$|[\n;|)]|&(?!>))/.test(line.slice(i, i + 2)); blank()) {
         const redirect = eat(REDIRECT);
@@ -138,15 +135,13 @@ function split(line, cwd) {
   return dataMayRun ? [...found, whole(line, cwd)] : found;
 }
 
-/** @param {string | null} from @param {string} path */
-function directory(from, path) {
+function directory(from: string | null, path: string): string | null {
   const to = (path ?? '').replace(/^~(?=\/|$)/, process.env.HOME ?? '~'), dir = resolve(from ?? '/', to);
   try { return path && (from || to.startsWith('/')) && statSync(dir).isDirectory() ? dir : null; } catch { return null; }
 }
 
 /** The commands `line` runs when started in `cwd`. The whole line comes back as text too when data in it may run (piped into a program, or written to a file next to one),
- * and alone when it holds syntax `split` does not know.
- * @param {string} line @param {string} cwd @returns {Command[]} */
-export function commandsIn(line, cwd) {
+ * and alone when it holds syntax `split` does not know. */
+export function commandsIn(line: string, cwd: string): Command[] {
   try { return split(line, cwd); } catch { return [whole(line, cwd)]; }
 }

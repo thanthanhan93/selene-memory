@@ -5,7 +5,7 @@ import { dirname, join } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { pathToFileURL } from 'node:url';
 import { g, mkrepo, note, put, snapshotTree, tmp } from '../../testkit.mjs';
-import { HOME } from '../../infra/roots.mjs';
+import { HOME } from '../../infra/roots.ts';
 import { orcaClaudeProfilesDir } from './setup-pstack.mjs';
 import { ROOT_DIR, callerConfig, claudeEnv, run, seedAgyPstack, seedPinnedPstack, tmp as setupTmp } from './setup-helpers.mjs';
 

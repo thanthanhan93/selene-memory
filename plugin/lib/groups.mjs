@@ -1,5 +1,5 @@
 import { basename } from 'node:path';
-import { BANK } from '../../bin/infra/roots.mjs';
+import { BANK } from '../../bin/infra/roots.ts';
 import { readGroups } from '../../bin/entity/group-memory.mjs';
 
 /** The group whose repo list holds a project (matched by repo folder name), or '' when the project belongs to none. Pass `groups` when the caller already read them. */

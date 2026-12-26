@@ -1,12 +1,12 @@
 // Session log list entity: the one owner of recent session log entries and lines.
 import { statSync } from 'node:fs';
 import { join } from 'node:path';
-import { BANK } from '../infra/roots.mjs';
-import { project } from '../infra/git.mjs';
-import { dirs, mds, load2 } from '../infra/fs.mjs';
-import { ageText, day, clock } from '../infra/time.mjs';
+import { BANK } from '../infra/roots.ts';
+import { project } from '../infra/git.ts';
+import { dirs, mds, load2 } from '../infra/fs.ts';
+import { ageText, day, clock } from '../infra/time.ts';
 import { logSlug, logOpenMs, closedMs } from './log.mjs';
-import { DAY_MS } from '../infra/config.mjs';
+import { DAY_MS } from '../infra/config.ts';
 
 /** @typedef {{ t: number, f: string, run: string, openMs: number, closedMs: number, mtimeMs: number }} RecentEntry */
 /** @param {number} days */

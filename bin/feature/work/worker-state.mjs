@@ -1,11 +1,11 @@
 // Worker state: derives Orca worker states and flags from ledger rows, backlog items and Orca.
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { BANK } from '../../infra/roots.mjs';
-import { cfg } from '../../infra/config.mjs';
-import { writeAtomic } from '../../infra/fs.mjs';
-import { orcaJsonAsync } from '../../infra/orca.mjs';
-import { DATE_RE } from '../../infra/time.mjs';
+import { BANK } from '../../infra/roots.ts';
+import { cfg } from '../../infra/config.ts';
+import { writeAtomic } from '../../infra/fs.ts';
+import { orcaJsonAsync } from '../../infra/orca.ts';
+import { DATE_RE } from '../../infra/time.ts';
 import { cacheRoot, initCacheDir } from '../../entity/cache.mjs';
 import { items as readBacklogItems, claimedBy, worktreeBranch } from '../../entity/backlog.mjs';
 import { readActions } from '../../entity/action-ledger.mjs';

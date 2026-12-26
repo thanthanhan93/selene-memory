@@ -1,8 +1,8 @@
 // Note entity: the one owner of knowledge note paths, invalid-fact rules and fact sources.
 import { join } from 'node:path';
 import { realpathSync, lstatSync } from 'node:fs';
-import { BANK } from '../infra/roots.mjs';
-import { mdsDeep } from '../infra/fs.mjs';
+import { BANK } from '../infra/roots.ts';
+import { mdsDeep } from '../infra/fs.ts';
 
 export const notesRoot = (bank = BANK) => join(bank, 'knowledge');
 const noteDir = scope => join(notesRoot(), scope);

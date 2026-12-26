@@ -60,9 +60,11 @@ export const EXPORT_ALLOWLIST = [
   { file: 'bin/feature/group/learn.mjs', name: 'learnGroup', reason: 'test drives single-group learn flow directly' },
   { file: 'bin/feature/setup/setup-pstack.mjs', name: 'orcaClaudeProfilesDir', reason: 'test checks ORCA_USER_DATA_PATH override' },
   { file: 'bin/feature/work/ledger.mjs', name: 'formatLedgerLines', reason: 'test checks ledger column and empty-state formatting' },
-  { file: 'bin/infra/config.mjs', name: 'cfgDefault', reason: 'not used in its own file; kept next to config.mjs entry() so tests read defaults.json through one owner' },
-  { file: 'bin/infra/lock.mjs', name: 'refreshLock', reason: 'tools/ask-gemini refreshes its lock heartbeat through it' },
-  { file: 'bin/infra/secrets.mjs', name: 'SECRET_PATTERNS', reason: 'test looks up individual regex patterns by label' },
+  { file: 'bin/infra/config.ts', name: 'cfgDefault', reason: 'not used in its own file; kept next to config.ts entry() so tests read defaults.json through one owner' },
+  { file: 'bin/infra/help.ts', name: 'CommandHelp', reason: 'bin/registry.mjs JSDoc import types the COMMANDS descriptors' },
+  { file: 'bin/infra/lock.ts', name: 'refreshLock', reason: 'tools/ask-gemini refreshes its lock heartbeat through it' },
+  { file: 'bin/infra/secrets.ts', name: 'SECRET_PATTERNS', reason: 'test looks up individual regex patterns by label' },
+  { file: 'bin/infra/shell-line.ts', name: 'Command', reason: 'guards/global/tool-cap-block/caps.mjs JSDoc import types its readsFile helper' },
 ];
 
 const toPosix = p => p.split(sep).join('/');

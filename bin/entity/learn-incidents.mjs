@@ -2,9 +2,9 @@
 import { createHash } from 'node:crypto';
 import { chmodSync, existsSync, mkdirSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
-import { cfg } from '../infra/config.mjs';
-import { writeAtomic } from '../infra/fs.mjs';
-import { withLock } from '../infra/lock.mjs';
+import { cfg } from '../infra/config.ts';
+import { writeAtomic } from '../infra/fs.ts';
+import { withLock } from '../infra/lock.ts';
 import { cacheRoot, initCacheDir } from './cache.mjs';
 
 export const INCIDENT_VERSION = 1;

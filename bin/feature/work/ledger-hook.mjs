@@ -1,10 +1,10 @@
 // Ledger hook: reads dispatch and outcome hook events and records ledger rows.
 import { existsSync } from 'node:fs';
-import { BANK } from '../../infra/roots.mjs';
+import { BANK } from '../../infra/roots.ts';
 import { writeSpawningMarker } from '../../entity/role-map.mjs';
-import { hasFlag, splitCommandSegments } from '../../infra/shell-parse.mjs';
-import { usageError } from '../../infra/help.mjs';
-import { readStdin } from '../../infra/stdin.mjs';
+import { hasFlag, splitCommandSegments } from '../../infra/shell-parse.ts';
+import { usageError } from '../../infra/help.ts';
+import { readStdin } from '../../infra/stdin.ts';
 import { handleLeadPrompt, handleSubagentDispatch, handleSubagentStart, handleSubagentStop, handleSessionStop } from './ledger-subagent.mjs';
 import { handleOrcaAgentLaunch, handleOrcaWorkerDone, handleOrcaWorkerStart, handlePrOpen, isOrcaCli, parseOrcaWorkerStartOutputs, startFailureFromText } from './ledger-orca.mjs';
 

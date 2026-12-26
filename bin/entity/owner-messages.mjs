@@ -1,9 +1,9 @@
 // Owner messages entity: the one owner of reading owner messages from the Claude, opencode and agy stores.
 import { readFileSync, readdirSync, statSync } from 'node:fs';
 import { join } from 'node:path';
-import { HOME } from '../infra/roots.mjs';
-import { cfg } from '../infra/config.mjs';
-import { opencodeDbPath } from '../infra/opencode-db.mjs';
+import { HOME } from '../infra/roots.ts';
+import { cfg } from '../infra/config.ts';
+import { opencodeDbPath } from '../infra/opencode-db.ts';
 import { orcaClaudeProfilesDir } from './bot.mjs';
 
 const claudeProjectsDir = () => join(cfg('paths.claude_config_dir') || join(HOME, '.claude'), 'projects');

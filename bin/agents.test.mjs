@@ -2,8 +2,8 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { ROOT } from './infra/roots.mjs';
-import { parse } from './infra/frontmatter.mjs';
+import { ROOT } from './infra/roots.ts';
+import { parse } from './infra/frontmatter.ts';
 import { ROLES } from './entity/role-map.mjs';
 import { parseModels, PSTACK_MODELS_REL, DISPATCH_REL } from './entity/pstack-models.mjs';
 

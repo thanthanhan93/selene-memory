@@ -2,11 +2,11 @@
 import { rmSync, existsSync, writeFileSync, openSync, fstatSync, readSync, closeSync, readFileSync, readdirSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { BANK } from '../../infra/roots.mjs';
-import { project } from '../../infra/git.mjs';
-import { say, stopBlock } from '../../infra/hook.mjs';
+import { BANK } from '../../infra/roots.ts';
+import { project } from '../../infra/git.ts';
+import { say, stopBlock } from '../../infra/hook.ts';
 import { botRoleFromCwd, isValidHandle, isWorkerRole, markWorkerSession, orcaTerminalHandle, parseLeadKickoff, readRoleEntry, readSessionRoles, writeRoleEntry } from '../../entity/role-map.mjs';
-import { cfg } from '../../infra/config.mjs';
+import { cfg } from '../../infra/config.ts';
 const CTX_TAIL = 1 << 20;
 const TURN_EVENTS = new Set(['UserPromptSubmit', 'opencode']);
 const COMPACT_NOTE = 'Leave out of the summary any context size or token count and any advice to run /handoff or /compact taken from a "Context <N>k tokens" warning: it measured the context before this compaction.\n';

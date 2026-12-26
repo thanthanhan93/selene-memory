@@ -4,10 +4,10 @@ import { basename, join } from 'node:path';
 import { readGuards, checkFile } from '../../entity/guard.mjs';
 import { readSignals } from '../../entity/guard-signal.mjs';
 import { findGuard, tally, byVersion, eventsOf } from '../../entity/guard-view.mjs';
-import { BANK, NO_BANK, ROOT } from '../../infra/roots.mjs';
-import { load2 } from '../../infra/fs.mjs';
-import { one } from '../../infra/util.mjs';
-import { usageError } from '../../infra/help.mjs';
+import { BANK, NO_BANK, ROOT } from '../../infra/roots.ts';
+import { load2 } from '../../infra/fs.ts';
+import { one } from '../../infra/util.ts';
+import { usageError } from '../../infra/help.ts';
 
 const USAGE = 'usage: bank guard show <id> [--scope <scope>]';
 /** @typedef {ReturnType<typeof readGuards>[number]} Guard */

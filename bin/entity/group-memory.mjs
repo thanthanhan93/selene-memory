@@ -2,12 +2,12 @@
 import { randomUUID } from 'node:crypto';
 import { chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, writeFileSync, appendFileSync, renameSync, realpathSync, rmSync } from 'node:fs';
 import { basename, dirname, join, resolve, sep } from 'node:path';
-import { BANK } from '../infra/roots.mjs';
-import { cfg } from '../infra/config.mjs';
-import { load2, writeAtomic } from '../infra/fs.mjs';
-import { withLock } from '../infra/lock.mjs';
-import { repoRoot } from '../infra/git.mjs';
-import { readJson } from '../infra/util.mjs';
+import { BANK } from '../infra/roots.ts';
+import { cfg } from '../infra/config.ts';
+import { load2, writeAtomic } from '../infra/fs.ts';
+import { withLock } from '../infra/lock.ts';
+import { repoRoot } from '../infra/git.ts';
+import { readJson } from '../infra/util.ts';
 import { initCacheDir, cacheRoot } from './cache.mjs';
 
 export const groupsRoot = (bank = BANK) => join(bank, 'groups');

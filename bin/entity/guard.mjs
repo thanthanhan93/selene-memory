@@ -2,9 +2,9 @@
 import { join } from 'node:path';
 import { readFileSync, existsSync } from 'node:fs';
 import { createHash } from 'node:crypto';
-import { ROOT } from '../infra/roots.mjs';
-import { dirs } from '../infra/fs.mjs';
-import { parse } from '../infra/frontmatter.mjs';
+import { ROOT } from '../infra/roots.ts';
+import { dirs } from '../infra/fs.ts';
+import { parse } from '../infra/frontmatter.ts';
 
 export const GUARD_FILE = 'GUARD.md';
 export const CELLS = { 'prompt-submit': ['block', 'inject'], 'before-tool': ['block'], 'after-tool': ['inject'], 'pre-compact': ['block'], 'subagent-start': ['inject'] };

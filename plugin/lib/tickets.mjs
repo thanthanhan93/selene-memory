@@ -1,5 +1,5 @@
 import { existsSync } from 'node:fs';
-import { BANK } from '../../bin/infra/roots.mjs';
+import { BANK } from '../../bin/infra/roots.ts';
 import { projectList } from '../../bin/entity/project.mjs';
 import { bdir, deriveLane, doneChecker, items } from '../../bin/entity/backlog.mjs';
 import { readSyncCache, syncKey } from '../../bin/entity/cache.mjs';

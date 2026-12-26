@@ -4,10 +4,10 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { CHECK_FILES, FIXTURE_NAME_RE, checkFile } from '../../entity/guard.mjs';
 import { hasMatch, matchError, matchGuard } from '../../entity/guard-match.mjs';
-import { cfg } from '../../infra/config.mjs';
-import { redact } from '../../infra/secrets.mjs';
-import { one, readJson } from '../../infra/util.mjs';
-import { spawnDetached } from '../../infra/detach.mjs';
+import { cfg } from '../../infra/config.ts';
+import { redact } from '../../infra/secrets.ts';
+import { one, readJson } from '../../infra/util.ts';
+import { spawnDetached } from '../../infra/detach.ts';
 
 export const checkTimeoutMs = () => cfg('timeouts.guard_check_ms');
 

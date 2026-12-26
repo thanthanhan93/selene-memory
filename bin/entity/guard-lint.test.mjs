@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as lint from './guard-lint.mjs';
 import { guardProblems, folderProblems } from './guard-lint.mjs';
-import { today } from '../infra/time.mjs';
+import { today } from '../infra/time.ts';
 
 const R = 'guards/global/no-force-push';
 /** @param {Record<string, unknown>} [o] @returns {Record<string, unknown>} */

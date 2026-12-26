@@ -2,15 +2,15 @@
 import { existsSync, readdirSync, mkdirSync, writeFileSync, rmSync, linkSync, unlinkSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { randomUUID } from 'node:crypto';
-import { BANK } from '../infra/roots.mjs';
-import { branch, worktrees } from '../infra/git.mjs';
+import { BANK } from '../infra/roots.ts';
+import { branch, worktrees } from '../infra/git.ts';
 import { cacheRoot, initCacheDir, readSyncCache, syncKey } from './cache.mjs';
 import { overviewPath } from './note.mjs';
-import { isDir, load2, load, clip, writeAtomic } from '../infra/fs.mjs';
-import { FM_RE, parse, setFm } from '../infra/frontmatter.mjs';
-import { withLock } from '../infra/lock.mjs';
-import { ageText, today, clock } from '../infra/time.mjs';
-import { cfg, DAY_MS } from '../infra/config.mjs';
+import { isDir, load2, load, clip, writeAtomic } from '../infra/fs.ts';
+import { FM_RE, parse, setFm } from '../infra/frontmatter.ts';
+import { withLock } from '../infra/lock.ts';
+import { ageText, today, clock } from '../infra/time.ts';
+import { cfg, DAY_MS } from '../infra/config.ts';
 
 
 const COLORS = ['teal', 'indigo', 'amber', 'rose', 'sky', 'lime', 'violet', 'orange', 'cyan', 'pink', 'emerald', 'purple'];

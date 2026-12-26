@@ -1,9 +1,9 @@
 // Bot entity: the one owner of bot config, Orca bot paths and rendered bot souls.
 import { existsSync, lstatSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { basename, join, resolve } from 'node:path';
-import { cfg } from '../infra/config.mjs';
-import { bodyOf, parse } from '../infra/frontmatter.mjs';
-import { HOME, ROOT } from '../infra/roots.mjs';
+import { cfg } from '../infra/config.ts';
+import { bodyOf, parse } from '../infra/frontmatter.ts';
+import { HOME, ROOT } from '../infra/roots.ts';
 
 export const BOTS = [
   { name: 'reviewer', title: 'Reviewer', behaviour: 'prompts/agents/reviewer.md' },

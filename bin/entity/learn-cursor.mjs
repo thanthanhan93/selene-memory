@@ -2,7 +2,7 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { join } from 'node:path';
-import { writeAtomic } from '../infra/fs.mjs';
+import { writeAtomic } from '../infra/fs.ts';
 import { cacheRoot, initCacheDir } from './cache.mjs';
 
 const MAX_SEEN = 5000;

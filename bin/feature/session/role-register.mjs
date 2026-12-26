@@ -1,8 +1,8 @@
 // Role register command: records a terminal handle's role and optional item in the role map.
-import { BANK } from '../../infra/roots.mjs';
+import { BANK } from '../../infra/roots.ts';
 import { okId } from '../../entity/backlog.mjs';
 import { ROLES, isValidHandle, roleMode, writeRoleEntry } from '../../entity/role-map.mjs';
-import { usageError } from '../../infra/help.mjs';
+import { usageError } from '../../infra/help.ts';
 
 const ROLE_REGISTER_USAGE = `usage: bank role-register --terminal <handle> --role <${ROLES.join('|')}> [--item <id>]`;
 

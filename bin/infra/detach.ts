@@ -15,17 +15,10 @@ const ENV_ALLOW_PREFIXES = Object.freeze([
   'NINEROUTER_', 'OLLAMA_', 'SA_', 'ANTIGRAVITY_', 'AGY', 'OPENCODE', 'AWS_', 'GOOGLE_', 'GEMINI_',
 ]);
 
-/** @param {string} name */
-const allowed = name => ENV_ALLOW_NAMES.includes(name) || ENV_ALLOW_PREFIXES.some(p => name.startsWith(p));
+const allowed = (name: string) => ENV_ALLOW_NAMES.includes(name) || ENV_ALLOW_PREFIXES.some(p => name.startsWith(p));
 
-/**
- * @param {NodeJS.ProcessEnv} [source]
- * @param {Record<string, string | undefined>} [extra]
- * @returns {NodeJS.ProcessEnv}
- */
-function allowedEnv(source = process.env, extra = {}) {
-  /** @type {NodeJS.ProcessEnv} */
-  const out = {};
+function allowedEnv(source: NodeJS.ProcessEnv = process.env, extra: Record<string, string | undefined> = {}): NodeJS.ProcessEnv {
+  const out: NodeJS.ProcessEnv = {};
   for (const [k, v] of Object.entries(source)) if (v !== undefined && allowed(k)) out[k] = v;
   const tag = process.env[RUN_ID_ENV];
   if (tag !== undefined && out[RUN_ID_ENV] === undefined) out[RUN_ID_ENV] = tag;
@@ -35,23 +28,19 @@ function allowedEnv(source = process.env, extra = {}) {
   return out;
 }
 
-/**
- * @typedef {{ cwd?: string, env?: NodeJS.ProcessEnv, extraEnv?: Record<string, string | undefined>, stdio?: import('node:child_process').StdioOptions, spawnFn?: typeof spawn }} DetachOpts
- * @param {string} cmd
- * @param {string[]} args
- * @param {DetachOpts} [opts]
- */
-export function spawnDetached(cmd, args, { cwd, env, extraEnv, stdio = 'ignore', spawnFn = spawn } = {}) {
+interface DetachOpts {
+  cwd?: string;
+  env?: NodeJS.ProcessEnv;
+  extraEnv?: Record<string, string | undefined>;
+  stdio?: import('node:child_process').StdioOptions;
+  spawnFn?: typeof spawn;
+}
+
+export function spawnDetached(cmd: string, args: string[], { cwd, env, extraEnv, stdio = 'ignore', spawnFn = spawn }: DetachOpts = {}) {
   return spawnFn(cmd, args, { ...(cwd ? { cwd } : {}), detached: true, stdio, env: allowedEnv(env ?? process.env, extraEnv) });
 }
 
-/**
- * @param {string} cmd
- * @param {string[]} args
- * @param {DetachOpts & { input?: string, onError?: (e: Error) => void }} [opts]
- * @returns {import('node:child_process').ChildProcess | null}
- */
-export function detachBg(cmd, args, { input, onError = () => {}, stdio, ...rest } = {}) {
+export function detachBg(cmd: string, args: string[], { input, onError = () => {}, stdio, ...rest }: DetachOpts & { input?: string; onError?: (e: Error) => void } = {}): import('node:child_process').ChildProcess | null {
   try {
     const c = spawnDetached(cmd, args, { ...rest, stdio: stdio ?? (input !== undefined ? ['pipe', 'ignore', 'ignore'] : 'ignore') });
     c.on('error', onError);
@@ -61,5 +50,5 @@ export function detachBg(cmd, args, { input, onError = () => {}, stdio, ...rest 
     }
     c.unref?.();
     return c;
-  } catch (e) { onError(/** @type {Error} */ (e)); return null; }
+  } catch (e) { onError(e as Error); return null; }
 }

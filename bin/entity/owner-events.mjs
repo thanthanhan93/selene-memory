@@ -2,7 +2,7 @@
 import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { writeAtomic } from '../infra/fs.mjs';
+import { writeAtomic } from '../infra/fs.ts';
 import { cacheRoot, initCacheDir } from './cache.mjs';
 
 export const OWNER_EVENT_VERSION = 1;

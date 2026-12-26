@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { ROOT } from '../infra/roots.mjs';
+import { ROOT } from '../infra/roots.ts';
 import { tmp, put } from '../testkit.mjs';
 import { parseModels, renderSheet, modelNames, registryProblems, readPstackVersion, versionProblems, DISPATCH_REL, PSTACK_MODELS_REL, PSTACK_VERSION_REL } from './pstack-models.mjs';
 

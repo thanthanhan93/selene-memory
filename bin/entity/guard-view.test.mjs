@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { mkbank, putGuard, putSignals } from '../testkit.mjs';
 import { readGuards } from './guard.mjs';
 import { readSignals } from './guard-signal.mjs';
-import { today } from '../infra/time.mjs';
+import { today } from '../infra/time.ts';
 import { eventsOf, findGuard, tally, byVersion } from './guard-view.mjs';
 
 const NOW = new Date('2026-11-02T10:00:00Z');

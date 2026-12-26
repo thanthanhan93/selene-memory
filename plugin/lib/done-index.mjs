@@ -1,7 +1,7 @@
 import { readdirSync, statSync } from 'node:fs';
 import { join } from 'node:path';
-import { BANK } from '../../bin/infra/roots.mjs';
-import { parse } from '../../bin/infra/frontmatter.mjs';
+import { BANK } from '../../bin/infra/roots.ts';
+import { parse } from '../../bin/infra/frontmatter.ts';
 import { KINDS, bdir, colorOf, donePr, listDoneIn, parentOf, titleOf } from '../../bin/entity/backlog.mjs';
 import { readSyncCache, syncCachePath, syncKey } from '../../bin/entity/cache.mjs';
 import { mask } from './mask.mjs';

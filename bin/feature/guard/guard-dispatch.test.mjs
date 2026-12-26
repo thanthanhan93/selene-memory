@@ -710,7 +710,7 @@ const stageCapTable = (/** @type {string} */ bank) => {
   mkdirSync(dir, { recursive: true });
   mkdirSync(infra, { recursive: true });
   copyFileSync(new URL('../../../guards/global/tool-cap-block/caps.mjs', import.meta.url), join(dir, 'caps.mjs'));
-  copyFileSync(new URL('../../../bin/infra/shell-line.mjs', import.meta.url), join(infra, 'shell-line.mjs'));
+  copyFileSync(new URL('../../../bin/infra/shell-line.ts', import.meta.url), join(infra, 'shell-line.ts'));
 };
 
 T('role map: main-role sessions are uncapped while their subagents and workers remain capped', async () => {

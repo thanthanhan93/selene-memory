@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { join } from 'node:path';
 import { chmodSync, mkdirSync } from 'node:fs';
 import { tmp, put, g, mkbank, mkrepo, spawnBank, note } from '../../testkit.mjs';
-import { ROOT } from '../../infra/roots.mjs';
+import { ROOT } from '../../infra/roots.ts';
 import { checkData, formatCheck, protocolProblems } from './check.mjs';
 
 const envOf = (home, bank, extra = {}) => ({ ...process.env, HOME: home, MEMORY_BANK: bank, ...extra });

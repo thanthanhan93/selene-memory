@@ -1,4 +1,4 @@
-import { cfg } from '../../bin/infra/config.mjs';
+import { cfg } from '../../bin/infra/config.ts';
 import { invalid } from './clip.mjs';
 import { mask } from './mask.mjs';
 import { listBankFiles, readBankFile } from './bank-list.mjs';

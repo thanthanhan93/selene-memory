@@ -2,17 +2,17 @@
 import { existsSync, mkdirSync, writeFileSync, rmSync, linkSync, unlinkSync, readFileSync } from 'node:fs';
 import { join, relative } from 'node:path';
 import { randomUUID } from 'node:crypto';
-import { clip } from '../../infra/fs.mjs';
-import { branch, git, gitChecked, project, repoRoot } from '../../infra/git.mjs';
-import { parse, setFm } from '../../infra/frontmatter.mjs';
-import { today } from '../../infra/time.mjs';
-import { BANK, NO_BANK } from '../../infra/roots.mjs';
-import { cfg } from '../../infra/config.mjs';
+import { clip } from '../../infra/fs.ts';
+import { branch, git, gitChecked, project, repoRoot } from '../../infra/git.ts';
+import { parse, setFm } from '../../infra/frontmatter.ts';
+import { today } from '../../infra/time.ts';
+import { BANK, NO_BANK } from '../../infra/roots.ts';
+import { cfg } from '../../infra/config.ts';
 import { isProjectName } from '../../entity/project.mjs';
 import { appendAction } from '../../entity/action-ledger.mjs';
 import { orcaTerminalHandle, readRoleEntry } from '../../entity/role-map.mjs';
-import { spawnBankBg } from '../../infra/bg.mjs';
-import { usageError } from '../../infra/help.mjs';
+import { spawnBankBg } from '../../infra/bg.ts';
+import { usageError } from '../../infra/help.ts';
 import { assignParentColors, mutateItemRef, tagsOf, setTags, claimKey, linkText, ownerOf, bdir, itemPath, claimPath, items, doneItems, doneParents, byTaken, itemLine, isOpen, doneChecker, slug, okId, okNewId, ITEM_KEY_RE, ID_MAX, KINDS, STATUSES, DISPATCHER_LANES, deriveLane, intentOf, commentsOf, formatComment, appendComment, setIntent, setCause, setCatchable, setParent, updateTodos, formatShow, withItemLock, withKeyLock, projectKeyPrefix, nextKeyNum, resolveItemId, resolveItemFile, parentAncestors, openChildren, mutateItem, closeItem } from '../../entity/backlog.mjs';
 
 const ADD_USAGE = `usage: bank backlog add "<title> (<=5 words)" --kind <${KINDS.join('|')}> [--parent <key|id>] [--id <id>] [--source <s>] [--intent "<finish line>"] [--assignee <agent>] [--waits-on <item|condition>] [--cause <path:line|PR n>] [--catchable yes|no]`;

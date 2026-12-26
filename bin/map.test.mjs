@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
-import { ROOT } from './infra/roots.mjs';
+import { ROOT } from './infra/roots.ts';
 
 const REPO_ROOTS = ['bin/', 'docs/', 'tools/', 'config/', 'guards/', 'prompts/', 'hooks/', 'adapters/', 'plugin/', '.claude-plugin/'];
 const DATA_NAMES = new Set(['group.json', 'guide.md', 'inbox.jsonl', 'cases.jsonl', 'overview.md', 'SOUL.md', 'learn-index.json']);

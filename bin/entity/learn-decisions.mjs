@@ -12,9 +12,9 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { dirname, join, sep } from 'node:path';
-import { BANK } from '../infra/roots.mjs';
-import { secretHits } from '../infra/secrets.mjs';
-import { DATE_RE } from '../infra/time.mjs';
+import { BANK } from '../infra/roots.ts';
+import { secretHits } from '../infra/secrets.ts';
+import { DATE_RE } from '../infra/time.ts';
 import { casesPath, readCases, withGroupWriteLock } from './group-memory.mjs';
 import {
   PROPOSAL_STATUSES,

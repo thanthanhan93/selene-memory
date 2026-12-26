@@ -5,8 +5,8 @@ import { realpathSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { cfg } from '../../bin/infra/config.mjs';
-import { takeLock, releaseLock, refreshLock, lockPath, lockToken } from '../../bin/infra/lock.mjs';
+import { cfg } from '../../bin/infra/config.ts';
+import { takeLock, releaseLock, refreshLock, lockPath, lockToken } from '../../bin/infra/lock.ts';
 
 const BUNDLE_ID = 'com.google.GeminiMacOS';
 

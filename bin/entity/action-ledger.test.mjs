@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { writeRoleEntry } from './role-map.mjs';
 import { linkText } from './backlog.mjs';
-import { today } from '../infra/time.mjs';
+import { today } from '../infra/time.ts';
 import {
   actionLedgerDir,
   actionLedgerFile,

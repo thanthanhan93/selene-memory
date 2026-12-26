@@ -1,7 +1,7 @@
 import { existsSync, readFileSync, statSync } from 'node:fs';
 import { dirname, isAbsolute, join, resolve } from 'node:path';
-import { git } from '../../bin/infra/git.mjs';
-import { BANK } from '../../bin/infra/roots.mjs';
+import { git } from '../../bin/infra/git.ts';
+import { BANK } from '../../bin/infra/roots.ts';
 import { validateWriteTarget } from '../../bin/entity/learn-decisions.mjs';
 import { listProposalsByFile } from '../../bin/entity/learn-proposals.mjs';
 

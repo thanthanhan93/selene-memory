@@ -4,8 +4,8 @@ import { appendFileSync, mkdirSync, writeFileSync, readFileSync, readdirSync, ex
 import { join } from 'node:path';
 import { execFile } from 'node:child_process';
 import { tmp } from '../testkit.mjs';
-import { today } from '../infra/time.mjs';
-import { cfgDefault } from '../infra/config.mjs';
+import { today } from '../infra/time.ts';
+import { cfgDefault } from '../infra/config.ts';
 import { appendSignal, readSignals, signalDir, sidSafe, SIGNAL_KINDS, DETAIL_MAX } from './guard-signal.mjs';
 
 const NOW = new Date(2026, 10, 2, 10, 0, 0);

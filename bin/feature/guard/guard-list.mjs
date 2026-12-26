@@ -3,10 +3,10 @@ import { existsSync } from 'node:fs';
 import { readGuards } from '../../entity/guard.mjs';
 import { readSignals } from '../../entity/guard-signal.mjs';
 import { tally } from '../../entity/guard-view.mjs';
-import { BANK, NO_BANK, ROOT } from '../../infra/roots.mjs';
-import { clip } from '../../infra/fs.mjs';
-import { one } from '../../infra/util.mjs';
-import { usageError } from '../../infra/help.mjs';
+import { BANK, NO_BANK, ROOT } from '../../infra/roots.ts';
+import { clip } from '../../infra/fs.ts';
+import { one } from '../../infra/util.ts';
+import { usageError } from '../../infra/help.ts';
 
 const HEADER = ['id', 'scope', 'effect', 'runs', 'fires', 'errors', 'last', 'behaviour'];
 const USAGE = 'usage: bank guard list [--scope <scope>] [--json]';

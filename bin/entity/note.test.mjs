@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { join } from 'node:path';
 import { readFileSync, symlinkSync } from 'node:fs';
 import { tmp, put, note } from '../testkit.mjs';
-import { parse } from '../infra/frontmatter.mjs';
+import { parse } from '../infra/frontmatter.ts';
 import { noteProblems, isInvalid, fieldProblems, notesRoot, knowledgeFiles, noteRel, extractFactSource, factSources, isInvalidFactLine, stripInvalidFacts, summaryWarns, SUMMARY_MAX } from './note.mjs';
 
 const N = 'knowledge/p/x.md';

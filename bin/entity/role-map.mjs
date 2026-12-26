@@ -2,11 +2,11 @@
 import { appendFileSync, existsSync, readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { isAbsolute, join, relative, resolve, sep } from 'node:path';
-import { BANK } from '../infra/roots.mjs';
-import { cfg } from '../infra/config.mjs';
-import { writeAtomic } from '../infra/fs.mjs';
-import { orcaJson } from '../infra/orca.mjs';
-import { tryJson, writeJson } from '../infra/util.mjs';
+import { BANK } from '../infra/roots.ts';
+import { cfg } from '../infra/config.ts';
+import { writeAtomic } from '../infra/fs.ts';
+import { orcaJson } from '../infra/orca.ts';
+import { tryJson, writeJson } from '../infra/util.ts';
 import { cacheRoot, initCacheDir } from './cache.mjs';
 import { BOTS, BOT_CONFIG_FILE, ORCA_BOT_MANIFEST_FILE, orcaBotsDir } from './bot.mjs';
 

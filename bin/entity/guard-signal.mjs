@@ -1,10 +1,10 @@
 // Guard signal entity: the one owner of guard signal records, their folder and their read.
 import { appendFileSync, mkdirSync, existsSync, readFileSync, readdirSync, rmSync, statSync } from 'node:fs';
 import { join } from 'node:path';
-import { BANK } from '../infra/roots.mjs';
-import { today, DATE_RE } from '../infra/time.mjs';
-import { cfg, DAY_MS } from '../infra/config.mjs';
-import { dirs } from '../infra/fs.mjs';
+import { BANK } from '../infra/roots.ts';
+import { today, DATE_RE } from '../infra/time.ts';
+import { cfg, DAY_MS } from '../infra/config.ts';
+import { dirs } from '../infra/fs.ts';
 import { CLIS } from './guard.mjs';
 import { isProjectName } from './project.mjs';
 import { cacheRoot, initCacheDir } from './cache.mjs';

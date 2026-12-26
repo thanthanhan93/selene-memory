@@ -1,9 +1,9 @@
 // Learn receipt entity: the one owner of learn run receipt files and their validation.
 import { existsSync, mkdirSync, readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
-import { BANK } from '../infra/roots.mjs';
-import { writeAtomic } from '../infra/fs.mjs';
-import { DATE_RE } from '../infra/time.mjs';
+import { BANK } from '../infra/roots.ts';
+import { writeAtomic } from '../infra/fs.ts';
+import { DATE_RE } from '../infra/time.ts';
 import { cacheRoot, initCacheDir } from './cache.mjs';
 
 export const LEARN_RECEIPT_VERSION = 1;

@@ -1,13 +1,13 @@
 import { existsSync } from 'node:fs';
 import { basename } from 'node:path';
-import { BANK, inRoot } from '../../bin/infra/roots.mjs';
-import { load2, mds, safePath } from '../../bin/infra/fs.mjs';
-import { parse } from '../../bin/infra/frontmatter.mjs';
+import { BANK, inRoot } from '../../bin/infra/roots.ts';
+import { load2, mds, safePath } from '../../bin/infra/fs.ts';
+import { parse } from '../../bin/infra/frontmatter.ts';
 import { isProjectName } from '../../bin/entity/project.mjs';
 import { KINDS, colorOf, commentsOf, deriveLane, doneChecker, donePr, intentOf, itemPath, listDoneIn, notesOf, okId, parentOf, parseComment, titleOf, todoItems } from '../../bin/entity/backlog.mjs';
 import { LOG_NAME_HEAD_RE } from '../../bin/entity/log.mjs';
 import { readSyncCache, syncKey } from '../../bin/entity/cache.mjs';
-import { cfg } from '../../bin/infra/config.mjs';
+import { cfg } from '../../bin/infra/config.ts';
 import { invalid, maskedClip } from './clip.mjs';
 import { mask } from './mask.mjs';
 import { projectFamilies } from './families.mjs';

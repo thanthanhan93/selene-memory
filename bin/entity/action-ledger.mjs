@@ -1,11 +1,11 @@
 // Action ledger entity: the one owner of per-project ledger files, entry append and read, role detection and since parsing.
 import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
-import { BANK } from '../infra/roots.mjs';
-import { cfg, DAY_MS } from '../infra/config.mjs';
-import { branch, project } from '../infra/git.mjs';
-import { withLock } from '../infra/lock.mjs';
-import { DATE_RE, today } from '../infra/time.mjs';
+import { BANK } from '../infra/roots.ts';
+import { cfg, DAY_MS } from '../infra/config.ts';
+import { branch, project } from '../infra/git.ts';
+import { withLock } from '../infra/lock.ts';
+import { DATE_RE, today } from '../infra/time.ts';
 import { claimedBy, ITEM_KEY_RE, resolveItemFile } from './backlog.mjs';
 import { cacheRoot, initCacheDir } from './cache.mjs';
 import { isProjectName } from './project.mjs';

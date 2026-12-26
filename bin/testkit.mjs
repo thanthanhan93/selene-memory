@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { spawnSync, execFileSync } from 'node:child_process';
 import { after } from 'node:test';
-import { today } from './infra/time.mjs';
+import { today } from './infra/time.ts';
 import { TEST_ORCA_TIMEOUT_MS } from './testkit/env.mjs';
 
 export const SCRIPT = new URL('./bank.mjs', import.meta.url).pathname;

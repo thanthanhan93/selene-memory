@@ -1,7 +1,7 @@
 // pstack-models entity: the one owner of prompts/pstack/models.md, the dispatch Roles/Presets and prompts/pstack/version.
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { mds, safePath } from '../infra/fs.mjs';
+import { mds, safePath } from '../infra/fs.ts';
 import { ROLES } from './role-map.mjs';
 
 export const PSTACK_MODELS_REL = join('prompts', 'pstack', 'models.md');

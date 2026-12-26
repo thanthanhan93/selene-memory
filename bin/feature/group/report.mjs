@@ -1,6 +1,6 @@
 // Group report: builds learn metrics from proposals, incidents, events and receipts.
-import { BANK } from '../../infra/roots.mjs';
-import { usageError } from '../../infra/help.mjs';
+import { BANK } from '../../infra/roots.ts';
+import { usageError } from '../../infra/help.ts';
 import { listAllProposals } from '../../entity/learn-proposals.mjs';
 import { readIncidents, summarizeIncidents } from '../../entity/learn-incidents.mjs';
 import { readEventsState } from '../../entity/owner-events.mjs';

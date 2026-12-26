@@ -1,43 +1,47 @@
 // Help infra: formats main and command help and usage errors.
 const MAX_SUBCOMMAND_USAGE = 32;
-const SECTION_ORDER = ['everyday', 'maintenance', 'agent', 'hooks'];
-const SECTION_TITLES = {
+type Section = 'everyday' | 'maintenance' | 'agent' | 'hooks';
+const SECTION_ORDER: Section[] = ['everyday', 'maintenance', 'agent', 'hooks'];
+const SECTION_TITLES: Record<Section, string> = {
   everyday: 'Everyday',
   maintenance: 'Maintenance',
   agent: 'Agent',
   hooks: 'Hooks',
 };
 
-/** @typedef {{ usage: string, description: string }} SubcommandHelp */
-/** @typedef {{ flag: string, description: string }} FlagHelp */
-/**
- * @typedef {{
- *   name: string,
- *   section: string,
- *   summary: string,
- *   description: string,
- *   subcommands?: SubcommandHelp[],
- *   flags?: FlagHelp[],
- *   examples: string[],
- *   load: () => Promise<{ default?: unknown }>,
- * }} CommandHelp
- */
+interface SubcommandHelp {
+  usage: string;
+  description: string;
+}
 
-/** @param {string} name */
-const helpHint = name => `; run "bank ${name} --help"`;
+interface FlagHelp {
+  flag: string;
+  description: string;
+}
 
-/** @param {string} name @param {string} message */
-export const usageError = (name, message) => `${message}${helpHint(name)}`;
+export interface CommandHelp {
+  name: string;
+  section: string;
+  summary: string;
+  description: string;
+  subcommands?: SubcommandHelp[];
+  flags?: FlagHelp[];
+  examples: string[];
+  load: () => Promise<{ default?: unknown }>;
+}
 
-/** @param {CommandHelp[]} commands @param {{ all?: boolean }} [opts] */
-export function formatMainHelp(commands, { all = false } = {}) {
+const helpHint = (name: string) => `; run "bank ${name} --help"`;
+
+export const usageError = (name: string, message: string) => `${message}${helpHint(name)}`;
+
+export function formatMainHelp(commands: CommandHelp[], { all = false }: { all?: boolean } = {}) {
   const visible = all ? commands : commands.filter(c => c.section === 'everyday' || c.section === 'maintenance');
   const width = Math.max(...visible.map(c => c.name.length)) + 3;
   const lines = ['bank - memory and kanban for agents', ''];
   for (const section of SECTION_ORDER) {
     const group = visible.filter(c => c.section === section);
     if (!group.length) continue;
-    lines.push(SECTION_TITLES[/** @type {'everyday' | 'maintenance' | 'agent' | 'hooks'} */ (section)]);
+    lines.push(SECTION_TITLES[section]);
     for (const c of group) lines.push(`  ${c.name.padEnd(width)}${c.summary}`);
     lines.push('');
   }
@@ -47,8 +51,7 @@ export function formatMainHelp(commands, { all = false } = {}) {
   return lines.join('\n');
 }
 
-/** @param {CommandHelp} cmd */
-export function formatCommandHelp(cmd) {
+export function formatCommandHelp(cmd: CommandHelp) {
   const lines = [`bank ${cmd.name} - ${cmd.description}`];
   if (cmd.subcommands?.length) {
     const fitting = cmd.subcommands.filter(s => s.usage.length <= MAX_SUBCOMMAND_USAGE);

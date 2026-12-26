@@ -1,8 +1,8 @@
 import { realpathSync, statSync } from 'node:fs';
 import { basename, join } from 'node:path';
-import { BANK, inRoot } from '../../bin/infra/roots.mjs';
-import { filesDeep, load2, safePath } from '../../bin/infra/fs.mjs';
-import { parse } from '../../bin/infra/frontmatter.mjs';
+import { BANK, inRoot } from '../../bin/infra/roots.ts';
+import { filesDeep, load2, safePath } from '../../bin/infra/fs.ts';
+import { parse } from '../../bin/infra/frontmatter.ts';
 import { groupsRoot, mePath } from '../../bin/entity/group-memory.mjs';
 import { knowledgeFiles, notesRoot } from '../../bin/entity/note.mjs';
 import { groupOfProject } from './groups.mjs';

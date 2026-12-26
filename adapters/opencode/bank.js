@@ -3,10 +3,10 @@ import { execFile } from 'node:child_process';
 import { mkdirSync, readdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { detachBg } from '../../bin/infra/detach.mjs';
+import { detachBg } from '../../bin/infra/detach.ts';
 
 let BANK = '';
-try { ({ BANK } = await import('../../bin/infra/roots.mjs')); } catch {}
+try { ({ BANK } = await import('../../bin/infra/roots.ts')); } catch {}
 
 const REAL_URL = pathToFileURL(realpathSync(fileURLToPath(import.meta.url))).href;
 const SCRIPT = fileURLToPath(new URL('../../bin/bank.mjs', REAL_URL));

@@ -3,7 +3,7 @@ import { basename } from 'node:path';
 import { GUARD_FILE, CELLS, UNROUTED, EVENTS, EFFECTS, MATCH_KEYS, GUARD_ID_RE, GUARD_ID_MAX, GUARD_BODY_MAX } from './guard.mjs';
 import { fieldProblems } from './note.mjs';
 import { hasMatch } from './guard-match.mjs';
-import { DATE_RE } from '../infra/time.mjs';
+import { DATE_RE } from '../infra/time.ts';
 
 const REQUIRED = ['id', 'behaviour', 'fact', 'source', 'created', 'event', 'effect'];
 /** @param {unknown} v @returns {string[]} */
