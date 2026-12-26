@@ -23,17 +23,14 @@ Dragging a card (or the status control in the ticket detail) changes the real ti
 
 ## Handlers
 
-- `board`, `ticket`, `log`: read only; the kanban, a ticket with its session log names, one session log. Long text is clipped to `plugin.text_max_bytes`.
-- `move`: runs `process.execPath <repo>/bin/bank.mjs backlog status <id> <status> --project <p>` with `MEMORY_BANK` set; under Electron it sets `ELECTRON_RUN_AS_NODE=1`, so a Dock-launched Orca needs no `node` on its PATH. Done and bad input are refused with `invalid_params`; a command refusal or timeout comes back as `{ ok: false, message }`.
-- `files`, `file`, `bankSearch`: the Bank view only, read-only. `file` serves files under `groups/`, `knowledge/` and bank-root `me.md` (`.md`, `.json`, `.jsonl`), excludes `groups/learn/` and `work/`, and refuses `..`, absolute paths and links that leave those folders. `files` and `bankSearch` use the same served set, so `groups/learn/` stays hidden from the Bank view only.
-- `openFile`, `currentFile`, `openLearn`, `currentView`: validate a Bank file path with `describePath` or a Hoc day/target (`YYYY-MM-DD` or a write target accepted by `validateWriteTarget`), create/open the single `Bank.bankread` editor tab, and post `bank.open` with `{ path, id }` or `bank.learn` with `{ mode, key, id }` so an already-open reader switches in place. `currentFile` returns `{ path, id }` and `currentView` the last file or Hoc view (or `null`) on mount to avoid races. Bad input rejects `invalid_params`; `openFile` and `openLearn` return `{ ok, opened, message }`.
-- `learnDays`: reads `.cache/learn-index.json` (rebuilt from `groups/learn/<day>.jsonl` when missing, corrupt or stale), the day files, and git history of `me.md`, `groups/*/guide.md`, `groups/*/howto/*.md` for unapproved edits; writes only the index when missing, corrupt or stale. `rev` equal to the current rev returns `{ unchanged: true, rev, pollMs }`; `group` filters `files`; bad input is not rejected.
-- `learnDay`: reads one `groups/learn/<day>.jsonl`, the learn index, owner-evidence records and git log for unapproved edits; writes only the learn index when stale; a missing day file returns state `empty`; a day not matching `YYYY-MM-DD` rejects `invalid_params`.
-- `learnFile`: reads proposals for one target (`me.md`, `groups/<group>/guide.md`, `groups/<group>/howto/<name>.md`) via the index, owner-evidence records, and the target's git log and diffs; writes only the learn index when stale; a refused target or unsafe path rejects `invalid_params`.
-- `learnSearch`: reads proposal day files through the learn index (writing the index when stale); empty `q` returns no results; results cap at `plugin.search_results_max`; no argument rejection.
-- `learnDecide` / `learnApplyRecs`: write only through `applyDecisionsBatch` (`bin/entity/learn-decisions.mjs`). Accept writes the proposal text into its targets (all targets together, atomic) and removes a prior dropped case; reject records dropped cases in each target group's `cases.jsonl` and reverts prior accepted text; both update the decision in `groups/learn/<day>.jsonl` and `.cache/learn-index.json`. `learnDecide` rejects `invalid_params` on bad input or a forbidden field (`text`, `before`, `path`, `target`, `content`) and returns `{ ok: false, day, number, message }` for a refused line (`stale: true` when not waiting; a failed accept leaves target files unchanged and the line `waiting` with `reason`). `learnApplyRecs` rejects `invalid_params` on a bad day and returns `{ ok, day, applied, skipped, errors }`, with per-line failures in `errors: [{ number, message }]`.
-- Every handler answer is capped at 1 MiB and 10,000 objects (`lib/limits.mjs`), rejecting `action_failed` above it.
-- Bank-view text is masked (`lib/mask.mjs`). Hoc answers are not masked: `learnDays`, `learnDay`, `learnFile` and `learnSearch` send proposal text, git diff lines and search snippets as stored. The UI escapes all rendered text and opens only http(s) links.
+See the [plugin spec](../docs/spec/plugin/README.md#handlers) for each handler's reads, writes and failure returns.
+
+- `board`, `ticket`, `log`: the kanban, a ticket with its session log names, and one session log.
+- `move`: changes one ticket's status through `bank backlog status`.
+- `files`, `file`, `bankSearch`: the read-only Bank view.
+- `openFile`, `currentFile`, `openLearn`, `currentView`: open the single `Bank.bankread` tab and restore the last file or Hoc view.
+- `learnDays`, `learnDay`, `learnFile`, `learnSearch`: read Hoc proposals and git history of their targets.
+- `learnDecide`, `learnApplyRecs`: apply or reject Hoc proposals through `applyDecisionsBatch`.
 
 ## Themes & persisted state
 
@@ -44,5 +41,5 @@ Dragging a card (or the status control in the ticket detail) changes the real ti
 
 - `npm test` (or `node --test plugin/*.test.mjs`) runs the `*.test.mjs` files with a temp HOME and a temp `MEMORY_BANK`.
 - `node tools/perf-bank.mjs` generates a synthetic one-year bank (~365 files) and measures sidebar redraw plus worker `files`, `file`, and `openFile` latency (target: redraw <= 16 ms).
-- `node plugin/bench-learn.mjs` measures `learnDays`, `learnDay`, `learnFile`, `learnSearch` and Hoc reader rendering.
+- `node tools/bench-learn.mjs` measures `learnDays`, `learnDay`, `learnFile`, `learnSearch` and Hoc reader rendering.
 - Manual Orca timing check: load the plugin in Orca, open the Bank sidebar on a full bank, click between files, and confirm switching updates the single `Bank.bankread` tab immediately with smooth scrolling and instant theme sync across all three frames.

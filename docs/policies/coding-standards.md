@@ -27,7 +27,7 @@ Scope: `bin/`, `tools/`, `plugin/`. Reviewers and implementers check code agains
 ### Tools
 A tool is a script a developer, CI or an agent runs from the checkout; the bank never loads it.
 - `tools/` is a dev-only leaf: `bin/` never imports it.
-- A tool imports only node builtins, packages and `bin/`, or spawns `bin/bank.mjs`.
+- A tool imports only node builtins, packages, `bin/` and `plugin/`, or spawns `bin/bank.mjs`.
 - One folder or file per tool: `tools/<name>.mjs` or `tools/<name>/<name>.mjs`, plus its helpers, tests and fixtures.
 - No tool imports another tool; shared code lives in `bin/`.
 - A one-off script is not a tool: delete it after use.
