@@ -306,6 +306,19 @@ test('ledger add --item <KEY> stores the full item id; an unknown key is stored 
   assert.equal(all.find(r => r.detail === 'unknown kept')?.item, 'NO-SUCH-99');
 });
 
+test('ledger add still records the item as given when item lookup fails', () => {
+  const { bank, repo, proj } = makeEnvSandbox();
+  const wd = join(bank, 'work', proj);
+  mkdirSync(wd, { recursive: true });
+  writeFileSync(join(wd, 'backlog'), 'not a directory\n');
+  const r = runBank(['ledger', 'add', '--action', 'note', '--item', 'SM-23', '--detail', 'lookup failed'], { cwd: repo, env: cleanCliEnv(bank) });
+  assert.equal(r.status, 0, r.stderr);
+  const rows = readActions({ project: proj, bank });
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0].item, 'SM-23');
+  assert.equal(rows[0].detail, 'lookup failed');
+});
+
 test('ledger add exits 2 outside a repo or on bad project name, and exits 0 silently on missing bank', () => {
   const { root, bank } = makeEnvSandbox();
   const outside = tmp();
