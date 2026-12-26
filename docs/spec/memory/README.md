@@ -1,6 +1,6 @@
 # Memory: bank search, sync and check
 
-### 5. Session log and close
+### 1. Session log and close
 
 **Trigger/Input**: `/log final` runs `bank log-close <file>`; a session log file `work/<p>/log/<yyyy-mm-dd>-<hhmm>-<slug>.md`.
 
@@ -9,7 +9,7 @@
 | `log-close <file>` | normal | `closed: <now>` stamped once | - |
 | `log-close` | no file arg, or file missing | stderr usage (`usage: bank log-close <file>`) or `file not found`, naming `bank log-close --help`, exit 2 | not closed |
 
-### 7. Recent
+### 2. Recent
 
 **Trigger/Input**: `bank recent [--days N]`.
 
@@ -22,7 +22,7 @@
 
 Stubs do not exist in this bank and the optional backlog `intent:` sub-line is not shown.
 
-### 8. Search
+### 3. Search
 
 **Trigger/Input**: `bank search <terms...> [--k N] [--fts-only|--sem-only] [--json]`, `bank search --index`; knowledge notes; ollama at `external.ollama_host` with `external.embed_model`.
 Index cache: SQLite at `<bank>/.cache/bank.db`, tables `notes(path, hash, summary)`, `fts` (FTS5), `vecs(path, chunk, model, dim, vec, head)`.
@@ -44,7 +44,7 @@ Index cache: SQLite at `<bank>/.cache/bank.db`, tables `notes(path, hash, summar
 | `--index` | normal | embeds every note with no shared budget; one summary line | - |
 | bank, SQLite, any | missing, cannot load, unexpected | stderr `bank: search: <msg>` or missing-bank message, exit 2 | - |
 
-### 9. Sync
+### 4. Sync
 
 **Trigger/Input**: `bank sync [--msg <file>] [--bg]`; end events and the user; sync lock at `<bank>/.cache/sync`.
 
@@ -66,7 +66,7 @@ Index cache: SQLite at `<bank>/.cache/bank.db`, tables `notes(path, hash, summar
 | autostash | apply conflict | stderr names files and stash, exit 0, no push | changes kept in the stash |
 | `--bg` | normal | detached child with output discarded, returns at once | a background failure is not reported; the next foreground `bank sync` prints it |
 
-### 10. Check
+### 5. Check
 
 **Trigger/Input**: `bank check`.
 Scope: the whole bank.
@@ -105,7 +105,7 @@ Scope: the whole bank.
 A `guide.md` names a howto page when it contains `howto/<name>.md`, or a backticked `<name>.md` on a `read ... first` pointer line, or a backticked filename that matches an existing page under `howto/`.
 Every Markdown page under `groups/<group>/howto/` must be named, and every named page must exist.
 
-### 3. Backlog verbs
+### 6. Backlog verbs
 
 **Trigger/Input**: `bank backlog <verb> [args] [--project p]`; the agent and dispatcher.
 
@@ -146,13 +146,13 @@ Every Markdown page under `groups/<group>/howto/` must be named, and every named
 | `status`, `assign`, `comment`, `todo` | normal | every item change writes a `touched:` ISO frontmatter stamp; unknown frontmatter keys and body lines of an existing ticket are kept | - |
 | bank | missing | missing-bank message, exit 2 (`sync --bg`: silent exit 0) | none |
 
-### 4. Backlog sync
+### 7. Backlog sync
 
 **Trigger/Input**: `bank backlog sync [--bg]`; open items with a link; `gh` in each link's checkout; the sync cache.
 
 | Input | Condition | Observable result | On failure |
 |---|---|---|---|
-| linked item | landing PR merged after link time | item closed as in step 3 `done` with `Done: PR <n> merged <date>, branch <b>`; cache entry dropped; prints `moved <id>: ...`; writes one `merge` ledger row | - |
+| linked item | landing PR merged after link time | item closed as in section 6 `done` with `Done: PR <n> merged <date>, branch <b>`; cache entry dropped; prints `moved <id>: ...`; writes one `merge` ledger row | - |
 | linked item | landing PR merged and the body has open `- [ ]` Todo lines | item stays in the backlog with its link in `merged` state (flagged `PR <n> merged, <count> open todo(s)`, no `release` suggestion); cache entry dropped/updated with `openTodos`; prints `not moved <id>: PR <n> merged <date>; <count> open Todo lines left` (`backlog done` by hand still closes) | - |
 | linked item | open landing PR | cache records OPEN, PR number and CI state | - |
 | linked item | PR merged before link time, or into a non-default base | not closed | - |
@@ -167,7 +167,7 @@ Every Markdown page under `groups/<group>/howto/` must be named, and every named
 | project | none | one stderr line, exit 0 | none |
 | `--bg` | normal | returns before `gh` finishes; child output discarded | user sees moves in the next `list` |
 
-### 5. Ledger, roles and hooks
+### 8. Ledger, roles and hooks
 
 **Trigger/Input**: `bank ledger [filters] | ledger add`, hook JSON on stdin; per-project `work/<p>/ledger/<YYYY-MM>.jsonl`; role map and session caches under `<bank>/.cache`.
 
@@ -189,7 +189,7 @@ Every Markdown page under `groups/<group>/howto/` must be named, and every named
 | `bank role-register` | normal | registers a terminal handle's role (`lead\|bot\|dispatcher\|brainstormer\|reviewer\|implementer\|researcher\|thinker\|comment-sicko\|poteto-agent`) and optional `--item`, printing `registered <handle> as <role> (<mode>)` | bad or missing args: usage, exit 2; missing bank: exit 2 |
 | `bank git-guard` | PreToolUse Bash JSON | denies `git checkout\|switch` away from main in the main checkout, denies `git push` when the branch's PR is merged and none is open, reminds on `git worktree add -b <b>` when `<b>` has no claim; prints a PreToolUse JSON envelope | invalid JSON or other tools: silent exit 0; `gh` failure allows the push |
 | `bank agent-isolation` | PreToolUse Agent JSON | strips the `isolation` input for `explore` or worker roles, or when the prompt names `.worktrees/`, carrying every other input field | otherwise silent exit 0 |
-### 11. Context check
+### 9. Context check
 
 **Trigger/Input**: `bank context-check` reads hook JSON on stdin; `hook_event_name` `UserPromptSubmit`, `Stop`, `PostToolUse`, `PreCompact`, `opencode`; or a payload with numeric `tokens`.
 
@@ -204,7 +204,7 @@ Every Markdown page under `groups/<group>/howto/` must be named, and every named
 | transcript | Claude assistant `message.usage` or `compact_boundary` `postTokens`; agy `PLANNER_RESPONSE` `input_tokens` + `cache_read_tokens`; records older than the last `PreCompact` (`timestamp`/`created_at`) ignored | warning size read from the record | - |
 | stdin / transcript | invalid JSON or non-object input, missing or unreadable transcript | prints nothing, exit 0 | - |
 
-### 12. Guards
+### 10. Guards
 
 **Trigger/Input**: an agent hook event; `bank guard run <moment> --cli <cli>`, `bank guard list`, `bank guard show <id>`, `bank check`.
 
