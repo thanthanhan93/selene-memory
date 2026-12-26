@@ -4,9 +4,8 @@ Two files per repo in `knowledge/<repo>/`: `overview.md` says what the repo is a
 
 ## Overview note
 
-Path `knowledge/<project>/overview.md`, one per project; the entity's own remote goes in Repo path, another project's remote in one `## Related` line; no local checkout -> folder = repo name, stated in Aliases. Creating a missing overview: README and repo structure are enough.
-
-Template (headings verbatim; drop any heading with no content, never write `none`):
+`knowledge/<project>/overview.md`, one per project; README and repo structure are enough to create it.
+Keep the headings verbatim; drop a heading with no content, never write `none`.
 
 ```
 ---
@@ -15,28 +14,38 @@ source: <files actually read: README, docs/map.md, layout, a Confluence URL>
 created: YYYY-MM-DD
 ---
 ## Purpose
+<at most ~10 sentences, in this order; skip a point that does not apply:
+what it does and for whom;
+where its inputs come from and its outputs go, by exact entity name;
+what it owns, and what it is often wrongly thought to own (point to Related);
+3-6 key terms;
+status: live, legacy, replaced by.
+No internals, numbers, history or task state.>
 ## Aliases
-Key prefix: <PREFIX>               # optional; 2-6 uppercase letters, overrides folder-derived initials
+<every name: project name in the bank, checkout, workspace, dataset prefix>
+Key prefix: <PREFIX>   # optional; 2-6 uppercase letters for backlog keys, overrides the folder initials
 ## Repo path
+<remote as host + org/repo; local checkout paths>
 ## Docs
+<repo docs/; external URLs>
 ## Entry points
+<one line per problem or task -> file to open>
 ## Related
+<project name in the bank + repo/path + relation; written in both projects' overviews>
 ```
 
-- **Purpose**: <=~10 sentences, in order, absent point omitted: what it does and for whom; place in the system (inputs from, outputs to, exact entity names); boundaries (what it owns vs does not though often confused, pointing to Related); 3-6 key terms; status (live, legacy, replaced by). No internals, numbers, history, task state.
-- **Aliases**: every name the entity is known by (bank project name, local checkout name, workspace name, dataset prefix), plus optional `Key prefix: <PREFIX>` (2-6 uppercase letters; overrides the folder-derived initials for backlog item keys).
-- **Repo path**: remote (host + `org/repo`, host stated for GHE) and local checkout path(s).
-- **Docs**: where its docs live: repo `docs/` and external URL (Confluence/Jira).
-- **Entry points**: one line per "problem or task -> file to open"; repo with `docs/map.md`: one line `-> docs/map.md`; an object family is one pattern line (`table <dataset>.<t> -> models/<dataset>/<t>.sql`), not one line per object.
-- **Related**: cross-project pointers (bank project name + repo/path + relation), written in both projects' overviews.
+- Repo with `docs/map.md`: Entry points holds one line, `-> docs/map.md`.
+- Object family: one pattern line in Entry points (`table <dataset>.<t> -> models/<dataset>/<t>.sql`), not one line per object.
+- No local checkout: name the folder after the repo and say so in Aliases.
+- Another project's remote goes in one Related line, not in Repo path.
+- Do not list the project's other notes; `bank search` finds them.
+- `source` changes only when the overview is created or rewritten.
 
-Rules:
-- Legacy `Label:` line (`Aliases:`, `Repo:`, `Entry points:`) counts as that section: add under it, never add a duplicate heading beside it.
-- `source` lists the files read when the overview is created or after an `Overview rewrite`; a pointer edit leaves `source` unchanged.
-- Never index the project's other notes in the overview (`bank search` finds them).
-- Session pointer edit (add or replace a verified-wrong pointer):
-  Put the line under its section (create the heading if absent, leave the rest of a legacy overview as is); on replace, also fix every line in that overview naming the old value.
-  When the other project has no overview and its checkout exists, create it from README (folder = its bank project name).
+To add a pointer, or replace one you verified is wrong, in a session:
+- Put it under its section and leave the rest as is.
+- A legacy label line (`Aliases:`, `Repo:`, `Entry points:`) counts as that section; create a heading only when the page has neither that heading nor that label.
+- On a replacement, fix every line that names the old value, in this overview and in the related project's overview.
+- When the related project has no overview but its checkout exists, create one from its README, in the folder of its bank project name.
 
 ## Decision log
 
