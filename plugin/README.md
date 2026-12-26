@@ -40,6 +40,6 @@ See the [plugin spec](../docs/spec/plugin/README.md#handlers) for each handler's
 ## Test & perf
 
 - `npm test` (or `node --test plugin/*.test.mjs`) runs the `*.test.mjs` files with a temp HOME and a temp `MEMORY_BANK`.
-- `node tools/perf-bank.mjs` generates a synthetic one-year bank (~365 files) and measures sidebar redraw plus worker `files`, `file`, and `openFile` latency (target: redraw <= 16 ms).
-- `node tools/bench-learn.mjs` measures `learnDays`, `learnDay`, `learnFile`, `learnSearch` and Hoc reader rendering.
+- `node tools/perf-bank.ts` generates a synthetic one-year bank (~365 files) and measures sidebar redraw plus worker `files`, `file`, and `openFile` latency (target: redraw <= 16 ms).
+- `node tools/bench-learn.ts` measures `learnDays`, `learnDay`, `learnFile`, `learnSearch` and Hoc reader rendering.
 - Manual Orca timing check: load the plugin in Orca, open the Bank sidebar on a full bank, click between files, and confirm switching updates the single `Bank.bankread` tab immediately with smooth scrolling and instant theme sync across all three frames.
