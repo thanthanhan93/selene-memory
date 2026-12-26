@@ -12,7 +12,7 @@ writeFileSync(join(STUB_BIN, 'gh'), `#!/bin/sh\nprintf 'gh %s\\n' "$*" >> "${STU
 writeFileSync(join(STUB_BIN, 'orca'), `#!/bin/sh\nprintf 'orca %s\\n' "$*" >> "${STUB_LOG}"\nexit 1\n`, { mode: 0o755 });
 process.env.PATH = `${STUB_BIN}:${process.env.PATH}`;
 
-const envOf = (home, bank, extra = {}) => ({ ...process.env, HOME: home, MEMORY_BANK: bank, ...extra });
+const envOf = (home, bank, extra = {}) => ({ ...process.env, HOME: home, MEMORY_BANK: bank, BANK_ORCA_TIMEOUT_MS: '30000', ...extra });
 const markSpawning = bank => put(bank, '.cache/role-map-spawning', `${new Date().toISOString()}\n`);
 const section = (heading, marker, n, width) => `${heading}\n` + Array.from({ length: n }, (_, i) => `- ${marker} line ${i} ${'x'.repeat(width)}`).join('\n') + '\n';
 
@@ -581,7 +581,9 @@ test('context lead loads dropped me sections and inbox only for a promoted worke
   assert.equal(started.stdout, '');
 
   const promoted = { ...env, ORCA_TERMINAL_HANDLE: 'term_promoted_lead', ORCA_AGENT_LAUNCH: 'launch-worker-first' };
-  assert.equal(JSON.parse(spawnBank(['context', 'role'], { env: promoted, cwd: repo }).stdout).mode, 'worker');
+  const promotedRole = spawnBank(['context', 'role'], { env: promoted, cwd: repo });
+  assert.equal(promotedRole.status, 0, promotedRole.stderr);
+  assert.equal(JSON.parse(promotedRole.stdout).mode, 'worker', promotedRole.stderr);
   const leadPromo = spawnBank(['context', 'lead'], { env: promoted, cwd: repo });
   assert.equal(leadPromo.status, 0, leadPromo.stderr);
   assert.match(leadPromo.stdout, /# Group memory protocol/);
