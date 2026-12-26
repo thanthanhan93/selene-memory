@@ -145,14 +145,14 @@ export function appendInbox(name, text, { bank = BANK, now = Date.now(), meta } 
     const f = inboxPath(name, bank);
     let sep = '';
     if (existsSync(f)) {
-      const raw = readTextStrict(f, 'group inbox');
+      const raw = readTextStrict(f);
       for (const line of raw.split('\n')) {
         const s = line.trim();
         if (!s) continue;
         let o;
         try { o = JSON.parse(s); }
-        catch (e) { throw new Error(`bank: group inbox ${f}: ${/** @type {Error} */ (e).message}`); }
-        if (!o || typeof o !== 'object' || typeof o.text !== 'string') throw new Error(`bank: group inbox ${f}: malformed line`);
+        catch (e) { throw new Error(`${f}: ${/** @type {Error} */ (e).message}`); }
+        if (!o || typeof o !== 'object' || typeof o.text !== 'string') throw new Error(`${f}: malformed line`);
       }
       sep = raw === '' || raw.endsWith('\n') ? '' : '\n';
     }
@@ -178,9 +178,9 @@ export function readInbox(name, bank = BANK) {
   return out;
 }
 
-function readTextStrict(f, label) {
+function readTextStrict(f, label = '') {
   try { return readFileSync(f, 'utf8'); }
-  catch (e) { throw new Error(`bank: ${label} ${f}: ${/** @type {Error} */ (e).message}`); }
+  catch (e) { throw new Error(`${label ? `bank: ${label} ` : ''}${f}: ${/** @type {Error} */ (e).message}`); }
 }
 
 export function readCases(name, bank = BANK) {

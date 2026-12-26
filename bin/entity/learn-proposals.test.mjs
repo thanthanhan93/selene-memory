@@ -8,19 +8,16 @@ import {
   learnProposalsDir,
   proposalDayPath,
   learnIndexPath,
-  ruleDedupKey,
-  recordProposals,
   recordProposalsWithRefs,
   resolveDecisionHistory,
   explainProposals,
-  decideProposals,
   orderDayProposals,
   readDayProposals,
   readLearnIndex,
-  rebuildLearnIndex,
   listProposalDays,
   listProposalsByFile,
 } from './learn-proposals.mjs';
+import { applyDecisionsBatch } from './learn-decisions.mjs';
 
 const DAY = today(new Date('2026-12-20T12:00:00.000Z'));
 const AT = '2026-12-20T12:00:00.000Z';
@@ -40,7 +37,7 @@ function addDays(baseIso, offset) {
 
 test('round-trip store, explain, decide, and read back unchanged', () => {
   const bank = makeBank();
-  const recorded = recordProposals(DAY, [
+  const recorded = recordProposalsWithRefs(DAY, [
     {
       group: 'alpha',
       op: 'add',
@@ -59,7 +56,7 @@ test('round-trip store, explain, decide, and read back unchanged', () => {
       ownerWords: 'check metrics too',
       agentReply: 'Will do.',
     },
-  ], { bank, now: AT });
+  ], { bank, now: AT }).proposals;
 
   assert.equal(recorded.length, 2);
   assert.equal(recorded[0].number, 1);
@@ -78,7 +75,7 @@ test('round-trip store, explain, decide, and read back unchanged', () => {
     },
   ], { bank });
 
-  decideProposals(DAY, { numbers: [1], status: 'accepted', at: AT2 }, { bank });
+  applyDecisionsBatch(DAY, { numbers: [1], status: 'accepted', at: AT2 }, { bank });
 
   const back = readDayProposals(DAY, { bank });
   assert.equal(back.length, 2);
@@ -94,7 +91,7 @@ test('round-trip store, explain, decide, and read back unchanged', () => {
 
 test('state transitions and validation failures leave file untouched', () => {
   const bank = makeBank();
-  recordProposals(DAY, [
+  recordProposalsWithRefs(DAY, [
     {
       group: 'alpha',
       op: 'add',
@@ -106,28 +103,30 @@ test('state transitions and validation failures leave file untouched', () => {
     },
   ], { bank, now: AT });
 
-  decideProposals(DAY, { numbers: [1], status: 'accepted', at: AT2 }, { bank });
+  applyDecisionsBatch(DAY, { numbers: [1], status: 'accepted', at: AT2 }, { bank });
   assert.equal(readDayProposals(DAY, { bank })[0].decision.status, 'accepted');
 
-  decideProposals(DAY, { numbers: [1], status: 'waiting', at: AT2 }, { bank });
+  applyDecisionsBatch(DAY, { numbers: [1], status: 'waiting', at: AT2 }, { bank });
   assert.equal(readDayProposals(DAY, { bank })[0].decision.status, 'waiting');
 
-  decideProposals(DAY, { numbers: [1], status: 'rejected', reason: 'too broad', at: AT2 }, { bank });
+  applyDecisionsBatch(DAY, { numbers: [1], status: 'rejected', reason: 'too broad', at: AT2 }, { bank });
   assert.deepEqual(readDayProposals(DAY, { bank })[0].decision, { status: 'rejected', at: AT2, reason: 'too broad' });
 
-  decideProposals(DAY, { numbers: [1], status: 'failed', reason: 'target changed', at: AT2 }, { bank });
+  applyDecisionsBatch(DAY, { numbers: [1], status: 'failed', reason: 'target changed', at: AT2 }, { bank });
   assert.deepEqual(readDayProposals(DAY, { bank })[0].decision, { status: 'failed', at: AT2, reason: 'target changed' });
 
   const before = readFileSync(proposalDayPath(DAY, bank), 'utf8');
-  assert.throws(() => decideProposals(DAY, { numbers: [1], status: 'bogus', at: AT2 }, { bank }), /invalid status/);
-  assert.throws(() => decideProposals(DAY, { numbers: [99], status: 'accepted', at: AT2 }, { bank }), /unknown proposal number/);
+  assert.throws(() => applyDecisionsBatch(DAY, { numbers: [1], status: 'bogus', at: AT2 }, { bank }), /invalid status/);
+  const unknown = applyDecisionsBatch(DAY, { numbers: [99], status: 'accepted', at: AT2 }, { bank });
+  assert.equal(unknown.ok, false);
+  assert.match(unknown.results[0].message, /unknown proposal number/);
   assert.throws(() => explainProposals(DAY, [{ number: 1, title: 'x', situation: 'x', rule: 'x', reason: 'x', recommendation: 123 }], { bank }), /must be a string/);
   assert.equal(readFileSync(proposalDayPath(DAY, bank), 'utf8'), before);
 });
 
 test('leftover tmp files are ignored and failed write leaves original file intact', () => {
   const bank = makeBank();
-  recordProposals(DAY, [
+  recordProposalsWithRefs(DAY, [
     {
       group: 'alpha',
       op: 'add',
@@ -150,7 +149,7 @@ test('leftover tmp files are ignored and failed write leaves original file intac
   if (process.getuid?.() !== 0) {
     chmodSync(dir, 0o555);
     try {
-      assert.throws(() => decideProposals(DAY, { numbers: [1], status: 'accepted', at: AT2 }, { bank }));
+      assert.throws(() => applyDecisionsBatch(DAY, { numbers: [1], status: 'accepted', at: AT2 }, { bank }));
     } finally {
       chmodSync(dir, 0o755);
     }
@@ -160,9 +159,8 @@ test('leftover tmp files are ignored and failed write leaves original file intac
 
 test('dedup merges same-scope rules (me.md across groups, same group guide.md) and keeps distinct scopes separate', () => {
   const bank = makeBank();
-  assert.equal(ruleDedupKey('add', '-  Keep   replies short'), ruleDedupKey('add', 'keep replies short'));
 
-  recordProposals(DAY, [
+  recordProposalsWithRefs(DAY, [
     {
       group: 'alpha',
       op: 'add',
@@ -297,7 +295,7 @@ test('reconsideration flag persists and merge never overwrites proposed action o
   assert.deepEqual(back[0].priorDecision, { status: 'rejected', at: '2026-12-10T00:00:00.000Z', source: 'cases.jsonl' });
   assert.equal(back[0].sources.length, 1);
 
-  decideProposals(DAY, { numbers: [1], status: 'rejected', reason: 'Keep rejected', at: AT2 }, { bank });
+  applyDecisionsBatch(DAY, { numbers: [1], status: 'rejected', reason: 'Keep rejected', at: AT2 }, { bank });
   recordProposalsWithRefs(DAY, [{
     group: 'alpha',
     op: 'add',
@@ -315,7 +313,7 @@ test('reconsideration flag persists and merge never overwrites proposed action o
 
 test('index rebuilds when missing, corrupt, or out of sync', () => {
   const bank = makeBank();
-  recordProposals(DAY, [
+  recordProposalsWithRefs(DAY, [
     {
       group: 'alpha',
       op: 'add',
@@ -383,7 +381,7 @@ test('365 days: listProposalDays and listProposalsByFile read only indexed files
   const stableDate = new Date('2026-06-01T00:00:00.000Z');
   utimesSync(untouchedPath, stableDate, stableDate);
 
-  rebuildLearnIndex({ bank });
+  readLearnIndex({ bank });
 
   const origBuf = readFileSync(untouchedPath);
   writeFileSync(untouchedPath, '{'.repeat(origBuf.length));
@@ -406,11 +404,7 @@ test('365 days: listProposalDays and listProposalsByFile read only indexed files
 
 test('edit dedup key includes before', () => {
   const bank = makeBank();
-  assert.notEqual(
-    ruleDedupKey('edit', '- New rule.', '- Old rule A.'),
-    ruleDedupKey('edit', '- New rule.', '- Old rule B.'),
-  );
-  recordProposals(DAY, [
+  recordProposalsWithRefs(DAY, [
     { group: 'alpha', op: 'edit', target: 'groups/alpha/guide.md', before: '- Old A.', text: '- New rule.', ownerWords: 'w1', agentReply: '' },
     { group: 'alpha', op: 'edit', target: 'groups/alpha/guide.md', before: '- Old B.', text: '- New rule.', ownerWords: 'w2', agentReply: '' },
   ], { bank, now: AT });
@@ -422,12 +416,12 @@ test('edit dedup key includes before', () => {
 
 test('merge happens only into a waiting line', () => {
   const bank = makeBank();
-  recordProposals(DAY, [
+  recordProposalsWithRefs(DAY, [
     { group: 'alpha', op: 'add', target: 'groups/alpha/guide.md', before: '', text: '- Check CI.', ownerWords: 'w1', agentReply: '' },
   ], { bank, now: AT });
-  decideProposals(DAY, { numbers: [1], status: 'accepted', at: AT2 }, { bank });
+  applyDecisionsBatch(DAY, { numbers: [1], status: 'accepted', at: AT2 }, { bank });
 
-  recordProposals(DAY, [
+  recordProposalsWithRefs(DAY, [
     { group: 'beta', op: 'add', target: 'groups/beta/guide.md', before: '', text: '- Check CI.', ownerWords: 'w2', agentReply: '' },
   ], { bank, now: AT2 });
 
@@ -441,7 +435,7 @@ test('merge happens only into a waiting line', () => {
 
 test('orderDayProposals groups unpinned by group, me.md last, and pins explained or decided lines', () => {
   const bank = makeBank();
-  recordProposals(DAY, [
+  recordProposalsWithRefs(DAY, [
     { group: 'alpha', op: 'add', target: 'me.md', before: '', text: '- Me rule.', ownerWords: 'w1', agentReply: '' },
     { group: 'beta', op: 'add', target: 'groups/beta/guide.md', before: '', text: '- Beta rule.', ownerWords: 'w2', agentReply: '' },
     { group: 'alpha', op: 'add', target: 'groups/alpha/guide.md', before: '', text: '- Alpha rule.', ownerWords: 'w3', agentReply: '' },
@@ -450,9 +444,9 @@ test('orderDayProposals groups unpinned by group, me.md last, and pins explained
   explainProposals(DAY, [{
     number: 1, title: 'Pinned', situation: 's', rule: 'r', reason: 'why', recommendation: 'accept',
   }], { bank });
-  decideProposals(DAY, { numbers: [2], status: 'rejected', at: AT2 }, { bank });
+  applyDecisionsBatch(DAY, { numbers: [2], status: 'rejected', at: AT2 }, { bank });
 
-  recordProposals(DAY, [
+  recordProposalsWithRefs(DAY, [
     { group: 'gamma', op: 'add', target: 'me.md', before: '', text: '- Gamma me.', ownerWords: 'w4', agentReply: '' },
     { group: 'zeta', op: 'add', target: 'groups/zeta/guide.md', before: '', text: '- Zeta rule.', ownerWords: 'w5', agentReply: '' },
     { group: 'alpha', op: 'add', target: 'groups/alpha/guide.md', before: '', text: '- Alpha 2.', ownerWords: 'w6', agentReply: '' },
@@ -478,7 +472,7 @@ test('secrets are redacted in ownerWords/agentReply and skipped in text/before',
   const errs = [];
   console.error = (...args) => errs.push(args.join(' '));
   try {
-    recordProposals(DAY, [
+    recordProposalsWithRefs(DAY, [
       {
         group: 'alpha', op: 'add', target: 'groups/alpha/guide.md',
         before: '', text: `Use ${fakeKey}`, ownerWords: 'w1', agentReply: 'r1',
@@ -509,7 +503,7 @@ test('secrets are redacted in ownerWords/agentReply and skipped in text/before',
   const bank2 = makeBank();
   console.error = () => {};
   try {
-    recordProposals(DAY, [
+    recordProposalsWithRefs(DAY, [
       { group: 'alpha', op: 'add', target: 'groups/alpha/guide.md', before: '', text: `Key ${fakeKey}`, ownerWords: 'w', agentReply: '' },
     ], { bank: bank2, now: AT });
   } finally {
@@ -520,7 +514,7 @@ test('secrets are redacted in ownerWords/agentReply and skipped in text/before',
 
 test('index rereads only day files whose size or mtimeMs changed', () => {
   const bank = makeBank();
-  recordProposals(DAY, [
+  recordProposalsWithRefs(DAY, [
     { group: 'alpha', op: 'add', target: 'groups/alpha/guide.md', before: '', text: '- One.', ownerWords: 'w1', agentReply: '' },
   ], { bank, now: AT });
   assert.deepEqual(listProposalDays({ bank }), [{ day: DAY, count: 1, waiting: 1 }]);
