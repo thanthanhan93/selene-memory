@@ -21,7 +21,7 @@ Run one test: `HOME=$(mktemp -d) MEMORY_BANK=$(mktemp -d) node --test <file>`. F
 | Search, sync, check | `bin/feature/bank/` | the matching `bin/feature/bank/*.test.mjs` |
 | Setup, uninstall | `bin/feature/setup/setup.mjs` | `bin/feature/setup/setup.test.mjs` |
 | pstack playbook | `prompts/pstack/bank.md` | the check in [pstack standards](policies/pstack-integration-standards.md) |
-| Orca plugin | `plugin/README.md` | `plugin/worker.test.mjs` |
+| Orca plugin | `plugin/README.md` | `plugin/worker.test.ts` |
 | Model, preset or role | `prompts/pstack/models.md` | `bin/agents.test.mjs` |
 
 ## Change recipes
@@ -51,7 +51,7 @@ Behaviour is in `bin/`; the adapters and the Orca plugin are front ends to it.
 - **Bank sync:** session end (agy: every `Stop`) → `bank sync --bg` → `syncBank` → secret scan, commit, rebase, push. [Spec](spec/memory/README.md#4-sync)
 - **Ticket close:** `bank backlog sync` → `syncBacklog` → `gh` finds the merged PR → `closeItem` → `done/`. [Spec](spec/memory/README.md#7-backlog-sync)
 - **Group learn:** `bank group learn` → `runLearn` → `learnGroup` → `readOwnerMessages` → `scanMessages` → `sortDirectives` → `applyPoints` (propose-only: `proposeOnly: true`); writes evidence (`owner-evidence/`), `group-learn/events-state.json`, `group-learn/incidents.jsonl`, `group-learn/receipts/`, and `groups/learn/`; `bank group report` → `runReport` summarizes them; later `group decide` → `applyDecisionsBatch`. [Owner events](owner-events-contract.md), [Spec](spec/memory/README.md#group-learn)
-- **Plugin:** `plugin/worker.mjs` handlers → `plugin/lib/` → `bin/entity/`; a ticket move runs `bank backlog status`. [Spec](spec/plugin/README.md)
+- **Plugin:** `plugin/worker.ts` handlers → `plugin/lib/` → `bin/entity/`; a ticket move runs `bank backlog status`. [Spec](spec/plugin/README.md)
 
 ## Data and storage layout
 
@@ -81,7 +81,7 @@ Behaviour is in `bin/`; the adapters and the Orca plugin are front ends to it.
 - `bank context` truncates the `glossary`, `protocol` and `rules` outputs, and Claude's subagent block, at 10000 chars or `context.slice_max_chars`, whichever is lower.
 - `bank check` fails on a `prompts/protocol/*.md` file named in neither `prompts/group-protocol.md` nor `CLAUDE.md` (`backlog.md` excepted), and on a model name outside the `Models` table in role, pstack or dispatch prompts.
 - The opencode session-handle file is written by `adapters/opencode/session-handle/tui.js` and read by both `adapters/opencode/bank.js` and `bin/entity/role-map.ts`, each with its own path code.
-- A new file the plugin board reads must be added to `bankFingerprint` (`plugin/lib/rev.mjs`), or the status bar and board do not refresh.
+- A new file the plugin board reads must be added to `bankFingerprint` (`plugin/lib/rev.ts`), or the status bar and board do not refresh.
 - `prompts/skills/utility/gemini-research/scripts/ask-gemini.mjs` is a symlink; edit `tools/ask-gemini/`.
 - A test-only export needs an `EXPORT_ALLOWLIST` entry in `bin/layers.test.mjs`.
 - `bin/feature/group/schedule.mjs` points to `prompts/learn/cron.md` (the old morning prompt was removed).

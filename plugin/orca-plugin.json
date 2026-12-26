@@ -7,7 +7,7 @@
   "description": "Bảng kanban và các file của bank trong một tab Orca. Phần chạy nền đọc ticket trong bank để đếm và trả dữ liệu cho tab.",
   "engines": { "orca": ">=1.4.300" },
   "execution": "trusted-worker",
-  "main": "worker.mjs",
+  "main": "worker.ts",
   "pluginApi": 1,
   "capabilities": [
     { "kind": "storage:own" },

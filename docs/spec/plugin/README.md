@@ -16,7 +16,7 @@ Both workspace files (`Bank.bankboard`, `Bank.bankread`) are created in the focu
 - `openLearn({ mode, key })`: `mode` is `day` (`key` a `YYYY-MM-DD` day) or `file` (`key` a write target that `validateWriteTarget` accepts: `me.md`, `groups/<group>/guide.md`, `groups/<group>/howto/<name>.md`), stores the last view (`kind: "learn"`), ensures `Bank.bankread` is open, and posts `bank.learn` with `{ mode, key, id }`. Returns `{ ok: true, mode, key, id, opened, message }`, or rejects `invalid_params`.
 - `currentView()`: returns the last view (`{ kind: "file", path, id }` or `{ kind: "learn", mode, key, id }`), or `null`, so a newly mounted reader tab loads immediately with no race.
 - `bank.open` and `bank.learn` events: sent by the worker to switch an open reader tab in place; the sidebar marks the current file or Hoc entry with `aria-current="true"`.
-- Error shape: invalid arguments reject with `code: "invalid_params"` (`invalid()` in `plugin/lib/clip.mjs`); any answer over the Orca protocol limit (1 MiB or 10,000 objects) rejects with `code: "action_failed"` (`fitsAnswer` in `plugin/lib/limits.mjs`); a refused action returns its `{ ok: false, message }` or failure fields as a normal answer.
+- Error shape: invalid arguments reject with `code: "invalid_params"` (`invalid()` in `plugin/lib/clip.ts`); any answer over the Orca protocol limit (1 MiB or 10,000 objects) rejects with `code: "action_failed"` (`fitsAnswer` in `plugin/lib/limits.ts`); a refused action returns its `{ ok: false, message }` or failure fields as a normal answer.
 
 ## Handlers
 
@@ -57,7 +57,7 @@ The Bank view is read-only over bank files; only `move` changes a ticket, throug
 - Capabilities: `storage:own`, `workspace:read`, `workspace:write`. No new capabilities are added.
 - The Bank view (`files`, `file`, `bankSearch`) is read-only over bank files and serves files under `groups/`, `knowledge/` and bank-root `me.md` (`.md`, `.json`, `.jsonl`); it excludes `groups/learn/` and `work/`, and rejects `..`, absolute paths, and symlinks leaving those folders. `openFile` only opens the reader tab (`Bank.bankread` in the focused workspace). `groups/learn/` stays hidden from the Bank view only.
 - Hoc reads `groups/learn/<day>.jsonl`, `.cache/learn-index.json`, `.cache/owner-evidence/` and git history of `me.md`, `groups/<group>/guide.md` and `groups/<group>/howto/<name>.md`. `learnDecide` and `learnApplyRecs` write accepted target text, rejected dropped cases in `groups/<group>/cases.jsonl`, decisions in `groups/learn/<day>.jsonl` and the learn index, all through `applyDecisionsBatch` (`bin/entity/learn-decisions.mjs`), which refuses symlinked or escaping targets (`validateWriteTarget`), secret hits, and edits whose `before` line or target changed since the run.
-- Bank-view answers mask ticket and file text with `mask` (`plugin/lib/mask.mjs`). Hoc answers are not masked: `learnDays`, `learnDay`, `learnFile` and `learnSearch` send proposal text, git diff lines and search snippets as stored. The UI escapes all rendered text and opens only `http(s)` links externally.
+- Bank-view answers mask ticket and file text with `mask` (`plugin/lib/mask.ts`). Hoc answers are not masked: `learnDays`, `learnDay`, `learnFile` and `learnSearch` send proposal text, git diff lines and search snippets as stored. The UI escapes all rendered text and opens only `http(s)` links externally.
 
 ## Performance budget
 

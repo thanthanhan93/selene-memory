@@ -1,0 +1,61 @@
+import { readdirSync, statSync } from 'node:fs';
+import { join } from 'node:path';
+import { BANK } from '../../bin/infra/roots.ts';
+import { parse } from '../../bin/infra/frontmatter.ts';
+import { KINDS, bdir, colorOf, donePr, listDoneIn, parentOf, titleOf } from '../../bin/entity/backlog.ts';
+import { readSyncCache, syncCachePath, syncKey } from '../../bin/entity/cache.ts';
+import { mask } from './mask.ts';
+
+export interface DoneRecord {
+  project: string;
+  id: string;
+  key: string;
+  title: string;
+  kind: string;
+  date: string;
+  pr: number | null;
+  prState: string | null;
+  parent: string;
+  color: string;
+}
+
+const memo = new Map<string, { stamp: string; records: DoneRecord[] }>();
+
+function doneStamp(project: string): string {
+  const dir = join(bdir(project), 'done');
+  try { return `${statSync(dir).mtimeMs}:${readdirSync(dir).join('|')}`; } catch { return '-'; }
+}
+
+function readDone(project: string): DoneRecord[] {
+  const cache = readSyncCache(BANK) as Record<string, { pr?: number | null; prState?: string | null }>;
+  return listDoneIn(BANK, project).map(d => {
+    const p = parse(d.text);
+    const kind = String(p.fm?.kind ?? '');
+    const sync = cache[syncKey(project, d.id)];
+    return {
+      project,
+      id: d.id,
+      key: typeof p.fm?.key === 'string' && p.fm.key.trim() ? p.fm.key.trim() : d.id,
+      title: mask(titleOf(p.body, d.id)),
+      kind: KINDS.includes(kind) ? kind : '',
+      date: d.date,
+      pr: donePr(d.text) ?? sync?.pr ?? null,
+      prState: sync?.prState ?? null,
+      parent: parentOf({ body: p.body }) ?? '',
+      color: colorOf(p.fm),
+    };
+  });
+}
+
+export function doneRecords(project: string): DoneRecord[] {
+  const stamp = `${doneStamp(project)}:${readSyncCacheStamp()}`;
+  const hit = memo.get(project);
+  if (hit?.stamp === stamp) return hit.records;
+  const records = readDone(project).sort((x, y) => y.date.localeCompare(x.date) || x.id.localeCompare(y.id));
+  memo.set(project, { stamp, records });
+  return records;
+}
+
+function readSyncCacheStamp(): string {
+  try { return `${statSync(syncCachePath(BANK)).mtimeMs}`; } catch { return '-'; }
+}
