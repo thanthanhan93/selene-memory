@@ -61,6 +61,7 @@ export interface KanbanCard {
   waitsOn?: string;
   todoDone?: number;
   todoTotal?: number;
+  pend?: boolean;
 }
 
 export interface BoardCard extends KanbanCard {

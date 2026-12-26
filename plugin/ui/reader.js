@@ -5,11 +5,11 @@
   const DEFAULTS = { path: '', history: /** @type {string[]} */ ([]), index: -1, scroll: 0, seenId: '' };
 
   const store = B.stateStore('state:reader', DEFAULTS);
-  let files = /** @type {any[]} */ ([]);
+  let files = /** @type {import('../protocol.ts').BankFileRow[]} */ ([]);
   let history = /** @type {string[]} */ ([]);
   let index = -1;
   let seenId = '';
-  let current = /** @type {any} */ (null);
+  let current = /** @type {import('../protocol.ts').FileResponse | null} */ (null);
   let currentLearn = /** @type {{ mode: 'day'|'file', key: string, data: any } | null} */ (null);
   let expandedSet = new Set();
   let learnBusy = false;
@@ -60,7 +60,7 @@
     } catch { return `<pre tabindex="0"><code>${esc(text)}</code></pre>`; }
   }
 
-  /** @param {any} f */
+  /** @param {import('../protocol.ts').FileResponse} f */
   B.fileHtml = f => {
     const body = f.format === 'md' ? B.md(f.body, f.path) : dataBody(f.body, f.format);
     const title = f.kind === 'knowledge' && f.title ? B.inline(f.title, f.path) : esc(f.kind === 'guide' ? `Hướng dẫn chung của ${f.group}` : fname(f));
@@ -110,7 +110,7 @@
     const { push = true, restoring = false, scroll = 0 } = opts;
     const id = ++reqId;
     try {
-      const f = await B.request('file', { path });
+      const f = /** @type {import('../protocol.ts').FileResponse} */ (await B.request('file', { path }));
       if (id !== reqId) return false;
       current = f;
       currentLearn = null;
@@ -142,9 +142,9 @@
     const id = ++reqId;
     const entry = encodeLearn(mode, key);
     try {
-      const data = mode === 'day'
+      const data = /** @type {import('../protocol.ts').LearnDayResponse | import('../protocol.ts').LearnFileResponse} */ (mode === 'day'
         ? await B.request('learnDay', { day: key })
-        : await B.request('learnFile', { target: key, offset: 0, limit: 20 });
+        : await B.request('learnFile', { target: key, offset: 0, limit: 20 }));
       if (id !== reqId) return false;
       current = null;
       currentLearn = { mode, key, data };
@@ -202,10 +202,10 @@
     learnBusy = true;
     B.render();
     try {
-      const res = await B.request('learnDecide', { day, number, status });
+      const res = /** @type {import('../protocol.ts').LearnDecideResponse} */ (await B.request('learnDecide', { day, number, status }));
       await loadLearn('day', day, { push: false, keepExpanded: true, scroll: keepScroll });
       if (res && res.ok) B.toast(status === 'accepted' ? `Đã nhận #${number}` : `Đã bỏ #${number}`);
-      else B.fail(new Error((res && res.message) || 'Không thể lưu quyết định'));
+      else B.fail(new Error((res && /** @type {{ message?: string }} */ (res).message) || 'Không thể lưu quyết định'));
     } catch (e) {
       B.fail(e);
     } finally {
@@ -222,11 +222,11 @@
     learnBusy = true;
     B.render();
     try {
-      const res = await B.request('learnApplyRecs', { day });
+      const res = /** @type {import('../protocol.ts').LearnApplyRecsResponse} */ (await B.request('learnApplyRecs', { day }));
       await loadLearn('day', day, { push: false, keepExpanded: true, scroll: keepScroll });
       const applied = Array.isArray(res && res.applied) ? res.applied.length : 0;
       const errs = Array.isArray(res && res.errors) ? res.errors : [];
-      if (errs.length) B.fail(new Error(`${errs.length} dòng lỗi: ${errs.map((/** @type {any} */ x) => `#${x.number}`).join(', ')}`));
+      if (errs.length) B.fail(new Error(`${errs.length} dòng lỗi: ${errs.map((/** @type {import('../protocol.ts').LearnApplyError} */ x) => `#${x.number}`).join(', ')}`));
       else B.toast(`Đã áp dụng ${applied} gợi ý`);
     } catch (e) {
       B.fail(e);
@@ -245,7 +245,7 @@
     try {
       const curData = currentLearn.data || {};
       const offset = Array.isArray(curData.lines) ? curData.lines.length : 0;
-      const next = await B.request('learnFile', { target, offset, limit: 20 });
+      const next = /** @type {import('../protocol.ts').LearnFileResponse} */ (await B.request('learnFile', { target, offset, limit: 20 }));
       currentLearn.data = {
         ...next,
         lines: [...(curData.lines || []), ...(next.lines || [])],
@@ -284,13 +284,13 @@
   }
 
   if (B.bridge && B.bridge.plugin && typeof B.bridge.plugin.on === 'function') {
-    B.bridge.plugin.on('bank.open', (/** @type {any} */ payload) => {
+    B.bridge.plugin.on('bank.open', (/** @type {import('../protocol.ts').BankOpenEvent} */ payload) => {
       if (payload && typeof payload.path === 'string') {
         if (typeof payload.id === 'string' && payload.id) seenId = payload.id;
         B.openFile(payload.path);
       }
     });
-    B.bridge.plugin.on('bank.learn', (/** @type {any} */ payload) => {
+    B.bridge.plugin.on('bank.learn', (/** @type {import('../protocol.ts').BankLearnEvent} */ payload) => {
       if (payload && (payload.mode === 'day' || payload.mode === 'file') && typeof payload.key === 'string') {
         if (typeof payload.id === 'string' && payload.id) seenId = payload.id;
         B.openLearn(payload.mode, payload.key);
@@ -308,10 +308,10 @@
     const savedScroll = typeof saved.scroll === 'number' && saved.scroll > 0 ? saved.scroll : 0;
 
     if (B.bridge && B.bridge.document) B.bridge.document.get().catch(() => {});
-    const filesRes = await B.request('files', {}).catch(() => null);
+    const filesRes = /** @type {import('../protocol.ts').FilesView | null} */ (await B.request('files', {}).catch(() => null));
     if (filesRes && Array.isArray(filesRes.files)) files = filesRes.files;
 
-    const view = await B.request('currentView', {}).catch(() => null);
+    const view = /** @type {import('../protocol.ts').CurrentViewResponse} */ (await B.request('currentView', {}).catch(() => null));
     if (view && view.kind === 'learn' && (view.mode === 'day' || view.mode === 'file') && typeof view.key === 'string') {
       const viewId = typeof view.id === 'string' ? view.id : '';
       if (viewId && viewId !== seenId) {
@@ -322,7 +322,7 @@
       }
     }
 
-    const cur = await B.request('currentFile', {}).catch(() => null);
+    const cur = /** @type {import('../protocol.ts').CurrentFileResponse | null} */ (await B.request('currentFile', {}).catch(() => null));
     const curPath = cur && typeof cur.path === 'string' ? cur.path : '';
     const curId = cur && typeof cur.id === 'string' ? cur.id : '';
     const hasNewRequest = Boolean(curPath && curId && curId !== seenId);

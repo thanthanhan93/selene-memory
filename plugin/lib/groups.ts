@@ -1,7 +1,8 @@
 import { basename } from 'node:path';
 import { BANK } from '../../bin/infra/roots.ts';
 import { readGroups } from '../../bin/entity/group-memory.ts';
-import type { GroupConfig } from '../../bin/entity/group-memory.ts';
+
+type GroupConfig = import('../../bin/entity/group-memory.ts').GroupConfig;
 
 export const groupOfProject = (
   project: string,

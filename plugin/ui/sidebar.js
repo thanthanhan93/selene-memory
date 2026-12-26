@@ -38,10 +38,10 @@
 
   const store = B.stateStore('state:sidebar', DEFAULTS);
   const openSet = new Set();
-  let files = /** @type {any[]} */ ([]);
-  let results = /** @type {any} */ (null);
-  let learnData = /** @type {any} */ (null);
-  let learnResults = /** @type {any} */ (null);
+  let files = /** @type {import('../protocol.ts').BankFileRow[]} */ ([]);
+  let results = /** @type {import('../protocol.ts').BankSearchResponse | null} */ (null);
+  let learnData = /** @type {import('../protocol.ts').LearnDaysView | null} */ (null);
+  let learnResults = /** @type {import('../protocol.ts').LearnSearchResponse | null} */ (null);
   let tab = 'bank';
   let learnMode = 'days';
   let learnRev = '';
@@ -55,19 +55,19 @@
   const gLabel = g => (g === GLOBAL ? 'Dùng chung' : g === '' ? 'Ngoài nhóm' : pretty(g));
   /** @param {string} d */
   const dmy = d => (d && d.length >= 10 ? `${d.slice(8, 10)}/${d.slice(5, 7)}/${d.slice(0, 4)}` : d || '');
-  /** @param {any} f */
+  /** @param {{ path: string }} f */
   const baseName = f => String(f.path || '').slice(String(f.path || '').lastIndexOf('/') + 1);
-  /** @param {any} f */
+  /** @param {{ path: string }} f */
   const defaultOf = f => DEFAULT_FILES.find(d => d.pattern.test(String(f.path || ''))) ?? null;
-  /** @param {any} f */
+  /** @param {{ path: string }} f */
   const rankOf = f => { const d = defaultOf(f); return d ? d.rank : Infinity; };
-  /** @param {any} f */
+  /** @param {{ path: string, kind: string, name: string }} f */
   const fname = f => (defaultOf(f) ? baseName(f) : f.kind === 'gfile' ? ({ inbox: 'Inbox', group: 'Repo và bot' }[/** @type {'inbox' | 'group'} */ (f.name)] || f.name) : pretty(f.name));
-  /** @param {any} a @param {any} b */
+  /** @param {{ path: string, kind: string, name: string }} a @param {{ path: string, kind: string, name: string }} b */
   const byName = (a, b) => fname(a).localeCompare(fname(b));
-  /** @param {any} a @param {any} b */
+  /** @param {{ path: string, kind: string, name: string }} a @param {{ path: string, kind: string, name: string }} b */
   const byKn = (a, b) => rankOf(a) - rankOf(b) || byName(a, b);
-  /** @param {any} f */
+  /** @param {{ path: string }} f */
   const curAttr = f => (current && current === f.path ? ' aria-current="true"' : '');
   /** @param {string} mode @param {string} key */
   const curLearnAttr = (mode, key) => (currentLearn && currentLearn.mode === mode && currentLearn.key === key ? ' aria-current="true"' : '');
@@ -87,13 +87,13 @@
     showDead,
   }, debounce);
 
-  /** @param {any[]} list */
+  /** @param {import('../protocol.ts').BankFileRow[]} list */
   function buildTree(list) {
-    /** @type {Map<string, { guides: any[], howtos: any[], gfiles: any[], knowledgeByRepo: Map<string, any[]> }>} */
+    /** @type {Map<string, { guides: import('../protocol.ts').BankFileRow[], howtos: import('../protocol.ts').BankFileRow[], gfiles: import('../protocol.ts').BankFileRow[], knowledgeByRepo: Map<string, import('../protocol.ts').BankFileRow[]> }>} */
     const groups = new Map();
-    /** @type {{ knowledgeByRepo: Map<string, any[]> }} */
+    /** @type {{ knowledgeByRepo: Map<string, import('../protocol.ts').BankFileRow[]> }} */
     const shared = { knowledgeByRepo: new Map() };
-    let me = /** @type {any} */ (null);
+    let me = /** @type {import('../protocol.ts').BankFileRow | null} */ (null);
     const ensure = (/** @type {string} */ g) => {
       let node = groups.get(g);
       if (!node) { node = { guides: [], howtos: [], gfiles: [], knowledgeByRepo: new Map() }; groups.set(g, node); }
@@ -129,7 +129,7 @@
     return { groups, shared, me };
   }
 
-  /** @param {any} f */
+  /** @param {import('../protocol.ts').BankFileRow} f */
   const fileRow = f => {
     const d = defaultOf(f);
     const meta = d ? `<span class="tag">${esc(d.label)}</span>` : `<span class="num">${esc(B.dm(f.date))}</span>`;
@@ -137,13 +137,13 @@
     return `<button class="nv fr${d ? ` sys ${d.cls}` : ''}" data-f="${esc(f.path)}"${curAttr(f)} title="${esc(f.path)}"><b>${icon}<span class="el${f.dead ? ' old' : ''}">${esc(d ? baseName(f) : fname(f))}</span>${meta}</b></button>`;
   };
 
-  /** @param {string} label @param {string} cls @param {any[]} list */
+  /** @param {string} label @param {string} cls @param {import('../protocol.ts').BankFileRow[]} list */
   function sectionHtml(label, cls, list) {
     if (!list.length) return '';
     return `<div class="${cls}"><div class="tg2 ty">${esc(label)}</div>${list.map(fileRow).join('')}</div>`;
   }
 
-  /** @param {string} scope @param {Map<string, any[]>} byRepo @param {string[]} repos */
+  /** @param {string} scope @param {Map<string, import('../protocol.ts').BankFileRow[]>} byRepo @param {string[]} repos */
   function repoHtml(scope, byRepo, repos) {
     return repos.map(r => {
       const arr = byRepo.get(r) || [];
@@ -153,7 +153,7 @@
     }).join('');
   }
 
-  /** @param {string} g @param {{ guides: any[], howtos: any[], gfiles: any[], knowledgeByRepo: Map<string, any[]> }} node */
+  /** @param {string} g @param {{ guides: import('../protocol.ts').BankFileRow[], howtos: import('../protocol.ts').BankFileRow[], gfiles: import('../protocol.ts').BankFileRow[], knowledgeByRepo: Map<string, import('../protocol.ts').BankFileRow[]> }} node */
   function groupHtml(g, node) {
     const key = `g:${g}`;
     const on = !!group || openSet.has(key);
@@ -175,7 +175,7 @@
       + `</div>`;
   }
 
-  /** @param {{ knowledgeByRepo: Map<string, any[]> }} shared */
+  /** @param {{ knowledgeByRepo: Map<string, import('../protocol.ts').BankFileRow[]> }} shared */
   function sharedHtml(shared) {
     const repos = [...shared.knowledgeByRepo.keys()].sort((a, b) => (a === GLOBAL ? -1 : b === GLOBAL ? 1 : a.localeCompare(b)));
     const total = [...shared.knowledgeByRepo.values()].reduce((n, l) => n + l.length, 0);
@@ -187,7 +187,7 @@
     return `${head}<div class="tgb">${repoHtml(GLOBAL, shared.knowledgeByRepo, repos)}</div>`;
   }
 
-  /** @param {any[]} list */
+  /** @param {import('../protocol.ts').BankFileRow[]} list */
   function deadToggleHtml(list) {
     const dead = list.filter(f => f.dead && (
       !group ? true
@@ -198,14 +198,14 @@
     return `<button class="more-btn" data-dead-toggle="1" aria-pressed="${showDead}">${showDead ? `Ẩn note đã bỏ (${dead})` : `Hiện note đã bỏ (${dead})`}</button>`;
   }
 
-  /** @param {any[]} list @param {number} total */
+  /** @param {import('../protocol.ts').BankSearchHit[]} list @param {number} total */
   function searchHtml(list, total) {
     const shown = list.slice(0, MAX_SHOWN);
     const head = shown.length ? `${total} file khớp${total > MAX_SHOWN ? `, hiện ${shown.length} file đầu` : ''}` : `Không có file nào khớp “${esc(q)}”.`;
     return `<p class="none num">${head}</p>${shown.map(f => `<button class="hit" data-f="${esc(f.path)}"${curAttr(f)}><span class="hh1"><b>${esc(fname(f))}</b><span class="soft">${esc(f.kind === 'knowledge' && f.group ? f.repo : gLabel(f.kind === 'knowledge' ? GLOBAL : f.group || ''))}</span></span><span>${esc(f.before || '')}${f.hit ? `<mark>${esc(f.hit)}</mark>` : ''}${esc(f.after || '')}</span></button>`).join('')}`;
   }
 
-  /** @param {any[]} list @param {number} total */
+  /** @param {import('../protocol.ts').LearnSearchHit[]} list @param {number} total */
   function learnSearchHtml(list, total) {
     const shown = list.slice(0, MAX_SHOWN);
     const head = shown.length ? `${total} đề xuất khớp${total > MAX_SHOWN ? `, hiện ${shown.length} dòng đầu` : ''}` : `Không có đề xuất nào khớp “${esc(q)}”.`;
@@ -228,7 +228,7 @@
     if (!allDays.length) return '<p class="none">Chưa có lần học nào.</p>';
     const shown = allDays.slice(0, learnDaysShown);
     const remain = allDays.length - shown.length;
-    const rows = shown.map((/** @type {any} */ d) => {
+    const rows = shown.map((/** @type {import('../protocol.ts').LearnDaySummary} */ d) => {
       const stateLabel = DAY_STATE[/** @type {'waiting'} */ (d.state)] || d.state || '';
       const hot = d.state === 'waiting' || d.state === 'partly';
       const err = d.state === 'failed';
@@ -243,9 +243,9 @@
 
   function learnFilesHtml() {
     const allFiles = Array.isArray(learnData && learnData.files) ? learnData.files : [];
-    const filtered = group ? allFiles.filter((/** @type {any} */ f) => groupOfTarget(f.target) === group) : allFiles;
+    const filtered = group ? allFiles.filter((/** @type {import('../protocol.ts').LearnFileSummary} */ f) => groupOfTarget(f.target) === group) : allFiles;
     if (!filtered.length) return '<p class="none">Chưa có file nào.</p>';
-    return filtered.map((/** @type {any} */ f) => {
+    return filtered.map((/** @type {import('../protocol.ts').LearnFileSummary} */ f) => {
       return `<button class="nv lr-file" data-learn-file="${esc(f.target)}"${curLearnAttr('file', f.target)} title="${esc(f.target)}">`
         + `<b><span class="el">${esc(f.target)}</span><span class="num">${esc(f.count)}</span></b>`
         + `</button>`;
@@ -272,7 +272,7 @@
       const hideInDays = learnMode === 'days' && !q.trim();
       sel.hidden = hideInDays;
       const allFiles = Array.isArray(learnData && learnData.files) ? learnData.files : [];
-      const names = [...new Set(allFiles.map((/** @type {any} */ f) => groupOfTarget(f.target)).filter(Boolean))].sort();
+      const names = [...new Set(allFiles.map((/** @type {import('../protocol.ts').LearnFileSummary} */ f) => groupOfTarget(f.target)).filter(Boolean))].sort();
       const opts = [['', 'Tất cả nhóm'], ...names.map(g => [g, gLabel(g)])];
       sel.innerHTML = opts.map(([v, label]) => `<option value="${esc(v)}"${v === group ? ' selected' : ''}>${esc(label)}</option>`).join('');
       return;
@@ -336,10 +336,10 @@
     if (B.request) B.request('openLearn', { mode, key }).catch(B.fail);
   };
 
-  B.setFiles = (/** @type {any[]} */ next) => { files = next; };
-  B.setResults = (/** @type {any} */ next) => { results = next; };
-  B.setLearnData = (/** @type {any} */ next) => { learnData = next; B.render(); };
-  B.setLearnResults = (/** @type {any} */ next) => { learnResults = next; B.render(); };
+  B.setFiles = (/** @type {import('../protocol.ts').BankFileRow[]} */ next) => { files = next; };
+  B.setResults = (/** @type {import('../protocol.ts').BankSearchResponse | null} */ next) => { results = next; };
+  B.setLearnData = (/** @type {import('../protocol.ts').LearnDaysView} */ next) => { learnData = next; B.render(); };
+  B.setLearnResults = (/** @type {import('../protocol.ts').LearnSearchResponse | null} */ next) => { learnResults = next; B.render(); };
   B.setTab = (/** @type {string} */ next) => { tab = next === 'learn' ? 'learn' : 'bank'; persist(); B.render(); };
   B.getState = () => ({ tab, learnMode, group, q, open: [...openSet], current, currentLearn, scroll: ($('#slist') && $('#slist').scrollTop) || 0, showDead });
 
@@ -347,23 +347,23 @@
     if (busy) return;
     busy = true;
     try {
-      const out = await B.request('files', { rev: force ? '' : rev });
+      const out = /** @type {import('../protocol.ts').FilesResponse} */ (await B.request('files', { rev: force ? '' : rev }));
       let changed = false;
       if (out && !out.unchanged) {
-        rev = out.rev || '';
-        pollMs = out.pollMs || 0;
-        files = out.files || [];
+        rev = /** @type {import('../protocol.ts').FilesView} */ (out).rev || '';
+        pollMs = /** @type {import('../protocol.ts').FilesView} */ (out).pollMs || 0;
+        files = /** @type {import('../protocol.ts').FilesView} */ (out).files || [];
         changed = true;
         if (tab === 'bank' && group && group !== GLOBAL && !files.some(f => f.group === group)) {
           group = '';
           persist();
         }
       }
-      const lOut = await B.request('learnDays', { rev: force ? '' : learnRev }).catch(() => null);
+      const lOut = /** @type {import('../protocol.ts').LearnDaysResponse | null} */ (await B.request('learnDays', { rev: force ? '' : learnRev }).catch(() => null));
       if (lOut && !lOut.unchanged) {
-        learnRev = lOut.rev || '';
-        if (lOut.pollMs) pollMs = lOut.pollMs;
-        learnData = lOut;
+        learnRev = /** @type {import('../protocol.ts').LearnDaysView} */ (lOut).rev || '';
+        if (/** @type {import('../protocol.ts').LearnDaysView} */ (lOut).pollMs) pollMs = /** @type {import('../protocol.ts').LearnDaysView} */ (lOut).pollMs;
+        learnData = /** @type {import('../protocol.ts').LearnDaysView} */ (lOut);
         changed = true;
       }
       const trimmed = q.trim();
@@ -375,9 +375,9 @@
         lastTab = tab;
       } else if (force || changed || trimmed !== lastQ || group !== lastGroup || tab !== lastTab) {
         if (tab === 'learn') {
-          learnResults = await B.request('learnSearch', { q: trimmed, group });
+          learnResults = /** @type {import('../protocol.ts').LearnSearchResponse} */ (await B.request('learnSearch', { q: trimmed, group }));
         } else {
-          results = await B.request('bankSearch', { q: trimmed, group });
+          results = /** @type {import('../protocol.ts').BankSearchResponse} */ (await B.request('bankSearch', { q: trimmed, group }));
         }
         lastQ = trimmed;
         lastGroup = group;
@@ -470,7 +470,7 @@
   }
 
   if (B.bridge && B.bridge.plugin && typeof B.bridge.plugin.on === 'function') {
-    B.bridge.plugin.on('bank.open', (/** @type {any} */ payload) => {
+    B.bridge.plugin.on('bank.open', (/** @type {import('../protocol.ts').BankOpenEvent} */ payload) => {
       if (payload && typeof payload.path === 'string' && payload.path !== current) {
         current = payload.path;
         currentLearn = null;
@@ -478,7 +478,7 @@
         B.render();
       }
     });
-    B.bridge.plugin.on('bank.learn', (/** @type {any} */ payload) => {
+    B.bridge.plugin.on('bank.learn', (/** @type {import('../protocol.ts').BankLearnEvent} */ payload) => {
       if (payload && (payload.mode === 'day' || payload.mode === 'file') && typeof payload.key === 'string') {
         currentLearn = { mode: payload.mode, key: payload.key };
         current = '';

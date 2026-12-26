@@ -9,7 +9,7 @@
   /** @param {string} ref @param {string} status */
   async function ask(ref, status) {
     const { project, id } = B.unref(ref);
-    const out = await B.request('move', { project, id, status });
+    const out = /** @type {import('../protocol.ts').MoveResponse} */ (await B.request('move', { project, id, status }));
     if (!out.ok) throw new Error(out.message);
     return out;
   }

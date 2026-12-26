@@ -3,7 +3,6 @@ import { BANK } from '../../bin/infra/roots.ts';
 import { cfg } from '../../bin/infra/config.ts';
 import { okId } from '../../bin/entity/backlog.ts';
 import { readGroups } from '../../bin/entity/group-memory.ts';
-import type { GroupConfig } from '../../bin/entity/group-memory.ts';
 import { invalid } from './clip.ts';
 import { doneRecords } from './done-index.ts';
 import type { DoneRecord } from './done-index.ts';
@@ -19,6 +18,8 @@ export const UNGROUPED = 'g:-';
 const SCOPE = /^(g|r):[\w.-]+$/;
 const MAX_QUERY = 200;
 const MAX_DONE_MORE = 1000;
+
+type GroupConfig = import('../../bin/entity/group-memory.ts').GroupConfig;
 
 interface BoardArgs {
   rev: string;

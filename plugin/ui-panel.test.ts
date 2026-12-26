@@ -14,8 +14,7 @@ function loadPanel() {
 
 const HOSTILE = '01234>yz<b';
 
-/** @param {Record<string, unknown>} over */
-const ticket = over => ({
+const ticket = (over: Record<string, unknown>) => ({
   project: 'alpha', id: 'a-1', key: 'A-1', group: '', title: 'T', kind: 'fix', done: false, doneDate: '', lane: 'ready', assignee: '', created: '2026-01-01',
   waitsOn: '', intent: '', pr: null, prState: null, family: '', familyColor: '', todos: [], comments: [], notes: '', truncated: false, logs: [], parent: null, kids: [], changedMs: Date.now(),
   ...over,
