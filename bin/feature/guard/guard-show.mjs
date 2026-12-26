@@ -1,7 +1,7 @@
-// Guard show: prints one guard's declaration, counts per version, message and check.mjs source.
+// Guard show: prints one guard's declaration, counts per version, message and check source.
 import { existsSync, readdirSync } from 'node:fs';
-import { join } from 'node:path';
-import { readGuards, CHECK_FILE } from '../../entity/guard.mjs';
+import { basename, join } from 'node:path';
+import { readGuards, checkFile } from '../../entity/guard.mjs';
 import { readSignals } from '../../entity/guard-signal.mjs';
 import { findGuard, tally, byVersion, eventsOf } from '../../entity/guard-view.mjs';
 import { BANK, NO_BANK, ROOT } from '../../infra/roots.mjs';
@@ -43,7 +43,8 @@ export async function showLines(guard, recs) {
   out.push(`counts (all versions): ${counts(tally(recs, guard.id))}`);
   for (const v of byVersion(recs, guard.id)) out.push(`counts v${v.version}${v.version === guard.version ? ' (current)' : ''}: ${counts(v)}`);
   out.push('message:', ...indent(guard.body ?? ''));
-  if (guard.hasCheck) out.push('check.mjs (trusted code):', ...indent(load2(join(guard.dir, CHECK_FILE))));
+  const checkPath = guard.hasCheck ? checkFile(guard.dir) : null;
+  if (checkPath) out.push(`${basename(checkPath)} (trusted code):`, ...indent(load2(checkPath)));
   return out;
 }
 

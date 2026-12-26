@@ -1,4 +1,4 @@
-// Tool: runs *.test.mjs suites with isolated HOME and MEMORY_BANK. Run: npm test. Used by: CI, owner.
+// Tool: runs *.test.mjs and *.test.ts suites with isolated HOME and MEMORY_BANK. Run: npm test. Used by: CI, owner.
 import { mkdtempSync, readdirSync, realpathSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
@@ -31,7 +31,7 @@ function collectTests(dir, rel, out) {
     if (SKIP.has(e.name)) continue;
     const r = rel ? `${rel}/${e.name}` : e.name;
     if (e.isDirectory()) collectTests(join(dir, e.name), r, out);
-    else if (e.name.endsWith('.test.mjs')) out.push(r);
+    else if (e.name.endsWith('.test.mjs') || e.name.endsWith('.test.ts')) out.push(r);
   }
 }
 
@@ -48,7 +48,7 @@ function main() {
       return 0;
     }
     if (!tests.length) {
-      console.error('test-run: no *.test.mjs files under bin/, tools/, guards/, adapters/ or plugin/');
+      console.error('test-run: no *.test.mjs or *.test.ts files under bin/, tools/, guards/, adapters/ or plugin/');
       return 1;
     }
     const r = spawnSync(process.execPath, ['--test', ...tests], { cwd: ROOT, env, stdio: 'inherit' });

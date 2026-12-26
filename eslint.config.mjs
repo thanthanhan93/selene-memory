@@ -1,3 +1,5 @@
+import babelParser from '@babel/eslint-parser';
+
 export default [
   {
     languageOptions: {
@@ -52,6 +54,22 @@ export default [
         location: 'readonly',
         matchMedia: 'readonly',
       },
+    },
+  },
+  {
+    files: ['**/*.ts'],
+    languageOptions: {
+      parser: babelParser,
+      parserOptions: {
+        requireConfigFile: false,
+        babelOptions: {
+          presets: ['@babel/preset-typescript'],
+        },
+      },
+    },
+    rules: {
+      'no-undef': 'off',
+      'no-unused-vars': 'off',
     },
   },
 ];

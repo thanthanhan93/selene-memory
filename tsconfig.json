@@ -3,6 +3,8 @@
     "allowJs": true,
     "checkJs": true,
     "noEmit": true,
+    "allowImportingTsExtensions": true,
+    "erasableSyntaxOnly": true,
     "strict": false,
     "module": "nodenext",
     "moduleResolution": "nodenext",
@@ -11,8 +13,13 @@
   },
   "include": [
     "bin/**/*.mjs",
+    "bin/**/*.ts",
     "tools/**/*.mjs",
+    "tools/**/*.ts",
     "plugin/**/*.mjs",
-    "plugin/ui/*.js"
+    "plugin/**/*.ts",
+    "plugin/ui/*.js",
+    "guards/**/*.ts",
+    "adapters/**/*.ts"
   ]
 }

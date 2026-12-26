@@ -114,3 +114,22 @@ test('test runner passes tests, propagates failure exit code, and removes its te
   assert.notEqual(fail.status, 0);
   assert.match(`${fail.stdout}${fail.stderr}`, /boom/);
 });
+
+test('test runner discovers and runs *.test.ts files', () => {
+  const repo = mkdtempSync(join(tmpdir(), 'run-ts-repo-'));
+  mkdirSync(join(repo, 'tools'), { recursive: true });
+  mkdirSync(join(repo, 'bin/testkit'), { recursive: true });
+  copyFileSync(RUNNER, join(repo, 'tools/test-run.mjs'));
+  copyFileSync(ENV_MODULE, join(repo, 'bin/testkit/env.mjs'));
+  const out = join(repo, 'ts-ran.txt');
+  writeFileSync(join(repo, 'bin/only.test.ts'), [
+    "import { test } from 'node:test';",
+    "import { writeFileSync } from 'node:fs';",
+    "const marker: string = 'ts-ran';",
+    "test('ts suite', () => { writeFileSync(process.env.TS_OUT_FILE, marker); });",
+  ].join('\n'));
+  const env = { ...process.env, HOME: tmp('caller-ts-home-'), MEMORY_BANK: '/old/bank', TS_OUT_FILE: out };
+  const r = spawnSync(process.execPath, [join(repo, 'tools/test-run.mjs')], { env, encoding: 'utf8' });
+  assert.equal(r.status, 0, `${r.stdout}${r.stderr}`);
+  assert.equal(readFileSync(out, 'utf8'), 'ts-ran');
+});

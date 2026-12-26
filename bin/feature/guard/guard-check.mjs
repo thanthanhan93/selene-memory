@@ -1,8 +1,8 @@
-// Guard check decision: match prefilter, then isolated check.mjs, plus the fixtures runner.
+// Guard check decision: match prefilter, then isolated check.ts or check.mjs, plus the fixtures runner.
 import { existsSync, mkdtempSync, readdirSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { CHECK_FILE, FIXTURE_NAME_RE } from '../../entity/guard.mjs';
+import { CHECK_FILES, FIXTURE_NAME_RE, checkFile } from '../../entity/guard.mjs';
 import { hasMatch, matchError, matchGuard } from '../../entity/guard-match.mjs';
 import { cfg } from '../../infra/config.mjs';
 import { redact } from '../../infra/secrets.mjs';
@@ -95,9 +95,9 @@ export async function decide(guard, event, { timeoutMs = checkTimeoutMs(), env =
     const bad = matchError(fm);
     if (bad) return { fire: false, error: bad };
     if (!matchGuard(fm, event)) return { fire: false };
-    const path = join(guard.dir, CHECK_FILE);
-    if (!existsSync(path) && existsSync(guard.dir)) return hasMatch(fm) ? { fire: true } : { fire: false, error: 'no-fact-reading' };
-    const r = await runChild(path, guard.dir, event, timeoutMs, env);
+    const path = checkFile(guard.dir);
+    if (!path && existsSync(guard.dir)) return hasMatch(fm) ? { fire: true } : { fire: false, error: 'no-fact-reading' };
+    const r = await runChild(path ?? join(guard.dir, CHECK_FILES[0]), guard.dir, event, timeoutMs, env);
     if (r.spawnError) { dlog(guard?.id || 'check', 'spawn'); return { fire: false, error: 'spawn' }; }
     if (r.timedOut) return { fire: false, error: 'timeout' };
     const o = parseLine(r.out);

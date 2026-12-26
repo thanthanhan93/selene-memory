@@ -6,7 +6,7 @@ Group memory bank CLI: group context, inbox and lesson drop, search, check, sync
 
 - Tests: `npm test`
 - Lint: `node_modules/.bin/eslint .`
-- Type check: `node_modules/.bin/tsc -p jsconfig.json --typeRoots "$PWD/node_modules/@types" --types node`
+- Type check: `node_modules/.bin/tsc -p tsconfig.json --typeRoots "$PWD/node_modules/@types" --types node`
 
 ## Standards
 

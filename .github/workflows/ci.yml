@@ -29,7 +29,7 @@ jobs:
         run: node_modules/.bin/eslint .
 
       - name: Type check
-        run: node_modules/.bin/tsc -p jsconfig.json --typeRoots "$PWD/node_modules/@types" --types node
+        run: node_modules/.bin/tsc -p tsconfig.json --typeRoots "$PWD/node_modules/@types" --types node
 
       - name: Tests
         run: npm test
