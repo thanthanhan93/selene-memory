@@ -5,7 +5,11 @@ A repo's `AGENTS.md` wins over this file and the group guide.
 
 ## Knowledge
 Facts about repos, systems and tables, in `~/bank/knowledge/`.
-- Before working in a repo: read `~/bank/knowledge/<repo>/overview.md` if it exists.
+- Before reviewing or changing a repo: read `overview.md` and `decisions.md` in `~/bank/knowledge/<repo>/` if they exist.
+- When a line in `decisions.md` applies: name it and do not recommend against it; it stands until the owner changes it.
+- When delegating work in that repo: put the lines that apply in the brief.
+- When the owner settles what a repo keeps, adds, changes, drops or leaves out, directly or quoted in a report you receive: read `${BANK_REF}/repo.md`.
+- Before writing an overview: read `${BANK_REF}/repo.md`.
 - Before guessing about a system, table or tool: run `bank search <terms>`.
 - When you verify a fact another session would need, find a note wrong, or the owner states a fact: read `${BANK_REF}/knowledge.md`, then update the note that covers it.
 

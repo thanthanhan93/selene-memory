@@ -10,14 +10,14 @@ Target `<project>` = first argument (bank project name, the checkout folder name
 Legacy overviews are converted one at a time, by `/overview`, when the user works in that project; never in batch.
 `bank` below means `node "${BANK_FRAMEWORK:-$HOME/.config/luna-bank/framework}/bin/bank.mjs"`.
 
-First Read the `knowledge.md` path the Memory bank protocol names; its Overview note section holds the template and all note rules.
+First Read the `repo.md` path the Memory bank protocol names; its Overview note section holds the template and all overview rules.
 
 1. **Input.** Take what the user gives first: docs, links, or a relation "A relates to B".
 2. **Read.** Read the project's existing overview note, repo `README` / `AGENTS.md` / `CLAUDE.md` / `docs/map.md` and repo `docs/`.
    No local checkout: read the remote with `gh` or ask the user.
 3. **Relations.** For a relation A-B: read B's overview, run `bank search B`, and find in A's checkout where A uses B; still unclear: ask the user.
-   Write `Related` in both A and B per `knowledge.md` Overview note.
-4. **Draft and gaps.** Draft per `knowledge.md` Overview note.
+   Write `Related` in both A and B per `repo.md` Overview note.
+4. **Draft and gaps.** Draft per `repo.md` Overview note.
    Mark gaps; ask the user about each gap one question at a time (external docs, Related, aliases); explore where the user points.
 5. **Split.** Split every non-pointer line out of Purpose and sections: for an explaining fact that passes the knowledge test (`~/.config/luna-bank/framework/prompts/protocol/knowledge.md`), run `bank search` for it first, then update the matching note or write a new one in `knowledge/<project>/<slug>.md`; a fact about the project's own code or design goes to its docs (`knowledge.md` Where behaviour facts live); drop task state and lines duplicating `docs/map.md`.
    Splitting happens only in `/overview`, never in a session.
