@@ -65,7 +65,7 @@ export function guardProblems(rel: string, fm: Record<string, unknown> | null | 
       try { new RegExp(v); } catch { bad.push(P(`${k} is not a valid regex`)); break; }
     }
   }
-  if (!hasMatch(fm) && !hasCheck) bad.push(P('neither a match key nor check.ts or check.mjs'));
+  if (!hasMatch(fm) && !hasCheck) bad.push(P('neither a match key nor check.ts'));
 
   for (const event of events) {
     for (const effect of effects) {

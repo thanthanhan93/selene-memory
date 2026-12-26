@@ -3,9 +3,10 @@ import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { tmp } from '../bin/testkit.mjs';
-import { bank, fakeOrca, put, putTicket, resetBank } from './testkit.mjs';
+import { tmp } from '../bin/testkit.ts';
+import { bank, fakeOrca, put, putTicket, resetBank } from './testkit.ts';
 import { statusBarSummary } from './lib/status-bar.ts';
+import { today } from '../bin/infra/time.ts';
 
 const {
   explainProposals,
@@ -127,7 +128,7 @@ test('learnDay reports empty, waiting, partly, done, failed states, recommendedC
   assert.equal(done.state, 'done');
   assert.equal(done.waiting, 0);
 
-  const commitDay = new Date().toISOString().slice(0, 10);
+  const commitDay = today();
   recordProposalsWithRefs(commitDay, [
     { op: 'add', group: 'alpha', target: 'groups/alpha/guide.md', text: '- Approved unrelated' },
   ], { bank });
@@ -303,20 +304,20 @@ test('learn-git caches results per HEAD without re-scanning git when HEAD is unc
   initGit(bank);
   put('groups/alpha/guide.md', '# Alpha\n- One\n');
   commitAll(bank, 'one');
-  const today = new Date().toISOString().slice(0, 10);
+  const todayDay = today();
 
   const noFirstDay = listUnapprovedFiles({ bank, proposalsByFile: () => [] });
   assert.deepEqual(noFirstDay.files, []);
   assert.deepEqual(noFirstDay.byDay, {});
 
-  const first = listUnapprovedFiles({ bank, firstDay: today, proposalsByFile: () => [] });
-  const second = listUnapprovedFiles({ bank, firstDay: today, proposalsByFile: () => [] });
+  const first = listUnapprovedFiles({ bank, firstDay: todayDay, proposalsByFile: () => [] });
+  const second = listUnapprovedFiles({ bank, firstDay: todayDay, proposalsByFile: () => [] });
   assert.equal(first.head, second.head);
   assert.deepEqual(first.files, second.files);
   assert.equal(first.files.length, 1);
 
-  const hist1 = fileGitHistory('groups/alpha/guide.md', { bank, firstDay: today, proposals: [] });
-  const hist2 = fileGitHistory('groups/alpha/guide.md', { bank, firstDay: today, proposals: [] });
+  const hist1 = fileGitHistory('groups/alpha/guide.md', { bank, firstDay: todayDay, proposals: [] });
+  const hist2 = fileGitHistory('groups/alpha/guide.md', { bank, firstDay: todayDay, proposals: [] });
   assert.deepEqual(hist1, hist2);
   assert.equal(hist1.length, 1);
   assert.equal(hist1[0].unapproved, true);

@@ -1,6 +1,6 @@
 import { chmodSync, mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { mkrepo, tmp, g } from '../bin/testkit.mjs';
+import { mkrepo, tmp, g } from '../bin/testkit.ts';
 import { linkText } from '../bin/entity/backlog.ts';
 import { readActions } from '../bin/entity/action-ledger.ts';
 

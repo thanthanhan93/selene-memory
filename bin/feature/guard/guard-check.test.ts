@@ -1,11 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { tmp, waitUntil } from '../../testkit.mjs';
+import { tmp, waitUntil } from '../../testkit.ts';
 import { mkdirSync, writeFileSync, readFileSync, existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { decide, runFixtures, checkTimeoutMs } from './guard-check.ts';
 
-const mk = (fm: Record<string, unknown>, check?: string, fixtures: Record<string, unknown> = {}, checkName = 'check.mjs') => {
+const mk = (fm: Record<string, unknown>, check?: string, fixtures: Record<string, unknown> = {}, checkName = 'check.ts') => {
   const dir = join(tmp(), 'g dé');
   mkdirSync(dir, { recursive: true });
   if (typeof check === 'string') writeFileSync(join(dir, checkName), check);
@@ -46,7 +46,7 @@ test('checkTimeoutMs: negative and fractional env fall back to 2000', () => {
   }
 });
 
-test('decide: match only, hit fires, miss does not, check.mjs not run on a miss', async () => {
+test('decide: match only, hit fires, miss does not, check.ts not run on a miss', async () => {
   const g = mk({ 'match-command': '^git push' });
   assert.deepEqual(await decide(g, BASH('git push origin'), T), { fire: true });
   const miss = await decide(g, BASH('ls'), T);
@@ -58,7 +58,7 @@ test('decide: match only, hit fires, miss does not, check.mjs not run on a miss'
   assert.ok(!('error' in r));
 });
 
-test('decide: no match key and no check.mjs -> error no-fact-reading', async () => {
+test('decide: no match key and no check.ts -> error no-fact-reading', async () => {
   assert.deepEqual(await decide(mk({}), BASH('ls'), T), { fire: false, error: 'no-fact-reading' });
 });
 
@@ -66,7 +66,7 @@ test('decide: bad regex in match -> error bad-regex:match-command, fire false', 
   assert.deepEqual(await decide(mk({ 'match-command': '(' }), BASH('ls'), T), { fire: false, error: 'bad-regex:match-command' });
 });
 
-test('decide: check.mjs returning true, false, and {fire, detail}', async () => {
+test('decide: check.ts returning true, false, and {fire, detail}', async () => {
   const cases: Array<[string, { fire: boolean; detail?: string }]> = [
     ['true', { fire: true }],
     ['false', { fire: false }],
@@ -77,20 +77,14 @@ test('decide: check.mjs returning true, false, and {fire, detail}', async () => 
 });
 
 test('decide: check.ts module loads under type stripping, imports a sibling, and fires or passes', async () => {
-  const g = mk({}, `import { limit } from './limit.mjs';
+  const g = mk({}, `import { limit } from './limit.ts';
 interface Event { n: number }
 const over = (event: Event): boolean => event.n > limit;
 export default (event: Event) => ({ fire: over(event), detail: 'limit=' + limit });
 `, {}, 'check.ts');
-  writeFileSync(join(g.dir, 'limit.mjs'), 'export const limit = 2;\n');
+  writeFileSync(join(g.dir, 'limit.ts'), 'export const limit = 2;\n');
   assert.deepEqual(await decide(g, { n: 3 }, T), { fire: true, detail: 'limit=2' });
   assert.deepEqual(await decide(g, { n: 1 }, T), { fire: false, detail: 'limit=2' });
-});
-
-test('decide: check.ts takes precedence over check.mjs when both exist', async () => {
-  const g = mk({}, 'export default () => true;', {}, 'check.ts');
-  writeFileSync(join(g.dir, 'check.mjs'), 'export default () => false;');
-  assert.deepEqual(await decide(g, BASH('x'), T), { fire: true });
 });
 
 test('decide: effect and rewrite in a check result are dropped, not an error', async () => {
@@ -108,31 +102,31 @@ test('decide: async check and sync check behave the same', async () => {
   for (const [ra, rs] of pairs) assert.deepEqual(ra, rs);
 });
 
-test('decide: check.mjs sees the event', async () => {
+test('decide: check.ts sees the event', async () => {
   const g = mk({}, 'export default e => e.n > 2;');
   const [r3, r1] = await Promise.all([decide(g, { n: 3 }, T), decide(g, { n: 1 }, T)]);
   assert.deepEqual(r3, { fire: true });
   assert.deepEqual(r1, { fire: false });
 });
 
-test('decide: match and check.mjs both must pass', async () => {
+test('decide: match and check.ts both must pass', async () => {
   const g = mk({ 'match-command': '^git push' }, 'export default () => false;');
   assert.deepEqual(await decide(g, BASH('git push'), T), { fire: false });
 });
 
-test('decide: check.mjs that throws -> fire false, error starts with "throw: "', async () => {
+test('decide: check.ts that throws -> fire false, error starts with "throw: "', async () => {
   const r = await decide(mk({}, "export default () => { throw new Error('boom é') }"), BASH('x'), T);
   assert.equal(r.fire, false);
   assert.equal(r.error, 'throw: boom é');
 });
 
-test('decide: check.mjs that rejects -> error starts with "throw: "', async () => {
+test('decide: check.ts that rejects -> error starts with "throw: "', async () => {
   const r = await decide(mk({}, "export default async () => { throw new Error('no') }"), BASH('x'), T);
   assert.equal(r.fire, false);
   assert.equal(r.error, 'throw: no');
 });
 
-test('decide: syntax error in check.mjs -> error starts with "load: "', async () => {
+test('decide: syntax error in check.ts -> error starts with "load: "', async () => {
   const r = await decide(mk({}, 'export default ((;'), BASH('x'), T);
   assert.equal(r.fire, false);
   assert.ok(r.error);
@@ -319,7 +313,7 @@ test('runFixtures: non-json files are ignored', async () => {
   assert.deepEqual(await runFixtures(g), { pass: true, failed: [] });
 });
 
-test('runFixtures: a check.mjs guard with a count rule', async () => {
+test('runFixtures: a check.ts guard with a count rule', async () => {
   const g = mk({}, 'export default e => e.n > 2;', {
     'fire.json': { expect: 'fire', event: { n: 3 } },
     'ok.json': { expect: 'pass', event: { n: 1 } },
@@ -357,7 +351,7 @@ const waitDead = (pid) => waitUntil(() => {
   return false;
 }, { pollMs: 5 });
 
-test('invariant: check.mjs runs in a separate killable process', async () => {
+test('invariant: check.ts runs in a separate killable process', async () => {
   const g = mk({}, `import { writeFileSync } from 'node:fs';
 export default () => { writeFileSync('pid.txt', String(process.pid)); return new Promise(() => setInterval(() => {}, 1000)); };`);
   const r = await decide(g, BASH('x'), { timeoutMs: hangTimeoutMs() });

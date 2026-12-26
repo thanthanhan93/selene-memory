@@ -4,7 +4,7 @@ import { cpSync, existsSync, lstatSync, mkdirSync, readFileSync, readlinkSync, r
 import { dirname, join } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { pathToFileURL } from 'node:url';
-import { g, mkrepo, note, put, snapshotTree, tmp } from '../../testkit.mjs';
+import { g, mkrepo, note, put, snapshotTree, tmp } from '../../testkit.ts';
 import { HOME } from '../../infra/roots.ts';
 import { orcaClaudeProfilesDir } from './setup-pstack.ts';
 import { ROOT_DIR, callerConfig, claudeEnv, run, seedAgyPstack, seedPinnedPstack, tmp as setupTmp } from './setup-helpers.ts';
@@ -138,7 +138,7 @@ test('agy wiring: GEMINI instructions, hooks entry preserving other hooks, skill
   assert.equal(realpathSync(join(gemini, 'GEMINI.md')), realpathSync(join(ROOT_DIR, 'prompts/global/CLAUDE.md')));
   const hooks = JSON.parse(readFileSync(hooksFile, 'utf8'));
   assert.deepEqual(hooks['orca-status'], other);
-  assert.equal(hooks['luna-bank'].SessionStart[0].command, 'node "${BANK_FRAMEWORK:-$HOME/.config/luna-bank/framework}/adapters/agy/bank.mjs"');
+  assert.equal(hooks['luna-bank'].SessionStart[0].command, 'node "${BANK_FRAMEWORK:-$HOME/.config/luna-bank/framework}/adapters/agy/bank.ts"');
   assert.equal(hooks['luna-bank'].PreToolUse[0].matcher, '*');
   for (const event of ['SessionStart', 'PreInvocation', 'Stop', 'PreToolUse', 'PostToolUse']) assert.ok(hooks['luna-bank'][event], event);
   assert.equal(realpathSync(join(gemini, 'config/skills/handoff')), realpathSync(join(ROOT_DIR, 'prompts/commands/handoff')));
@@ -192,28 +192,17 @@ test('setup installs a bank command that runs from the shell', () => {
   assert.match(h.stdout, /^\s+setup\s+install into Claude, opencode and agy$/m);
 });
 
-test('legacy bin/bank.mjs entry runs the CLI directly and through node', () => {
-  const home = setupTmp();
-  const env = claudeEnv(home);
-  const legacyEntry = join(ROOT_DIR, 'bin/bank.mjs');
-  const legacyLink = join(home, 'legacy-bank');
-  symlinkSync(legacyEntry, legacyLink);
-  assert.match(readFileSync(legacyEntry, 'utf8'), /^#!\/usr\/bin\/env node\n/);
-  for (const [label, r] of [
-    ['symlink direct', spawnSync(legacyLink, ['--help'], { env, encoding: 'utf8' })],
-    ['node', spawnSync(process.execPath, [legacyEntry, '--help'], { env, encoding: 'utf8' })],
-  ] as const) {
-    assert.equal(r.status, 0, `${label}: ${r.stdout}${r.stderr}${r.error?.message ?? ''}`);
-    assert.match(r.stdout, /^bank - memory and kanban for agents$/m);
-  }
-});
-
-test('setup relinks an old ~/.local/bin/bank link to this checkout bin/bank.mjs onto bin/bank.ts', () => {
+test('setup relinks an old ~/.local/bin/bank link to an old framework bin/bank.mjs onto bin/bank.ts', () => {
   const home = setupTmp();
   seedPinnedPstack(home);
+  const old = tmp('old-framework-');
+  mkdirSync(join(old, 'bin'), { recursive: true });
+  writeFileSync(join(old, 'bin/bank.mjs'), 'old\n');
+  mkdirSync(join(old, 'prompts/pstack'), { recursive: true });
+  writeFileSync(join(old, 'prompts/pstack/version'), '0.0.0\n');
   const linkPath = join(home, '.local/bin/bank');
   mkdirSync(dirname(linkPath), { recursive: true });
-  symlinkSync(join(ROOT_DIR, 'bin/bank.mjs'), linkPath);
+  symlinkSync(join(old, 'bin/bank.mjs'), linkPath);
   const env = claudeEnv(home);
   const r = run(env, 'setup');
   assert.equal(r.status, 0, r.stdout + r.stderr);

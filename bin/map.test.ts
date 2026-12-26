@@ -64,7 +64,7 @@ export function missingRefs(markdown, root) {
   return missing;
 }
 
-function makeFixture(t, files) {
+function makeFixture(t, files: Record<string, string>) {
   const dir = mkdtempSync(join(tmpdir(), 'selene-map-test-'));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   for (const [rel, content] of Object.entries(files)) {
@@ -96,7 +96,7 @@ function collectIdentifiers(dir, out) {
   for (const e of readdirSync(dir, { withFileTypes: true })) {
     if (e.isDirectory()) {
       if (!SKIP_DIRS.has(e.name)) collectIdentifiers(join(dir, e.name), out);
-    } else if ((e.name.endsWith('.mjs') || e.name.endsWith('.ts') || e.name.endsWith('.js')) && e.name !== 'map.test.mjs') {
+    } else if ((e.name.endsWith('.ts') || e.name.endsWith('.ts') || e.name.endsWith('.js')) && e.name !== 'map.test.ts') {
       const text = readFileSync(join(dir, e.name), 'utf8');
       for (const m of text.matchAll(IDENT_RE)) out.add(m[0]);
     }
@@ -122,15 +122,15 @@ export function missingSymbols(markdown, root) {
 test('map: accepts existing paths, bare names and anchored links, and ignores placeholders, globs, data names and URLs', t => {
   const dir = makeFixture(t, {
     'docs/policies/a.md': '# Policies\n\n## Start here\n',
-    'bin/feature/x.mjs': '',
-    'bin/entity/helper.mjs': '',
+    'bin/feature/x.ts': '',
+    'bin/entity/helper.ts': '',
     'plugin/README.md': '',
     'CLAUDE.md': '',
   });
   const md = [
     'See [a](policies/a.md#start-here) and [p](https://example.com/x).',
-    'Paths: `bin/feature/x.mjs`, `bin/feature/`, `plugin/README.md`, `helper.mjs`, `CLAUDE.md`.',
-    'Dynamic: `bin/cmd/<name>.mjs`, `bin/feature/*.test.mjs`, `prompts/agents/<role>.md`.',
+    'Paths: `bin/feature/x.ts`, `bin/feature/`, `plugin/README.md`, `helper.ts`, `CLAUDE.md`.',
+    'Dynamic: `bin/cmd/<name>.ts`, `bin/feature/*.test.ts`, `prompts/agents/<role>.md`.',
     'Data names: `guide.md`, `group.json`, `SOUL.md`.',
   ].join('\n');
   assert.deepEqual(missingRefs(md, dir), []);
@@ -140,9 +140,9 @@ test('map: reports a missing path, missing bare file, missing link target and mi
   const dir = makeFixture(t, { 'docs/policies/a.md': '# Policies\n\n## Start here\n' });
   const md = [
     'See [gone](policies/gone.md), [bad anchor](policies/a.md#nowhere) and [ok](policies/a.md#policies).',
-    'Paths: `bin/missing.mjs`, `lost.mjs`, `docs/missing-dir/`.',
+    'Paths: `bin/missing.ts`, `lost.ts`, `docs/missing-dir/`.',
   ].join('\n');
-  assert.deepEqual(missingRefs(md, dir), ['policies/gone.md', 'policies/a.md#nowhere', 'bin/missing.mjs', 'lost.mjs', 'docs/missing-dir/']);
+  assert.deepEqual(missingRefs(md, dir), ['policies/gone.md', 'policies/a.md#nowhere', 'bin/missing.ts', 'lost.ts', 'docs/missing-dir/']);
 });
 
 test('map: docs/map.md cites only paths that exist', () => {
@@ -152,8 +152,8 @@ test('map: docs/map.md cites only paths that exist', () => {
 
 test('map: missingSymbols accepts present symbols and reports missing ones in scoped sections', t => {
   const dir = makeFixture(t, {
-    'bin/a.mjs': 'export const ROLE_MODES = {};\nexport function runLearn() {}\n',
-    'plugin/b.mjs': 'export const HANDLERS = {};\n',
+    'bin/a.ts': 'export const ROLE_MODES = {};\nexport function runLearn() {}\n',
+    'plugin/b.ts': 'export const HANDLERS = {};\n',
   });
   const md = [
     '## Start here by task',

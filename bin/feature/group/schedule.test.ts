@@ -3,8 +3,8 @@ import assert from 'node:assert/strict';
 import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { spawnBank, tmp } from '../../testkit.mjs';
-import { TEST_ORCA_TIMEOUT_MS } from '../../testkit/env.mjs';
+import { spawnBank, tmp } from '../../testkit.ts';
+import { TEST_ORCA_TIMEOUT_MS } from '../../testkit/env.ts';
 
 const ROOT = fileURLToPath(new URL('../../..', import.meta.url));
 const CRON_PROMPT = join(ROOT, 'prompts', 'learn', 'cron.md');

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
-import { SCRIPT, tmp, g, mkrepo } from '../../testkit.mjs';
+import { SCRIPT, tmp, g, mkrepo } from '../../testkit.ts';
 import { KINDS } from '../../entity/backlog.ts';
 
 const STUB_BIN = tmp('gg-stub-');

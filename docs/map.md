@@ -10,7 +10,7 @@ Run one test: `HOME=$(mktemp -d) MEMORY_BANK=$(mktemp -d) node --test <file>`. F
 
 | task | read first | verify |
 | --- | --- | --- |
-| Add a CLI command or flag | `bin/registry.ts` (`COMMANDS`) | `bin/help.test.mjs` |
+| Add a CLI command or flag | `bin/registry.ts` (`COMMANDS`) | `bin/help.test.ts` |
 | Backlog verbs, ticket close | `bin/feature/work/backlog.ts` | `bin/feature/work/backlog.test.ts` |
 | Ledger rows, roles | `bin/feature/work/ledger-hook.ts` | `bin/feature/work/ledger-hook.test.ts` |
 | Session context text | `bin/feature/session/context.ts` | `bin/feature/session/context.test.ts` |
@@ -22,18 +22,18 @@ Run one test: `HOME=$(mktemp -d) MEMORY_BANK=$(mktemp -d) node --test <file>`. F
 | Setup, uninstall | `bin/feature/setup/setup.ts` | `bin/feature/setup/setup.test.ts` |
 | pstack playbook | `prompts/pstack/bank.md` | the check in [pstack standards](policies/pstack-integration-standards.md) |
 | Orca plugin | `plugin/README.md` | `plugin/worker.test.ts` |
-| Model, preset or role | `prompts/pstack/models.md` | `bin/agents.test.mjs` |
+| Model, preset or role | `prompts/pstack/models.md` | `bin/agents.test.ts` |
 
 ## Change recipes
 
 ### Add a CLI command or flag
 1. Add the entry to `COMMANDS` in `bin/registry.ts`.
 2. Add `bin/cmd/<name>.ts`; the flow goes in one `bin/feature/` domain.
-3. Update `bin/help.test.mjs`; add the name to `BANK_SUBCOMMANDS` in `bin/prompt-refs.test.mjs` only when docs or prompts mention it.
-4. Verify: `bin/help.test.mjs`, `bin/prompt-refs.test.mjs`, `bin/layers.test.mjs`.
+3. Update `bin/help.test.ts`; add the name to `BANK_SUBCOMMANDS` in `bin/prompt-refs.test.ts` only when docs or prompts mention it.
+4. Verify: `bin/help.test.ts`, `bin/prompt-refs.test.ts`, `bin/layers.test.ts`.
 
 ### Add or change a role or model
-`prompts/pstack/models.md` → `prompts/protocol/dispatch.md` → `ROLE_MODES` in `bin/entity/role-map.ts` → `.claude-plugin/plugin.json` → `bin/agents.test.mjs`.
+`prompts/pstack/models.md` → `prompts/protocol/dispatch.md` → `ROLE_MODES` in `bin/entity/role-map.ts` → `.claude-plugin/plugin.json` → `bin/agents.test.ts`.
 
 ### Add or change a guard
 `prompts/protocol/guard.md` → `guards/global/<id>/` with fixtures → `node bin/bank.ts check`.
@@ -44,7 +44,7 @@ A dependency-free Node CLI (`bank`) over a git-backed folder of files, fed by ag
 Behaviour is in `bin/`; the adapters and the Orca plugin are front ends to it.
 
 - **Command:** `bin/bank.ts` → `COMMANDS[].load` (`bin/registry.ts`) → `bin/cmd/<name>.ts` `run` → `bin/feature/`.
-- **Hook entry, per CLI:** Claude `hooks/hooks.json`; opencode `adapters/opencode/bank.js` (`hook*`, `watchTurns`); agy `adapters/agy/bank.mjs` (`HANDLERS`). Each calls `bin/bank.ts` with Claude Code hook JSON.
+- **Hook entry, per CLI:** Claude `hooks/hooks.json`; opencode `adapters/opencode/bank.js` (`hook*`, `watchTurns`); agy `adapters/agy/bank.ts` (`HANDLERS`). Each calls `bin/bank.ts` with Claude Code hook JSON.
 - **Session start:** hook → `bank context …` → `contextMain` → `resolveSessionRole` (worker or main) → group blocks and protocol → stdout; also `backlog sync --bg`.
 - **Guard:** hook → `bank guard run <moment> --cli <cli>` → `dispatch` (`bin/feature/guard/guard-dispatch.ts`) → `readGuards` → `matchGuard` → `decide` (child process) → `composeReply`; `appendSignal` records it. [Spec](spec/memory/README.md#10-guards)
 - **Ledger:** tool, subagent and stop hooks → `bank ledger-hook` → `processLedgerHook` → `appendAction` → `work/<p>/ledger/`. [Spec](spec/memory/README.md#8-ledger-roles-and-hooks)
@@ -83,6 +83,6 @@ Behaviour is in `bin/`; the adapters and the Orca plugin are front ends to it.
 - The opencode session-handle file is written by `adapters/opencode/session-handle/tui.js` and read by both `adapters/opencode/bank.js` and `bin/entity/role-map.ts`, each with its own path code.
 - A new file the plugin board reads must be added to `bankFingerprint` (`plugin/lib/rev.ts`), or the status bar and board do not refresh.
 - `prompts/skills/utility/gemini-research/scripts/ask-gemini.mjs` is a symlink; edit `tools/ask-gemini/`.
-- A test-only export needs an `EXPORT_ALLOWLIST` entry in `bin/layers.test.mjs`.
+- A test-only export needs an `EXPORT_ALLOWLIST` entry in `bin/layers.test.ts`.
 - `bin/feature/group/schedule.ts` points to `prompts/learn/cron.md` (the old morning prompt was removed).
 - Usage errors go through `usageError` (`bin/infra/help.ts`) and exit 2 (`bank context` exits 0, `sync --msg` without a path exits 1); a hook command that fails while handling its event exits 0, bad arguments still exit 2.

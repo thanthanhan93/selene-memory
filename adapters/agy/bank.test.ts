@@ -5,13 +5,13 @@ import { chmodSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { fileURLToPath } from 'node:url';
-import { mkrepo, put, tmp } from '../../bin/testkit.mjs';
+import { mkrepo, put, tmp } from '../../bin/testkit.ts';
 import { readRoleEntry, writeRoleEntry } from '../../bin/entity/role-map.ts';
 import { ledgerSandbox, readLedger } from '../test-helpers.ts';
 
 // adapters/agy/fixtures has no recorded PreInvocation, PostToolUse invoke_subagent, or child Stop transcripts; the events and transcripts here follow the agy hook input and transcript shapes.
 
-const ADAPTER = fileURLToPath(new URL('./bank.mjs', import.meta.url));
+const ADAPTER = fileURLToPath(new URL('./bank.ts', import.meta.url));
 const fixture = name => JSON.parse(readFileSync(new URL(`./fixtures/${name}.json`, import.meta.url), 'utf8'));
 
 const invoke = (bank, event, env, cwd): Promise<string> => new Promise((ok, no) => {

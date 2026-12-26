@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs, { chmodSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { syncBuiltinESMExports } from 'node:module';
 import { join } from 'node:path';
-import { g, mkrepo, put, snapshotTree, tmp } from '../testkit.mjs';
+import { g, mkrepo, put, snapshotTree, tmp } from '../testkit.ts';
 import {
   appendInbox, resolveGroup, readCases, readInbox, snapshotInboxItems, dropLesson, meDroppedSectionsText, findDroppedCase,
 } from './group-memory.ts';

@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { tmp, mkput, mkrepo } from '../testkit.mjs';
+import { tmp, mkput, mkrepo } from '../testkit.ts';
 
 const MOD = new URL('./log-list.ts', import.meta.url).href;
 const pad = (n: number) => String(n).padStart(2, '0');

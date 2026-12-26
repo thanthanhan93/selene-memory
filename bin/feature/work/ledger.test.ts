@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { chmodSync, existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import { join } from 'node:path';
-import { SCRIPT, tmp, mkrepo, g } from '../../testkit.mjs';
+import { SCRIPT, tmp, mkrepo, g } from '../../testkit.ts';
 import { writeRoleEntry } from '../../entity/role-map.ts';
 import { appendAction, readActions } from '../../entity/action-ledger.ts';
 import { linkText } from '../../entity/backlog.ts';

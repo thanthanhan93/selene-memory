@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { mkbank, tmp, putGuard, putSignals, run } from '../../testkit.mjs';
+import { mkbank, tmp, putGuard, putSignals, run } from '../../testkit.ts';
 import { readGuards } from '../../entity/guard.ts';
 import { readSignals } from '../../entity/guard-signal.ts';
 import { showLines, main } from './guard-show.ts';
@@ -47,7 +47,7 @@ test('show: prints the block in order: id, scope, behaviour, witness, event, fac
   assert.ok(lines.includes('tests: 2 fixture(s)'));
   assert.ok(lines.includes('counts (all versions): runs=1 fires=1 errors=0'));
   assert.deepEqual(lines.slice(lines.indexOf('message:')), ['message:', '  the message']);
-  assert.ok(!lines.some(l => l.startsWith('snapshots:') || l.startsWith('check.mjs')));
+  assert.ok(!lines.some(l => l.startsWith('snapshots:') || l.startsWith('check.ts')));
 });
 
 test('show: counts are split by declaration version and the current one is marked', async () => {
@@ -80,12 +80,12 @@ test('show: a block guard has no snapshots line', async () => {
   assert.ok(!(await show(b, 'blk')).some(l => l.startsWith('snapshots:')));
 });
 
-test('show: check.mjs source is printed after the message, labelled trusted', async () => {
+test('show: check.ts source is printed after the message, labelled trusted', async () => {
   const b = mkbank();
   const src = 'const x = "q";\nconsole.log(`${x} é 日本`);\n// \'end\'\n';
   putGuard(b, 'global', 'chk', { check: src, body: 'm1\nm2' });
   const lines = await show(b, 'chk');
-  const at = lines.indexOf('check.mjs (trusted code):');
+  const at = lines.indexOf('check.ts (trusted code):');
   assert.ok(at > lines.indexOf('message:'));
   assert.deepEqual(lines.slice(at + 1), src.replace(/\n$/, '').split('\n').map(l => '  ' + l));
 });
@@ -173,7 +173,7 @@ test('show via the CLI: bank guard show <id> exits 0, bank guard show nope exits
   assert.match(bad.stderr, /unknown guard nope/);
 });
 
-test('show: normal run prints declaration, message, fixture and signal counts, and check.mjs when present', async () => {
+test('show: normal run prints declaration, message, fixture and signal counts, and check.ts when present', async () => {
   const b = mkbank();
   putGuard(b, 'global', 'with-check', {
     fm: { fact: 'f', source: 'user order', event: 'before-tool', effect: 'block' },
@@ -191,10 +191,10 @@ test('show: normal run prints declaration, message, fixture and signal counts, a
     'tests: 2 fixture(s)',
     'counts (all versions): runs=1 fires=1 errors=0',
     'message:\n  stop running that',
-    'check.mjs (trusted code):\n  export default () => true;',
+    'check.ts (trusted code):\n  export default () => true;',
   ]) assert.ok(withC.out.includes(needle), needle);
   const noC = await capture(() => main(['no-check'], { bank: b, root: b }));
   assert.equal(noC.code, 0);
   assert.ok(noC.out.includes('message:\n  match only msg'));
-  assert.ok(!noC.out.includes('check.mjs'));
+  assert.ok(!noC.out.includes('check.ts'));
 });

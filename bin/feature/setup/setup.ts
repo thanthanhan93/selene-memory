@@ -65,7 +65,7 @@ function linkTargetOf(path) {
 }
 
 /** @param {string} path @returns {boolean} true for a link into another framework checkout, or a dangling link into this one */
-function ownedFrameworkLink(path) {
+export function ownedFrameworkLink(path) {
   const raw = linkTargetOf(path);
   if (!raw) return false;
   const root = frameworkRootOf(raw) || (isFrameworkRoot(raw) ? raw : '');

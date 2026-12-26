@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { SCRIPT } from '../../testkit.mjs';
+import { SCRIPT } from '../../testkit.ts';
 
 /** @param {string | Record<string, unknown>} input */
 const hook = input => {

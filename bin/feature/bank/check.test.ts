@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { join } from 'node:path';
 import { chmodSync, mkdirSync } from 'node:fs';
-import { tmp, put, g, mkbank, mkrepo, spawnBank, note } from '../../testkit.mjs';
+import { tmp, put, g, mkbank, mkrepo, spawnBank, note } from '../../testkit.ts';
 import { ROOT } from '../../infra/roots.ts';
 import { checkData, formatCheck, protocolProblems } from './check.ts';
 

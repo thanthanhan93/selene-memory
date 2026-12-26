@@ -11,7 +11,7 @@ import { invalid } from './clip.ts';
 import { backlogProjects } from './tickets.ts';
 import type { MoveResponse } from '../protocol.ts';
 
-const BANK_CLI = join(ROOT, 'bin', 'bank.mjs');
+const BANK_CLI = join(ROOT, 'bin', 'bank.ts');
 const MAX_OUTPUT = 64 * 1024;
 const DONE_REFUSAL = 'Không kéo ticket vào hoặc ra khỏi Done: đóng ticket cần PR đã merge hoặc bằng chứng, dùng bank backlog done.';
 

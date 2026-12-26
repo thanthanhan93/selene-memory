@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { tmp } from '../../testkit.mjs';
+import { tmp } from '../../testkit.ts';
 import { readdirSync } from 'node:fs';
 import { DISPATCH_TIMEOUT_MS, unclaimed, claim, withDeadline } from './guard-limits.ts';
 

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import { tmp } from '../testkit.mjs';
+import { tmp } from '../testkit.ts';
 import { readOwnerMessages } from './owner-messages.ts';
 
 const T0 = Date.parse('2026-12-23T10:00:00.000Z');

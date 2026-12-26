@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { existsSync, readFileSync, realpathSync, writeFileSync, mkdirSync, chmodSync, rmSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
-import { mkrepo, put, tmp, SCRIPT, spawnBank } from '../../testkit.mjs';
+import { mkrepo, put, tmp, SCRIPT, spawnBank } from '../../testkit.ts';
 import { today } from '../../infra/time.ts';
 const BASE = process.env.PATH || '/usr/bin:/bin';
 

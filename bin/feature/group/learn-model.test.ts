@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { chmodSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { tmp } from '../../testkit.mjs';
+import { tmp } from '../../testkit.ts';
 import { cfg } from '../../infra/config.ts';
 import {
   DEFAULT_PROMPTS_DIR,

@@ -2,8 +2,8 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { SCRIPT, mkrepo, put, spawnBank, tmp } from '../../testkit.mjs';
-import { spawnProc } from '../../testkit/proc.mjs';
+import { SCRIPT, mkrepo, put, spawnBank, tmp } from '../../testkit.ts';
+import { spawnProc } from '../../testkit/proc.ts';
 import { writeRoleEntry } from '../../entity/role-map.ts';
 
 const STUB_BIN = tmp('ctx-stub-');

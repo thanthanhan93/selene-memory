@@ -98,7 +98,7 @@ Scope: the whole bank.
 | knowledge refs | line ref `file:123`, missing source path, or unknown commit | warn: reference the file only / missing path / unknown commit; invalidated notes and invalidated fact lines skipped | - |
 | group session load | the resolved `prompts/group-protocol.md`, bank `me.md`, and the group notebook (`guide.md` plus inbox entries, as `bank context` shows) over `context.total_warn_chars` | warn only | - |
 | `work/<p>/log/<file>` | headings not `Done:`, `Open:` in order (with optional `Handoff:` after `Open`, or the historical `Done:`, `Failures:`, `Lessons:`, `Facts:`, `Open:`), or a Markdown heading such as `## Done:` | warn under `[Log format]` | - |
-| guard folder under `guards/<scope>/<id>` | declaration invalid: missing frontmatter or required field, id not the folder name, not a slug or over 60 chars, bad `created`, unknown event or effect, more than one effect, empty event or effect list, cell not routed, unknown match key, bad regex, neither match key nor `check.mjs`, non-witness `source`, empty or over-2000-char body, duplicate id across scopes, or folder with no `GUARD.md` | error | - |
+| guard folder under `guards/<scope>/<id>` | declaration invalid: missing frontmatter or required field, id not the folder name, not a slug or over 60 chars, bad `created`, unknown event or effect, more than one effect, empty event or effect list, cell not routed, unknown match key, bad regex, neither match key nor `check.ts`, non-witness `source`, empty or over-2000-char body, duplicate id across scopes, or folder with no `GUARD.md` | error | - |
 | guard declaration warnings | `cli:` key present, or `pre-compact` `block` not routed on `opencode` or `agy` | warn `warn: guards/<scope>/<id>: ...` | - |
 | guard fixtures | a fixture fails, is invalid, or no `fire`/`pass` fixture exists | error `guards/<scope>/<id>: fixtures failed: <names>`; exit 1 | - |
 
@@ -304,7 +304,7 @@ Every Markdown page under `groups/<group>/howto/` must be named, and every named
 |---|---|---|---|
 | `host-load-block` | `before-tool` block | blocks a Bash command with an inline busy loop, a stress tool, or a script file (directly or through one more script) holding a busy loop; a test run or a non-loop script is allowed | command proceeds |
 | `pull-main` | `after-tool` inject | injects after a Bash command runs `gh pr merge` or `gh-axi pr merge`, telling the agent to pull main in the main checkout; never blocks | command proceeds |
-| `tool-call-inject` | `subagent-start` inject | tells a subagent its read-call budget from `guards/global/tool-cap-block/caps.mjs`; a main-session event does not fire | subagent starts without the message |
+| `tool-call-inject` | `subagent-start` inject | tells a subagent its read-call budget from `guards/global/tool-cap-block/caps.ts`; a main-session event does not fire | subagent starts without the message |
 | `tool-cap-block` | `before-tool` block | counts read calls (`Read`, `Grep`, Bash `cat`/`grep`/`rg`) per subagent in the state dir; blocks once the count reaches the cap; non-read tools and main sessions do not count | read proceeds |
 | `tool-cap-warn` | `after-tool` inject | counts read calls per subagent; injects once at 80 percent (rounded up) of the cap; main sessions do not count | no warning |
 

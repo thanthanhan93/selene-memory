@@ -12,11 +12,8 @@
     "maxNodeModuleJsDepth": 0
   },
   "include": [
-    "bin/**/*.mjs",
     "bin/**/*.ts",
-    "tools/**/*.mjs",
     "tools/**/*.ts",
-    "plugin/**/*.mjs",
     "plugin/**/*.ts",
     "plugin/ui/*.js",
     "guards/**/*.ts",

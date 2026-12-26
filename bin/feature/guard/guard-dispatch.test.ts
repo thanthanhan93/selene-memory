@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkbank, tmp, mkrepo, GUARD_DEADLINE_MS } from '../../testkit.mjs';
+import { mkbank, tmp, mkrepo, GUARD_DEADLINE_MS } from '../../testkit.ts';
 import { mkdirSync, writeFileSync, existsSync, renameSync, readFileSync, copyFileSync, symlinkSync } from 'node:fs';
 import { join } from 'node:path';
 import { readGuards } from '../../entity/guard.ts';
@@ -102,7 +102,7 @@ T('dispatch: unreadable declaration is recorded and the other guards still run',
   assert.ok(kinds(bank).includes('bad:error:unreadable'));
 });
 
-T('dispatch: a check.mjs that throws is an error record and does not stop other guards', async () => {
+T('dispatch: a check.ts that throws is an error record and does not stop other guards', async () => {
   const bank = mkbank();
   addGuard(bank, 'bad', { event: 'before-tool', effect: 'block' }, 'x', 'export default () => { throw new Error(\'boom\') }');
   addGuard(bank, 'no-rm', BLOCK);
@@ -111,7 +111,7 @@ T('dispatch: a check.mjs that throws is an error record and does not stop other 
   assert.ok(denied(r.reply));
 });
 
-T('dispatch: a check.mjs that never settles ends as an error record before the deadline', async () => {
+T('dispatch: a check.ts that never settles ends as an error record before the deadline', async () => {
   const bank = mkbank();
   addGuard(bank, 'bad', { event: 'before-tool', effect: 'block' }, 'x', 'export default () => new Promise(() => {});');
   addGuard(bank, 'no-rm', BLOCK);
@@ -311,7 +311,7 @@ T('dispatch: an unknown match key records error and fails open while other guard
   assert.ok(kinds(bank).includes('odd-key:error:unknown-match-key:match-foo'));
 });
 
-T('dispatch: a single-effect guard fires the declared effect without a choice from check.mjs', async () => {
+T('dispatch: a single-effect guard fires the declared effect without a choice from check.ts', async () => {
   const bank = mkbank();
   addGuard(bank, 'single', { event: 'before-tool', effect: 'block', 'match-tool': 'Bash' }, 'body', TRUE);
   const r = await go(bank);
@@ -319,7 +319,7 @@ T('dispatch: a single-effect guard fires the declared effect without a choice fr
   assert.equal(readSignals(bank).find(x => x.kind === 'fire')?.effect, 'block');
 });
 
-T('dispatch: a guard with check.mjs gets a state dir created and passed; a match-only guard creates none', async () => {
+T('dispatch: a guard with check.ts gets a state dir created and passed; a match-only guard creates none', async () => {
   const bank = mkbank();
   addGuard(bank, 'with-check', { event: 'before-tool', effect: 'block', 'match-tool': 'Bash' }, 'msg',
     `import { existsSync } from 'node:fs';
@@ -331,7 +331,7 @@ export default (event, ctx) => ({ fire: !!ctx?.state?.dir && existsSync(ctx.stat
   assert.equal(existsSync(join(bank, '.cache', 'guard-state', 'global', 'match-only')), false);
 });
 
-T('dispatch: a check.mjs that throws logs a bank guard stderr line and keeps reply semantics', async () => {
+T('dispatch: a check.ts that throws logs a bank guard stderr line and keeps reply semantics', async () => {
   const bank = mkbank();
   addGuard(bank, 'bad', { event: 'before-tool', effect: 'block' }, 'x', 'export default () => { throw new Error(\'boom\') }');
   /** @type {string[]} */

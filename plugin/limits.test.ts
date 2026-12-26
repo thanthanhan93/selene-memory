@@ -1,6 +1,6 @@
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { fakeOrca, putTicket } from './testkit.mjs';
+import { fakeOrca, putTicket } from './testkit.ts';
 
 const { default: activate, deactivate } = await import('./worker.ts');
 after(deactivate);

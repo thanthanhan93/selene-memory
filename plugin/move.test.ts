@@ -2,7 +2,7 @@ import { test, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { bank, fakeOrca, putDone, putTicket, resetBank } from './testkit.mjs';
+import { bank, fakeOrca, putDone, putTicket, resetBank } from './testkit.ts';
 
 const { default: activate, deactivate } = await import('./worker.ts');
 

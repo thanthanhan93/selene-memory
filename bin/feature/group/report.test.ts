@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
-import { tmp } from '../../testkit.mjs';
+import { tmp } from '../../testkit.ts';
 import { recordProposalsWithRefs } from '../../entity/learn-proposals.ts';
 import { applyDecisionsBatch } from '../../entity/learn-decisions.ts';
 import { classifyCorrectionIncident, recordCorrectionIncident } from '../../entity/learn-incidents.ts';

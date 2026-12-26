@@ -8,9 +8,9 @@ import { pathToFileURL } from 'node:url';
 
 const HERE = fileURLToPath(new URL('.', import.meta.url));
 const repoFW = resolve(HERE, '../../..');
-const FW = process.env.BANK_FRAMEWORK || (existsSync(join(repoFW, 'bin/bank.mjs')) ? repoFW : join(homedir(), '.config/luna-bank/framework'));
+const FW = process.env.BANK_FRAMEWORK || (existsSync(join(repoFW, 'bin/bank.ts')) ? repoFW : join(homedir(), '.config/luna-bank/framework'));
 const load = rel => import(pathToFileURL(join(FW, rel)).href);
-const { tmp } = await load('bin/testkit.mjs');
+const { tmp } = await load('bin/testkit.ts');
 const { runFixtures } = await load('bin/feature/guard/guard-check.ts');
 const ENV = 'BANK_TOOL_CAP_TABLE';
 

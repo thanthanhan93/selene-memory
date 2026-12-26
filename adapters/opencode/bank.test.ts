@@ -4,7 +4,7 @@ import { spawnSync } from 'node:child_process';
 import { chmodSync, copyFileSync, mkdirSync, readFileSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { mkrepo, put, tmp } from '../../bin/testkit.mjs';
+import { mkrepo, put, tmp } from '../../bin/testkit.ts';
 import { readRoleEntry, writeRoleEntry } from '../../bin/entity/role-map.ts';
 import { BASE, ROOT_DIR, claudeBin, run, seedPinnedPstack } from '../../bin/feature/setup/setup-helpers.ts';
 import { fx, ev, withEnv, pollUntil, loadPlugin, contextText } from './harness.ts';

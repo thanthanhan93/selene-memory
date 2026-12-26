@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs, { chmodSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { syncBuiltinESMExports } from 'node:module';
 import { join } from 'node:path';
-import { tmp } from '../testkit.mjs';
+import { tmp } from '../testkit.ts';
 import { writeAtomic } from './fs.ts';
 
 test('writeAtomic writes content, creates parent dirs, and keeps the default file mode for two-arg callers', () => {

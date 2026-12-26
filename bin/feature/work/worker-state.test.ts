@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdirSync, writeFileSync, chmodSync } from 'node:fs';
 import { join } from 'node:path';
-import { tmp, put, mkrepo, mkbank, spawnBank } from '../../testkit.mjs';
+import { tmp, put, mkrepo, mkbank, spawnBank } from '../../testkit.ts';
 import { workerStates, workerFlags } from './worker-state.ts';
 import { appendAction } from '../../entity/action-ledger.ts';
 import { linkText } from '../../entity/backlog.ts';

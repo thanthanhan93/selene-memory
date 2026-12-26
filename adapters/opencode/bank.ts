@@ -9,7 +9,7 @@ let BANK = '';
 try { ({ BANK } = await import('../../bin/infra/roots.ts')); } catch {}
 
 const REAL_URL = pathToFileURL(realpathSync(fileURLToPath(import.meta.url))).href;
-const SCRIPT = fileURLToPath(new URL('../../bin/bank.mjs', REAL_URL));
+const SCRIPT = fileURLToPath(new URL('../../bin/bank.ts', REAL_URL));
 const CONFIG_PATH = fileURLToPath(new URL('../../config/defaults.json', REAL_URL));
 
 let cachedCfg;

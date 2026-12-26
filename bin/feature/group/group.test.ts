@@ -2,8 +2,8 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { accessSync, chmodSync, constants, lstatSync, mkdirSync, readFileSync, readdirSync, readlinkSync, statSync, symlinkSync, writeFileSync, existsSync } from 'node:fs';
 import { join } from 'node:path';
-import { SCRIPT, mkrepo, put, snapshotTree, spawnBank, tmp } from '../../testkit.mjs';
-import { spawnProc } from '../../testkit/proc.mjs';
+import { SCRIPT, mkrepo, put, snapshotTree, spawnBank, tmp } from '../../testkit.ts';
+import { spawnProc } from '../../testkit/proc.ts';
 
 function fixture(prefix) {
   const base = tmp(prefix);

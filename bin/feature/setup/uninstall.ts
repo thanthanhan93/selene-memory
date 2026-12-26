@@ -11,7 +11,7 @@ import { discoverManagedBots, orcaBotsDir } from '../../entity/bot.ts';
 import { soulStateFile } from './setup-bots.ts';
 import { pluginSourceDir } from './setup-plugin.ts';
 import { claudeRulesSheet, opencodeJson, opencodeSheet, pstackSheets, orcaClaudeProfileHomes, ORCA_PROFILE_SHEET_TARGET, PSTACK_RULES_LINK_TARGET } from './setup-pstack.ts';
-import { commandLinkName, frameworkSkills, opencodeAgentLinks, opencodeCommandLinks, setupLockDir, skillsHome } from './setup.ts';
+import { commandLinkName, frameworkSkills, opencodeAgentLinks, opencodeCommandLinks, ownedFrameworkLink, setupLockDir, skillsHome } from './setup.ts';
 import { usageError } from '../../infra/help.ts';
 
 const OPENCODE_SESSION_HANDLE_PLUGIN = './bank-session-handle';
@@ -40,6 +40,21 @@ function removeLink(path, target) {
   if (!st) return;
   const targets = Array.isArray(target) ? target : [target];
   if (!st.isSymbolicLink() || !targets.includes(linkText(path))) return say('skip', path);
+  if (dryMode) return say('would remove', path);
+  try {
+    unlinkSync(path);
+    say('removed', path);
+  } catch (e) {
+    failRemove('remove', path, e);
+  }
+}
+
+function removeBankCliLink() {
+  const path = join(HOME, '.local', 'bin', 'bank');
+  let st = null;
+  try { st = lstatSync(path); } catch {}
+  if (!st) return;
+  if (!st.isSymbolicLink() || (linkText(path) !== join(ROOT, 'bin', 'bank.ts') && !ownedFrameworkLink(path))) return say('skip', path);
   if (dryMode) return say('would remove', path);
   try {
     unlinkSync(path);
@@ -253,7 +268,7 @@ export function uninstall(args = []) {
   if (extra.length) { console.error(usageError('uninstall', `bank: uninstall: unknown argument ${extra[0]}`)); return 2; }
   dryMode = args.includes('--dry');
   failures = 0;
-  removeLink(join(HOME, '.local', 'bin', 'bank'), [join(ROOT, 'bin', 'bank.ts'), join(ROOT, 'bin', 'bank.mjs')]);
+  removeBankCliLink();
   removeLink(join(CFG, 'framework'), ROOT);
   const bankTarget = existsSync(BANK) ? realpathSync(BANK) : resolve(BANK);
   removeLink(join(CFG, 'bank'), bankTarget);

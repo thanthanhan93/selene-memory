@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { appendFileSync, mkdirSync, writeFileSync, readFileSync, readdirSync, existsSync, chmodSync, rmSync, utimesSync } from 'node:fs';
 import { join } from 'node:path';
 import { execFile } from 'node:child_process';
-import { tmp } from '../testkit.mjs';
+import { tmp } from '../testkit.ts';
 import { today } from '../infra/time.ts';
 import { cfgDefault } from '../infra/config.ts';
 import { appendSignal, readSignals, signalDir, sidSafe, SIGNAL_KINDS, DETAIL_MAX } from './guard-signal.ts';

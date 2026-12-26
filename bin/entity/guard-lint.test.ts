@@ -51,8 +51,8 @@ test('guardProblems: event and effect lists are accepted', () => {
   assert.deepEqual(r.bad, []);
 });
 
-test('guardProblems: neither match nor check.ts or check.mjs is rejected, either one alone passes', () => {
-  assert.deepEqual(P(noMatch()).bad, [`${R}: neither a match key nor check.ts or check.mjs`]);
+test('guardProblems: neither match nor check.ts is rejected, either one alone passes', () => {
+  assert.deepEqual(P(noMatch()).bad, [`${R}: neither a match key nor check.ts`]);
   assert.deepEqual(P(noMatch(), 'x\n', true).bad, []);
   assert.deepEqual(P(noMatch({ 'match-path': 'src/**/*.ts' })).bad, []);
 });
@@ -116,7 +116,7 @@ test('guardProblems: problem order is stable', () => {
   const r = P(noMatch({ created: 'x' }), '');
   assert.deepEqual(r.bad, [
     `${R}: created 'x' must be YYYY-MM-DD`,
-    `${R}: neither a match key nor check.ts or check.mjs`,
+    `${R}: neither a match key nor check.ts`,
     `${R}: message body is empty`,
   ]);
 });
@@ -169,7 +169,7 @@ test('folderProblems: a folder with no GUARD.md is a problem in scope only', () 
 });
 
 test('guardProblems: list/witness edge cases, 60-char id boundary, missing body, and default hasCheck', () => {
-  assert.deepEqual(guardProblems(R, noMatch(), 'x\n').bad, [`${R}: neither a match key nor check.ts or check.mjs`]);
+  assert.deepEqual(guardProblems(R, noMatch(), 'x\n').bad, [`${R}: neither a match key nor check.ts`]);
   assert.deepEqual(P(ok({ event: null })).bad, [`${R}: missing frontmatter field 'event'`]);
   assert.deepEqual(P(ok({ source: '' })).bad, [`${R}: missing frontmatter field 'source'`]);
   const maxId = 'a'.repeat(60);

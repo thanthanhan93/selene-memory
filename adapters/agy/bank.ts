@@ -5,7 +5,7 @@ import { basename, dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const root = fileURLToPath(new URL('../../', import.meta.url));
-const script = join(root, 'bin/bank.mjs');
+const script = join(root, 'bin/bank.ts');
 const configPath = join(root, 'config/defaults.json');
 let cachedCfg;
 const adapterCfg = () => {

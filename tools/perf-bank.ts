@@ -41,7 +41,7 @@ function median(nums) {
 
 try {
   seedYearBank();
-  const { default: activate, deactivate } = await import('../plugin/worker.mjs');
+  const { default: activate, deactivate } = await import('../plugin/worker.ts');
   const handlers: Record<string, any> = {};
   const posts = [];
   const orca = {

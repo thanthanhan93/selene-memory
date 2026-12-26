@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { join } from 'node:path';
-import { tmp, mkput, g, run, mkrepo, mkbank } from '../../testkit.mjs';
+import { tmp, mkput, g, run, mkrepo, mkbank } from '../../testkit.ts';
 
 const put = mkput(0);
 const pad = (/** @type {number} */ n) => String(n).padStart(2, '0');

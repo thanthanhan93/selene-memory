@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { rmSync, mkdirSync, writeFileSync, existsSync, utimesSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { g, tmp, mkrepo, spawnBank } from '../../testkit.mjs';
+import { g, tmp, mkrepo, spawnBank } from '../../testkit.ts';
 import { today } from '../../infra/time.ts';
 import { writeRoleEntry } from '../../entity/role-map.ts';
 /** @param {string} sid */

@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
-import { tmp, put } from '../testkit.mjs';
+import { tmp, put } from '../testkit.ts';
 import * as g from './guard.ts';
 import { GUARD_ID_RE, guardsDir, declVersion, readGuards } from './guard.ts';
 
@@ -98,24 +98,17 @@ test('readGuards: a nested map value reads as empty, not as a throw', () => {
   assert.equal(fm.match, '');
 });
 
-test('readGuards: hasCheck is true only when check.mjs exists in the guard folder', () => {
+test('readGuards: hasCheck is true only when check.ts exists in the guard folder', () => {
   const b = tmp();
   put(b, G, decl());
   put(b, 'guards/global/g-two/GUARD.md', decl());
-  put(b, 'guards/global/g-one/check.mjs', 'export default () => true;\n');
+  put(b, 'guards/global/g-one/check.ts', 'export default () => true;\n');
   const r = readGuards(b);
   const g1 = r.find(g => g.id === 'g-one');
   const g2 = r.find(g => g.id === 'g-two');
   assert.ok(g1 && g2);
   assert.equal(g1.hasCheck, true);
   assert.equal(g2.hasCheck, false);
-});
-
-test('readGuards: hasCheck is true when check.ts exists', () => {
-  const b = tmp();
-  put(b, G, decl());
-  put(b, 'guards/global/g-one/check.ts', 'export default () => true;\n');
-  assert.equal(readGuards(b)[0].hasCheck, true);
 });
 
 test('readGuards: skips .removed at scope and id level, and skips .locks', () => {
@@ -171,7 +164,7 @@ test('guardFoldersWithoutDecl: lists a folder with no GUARD.md, in scope order, 
   const root = tmp();
   put(root, 'guards/global/ok/GUARD.md', decl());
   put(root, 'guards/global/misnamed/GUARD.txt', decl());
-  put(root, 'guards/p/empty/check.mjs', 'x');
+  put(root, 'guards/p/empty/check.ts', 'x');
   put(root, 'guards/global/.removed/x/GUARD.md', decl());
   assert.deepEqual(g.guardFoldersWithoutDecl(root).map(f => `${f.scope}/${f.id}`), ['global/misnamed', 'p/empty']);
 });

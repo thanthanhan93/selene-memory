@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { COMMANDS } from './registry.ts';
 import { formatCommandHelp } from './infra/help.ts';
-import { spawnBank, tmp, mkbank, mkrepo, snapshotTree } from './testkit.mjs';
+import { spawnBank, tmp, mkbank, mkrepo, snapshotTree } from './testkit.ts';
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
 const AGENT_HOOK_COMMANDS = ['context', 'group', 'guard', 'ledger', 'role-register', 'log-close', 'ledger-hook', 'context-check', 'git-guard', 'agent-isolation'];

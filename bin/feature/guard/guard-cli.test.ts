@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { fileURLToPath } from 'node:url';
-import { tmp, spawnBank } from '../../testkit.mjs';
+import { tmp, spawnBank } from '../../testkit.ts';
 
 const ROOT = fileURLToPath(new URL('../../../', import.meta.url));
 const KEPT = ['host-load-block', 'pull-main', 'tool-call-inject', 'tool-cap-block', 'tool-cap-warn'];

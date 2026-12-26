@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { tmp, put, putGuard, spawnBank } from '../../testkit.mjs';
+import { tmp, put, putGuard, spawnBank } from '../../testkit.ts';
 import { checkData } from './check.ts';
 
 const ROOT = fileURLToPath(new URL('../../../', import.meta.url));

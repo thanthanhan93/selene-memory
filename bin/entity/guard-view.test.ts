@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkbank, putGuard, putSignals } from '../testkit.mjs';
+import { mkbank, putGuard, putSignals } from '../testkit.ts';
 import { readGuards } from './guard.ts';
 import { readSignals } from './guard-signal.ts';
 import { today } from '../infra/time.ts';

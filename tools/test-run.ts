@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { TEST_ORCA_TIMEOUT_MS } from '../bin/testkit/env.mjs';
+import { TEST_ORCA_TIMEOUT_MS } from '../bin/testkit/env.ts';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const SKIP = new Set(['node_modules', '.cache', '.worktrees', '.git']);

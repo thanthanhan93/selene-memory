@@ -11,7 +11,7 @@ const { parseForESLint } = req('@babel/eslint-parser');
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const ALLOWED_BIN_DIRS = new Set(['cmd', 'feature', 'entity', 'infra', 'testkit']);
-const ALLOWED_BIN_ROOT_FILES = new Set(['bank.ts', 'bank.mjs', 'registry.ts']);
+const ALLOWED_BIN_ROOT_FILES = new Set(['bank.ts', 'registry.ts']);
 const SCAN_DIRS = ['bin', 'tools', 'guards', 'adapters', 'plugin'];
 const SKIP_DIRS = new Set(['node_modules', '.cache', '.worktrees', '.git']);
 
@@ -73,16 +73,14 @@ export const EXPORT_ALLOWLIST = [
 const toPosix = p => p.split(sep).join('/');
 
 const isTestHelper = rel =>
-  rel.endsWith('.test.mjs') ||
   rel.endsWith('.test.ts') ||
   rel.startsWith('bin/testkit/') ||
-  rel === 'bin/testkit.mjs' ||
+  rel === 'bin/testkit.ts' ||
   rel === 'bin/feature/setup/setup-helpers.ts' ||
   rel === 'adapters/opencode/harness.ts';
 
 const isExportCheckExcluded = rel =>
   rel === 'bin/bank.ts' ||
-  rel === 'bin/bank.mjs' ||
   rel === 'bin/registry.ts' ||
   rel.startsWith('bin/cmd/');
 
@@ -197,7 +195,7 @@ function analyzeModule(file, rel) {
 }
 
 function layerRank(rel) {
-  if (rel === 'bin/bank.ts' || rel === 'bin/bank.mjs' || rel === 'bin/registry.ts' || rel.startsWith('bin/cmd/')) return { rank: 0, name: 'cmd' };
+  if (rel === 'bin/bank.ts' || rel === 'bin/registry.ts' || rel.startsWith('bin/cmd/')) return { rank: 0, name: 'cmd' };
   if (rel.startsWith('bin/feature/')) return { rank: 1, name: 'feature' };
   if (rel.startsWith('bin/entity/')) return { rank: 2, name: 'entity' };
   if (rel.startsWith('bin/infra/')) return { rank: 3, name: 'infra' };
@@ -372,7 +370,7 @@ export function checkLayers(rootDir, { allowlist = EXPORT_ALLOWLIST } = {}) {
   return violations;
 }
 
-function makeFixture(t, files) {
+function makeFixture(t, files: Record<string, string>) {
   const dir = mkdtempSync(join(tmpdir(), 'selene-layers-test-'));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   for (const [rel, content] of Object.entries(files)) {
@@ -437,11 +435,11 @@ test('layers: rejects imports from tools/ or plugin/ inside bin/', t => {
 
 test('layers: rejects imports from guards/ inside bin/', t => {
   const dir = makeFixture(t, {
-    'guards/global/g/check.mjs': 'export default () => true;\n',
-    'bin/cmd/run.mjs': "import check from '../../guards/global/g/check.mjs';\nexport const r = () => check();\n",
+    'guards/global/g/check.ts': 'export default () => true;\n',
+    'bin/cmd/run.mjs': "import check from '../../guards/global/g/check.ts';\nexport const r = () => check();\n",
   });
   const v = checkLayers(dir, { allowlist: [] });
-  assert.deepEqual(v, ['bin/cmd/run.mjs:1: forbidden import from guards/global/g/check.mjs']);
+  assert.deepEqual(v, ['bin/cmd/run.mjs:1: forbidden import from guards/global/g/check.ts']);
 });
 
 test('layers: scans .ts modules and resolves .ts and extensionless imports to .ts files', t => {
@@ -505,7 +503,7 @@ test('layers: flags test-only and unused exports unless allowlisted with non-emp
   const dir = makeFixture(t, {
     'bin/cmd/run.mjs': "import { used } from '../entity/m.mjs';\nexport const r = () => used();\n",
     'bin/entity/m.mjs': 'export const used = () => 1;\nexport const testOnly = () => 2;\nexport const dead = () => 3;\n',
-    'bin/entity/m.test.mjs': "import { testOnly } from './m.mjs';\ntestOnly();\n",
+    'bin/entity/m.test.ts': "import { testOnly } from './m.mjs';\ntestOnly();\n",
   });
   const v1 = checkLayers(dir, { allowlist: [] });
   assert.deepEqual(v1, [
@@ -534,16 +532,15 @@ test('layers: flags a bin export imported only by a tools/ file', t => {
   ]);
 });
 
-test('layers: rejects loose production files directly in bin/ while allowing bank.ts, bank.mjs, registry.ts, and testkit.mjs', t => {
+test('layers: rejects loose production files directly in bin/ while allowing bank.ts, registry.ts, and testkit.ts', t => {
   const dir = makeFixture(t, {
-    'bin/bank.ts': "import { x } from './extra.mjs';\nexport const b = () => x;\n",
-    'bin/bank.mjs': "import './bank.ts';\n",
+    'bin/bank.ts': "import { x } from './extra.ts';\nexport const b = () => x;\n",
     'bin/registry.ts': 'export const r = 1;\n',
-    'bin/testkit.mjs': 'export const tk = 1;\n',
-    'bin/extra.mjs': 'export const x = 1;\n',
+    'bin/testkit.ts': 'export const tk = 1;\n',
+    'bin/extra.ts': 'export const x = 1;\n',
   });
   assert.deepEqual(checkLayers(dir, { allowlist: [] }), [
-    'production file directly in bin/: bin/extra.mjs',
+    'production file directly in bin/: bin/extra.ts',
   ]);
 });
 

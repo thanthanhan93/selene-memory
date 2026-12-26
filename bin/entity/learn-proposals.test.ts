@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { chmodSync, existsSync, mkdirSync, readFileSync, unlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { tmp } from '../testkit.mjs';
+import { tmp } from '../testkit.ts';
 import { today } from '../infra/time.ts';
 import {
   learnProposalsDir,

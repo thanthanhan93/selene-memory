@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, readlinkSync, realpathSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
-import { snapshotTree } from '../../testkit.mjs';
+import { snapshotTree } from '../../testkit.ts';
 import { ROOT_DIR, claudeEnv, run, seedAgyPstack, seedPinnedPstack, tmp } from './setup-helpers.ts';
 
 const OLD_FILES = [
@@ -270,14 +270,15 @@ test('uninstall keeps user-created symlinks into this repo and removes the links
   ]) assert.throws(() => lstatSync(p), { code: 'ENOENT' }, p);
 });
 
-test('uninstall removes a bank CLI link that points to the old bin/bank.mjs entry', () => {
+test('uninstall removes a bank CLI link that points to an old framework bin/bank.mjs entry', () => {
   const home = tmp('setup-old-cli-'), bank = join(home, 'bank');
   seedPinnedPstack(home);
   const env = claudeEnv(home, { bank });
   assert.equal(run(env, 'setup').status, 0);
+  const old = oldFramework();
   const linkPath = join(home, '.local/bin/bank');
   unlinkSync(linkPath);
-  symlinkSync(join(ROOT_DIR, 'bin/bank.mjs'), linkPath);
+  symlinkSync(join(old, 'bin/bank.mjs'), linkPath);
   const r = run(env, 'uninstall');
   assert.equal(r.status, 0, r.stdout + r.stderr);
   assert.equal(existsSync(linkPath), false);

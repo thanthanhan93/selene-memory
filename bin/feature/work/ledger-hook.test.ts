@@ -3,8 +3,8 @@ import assert from 'node:assert/strict';
 import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import { join } from 'node:path';
-import { SCRIPT, tmp, mkrepo, g } from '../../testkit.mjs';
-import { spawnProc } from '../../testkit/proc.mjs';
+import { SCRIPT, tmp, mkrepo, g } from '../../testkit.ts';
+import { spawnProc } from '../../testkit/proc.ts';
 import { readActions, withLedgerLock } from '../../entity/action-ledger.ts';
 import { writeRoleEntry, readRoleEntry, readSessionRoles, sessionHandleDir, sessionHandlePath } from '../../entity/role-map.ts';
 import { linkText } from '../../entity/backlog.ts';
@@ -851,7 +851,7 @@ test('dropped kinds are never written: git commit/merge and log-close Bash event
   for (const command of [
     'git commit -m "x"',
     'git merge feat-ledger',
-    'node bin/bank.mjs log-close work/demo-proj/log/2026-01-01-0100-a.md',
+    'node bin/bank.ts log-close work/demo-proj/log/2026-01-01-0100-a.md',
     'orca orchestration send --type status --subject hi --body ok',
   ]) {
     const r = runHook('claude', {

@@ -3,9 +3,9 @@ import assert from 'node:assert/strict';
 import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
-import { SCRIPT, tmp, mkrepo, g } from './testkit.mjs';
-import { spawnProc } from './testkit/proc.mjs';
-import { TEST_ORCA_TIMEOUT_MS } from './testkit/env.mjs';
+import { SCRIPT, tmp, mkrepo, g } from './testkit.ts';
+import { spawnProc } from './testkit/proc.ts';
+import { TEST_ORCA_TIMEOUT_MS } from './testkit/env.ts';
 import { readActions } from './entity/action-ledger.ts';
 
 const LATE_MS = Number(process.env.BANK_TEST_LATE_MS ?? 300);
@@ -22,8 +22,7 @@ function childEnv(bank, extra = {}) {
   return { PATH: `${stubs}:${process.env.PATH}`, HOME: tmp('hook-home-'), TMPDIR: tmp('hook-tmp-'), MEMORY_BANK: bank, BANK_ORCA_TIMEOUT_MS: TEST_ORCA_TIMEOUT_MS, ...extra };
 }
 
-/** @param {import('node:test').TestContext} t @param {string[]} args @param {{ env: NodeJS.ProcessEnv, cwd: string, input?: string, delayMs?: number }} o */
-const runBank = (t, args, { env, cwd, input, delayMs }) =>
+const runBank = (t: import('node:test').TestContext, args: string[], { env, cwd, input, delayMs }: { env: NodeJS.ProcessEnv; cwd: string; input?: string; delayMs?: number }) =>
   spawnProc(process.execPath, [SCRIPT, ...args], { env, cwd, t, input, inputDelayMs: delayMs, limitMs: LIMIT_MS }).done;
 
 /** @param {{ code: number | null, signal: NodeJS.Signals | null, out: string, err: string }} r */
@@ -111,8 +110,7 @@ const ptyArgv = argv => (process.platform === 'darwin' ? ['-q', '/dev/null', ...
 const TTY_USAGE = ['git-guard', 'context-check', 'agent-isolation'];
 const TTY_SILENT = { 'guard run': ['guard', 'run', 'before-tool', '--cli', 'claude'], 'ledger-hook': ['ledger-hook', '--cli', 'claude'] };
 
-/** @type {[string, string[]][]} */
-const TTY_CASES = [...TTY_USAGE.map(n => /** @type {[string, string[]]} */ ([n, [n]])), ...Object.entries(TTY_SILENT)];
+const TTY_CASES: [string, string[]][] = [...TTY_USAGE.map((n): [string, string[]] => [n, [n]]), ...Object.entries(TTY_SILENT)];
 for (const [name, args] of TTY_CASES) {
   test(`${name}: on a terminal it ends at once with usage text or silently`, async t => {
     const probe = spawnSync('script', ['-q', '/dev/null', 'true'], { stdio: 'ignore' });

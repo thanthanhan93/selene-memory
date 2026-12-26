@@ -1,1 +1,0 @@
-import './bank.ts';

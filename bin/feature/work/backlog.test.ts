@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { tmp, put, mkrepo, g, mkbank, spawnBank } from '../../testkit.mjs';
+import { tmp, put, mkrepo, g, mkbank, spawnBank } from '../../testkit.ts';
 import { today as localToday } from '../../infra/time.ts';
 import { readActions } from '../../entity/action-ledger.ts';
 import { linkText } from '../../entity/backlog.ts';

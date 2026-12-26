@@ -9,7 +9,7 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { join } from 'node:path';
-import { tmp } from '../testkit.mjs';
+import { tmp } from '../testkit.ts';
 import {
   proposalDayPath,
   readDayProposals,

@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync, statSync } from 'node:fs';
-import { tmp } from '../testkit.mjs';
+import { tmp } from '../testkit.ts';
 import { today } from '../infra/time.ts';
 import { LEARN_RECEIPT_VERSION, readReceipt, receiptPath, writeReceipt } from './learn-receipt.ts';
 

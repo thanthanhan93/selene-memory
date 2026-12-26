@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { spawnSync, execFileSync } from 'node:child_process';
 import { after } from 'node:test';
 import { today } from './infra/time.ts';
-import { TEST_ORCA_TIMEOUT_MS } from './testkit/env.mjs';
+import { TEST_ORCA_TIMEOUT_MS } from './testkit/env.ts';
 
 export const SCRIPT = new URL('./bank.ts', import.meta.url).pathname;
 export const GUARD_DEADLINE_MS = process.env.BANK_TEST_GUARD_DEADLINE_MS ?? '5000';
@@ -72,13 +72,12 @@ export const mkbank = () => {
 };
 export const note = (/** @type {string} */ s, /** @type {string} */ extra = '') => `---\nsource: src/a.ts\ncreated: 2026-01-01\nsummary: ${s}\n${extra}---\nbody\n`;
 const guardMd = (/** @type {Record<string, unknown>} */ fm = {}, /** @type {string} */ body = 'msg') => '---\n' + Object.entries(fm).map(([k, v]) => `${k}: ${Array.isArray(v) ? `[${v.join(', ')}]` : v}\n`).join('') + '---\n' + body + '\n';
-/** @param {string} bank @param {string} scope @param {string} id @param {{ fm?: Record<string, unknown>, body?: string, check?: string, fixtures?: Record<string, unknown> }} [opts] */
-export const putGuard = (bank, scope, id, { fm = {}, body = 'msg', check, fixtures = {} } = {}) => {
+export const putGuard = (bank: string, scope: string, id: string, { fm = {}, body = 'msg', check, fixtures = {} }: { fm?: Record<string, unknown>; body?: string; check?: string; fixtures?: Record<string, unknown> } = {}) => {
   const dir = join(bank, 'guards', scope, id);
   mkdirSync(dir, { recursive: true });
   const decl = { id, behaviour: 'b of ' + id, effect: 'block', event: 'before-tool', source: 'user order', created: today(), 'match-tool': 'Bash', ...fm };
   writeFileSync(join(dir, 'GUARD.md'), guardMd(decl, body));
-  if (check !== undefined) writeFileSync(join(dir, 'check.mjs'), check);
+  if (check !== undefined) writeFileSync(join(dir, 'check.ts'), check);
   for (const [name, obj] of Object.entries(fixtures)) {
     mkdirSync(join(dir, 'fixtures'), { recursive: true });
     writeFileSync(join(dir, 'fixtures', `${name}.json`), JSON.stringify(obj));

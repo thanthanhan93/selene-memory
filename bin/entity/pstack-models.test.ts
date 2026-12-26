@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { ROOT } from '../infra/roots.ts';
-import { tmp, put } from '../testkit.mjs';
+import { tmp, put } from '../testkit.ts';
 import { parseModels, renderSheet, modelNames, registryProblems, readPstackVersion, versionProblems, DISPATCH_REL, PSTACK_MODELS_REL, PSTACK_VERSION_REL } from './pstack-models.ts';
 
 const realText = () => readFileSync(join(ROOT, PSTACK_MODELS_REL), 'utf8');
