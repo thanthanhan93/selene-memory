@@ -42,11 +42,13 @@ Rules:
 
 `knowledge/<repo>/decisions.md` holds the owner's decisions in force that the code alone would mislead on.
 
-- When the owner settles something, read the file first. If their words go against a line, edit that line and tell the owner what it said before; when their words may be older than the line, ask first and change nothing. Otherwise add a line only for a lasting decision that the code alone would mislead on.
-- When the owner talks to you directly, or a report you receive quotes the owner's decision: write it, then tell the owner in one line. If a bot or coordinator started you, write nothing and quote the owner's words in your report; it records them.
-- A decision about a repo goes here, not to `bank group inbox`.
-- One line per decision: `- <what, why> (source: <ticket, or the owner's words>, YYYY-MM-DD)`; add when to revisit only if the owner said so.
-- When the file does not exist: create it with frontmatter `created: YYYY-MM-DD` and `summary: <one line, at most 80 characters>`.
-- Leave out one-job instructions, ideas still under discussion and agents' own choices.
-- Ask the owner about a line that looks stale; remove a line only when they confirm it no longer applies.
-- Design rationale stays in repo docs, task plans in tickets, work preferences in the guide or `me.md`.
+If a bot or coordinator started you: write nothing, even when the owner talks to you; quote the owner's words in your report, and whoever started you records them.
+Otherwise, when the owner settles something about a repo, directly or quoted in a report you receive, read the file, then:
+- Their words go against a line and may be older than it: ask, change nothing.
+- Their words go against a line otherwise: edit that line and tell the owner what it said before.
+- New, lasting, and the code alone would mislead on it: add `- <what, why> (source: <ticket, or the owner's words>, YYYY-MM-DD)`, plus when to revisit if the owner said so. Create a missing file with frontmatter `created: YYYY-MM-DD` and `summary: <one line, at most 80 characters>`.
+
+After you write, tell the owner in one line.
+Remove a line only when the owner confirms it no longer applies; ask when one looks stale.
+Leave out one-job instructions, open ideas, agents' own choices, long design rationale (repo docs) and task plans (tickets).
+A repo decision goes here, not to `bank group inbox`.
