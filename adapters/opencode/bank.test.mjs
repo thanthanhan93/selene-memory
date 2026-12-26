@@ -407,3 +407,30 @@ test('bot worker-start in script, loop and background forms plus /lead prompt re
     });
   }
 });
+
+test('an adapter error log line carries the event and session it receives', async () => {
+  const { bank, wt, env } = ledgerSandbox('oc-log-');
+  const sid = 'ses_demo_log_line';
+  const lines = [];
+  const origError = console.error;
+  console.error = (...a) => { lines.push(a.map(String).join(' ')); };
+  try {
+    await withEnv({ ...env, MEMORY_BANK: bank }, async () => {
+      const p = await loadPlugin({
+        directory: wt,
+        get: async () => { throw new Error('sentinel session boom'); },
+      });
+      try {
+        await contextText(p, sid);
+      } finally {
+        await p.dispose();
+      }
+    });
+  } finally {
+    console.error = origError;
+  }
+  const line = lines.find(l => l.includes('sentinel session boom'));
+  assert.ok(line, `expected error line, got ${JSON.stringify(lines)}`);
+  assert.match(line, /\[event=session\.get\]/);
+  assert.match(line, /\[session=ses_demo_log_line\]/);
+});
