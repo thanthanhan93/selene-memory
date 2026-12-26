@@ -41,6 +41,23 @@ const cleanEnv = (extra = {}) => ({
   ...extra,
 });
 
+/** @param {Record<string, string | undefined>} vars @param {() => void} fn */
+function withEnv(vars, fn) {
+  /** @type {Record<string, string | undefined>} */
+  const saved = {};
+  for (const [k, v] of Object.entries(vars)) {
+    saved[k] = process.env[k];
+    if (v === undefined) delete process.env[k];
+    else process.env[k] = v;
+  }
+  try { fn(); } finally {
+    for (const [k, v] of Object.entries(saved)) {
+      if (v === undefined) delete process.env[k];
+      else process.env[k] = v;
+    }
+  }
+}
+
 test('detectCli derives agy, opencode, claude, or ? (agy wins over inherited CLAUDECODE)', () => {
   assert.equal(detectCli(cleanEnv({ CLAUDECODE: '1' })), 'claude');
   assert.equal(detectCli(cleanEnv({ OPENCODE: '1' })), 'opencode');
@@ -340,6 +357,23 @@ test('appendAction resolves role from session-handle, worker-sessions, and item 
     { bank, cwd: repo, env: cleanEnv({ CLAUDECODE: '1', CLAUDE_CODE_SESSION_ID: 'ses_ws_generic' }) },
   );
   assert.equal(genericRow?.role, '?');
+});
+
+test('appendAction resolves role bot for a bot.json-only Orca bot folder with no handle or role entry', (t) => {
+  const { root, bank, proj } = makeSandbox(t);
+  const data = join(root, 'orca-data');
+  const bot = join(data, 'bots', 'demo');
+  mkdirSync(bot, { recursive: true });
+  writeFileSync(join(bot, 'bot.json'), '{}');
+  withEnv({ ORCA_USER_DATA_PATH: data, BANK_ORCA_BOTS_DIR: undefined }, () => {
+    const row = appendAction(
+      { project: proj, action: 'commit', branch: 'main', detail: 'bot json commit' },
+      { bank, cwd: bot, env: cleanEnv(), now: new Date(2026, 10, 26, 9, 30, 0) },
+    );
+    assert.ok(row);
+    assert.equal(row.role, 'bot');
+    assert.equal(row.actor, '?');
+  });
 });
 
 test('appendAction stores a bank role or the generic subagent role, and ? for any other role string', (t) => {
