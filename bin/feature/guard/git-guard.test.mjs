@@ -8,8 +8,11 @@ import { KINDS } from '../../entity/backlog.mjs';
 
 const STUB_BIN = tmp('gg-stub-');
 const STUB_LOG = join(STUB_BIN, 'stub.log');
+writeFileSync(join(STUB_BIN, 'gh'), `#!/bin/sh\nprintf 'gh %s\\n' "$*" >> "${STUB_LOG}"\nexit 1\n`, { mode: 0o755 });
+writeFileSync(join(STUB_BIN, 'orca'), `#!/bin/sh\nprintf 'orca %s\\n' "$*" >> "${STUB_LOG}"\nexit 1\n`, { mode: 0o755 });
+process.env.PATH = `${STUB_BIN}:${process.env.PATH}`;
 
-test('git-guard: blocks checkout/switch away from main in main checkout, allows in worktrees, file restore, self-switch; allows push on main and in worktree without gh stub', () => {
+test('git-guard: blocks checkout/switch away from main in main checkout, allows in worktrees, file restore, self-switch; allows push on main and in worktree through the gh stub', () => {
   const repo = mkrepo('r', 'main');
   const wt = join(tmp(), 'wt');
   g(repo, 'worktree', 'add', '-q', wt, '-b', 'feat');

@@ -8,6 +8,9 @@ import { writeRoleEntry } from '../../entity/role-map.mjs';
 
 const STUB_BIN = tmp('ctx-stub-');
 const STUB_LOG = join(STUB_BIN, 'stub.log');
+writeFileSync(join(STUB_BIN, 'gh'), `#!/bin/sh\nprintf 'gh %s\\n' "$*" >> "${STUB_LOG}"\nexit 1\n`, { mode: 0o755 });
+writeFileSync(join(STUB_BIN, 'orca'), `#!/bin/sh\nprintf 'orca %s\\n' "$*" >> "${STUB_LOG}"\nexit 1\n`, { mode: 0o755 });
+process.env.PATH = `${STUB_BIN}:${process.env.PATH}`;
 
 const envOf = (home, bank, extra = {}) => ({ ...process.env, HOME: home, MEMORY_BANK: bank, ...extra });
 const markSpawning = bank => put(bank, '.cache/role-map-spawning', `${new Date().toISOString()}\n`);
@@ -25,8 +28,8 @@ function fixture(prefix) {
 
 function fakeOrca(dir, workers) {
   mkdirSync(dir, { recursive: true });
-  const bin = join(dir, 'orca');
-  writeFileSync(bin, `#!/bin/sh\ncat <<'EOF'\n${JSON.stringify({ ok: true, result: { workers } })}\nEOF\n`);
+  const bin = join(dir, 'orca'), log = join(dir, 'orca.log');
+  writeFileSync(bin, `#!/bin/sh\nprintf '%s\\n' "$*" >> "${log}"\ncat <<'EOF'\n${JSON.stringify({ ok: true, result: { workers } })}\nEOF\n`);
   chmodSync(bin, 0o755);
   return dir;
 }
