@@ -10,18 +10,25 @@ import { hasFlag, readFlag, resolveToken } from '../../infra/shell-parse.ts';
 import { hasVerdict, isReview, parseReportFields, reviewRow, sameReviewReport } from './ledger-report.ts';
 import { claimedItem, dispatchItem, terminalItem } from './ledger-subagent.ts';
 
-const CLI_MAP = { antigravity: 'agy', claude: 'claude', opencode: 'opencode', agy: 'agy' };
+const CLI_MAP: Record<string, string> = { antigravity: 'agy', claude: 'claude', opencode: 'opencode', agy: 'agy' };
 
 type HookCtx = { bank: string; cwd: string; env: NodeJS.ProcessEnv; cli: string };
+type ShellSegment = { tokens: string[]; op?: string; heredocIdx: number };
+type LedgerRow = { action: string; role: string; item: string; cli: string; session: string; meta?: Record<string, unknown> };
 
-/** @param {unknown} resp @returns {string} */
-function responseText(resp) {
+function asRecord(value: unknown): Record<string, unknown> | null {
+  return value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : null;
+}
+
+function responseText(resp: unknown): string {
   if (typeof resp === 'string') return resp;
   if (resp && typeof resp === 'object') {
-    const r = /** @type {Record<string, unknown>} */ (resp);
-    if (typeof r.text === 'string') return r.text;
-    if (typeof r.output === 'string') return r.output;
-    if (typeof r.stdout === 'string') return r.stdout;
+    if (!Array.isArray(resp)) {
+      const r = resp as Record<string, unknown>;
+      if (typeof r.text === 'string') return r.text;
+      if (typeof r.output === 'string') return r.output;
+      if (typeof r.stdout === 'string') return r.stdout;
+    }
     try { return JSON.stringify(resp); } catch { return ''; }
   }
   return '';
@@ -30,9 +37,9 @@ function responseText(resp) {
 type StartEntry = { dispatchId: string; terminal: string | null; failedStage?: string; lastError?: string };
 
 function extractStartEntry(obj: unknown): StartEntry | null {
-  if (!obj || typeof obj !== 'object') return null;
-  const rec = obj as Record<string, any>;
-  const r = rec.result && typeof rec.result === 'object' ? rec.result : rec;
+  const rec = asRecord(obj);
+  if (!rec) return null;
+  const r = asRecord(rec.result) ?? rec;
   const dispatchId = typeof r.dispatchId === 'string' ? r.dispatchId : (typeof r.dispatch_id === 'string' ? r.dispatch_id : null);
   if (!dispatchId) return null;
   const terminal = typeof r.terminal === 'string' ? r.terminal : null;
@@ -53,13 +60,12 @@ export function parseOrcaWorkerStartOutputs(resp: unknown): StartEntry[] {
     const parsed = extractStartEntry(JSON.parse(text));
     if (parsed) return [parsed];
   } catch {}
-  /** @type {StartEntry[]} */
-  const out = [];
-  const seen = new Set();
+  const out: StartEntry[] = [];
+  const seen = new Set<string>();
   for (const line of text.split(/\r?\n/)) {
     const trimmed = line.trim();
     if (!trimmed.startsWith('{')) continue;
-    let parsed = null;
+    let parsed: StartEntry | null = null;
     try { parsed = extractStartEntry(JSON.parse(trimmed)); } catch {}
     if (parsed && !seen.has(parsed.dispatchId)) {
       seen.add(parsed.dispatchId);
@@ -123,26 +129,24 @@ function recoverDispatches(wtPath: string, proj: string, bank: string, env: Node
   return [];
 }
 
-/** Failure text of a failed worker-start: `error: start_failed: <stage>: <message>` when the JSON receipt lacks the fields.
- * @param {unknown} resp @returns {{ failedStage?: string, lastError?: string }} */
-export function startFailureFromText(resp) {
+/** Failure text of a failed worker-start: `error: start_failed: <stage>: <message>` when the JSON receipt lacks the fields. */
+export function startFailureFromText(resp: unknown): { failedStage?: string; lastError?: string } {
   const m = responseText(resp).match(/^error: start_failed: (?:([a-z_]+): )?(.+)$/m);
   if (!m) return {};
   return { ...(m[1] ? { failedStage: m[1] } : {}), lastError: m[2].trim() };
 }
 
-/** Terminal handle a `orca agent launch` reply names: `outcome.handle` of the JSON receipt, direct or `result`-wrapped; '' when absent.
- * @param {unknown} obj @returns {string} */
-function extractLaunchHandle(obj) {
-  if (!obj || typeof obj !== 'object') return '';
-  const rec = obj as Record<string, any>;
-  const r = rec.result && typeof rec.result === 'object' ? rec.result : rec;
-  const handle = r.outcome && typeof r.outcome === 'object' && typeof r.outcome.handle === 'string' ? r.outcome.handle : '';
+/** Terminal handle a `orca agent launch` reply names: `outcome.handle` of the JSON receipt, direct or `result`-wrapped; '' when absent. */
+function extractLaunchHandle(obj: unknown): string {
+  const rec = asRecord(obj);
+  if (!rec) return '';
+  const r = asRecord(rec.result) ?? rec;
+  const outcome = asRecord(r.outcome);
+  const handle = typeof outcome?.handle === 'string' ? outcome.handle : '';
   return isValidHandle(handle) ? handle : '';
 }
 
-/** @param {unknown} resp @returns {string} */
-function launchHandleFromResponse(resp) {
+function launchHandleFromResponse(resp: unknown): string {
   const direct = extractLaunchHandle(resp);
   if (direct) return direct;
   const text = responseText(resp);
@@ -163,19 +167,16 @@ function launchHandleFromResponse(resp) {
   return handles.length === 1 && isValidHandle(handles[0]) ? handles[0] : '';
 }
 
-/** @param {string[]} tokens @param {string} name @param {Record<string, string>} assignments */
-const readCliFlag = (tokens, name, assignments) => {
+const readCliFlag = (tokens: string[], name: string, assignments: Record<string, string>) => {
   const v = resolveToken(readFlag(tokens, name), assignments);
   return v.includes('$') ? '' : v;
 };
 
-/** The orca CLI a segment's first token names: literal `orca`, `${ORCA_CLI_COMMAND:-orca}`, or a tracked variable holding either.
- * @param {{ tokens: string[] }} seg @param {Record<string, string>} assignments */
-export const isOrcaCli = (seg, assignments) => resolveToken(seg.tokens[0], assignments) === 'orca';
+/** The orca CLI a segment's first token names: literal `orca`, `${ORCA_CLI_COMMAND:-orca}`, or a tracked variable holding either. */
+export const isOrcaCli = (seg: { tokens: string[] }, assignments: Record<string, string>) => resolveToken(seg.tokens[0], assignments) === 'orca';
 
-/** Records a terminal launch for the later `worker-start --terminal`: cli, model and worktree of the launched agent, keyed by the reply's terminal handle. Writes no ledger row.
- * @param {string[]} tokens @param {Record<string, any>} event @param {HookCtx} ctx @param {Record<string, string>} assignments */
-export function handleOrcaAgentLaunch(tokens: string[], event: Record<string, any>, { bank, cwd }: HookCtx, assignments: any) {
+/** Records a terminal launch for the later `worker-start --terminal`: cli, model and worktree of the launched agent, keyed by the reply's terminal handle. Writes no ledger row. */
+export function handleOrcaAgentLaunch(tokens: string[], event: Record<string, unknown>, { bank, cwd }: HookCtx, assignments: Record<string, string>) {
   const handle = launchHandleFromResponse(event.tool_response);
   if (!handle) return;
   const rawWt = readFlag(tokens, '--worktree');
@@ -190,8 +191,8 @@ export function handleOrcaAgentLaunch(tokens: string[], event: Record<string, an
   } catch {}
 }
 
-/** @param {{ tokens: string[], heredocIdx: number, op?: string }} seg @param {{ heredocIdx: number } | null} prevSeg @param {string[]} heredocs @param {Record<string, any>} event @param {HookCtx} ctx @param {StartEntry[]} dispatches @param {Record<string, string>} assignments @param {boolean} [failed] a failed launch: dedupe by dispatch id, never recover an id from worker-list */
-export function handleOrcaWorkerStart(seg: any, prevSeg: any, heredocs: any, event: Record<string, any>, { bank, cwd, env, cli }: HookCtx, dispatches: StartEntry[], assignments: any, failed = false) {
+/** a failed launch: dedupe by dispatch id, never recover an id from worker-list */
+export function handleOrcaWorkerStart(seg: ShellSegment, prevSeg: { heredocIdx: number } | null, heredocs: string[], event: Record<string, unknown>, { bank, cwd, env, cli }: HookCtx, dispatches: StartEntry[], assignments: Record<string, string>, failed = false) {
   const { tokens } = seg;
   const terminalRaw = resolveToken(readFlag(tokens, '--terminal'), assignments);
   const terminalFlag = isValidHandle(terminalRaw) ? terminalRaw : '';
@@ -221,7 +222,7 @@ export function handleOrcaWorkerStart(seg: any, prevSeg: any, heredocs: any, eve
     }
   }
   const rawAgent = readCliFlag(tokens, '--agent', assignments) || launch?.cli || recoveredAgent || '';
-  const targetCli = CLI_MAP[/** @type {keyof typeof CLI_MAP} */ (rawAgent.toLowerCase())] || rawAgent || cli;
+  const targetCli = CLI_MAP[rawAgent.toLowerCase()] || rawAgent || cli;
   const model = readCliFlag(tokens, '--model', assignments) || launch?.model || null;
   const effort = readFlag(tokens, '--effort') || null;
   const specFile = readFlag(tokens, '--spec-file');
@@ -242,19 +243,18 @@ export function handleOrcaWorkerStart(seg: any, prevSeg: any, heredocs: any, eve
   const targetDir = wtPath && existsSync(wtPath) ? wtPath : cwd;
   const br = branch(targetDir) || undefined;
   const proj = project(targetDir);
+  const sessionId = typeof event.session_id === 'string' ? event.session_id : '';
   if (!dispatches.length && !failed) dispatches = recoverDispatches(wtPath, proj, bank, env);
   if (!dispatches.length) return;
-  /** @type {Set<string>} */
-  const recordedIds = new Set();
+  const recordedIds = new Set<string>();
   if (failed) {
     for (const row of readActions({ project: proj, bank })) {
-      if (row.action === 'dispatch' && row.meta?.dispatch_id) recordedIds.add(/** @type {string} */ (row.meta.dispatch_id));
+      if (row.action === 'dispatch' && typeof row.meta?.dispatch_id === 'string' && row.meta.dispatch_id) recordedIds.add(row.meta.dispatch_id);
     }
   }
   const baseItem = dispatchItem(proj, bank, br || '', cwd, specText);
   const needItemSpec = !baseItem && Boolean((specFile && specFile !== '-' && !specText) || specText.includes('$'));
-  /** @type {Map<string, { terminal: string | null, spec: string }>} */
-  const taskCache = new Map();
+  const taskCache = new Map<string, { terminal: string | null; spec: string }>();
   for (const { dispatchId, terminal: parsedTerminal, failedStage, lastError } of dispatches) {
     if (failed && recordedIds.has(dispatchId)) continue;
     let role = baseRole;
@@ -280,7 +280,7 @@ export function handleOrcaWorkerStart(seg: any, prevSeg: any, heredocs: any, eve
         action: 'dispatch',
         ...(proj ? { project: proj } : {}),
         cli: targetCli,
-        session: event.session_id || '',
+        session: sessionId,
         ...(terminal ? { actor: terminal } : {}),
         role,
         ...(br ? { branch: br } : {}),
@@ -296,9 +296,9 @@ export function handleOrcaWorkerStart(seg: any, prevSeg: any, heredocs: any, eve
   }
 }
 
-/** @param {string[]} tokens @param {Record<string, any>} event @param {HookCtx} ctx */
-export function handleOrcaWorkerDone(tokens, event, { bank, cwd, env, cli }) {
+export function handleOrcaWorkerDone(tokens: string[], event: Record<string, unknown>, { bank, cwd, env, cli }: HookCtx) {
   if (readFlag(tokens, '--type') !== 'worker_done') return;
+  const sessionId = typeof event.session_id === 'string' ? event.session_id : '';
   const outcome = readFlag(tokens, '--outcome') || 'succeeded';
   let body = readFlag(tokens, '--body');
   const bodyFile = readFlag(tokens, '--body-file');
@@ -313,10 +313,8 @@ export function handleOrcaWorkerDone(tokens, event, { bank, cwd, env, cli }) {
   if (!dispatchId) return;
   const proj = project(cwd);
   const rows = proj ? readActions({ project: proj, bank }) : [];
-  /** @param {Array<Record<string, any>>} ledger */
-  const findDispatch = ledger => ledger.filter(r => r.action === 'dispatch' && r.meta?.dispatch_id === dispatchId).at(-1);
-  /** @param {Array<Record<string, any>>} ledger */
-  const needsUnitDone = ledger => findDispatch(ledger) !== undefined
+  const findDispatch = (ledger: LedgerRow[]) => ledger.filter(r => r.action === 'dispatch' && r.meta?.dispatch_id === dispatchId).at(-1);
+  const needsUnitDone = (ledger: LedgerRow[]) => findDispatch(ledger) !== undefined
     && !ledger.some(r => r.action === 'unit:done' && r.meta?.dispatch_id === dispatchId);
   const report = parseReportFields(`${subject}\n${body}`);
   if (!hasVerdict(report) && !needsUnitDone(rows)) return;
@@ -338,7 +336,7 @@ export function handleOrcaWorkerDone(tokens, event, { bank, cwd, env, cli }) {
       if (!item && proj) item = dispatchItem(proj, bank, br, cwd, looked.spec);
     }
   }
-  if (!item) item = terminalItem(handle, String(event.session_id || ''), bank);
+  if (!item) item = terminalItem(handle, sessionId, bank);
   const detail = `dispatch=${dispatchId || '-'} role=${role || '?'} status=${outcome}${report.commit ? ` commit=${report.commit}` : ''}`;
   withLedgerLock(proj, () => {
     const current = readActions({ project: proj, bank });
@@ -349,18 +347,18 @@ export function handleOrcaWorkerDone(tokens, event, { bank, cwd, env, cli }) {
           project: proj,
           branch: br || '?',
           cli,
-          session: event.session_id || '',
+          session: sessionId,
           ...(from ? { actor: from } : {}),
           ...(role ? { role } : {}),
           item,
           detail,
-          meta: { via: 'orca', child_session: event.session_id || null, dispatch_id: dispatchId, task_id: taskId, status: outcome, commit: report.commit, tests: report.tests },
+          meta: { via: 'orca', child_session: sessionId || null, dispatch_id: dispatchId, task_id: taskId, status: outcome, commit: report.commit, tests: report.tests },
         },
         { bank, cwd, env },
       );
     }
     const sessionReview = current.some(r => r.action === 'review' && r.cli === cli
-      && r.meta?.via === 'session' && String(r.session || '') === String(event.session_id || '')
+      && r.meta?.via === 'session' && String(r.session || '') === sessionId
       && sameReviewReport(r.meta, report));
     const latestReview = current.filter(r => r.action === 'review' && r.meta?.dispatch_id === dispatchId).at(-1);
     const repeatsLatestReview = latestReview !== undefined && sameReviewReport(latestReview.meta, report);
@@ -370,14 +368,14 @@ export function handleOrcaWorkerDone(tokens, event, { bank, cwd, env, cli }) {
           project: proj,
           branch: br,
           cli,
-          session: event.session_id || '',
+          session: sessionId,
           actor: from,
           role,
           item,
           report,
           detailPrefix: `dispatch=${dispatchId || '-'}`,
           via: 'orca',
-          childSession: event.session_id || null,
+          childSession: sessionId || null,
           dispatchId,
         }),
         { bank, cwd, env },
@@ -386,28 +384,31 @@ export function handleOrcaWorkerDone(tokens, event, { bank, cwd, env, cli }) {
   }, { bank });
 }
 
-/** @param {string[]} tokens @param {Record<string, any>} event @param {HookCtx} ctx */
-export function handlePrOpen(tokens, event, { bank, cwd, env, cli }) {
+export function handlePrOpen(tokens: string[], event: Record<string, unknown>, { bank, cwd, env, cli }: HookCtx) {
   if (hasFlag(tokens, '--dry-run') || hasFlag(tokens, '--help') || hasFlag(tokens, '-h')) return;
   const head = readFlag(tokens, '--head');
   const text = responseText(event.tool_response);
   const urlMatch = text.match(/https:\/\/[^\s]+\/([^/\s]+)\/([^/\s]+)\/pull\/(\d+)/);
   const fallbackUrlMatch = !urlMatch ? text.match(/https:\/\/[^\s]+\/pull\/(\d+)/) : null;
+  const prMatch = text.match(/\bPR\s*#?(\d+)\b/i);
   const pr = urlMatch
     ? Number(urlMatch[3])
-    : (fallbackUrlMatch
+    : fallbackUrlMatch
       ? Number(fallbackUrlMatch[1])
-      : (text.match(/\bPR\s*#?(\d+)\b/i)?.[1] ? Number(/** @type {RegExpMatchArray} */ (text.match(/\bPR\s*#?(\d+)\b/i))[1]) : null));
+      : prMatch
+        ? Number(prMatch[1])
+        : null;
   if (pr === null) return;
   const url = urlMatch ? urlMatch[0] : (fallbackUrlMatch ? fallbackUrlMatch[0] : null);
   const repoName = urlMatch ? urlMatch[2].replace(/\.git$/, '') : '';
   const proj = !project(cwd) && repoName && isProjectName(repoName) ? repoName : '';
+  const sessionId = typeof event.session_id === 'string' ? event.session_id : '';
   appendAction(
     {
       ...(proj ? { project: proj } : {}),
       action: 'pr:open',
       cli,
-      session: event.session_id || '',
+      session: sessionId,
       ...(head ? { branch: head } : {}),
       detail: `PR #${pr}${url ? ` ${url}` : ''}`,
       meta: { pr, url },

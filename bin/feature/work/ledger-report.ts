@@ -2,7 +2,7 @@
 import { FINDING_KINDS } from '../../entity/action-ledger.ts';
 
 const REVIEWER_ROLES = new Set(['reviewer']);
-const VERDICT_MAP = {
+const VERDICT_MAP: Record<string, string> = {
   APPROVE: 'APPROVE',
   CHANGES: 'CHANGES',
   REJECT: 'REJECT',
@@ -11,24 +11,21 @@ const VERDICT_MAP = {
   PASS: 'APPROVE',
   ISSUES: 'CHANGES',
 };
-const FINDING_KIND_SET = new Set(/** @type {readonly string[]} */ (FINDING_KINDS));
+const FINDING_KIND_SET = new Set(FINDING_KINDS);
 const SEVERITY_TAG_RE = /(?:^|[\s*])\[(critical|high|medium|low|nit)\](?:[ \t]*\[([^\s\]]+)\])?(?=[\s*:]|$)/gi;
 
-/** @param {unknown} text */
-export function parseReportFields(text) {
+export function parseReportFields(text: unknown) {
   const s = String(text ?? '').replace(/\\r\\n|\\n/g, '\n');
-  const stripBold = (/** @type {string} */ v) => v.trim().replace(/^\*{1,2}|\*{1,2}$/g, '').trim();
+  const stripBold = (v: string) => v.trim().replace(/^\*{1,2}|\*{1,2}$/g, '').trim();
   const commitMatch = s.match(/^\*{0,2}COMMIT\*{0,2}:\*{0,2}\s*\*{0,2}([0-9a-f]{7,40})\b/mi);
   const testsMatch = s.match(/^\*{0,2}TESTS\*{0,2}:\*{0,2}\s*(.+)$/mi);
   const verdictMatch = s.match(/^\*{0,2}VERDICT\*{0,2}:\*{0,2}\s*(.+)$/mi);
   const reviewedMatch = s.match(/^\*{0,2}REVIEWED\*{0,2}:\*{0,2}\s*\*{0,2}([^\s*]+)/mi);
   const verdictRaw = verdictMatch ? stripBold(verdictMatch[1]) : null;
   const verdictToken = verdictRaw?.match(/^([A-Za-z_]+)\b/)?.[1]?.toUpperCase() || '';
-  const verdict = Object.hasOwn(VERDICT_MAP, verdictToken) ? VERDICT_MAP[/** @type {keyof typeof VERDICT_MAP} */ (verdictToken)] : null;
-  /** @type {Record<string, number>} */
-  const findings = {};
-  /** @type {Record<string, number>} */
-  const findingsByKind = {};
+  const verdict = Object.hasOwn(VERDICT_MAP, verdictToken) ? VERDICT_MAP[verdictToken] : null;
+  const findings: Record<string, number> = {};
+  const findingsByKind: Record<string, number> = {};
   for (const m of s.matchAll(SEVERITY_TAG_RE)) {
     const sev = m[1].toLowerCase();
     findings[sev] = (findings[sev] || 0) + 1;
@@ -47,18 +44,17 @@ export function parseReportFields(text) {
   };
 }
 
-/** @param {ReturnType<typeof parseReportFields>} report */
-export const hasVerdict = report => Boolean(report.verdict || report.verdict_raw);
+type ReportFields = ReturnType<typeof parseReportFields>;
 
-/** @param {unknown} role @param {ReturnType<typeof parseReportFields>} report */
-export const isReview = (role, report) => REVIEWER_ROLES.has(/** @type {string} */ (role)) && hasVerdict(report);
+export const hasVerdict = (report: ReportFields) => Boolean(report.verdict || report.verdict_raw);
 
-/** @param {Record<string, any> | undefined} meta @param {ReturnType<typeof parseReportFields>} report */
-export const sameReviewReport = (meta, report) => (meta?.verdict ?? null) === report.verdict
+export const isReview = (role: unknown, report: ReportFields) => typeof role === 'string' && REVIEWER_ROLES.has(role) && hasVerdict(report);
+
+export const sameReviewReport = (meta: Record<string, unknown> | undefined, report: ReportFields) => (meta?.verdict ?? null) === report.verdict
   && (meta?.verdict_raw ?? null) === (report.verdict === null ? report.verdict_raw : null)
   && (meta?.range ?? null) === report.range;
 
-type ReviewRowInput = { project?: string; branch?: string; cli: string; session: string; actor?: string; role?: string; item: string; report: ReturnType<typeof parseReportFields>; detailPrefix: string; via: string; childSession: string | null; dispatchId: string | null };
+type ReviewRowInput = { project?: string; branch?: string; cli: string; session: string; actor?: string; role?: string; item: string; report: ReportFields; detailPrefix: string; via: string; childSession: string | null; dispatchId: string | null };
 
 export function reviewRow({ project: proj, branch: br, cli, session, actor, role, item, report, detailPrefix, via, childSession, dispatchId }: ReviewRowInput) {
   return {
