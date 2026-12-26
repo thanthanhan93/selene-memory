@@ -8,8 +8,11 @@ import { items, linkOf, closeItem, okId, ITEM_KEY_RE, resolveItemFile, isOpen, d
 import { appendAction } from '../../entity/action-ledger.ts';
 import { readSyncCache, writeSyncCache, syncKey } from '../../entity/cache.ts';
 
-export function syncBacklog(/** @type {string} */ proj) {
-  const moved = [], lines = [], cache = /** @type {Record<string, Record<string, unknown>>} */ (readSyncCache(BANK)), now = new Date().toISOString();
+export function syncBacklog(proj: string) {
+  const moved: Array<{ id: string; pr: number; date: string; branch: string; openTodos: number }> = [];
+  const lines: string[] = [];
+  const cache: Record<string, Record<string, unknown>> = readSyncCache(BANK);
+  const now = new Date().toISOString();
   for (const item of items(proj, { states: false })) {
     const id = item.id, key = syncKey(proj, id);
     try {
@@ -33,17 +36,18 @@ export function syncBacklog(/** @type {string} */ proj) {
       }
       if (merged) {
         const date = today(new Date(merged.mergedAt));
-        const res = closeItem(proj, id, /** @type {Parameters<typeof closeItem>[2]} */ (/** @type {unknown} */ ({
+        const res = closeItem(proj, id, {
           date: today(),
           evidence: `PR ${merged.number} merged ${date}`,
           branch: link.branch,
           failOpenLockSetup: true,
           refuseOpenTodos: true,
-        })));
+        });
         if (res.ok) {
+          const openTodos = res.openTodos ?? 0;
           appendAction({ project: proj, action: 'merge', item: id, branch: link.branch, detail: `PR ${merged.number} merged ${date}` });
-          moved.push({ id, pr: merged.number, date, branch: link.branch, openTodos: res.openTodos });
-          lines.push(`moved ${id}: PR ${merged.number} merged ${date}, ${res.openTodos} open Todo lines left`);
+          moved.push({ id, pr: merged.number, date, branch: link.branch, openTodos });
+          lines.push(`moved ${id}: PR ${merged.number} merged ${date}, ${openTodos} open Todo lines left`);
           if (res.warn) lines.push(res.warn);
         } else if (res.reason === 'children') {
           lines.push(`not moved ${id}: PR ${merged.number} merged ${date}; open children: ${(res.children ?? []).join(', ')}`);
@@ -61,11 +65,11 @@ export function syncBacklog(/** @type {string} */ proj) {
       const last = landing.sort((x, y) => y.number - x.number)[0];
       cache[key] = last ? { pr: last.number, prState: last.state, base: last.baseRefName, at: now, ghOk: true }
         : { pr: null, prState: null, base: res.prs[0]?.baseRefName || '', at: now, ghOk: true };
-    } catch (e) { const err = /** @type {Error} */ (e); console.error(`bank: backlog sync: ${id}: ${err.message}`); }
+    } catch (e) { console.error(`bank: backlog sync: ${id}: ${(e as Error).message}`); }
   }
-  try { writeSyncCache(BANK, cache); } catch (e) { const err = /** @type {Error} */ (e); console.error(`bank: backlog sync: cache: ${err.message}`); }
+  try { writeSyncCache(BANK, cache); } catch (e) { console.error(`bank: backlog sync: cache: ${(e as Error).message}`); }
   const isDone = doneChecker(proj);
-  const waitTarget = (/** @type {string} */ waitsOn) => {
+  const waitTarget = (waitsOn: string): string | null => {
     if (!waitsOn) return null;
     if (ITEM_KEY_RE.test(waitsOn)) {
       const r = resolveItemFile(proj, waitsOn);
@@ -89,7 +93,7 @@ export function syncBacklog(/** @type {string} */ proj) {
         return { ok: true, changed: true, content: setFm(content, { status: next, 'waits-on': next === 'todo' ? waitsOn : null }), next, waitsOn };
       }, { failOpenSetup: true });
       if (res.ok && res.changed) lines.push(`${item.id}: todo -> ${res.next} (${res.waitsOn} done)`);
-    } catch (e) { const err = /** @type {Error} */ (e); console.error(`bank: backlog sync: ${item.id}: ${err.message}`); }
+    } catch (e) { console.error(`bank: backlog sync: ${item.id}: ${(e as Error).message}`); }
   }
   return { moved, lines };
 }
