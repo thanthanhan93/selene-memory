@@ -41,13 +41,14 @@ const serverEnv = handle => {
 };
 
 /**
- * @param {string | undefined} cwd
  * @param {string} prefix
  * @param {unknown} detail
+ * @param {{ event?: string, sid?: string }} [info]
  */
-const reportError = (cwd, prefix, detail) => {
+const reportError = (prefix, detail, { event, sid } = {}) => {
   const msg = String(detail ?? '').replace(/\s+/g, ' ').trim();
-  console.error(prefix, msg);
+  const tags = [event ? `[event=${event}]` : '', sid ? `[session=${sid}]` : ''].filter(Boolean).join(' ');
+  console.error(prefix, (tags ? `${msg} ${tags}` : msg).trim());
 };
 
 const bankEnv = (env, cwd, input, ...a) => {
@@ -60,7 +61,7 @@ const bankEnv = (env, cwd, input, ...a) => {
   const timeout = (Number(process.env.BANK_ADAPTER_TIMEOUT_MS) || c0.adapterMs) + extraWait;
   return new Promise(ok => {
     const c = execFile('node', [SCRIPT, ...a], { cwd, encoding: 'utf8', timeout, ...(env ? { env } : {}) }, (e, out) => {
-      if (e) reportError(cwd, 'bank:', e.message, { event: input?.hook_event_name || a[0], sid: input?.session_id });
+      if (e) reportError('bank:', e.message, { event: input?.hook_event_name || a[0], sid: input?.session_id });
       ok(e ? undefined : out.trim());
     });
     c.stdin.on('error', () => {});
@@ -92,14 +93,14 @@ const readSessionHandle = (sid, bankDir = bankRoot()) => {
   let raw;
   try { raw = readFileSync(file, 'utf8'); } catch (e) {
     const err = /** @type {NodeJS.ErrnoException} */ (e);
-    if (err?.code !== 'ENOENT' && err?.code !== 'ENOTDIR') reportError(undefined, 'bank: session-handle:', err?.message, { event: 'session-handle', sid });
+    if (err?.code !== 'ENOENT' && err?.code !== 'ENOTDIR') reportError('bank: session-handle:', err?.message, { event: 'session-handle', sid });
     return '';
   }
   try {
     const v = JSON.parse(raw);
     return v && typeof v === 'object' && !Array.isArray(v) && typeof v.handle === 'string' && HANDLE_RE.test(v.handle) ? v.handle : '';
   } catch (e) {
-    reportError(undefined, 'bank: session-handle:', e instanceof Error ? e.message : e, { event: 'session-handle', sid });
+    reportError('bank: session-handle:', e instanceof Error ? e.message : e, { event: 'session-handle', sid });
     return '';
   }
 };
@@ -122,7 +123,7 @@ const verdictOf = out => {
 const isErrorResult = e => Number.isFinite(e?.result?.metadata?.exit) && e.result.metadata.exit !== 0;
 
 const detach = (prefix, args, opts, input) => {
-  detachBg('node', args, { ...opts, ...(input !== undefined ? { input: JSON.stringify(input) } : {}), onError: e => reportError(opts?.cwd, prefix, e.message, { event: args[1] }) });
+  detachBg('node', args, { ...opts, ...(input !== undefined ? { input: JSON.stringify(input) } : {}), onError: e => reportError(prefix, e.message, { event: args[1] }) });
 };
 
 function newWorld(ctx) {
@@ -168,7 +169,7 @@ function newWorld(ctx) {
           W.sessions.set(sid, s);
           return s;
         }
-      } catch (e) { reportError(ctx.location?.directory, 'bank: session dir:', e.message, { event: 'session.get', sid }); }
+      } catch (e) { reportError('bank: session dir:', e.message, { event: 'session.get', sid }); }
       return { dir: ctx.location?.directory || process.cwd(), child: false };
     })();
     W.pendingSessions.set(sid, p);
@@ -179,8 +180,8 @@ function newWorld(ctx) {
     if (adapterMs() === null) return;
     try {
       const env = serverEnv('');
-      detachBg('node', [SCRIPT, 'sync', '--bg'], { ...(env ? { env } : {}), onError: err => reportError(undefined, 'bank: sync:', err.message, { event: 'location.shutdown' }) });
-    } catch (err) { reportError(undefined, 'bank: sync:', err.message, { event: 'location.shutdown' }); }
+      detachBg('node', [SCRIPT, 'sync', '--bg'], { ...(env ? { env } : {}), onError: err => reportError('bank: sync:', err.message, { event: 'location.shutdown' }) });
+    } catch (err) { reportError('bank: sync:', err.message, { event: 'location.shutdown' }); }
   };
   return W;
 }
@@ -201,7 +202,7 @@ async function lastAssistantText(W, sid) {
       const text = m.content.filter(p => p?.type === 'text' && typeof p.text === 'string').map(p => p.text).join('');
       if (text.trim()) return text;
     }
-  } catch (e) { reportError(undefined, 'bank: session context:', e.message, { event: 'session.context', sid }); }
+  } catch (e) { reportError('bank: session context:', e.message, { event: 'session.context', sid }); }
   return '';
 }
 
@@ -246,7 +247,7 @@ async function subagentStart(W, e) {
       if (v.systemMessage) W.tell(v.systemMessage);
       if (v.context) e.system.push({ type: 'text', text: v.context });
     }
-  } catch (err) { reportError(undefined, 'bank: guard:', err.message, { event: 'SubagentStart', sid: e.sessionID }); }
+  } catch (err) { reportError('bank: guard:', err.message, { event: 'SubagentStart', sid: e.sessionID }); }
 }
 
 function hookContext(W) {
@@ -270,7 +271,7 @@ function hookPrompt(W) {
       const s = await W.session(e.sessionID);
       const promptEvent = { hook_event_name: 'UserPromptSubmit', session_id: e.sessionID, cwd: s.dir, prompt: text };
       const ledgerHook = W.bank(e.sessionID, s.dir, promptEvent, 'ledger-hook', '--cli', 'opencode')
-        .catch(err => { reportError(undefined, 'bank: ledger-hook:', err?.message, { event: 'UserPromptSubmit', sid: e.sessionID }); });
+        .catch(err => { reportError('bank: ledger-hook:', err?.message, { event: 'UserPromptSubmit', sid: e.sessionID }); });
       const [guardOut] = await Promise.all([
         W.bank(e.sessionID, s.dir, promptEvent, 'guard', 'run', 'prompt-submit', '--cli', 'opencode'),
         ledgerHook,
@@ -279,7 +280,7 @@ function hookPrompt(W) {
       if (v.systemMessage) W.tell(v.systemMessage);
       if (v.kind === 'block') { blocked = new Error(v.text); throw blocked; }
       if (v.context) e.prompt.text = text + '\n\n' + v.context;
-    } catch (err) { if (err === blocked && blocked) throw err; reportError(undefined, 'bank: guard:', err.message, { event: 'UserPromptSubmit', sid: e.sessionID }); }
+    } catch (err) { if (err === blocked && blocked) throw err; reportError('bank: guard:', err.message, { event: 'UserPromptSubmit', sid: e.sessionID }); }
   });
 }
 
@@ -304,7 +305,7 @@ function hookBeforeTool(W) {
       if (v.kind !== 'block') return;
       W.verdicts.set(e.sessionID, { tool, resource: resourceOf(tool, input), ...v });
       blocked = new Error(v.text); throw blocked;
-    } catch (err) { if (err === blocked && blocked) throw err; reportError(undefined, 'bank: guard:', err.message, { event: 'PreToolUse', sid: e.sessionID }); }
+    } catch (err) { if (err === blocked && blocked) throw err; reportError('bank: guard:', err.message, { event: 'PreToolUse', sid: e.sessionID }); }
   });
 }
 
@@ -348,7 +349,7 @@ function hookAfterTool(W) {
       if (v.systemMessage) W.tell(v.systemMessage);
       if (v.context) e.result.content.push({ type: 'text', text: v.context });
       if (handoff) e.result.content.push({ type: 'text', text: handoff });
-    } catch (err) { reportError(undefined, 'bank: guard:', err.message, { event: 'PostToolUse', sid: e.sessionID }); }
+    } catch (err) { reportError('bank: guard:', err.message, { event: 'PostToolUse', sid: e.sessionID }); }
   });
 }
 
@@ -378,7 +379,7 @@ function watchShutdown(W, signal) {
     }
   })().catch(err => {
     if (signal.aborted || err?.name === 'AbortError') return;
-    reportError(undefined, 'bank: events:', err.message, { event: 'events' });
+    reportError('bank: events:', err.message, { event: 'events' });
   });
 }
 
@@ -421,7 +422,7 @@ function watchTurns(W, signal) {
     }
   })().catch(err => {
     if (signal.aborted || err?.name === 'AbortError') return;
-    reportError(undefined, 'bank: events:', err.message, { event: 'events' });
+    reportError('bank: events:', err.message, { event: 'events' });
   });
 }
 
