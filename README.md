@@ -21,7 +21,7 @@ node bin/bank.mjs setup         # install
 ## What `bank setup` writes
 
 - **Bank folder**: `$MEMORY_BANK`, else the target of `~/.config/luna-bank/bank`, else `~/bank`; created and `git init`-ed when missing.
-- **Core links**: `~/.config/luna-bank/framework` -> this checkout; `~/.config/luna-bank/bank` -> the bank; `~/.local/bin/bank` -> `<repo>/bin/bank.mjs` (prints a `PATH` hint when `~/.local/bin` is not on `PATH`).
+- **Core links**: `~/.config/luna-bank/framework` -> this checkout; `~/.config/luna-bank/bank` -> the bank; `~/.local/bin/bank` -> `<repo>/bin/bank.ts` (prints a `PATH` hint when `~/.local/bin` is not on `PATH`).
 - **Global instructions**: `~/.claude/CLAUDE.md`, and `~/.gemini/GEMINI.md` when `~/.gemini` exists, linking to `prompts/global/CLAUDE.md`.
 - **Claude skills**: one link per framework skill and command under the Claude config skills folder (`~/.claude/skills` or `$CLAUDE_CONFIG_DIR/skills`), plus stale framework link cleanup.
 - **Claude plugin**: stages `.claude-plugin/`, `hooks/hooks.json`, `prompts/commands` and `prompts/agents` in `~/.config/luna-bank/plugin-source` with a content-hash version; runs `claude plugin marketplace add <stage>` and `claude plugin install luna-bank@luna-bank` (or updates when installed). Without `claude`, it prints those commands instead.

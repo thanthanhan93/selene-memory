@@ -1,0 +1,53 @@
+// Router for `bank guard`: `run` is the hook hot path (silent, exit 0), the other subs load their feature lazily.
+import { BANK, ROOT } from '../infra/roots.ts';
+import { usageError } from '../infra/help.ts';
+import { readStdin } from '../infra/stdin.ts';
+
+const SUBS = {
+  list: () => import('../feature/guard/guard-list.ts'),
+  show: () => import('../feature/guard/guard-show.ts'),
+};
+
+const USAGE = 'usage: bank guard <run|list|show> ...';
+
+/** @param {string[]} args */
+function parseRun(args) {
+  const i = args.indexOf('--cli'), skip = i >= 0 ? i + 1 : -1;
+  const cli = i >= 0 ? args[i + 1] : undefined;
+  const moment = args.find((a, j) => !a.startsWith('--') && j !== skip);
+  return { moment, cli };
+}
+
+/** @param {string[]} args */
+async function guardRun(args) {
+  try {
+    const { moment, cli } = parseRun(args);
+    if (!moment || !cli || cli.startsWith('--')) return 0;
+    const event = JSON.parse(readStdin());
+    if (event === null || typeof event !== 'object' || Array.isArray(event)) return 0;
+    const { dispatch } = await import('../feature/guard/guard-dispatch.ts');
+    const { reply, sent } = await dispatch({ moment, cli, event });
+    if (reply && await new Promise(ok => process.stdout.write(JSON.stringify(reply) + '\n', e => ok(!e)))) sent();
+  } catch {}
+  return 0;
+}
+
+export default {
+  needsBank: false,
+  stdin: false,
+  /** @param {string[]} args */
+  async run(args) {
+    const [sub, ...rest] = args;
+    if (sub === 'run') return guardRun(rest);
+    if (!Object.hasOwn(SUBS, sub ?? '')) {
+      console.error(usageError('guard', USAGE));
+      return 2;
+    }
+    try {
+      return await (await SUBS[sub]()).main(rest, { bank: BANK, root: ROOT });
+    } catch (e) {
+      console.error(`bank: guard ${sub}: ${(e as Error).message}`);
+      return 1;
+    }
+  },
+};

@@ -4,7 +4,7 @@ import { spawnSync } from 'node:child_process';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { COMMANDS } from '../../bin/registry.mjs';
+import { COMMANDS } from '../../bin/registry.ts';
 import { readRoleEntry, writeRoleEntry } from '../../bin/entity/role-map.ts';
 import { ledgerSandbox, readLedger } from '../test-helpers.ts';
 
@@ -15,7 +15,7 @@ const hooks = JSON.parse(readFileSync(new URL('../../hooks/hooks.json', import.m
 const hookGroups: any[] = Object.values(hooks);
 const commands = hookGroups.flatMap(groups => groups.flatMap(g => g.hooks.map(h => h.command)));
 const bankArgs = commands.map(command => {
-  const m = command.match(/bin\/bank\.mjs"\s+(.+)$/);
+  const m = command.match(/bin\/bank\.ts"\s+(.+)$/);
   assert.ok(m, command);
   return m[1].trim();
 });
