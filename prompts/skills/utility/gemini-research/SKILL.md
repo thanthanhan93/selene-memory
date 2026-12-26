@@ -5,18 +5,18 @@ description: "Research questions, external documentation, library comparisons, o
 
 # Gemini Research
 
-Run `tools/ask-gemini/ask-gemini.mjs` (or `scripts/ask-gemini.mjs` from this skill directory) to query the Gemini macOS app in the background and read its answer on stdout.
+Run `tools/ask-gemini/ask-gemini.ts` (or `scripts/ask-gemini.mjs` from this skill directory) to query the Gemini macOS app in the background and read its answer on stdout.
 
 ## Usage
 
 Pass the prompt as an argument or on stdin:
 
 ```sh
-node tools/ask-gemini/ask-gemini.mjs --model neon "Compare SQLite FTS5 vs Tantivy for small local corpora."
+node tools/ask-gemini/ask-gemini.ts --model neon "Compare SQLite FTS5 vs Tantivy for small local corpora."
 ```
 
 ```sh
-cat <<'EOF' | node tools/ask-gemini/ask-gemini.mjs --model hydrogen
+cat <<'EOF' | node tools/ask-gemini/ask-gemini.ts --model hydrogen
 <self-contained research prompt>
 EOF
 ```
