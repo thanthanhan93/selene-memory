@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { dirname, join } from 'node:path';
+import { existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { SCRIPT, tmp, g, mkrepo } from '../../testkit.mjs';
 import { KINDS } from '../../entity/backlog.mjs';
@@ -88,7 +88,7 @@ test('git-guard: push is denied only when gh lists a MERGED PR and no OPEN one; 
   const pr = (...states) => JSON.stringify(states.map((state, i) => ({ number: i + 1, state, baseRefName: 'main', mergedAt: state === 'MERGED' ? '2026-11-01T00:00:00Z' : null })));
   /** @param {string} json @param {string} cwd @param {string} [command] @param {Record<string, string>} [env] */
   const push = (json, cwd, command = 'git push', env = {}) => {
-    const r = spawnSync('node', [SCRIPT, 'git-guard'], {
+    const r = spawnSync(process.execPath, [SCRIPT, 'git-guard'], {
       input: JSON.stringify({ hook_event_name: 'PreToolUse', tool_name: 'Bash', tool_input: { command }, cwd }),
       env: { ...process.env, PATH: `${shim}:${process.env.PATH}`, GH_JSON: json, ...env },
       encoding: 'utf8'
@@ -107,7 +107,11 @@ test('git-guard: push is denied only when gh lists a MERGED PR and no OPEN one; 
   assert.notEqual(push(pr('MERGED', 'CLOSED'), wt), '', 'merged plus closed, no open: denies (changed from allow)');
   assert.equal(push('not json', wt), '', 'gh failure allows');
   assert.equal(push(pr('MERGED'), repo), '', 'main branch is never gh-checked');
-  assert.equal(push(pr('MERGED'), wt, 'git push', { PATH: dirname(process.execPath) + ':/usr/bin:/bin' }), '', 'gh missing from PATH allows');
+  const gitPath = process.env.PATH.split(':').map(d => join(d, 'git')).find(p => existsSync(p)) || '';
+  assert.ok(gitPath, 'git resolved on the test PATH');
+  const isolated = tmp('gg-path-');
+  symlinkSync(gitPath, join(isolated, 'git'));
+  assert.equal(push(pr('MERGED'), wt, 'git push', { PATH: isolated }), '', 'gh missing from PATH allows');
   rmSync(argsLog, { force: true });
   assert.equal(push(pr('MERGED'), dash), '', 'branch starting with - allows');
   assert.equal(existsSync(argsLog), false, 'branch starting with - never spawns gh');
