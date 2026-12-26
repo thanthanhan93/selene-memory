@@ -1,5 +1,6 @@
-import { mkdirSync, writeFileSync, existsSync, readFileSync, renameSync } from 'node:fs';
+import { mkdirSync, writeFileSync, existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { writeAtomic } from '../infra/fs.mjs';
 
 /** @param {string} bank */
 export const cacheRoot = bank => join(bank, '.cache');
@@ -38,7 +39,5 @@ export function readSyncCache(bank) {
 /** @param {string} bank @param {Record<string, any>} obj */
 export function writeSyncCache(bank, obj) {
   initCacheDir(bank);
-  const path = syncCachePath(bank), tmpPath = `${path}.tmp-${process.pid}`;
-  writeFileSync(tmpPath, JSON.stringify(obj, null, 1) + '\n');
-  renameSync(tmpPath, path);
+  writeAtomic(syncCachePath(bank), JSON.stringify(obj, null, 1) + '\n');
 }

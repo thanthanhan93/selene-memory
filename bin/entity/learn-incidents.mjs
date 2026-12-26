@@ -1,7 +1,8 @@
 import { createHash } from 'node:crypto';
-import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { cfg } from '../infra/config.mjs';
+import { writeAtomic } from '../infra/fs.mjs';
 import { withLock } from '../infra/lock.mjs';
 import { cacheRoot, initCacheDir } from './cache.mjs';
 
@@ -118,11 +119,8 @@ function writeIncidentsFile(bank, records) {
   const dir = dirname(target);
   mkdirSync(dir, { recursive: true, mode: 0o700 });
   chmodSync(dir, 0o700);
-  const tmp = `${target}.tmp-${process.pid}`;
   const content = records.length ? records.map(r => JSON.stringify(r)).join('\n') + '\n' : '';
-  writeFileSync(tmp, content, { mode: 0o600 });
-  chmodSync(tmp, 0o600);
-  renameSync(tmp, target);
+  writeAtomic(target, content, { mode: 0o600 });
 }
 
 /** @param {string} bank @param {{ group?: string, sinceMs?: number, untilMs?: number }} [opts] */

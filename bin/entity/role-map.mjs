@@ -1,8 +1,9 @@
-import { appendFileSync, existsSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { appendFileSync, existsSync, readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { BANK } from '../infra/roots.mjs';
 import { cfg } from '../infra/config.mjs';
+import { writeAtomic } from '../infra/fs.mjs';
 import { orcaJson } from '../infra/orca.mjs';
 import { tryJson, writeJson } from '../infra/util.mjs';
 import { cacheRoot, initCacheDir } from './cache.mjs';
@@ -85,12 +86,7 @@ const workerSessionsPath = (bank = BANK) => join(cacheRoot(bank), 'role-map-work
 /** @param {{ bank?: string, now?: number }} [opts] */
 export function writeSpawningMarker({ bank = BANK, now = Date.now() } = {}) {
   initCacheDir(bank);
-  const target = spawningMarkerPath(bank);
-  const tmp = `${target}.${process.pid}.tmp`;
-  try {
-    writeFileSync(tmp, `${new Date(now).toISOString()}\n`);
-    renameSync(tmp, target);
-  } catch (e) { rmSync(tmp, { force: true }); throw e; }
+  writeAtomic(spawningMarkerPath(bank), `${new Date(now).toISOString()}\n`);
 }
 
 /** @param {{ bank?: string, now?: number, windowMs?: number }} [opts] */
