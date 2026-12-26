@@ -111,6 +111,18 @@ test('readGuards: hasCheck is true only when check.ts exists in the guard folder
   assert.equal(g2.hasCheck, false);
 });
 
+test('readGuards: check.mjs is not a valid check; check.ts stays authoritative when both exist', () => {
+  const b = tmp();
+  put(b, 'guards/global/g-mjs/GUARD.md', decl());
+  put(b, 'guards/global/g-mjs/check.mjs', 'export default () => true;\n');
+  put(b, 'guards/global/g-both/GUARD.md', decl());
+  put(b, 'guards/global/g-both/check.mjs', 'export default () => true;\n');
+  put(b, 'guards/global/g-both/check.ts', 'export default () => true;\n');
+  const by = new Map(readGuards(b).map(g => [g.id, g.hasCheck]));
+  assert.equal(by.get('g-mjs'), false);
+  assert.equal(by.get('g-both'), true);
+});
+
 test('readGuards: skips .removed at scope and id level, and skips .locks', () => {
   const b = tmp();
   put(b, G, decl());

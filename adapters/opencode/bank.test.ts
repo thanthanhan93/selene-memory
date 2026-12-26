@@ -436,6 +436,39 @@ test('an adapter error log line carries the event and session it receives', asyn
   assert.match(line, /\[session=ses_demo_log_line\]/);
 });
 
+test('setup cleanup: dispose runs on its registration object and one throwing dispose does not stop the others', async () => {
+  const mod: unknown = await import(new URL('./bank.js', import.meta.url).href);
+  const plugin = (mod as { default?: { setup?: (ctx: unknown) => Promise<() => Promise<void>> } }).default;
+  assert.ok(plugin && typeof plugin.setup === 'function');
+  class Reg {
+    name: string;
+    disposed = false;
+    constructor(name: string) { this.name = name; }
+    async dispose() {
+      this.disposed = true;
+      if (this.name === 'context') throw new Error('dispose boom');
+    }
+  }
+  const regs: Reg[] = [];
+  const hook = (name: string) => { const r = new Reg(name); regs.push(r); return r; };
+  const dir = tmp('oc-dispose-');
+  const ctx = {
+    location: { directory: dir },
+    session: {
+      hook: (n: string) => hook(n),
+      get: async () => ({ location: { directory: dir }, agent: 'build' }),
+      context: async () => ({ data: [] }),
+    },
+    tool: { hook: (n: string) => hook(n) },
+    permission: { hook: (n: string) => hook(n) },
+    event: { subscribe: () => ({ async *[Symbol.asyncIterator]() {} }) },
+  };
+  const dispose = await plugin.setup(ctx);
+  await dispose();
+  assert.deepEqual(regs.map(r => r.name), ['context', 'prompt', 'execute.before', 'execute.after', 'evaluate', 'compaction']);
+  assert.ok(regs.every(r => r.disposed), JSON.stringify(regs.map(r => [r.name, r.disposed])));
+});
+
 const SERVER_CHILD = (adapterUrl: string) => `
 import plugin from ${JSON.stringify(adapterUrl)};
 const repo = process.env.OC_TEST_REPO;

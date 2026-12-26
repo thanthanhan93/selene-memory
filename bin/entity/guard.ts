@@ -13,6 +13,7 @@ export const MOMENT_OF = { UserPromptSubmit: 'prompt-submit', PreToolUse: 'befor
 export const EVENTS = Object.keys(CELLS);
 export const CLIS = ['claude', 'opencode', 'agy'];
 export const CHECK_FILE = 'check.ts';
+const LEGACY_CHECK_FILE = 'check.mjs';
 export const GUARD_ID_MAX = 60;
 export const GUARD_ID_RE = /^[a-z][a-z0-9]*(-[a-z0-9]+)*$/;
 export const FIXTURE_NAME_RE = /^[a-z][a-z0-9-]*$/;
@@ -22,6 +23,10 @@ export const GUARD_BODY_MAX = 2000;
 export const guardsDir = (root: string = ROOT) => join(root, 'guards');
 export const checkFile = (dir: string): string | null => {
   const file = join(dir, CHECK_FILE);
+  return existsSync(file) ? file : null;
+};
+export const legacyCheckFile = (dir: string): string | null => {
+  const file = join(dir, LEGACY_CHECK_FILE);
   return existsSync(file) ? file : null;
 };
 export const declVersion = (raw: unknown) => createHash('sha256').update(String(raw).replace(/\r\n/g, '\n')).digest('hex').slice(0, 8);

@@ -537,8 +537,8 @@ async function setup(ctx: PluginCtx) {
       try {
         if (typeof r === 'function') await r();
         else {
-          const dispose = asRecord(r).dispose;
-          if (typeof dispose === 'function') await dispose();
+          const reg = asRecord(r);
+          if (typeof reg.dispose === 'function') await reg.dispose();
         }
       } catch {}
     }

@@ -2,7 +2,7 @@
 import { existsSync, mkdtempSync, readdirSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { CHECK_FILE, FIXTURE_NAME_RE, checkFile } from '../../entity/guard.ts';
+import { CHECK_FILE, FIXTURE_NAME_RE, checkFile, legacyCheckFile } from '../../entity/guard.ts';
 import { hasMatch, matchError, matchGuard } from '../../entity/guard-match.ts';
 import { cfg } from '../../infra/config.ts';
 import { redact } from '../../infra/secrets.ts';
@@ -84,6 +84,7 @@ export async function decide(guard: GuardLike, event: Record<string, unknown>, {
     if (bad) return { fire: false, error: bad };
     if (!matchGuard(fm, event)) return { fire: false };
     const path = checkFile(guard.dir);
+    if (!path && legacyCheckFile(guard.dir)) return { fire: false, error: 'legacy-check' };
     if (!path && existsSync(guard.dir)) return hasMatch(fm) ? { fire: true } : { fire: false, error: 'no-fact-reading' };
     const r = await runChild(path ?? join(guard.dir, CHECK_FILE), guard.dir, event, timeoutMs, env);
     if (r.spawnError) { dlog(guard?.id || 'check', 'spawn'); return { fire: false, error: 'spawn' }; }

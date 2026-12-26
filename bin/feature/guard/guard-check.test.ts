@@ -61,6 +61,24 @@ test('decide: no match key and no check.ts -> error no-fact-reading', async () =
   assert.deepEqual(await decide(mk({}), BASH('ls'), T), { fire: false, error: 'no-fact-reading' });
 });
 
+test('decide: only check.mjs with a match key reports legacy-check and never runs it', async () => {
+  const g = mk({ 'match-command': '^git push' }, "import { writeFileSync } from 'node:fs'; writeFileSync('ran.txt', 'x'); export default () => false;", {}, 'check.mjs');
+  assert.deepEqual(await decide(g, BASH('git push origin'), T), { fire: false, error: 'legacy-check' });
+  assert.equal(existsSync(join(g.dir, 'ran.txt')), false);
+});
+
+test('decide: only check.mjs with no match key reports legacy-check, not no-fact-reading', async () => {
+  const g = mk({}, 'export default () => false;', {}, 'check.mjs');
+  assert.deepEqual(await decide(g, BASH('ls'), T), { fire: false, error: 'legacy-check' });
+});
+
+test('decide: check.ts stays authoritative when check.mjs also exists', async () => {
+  const g = mk({}, 'export default () => true;', {}, 'check.ts');
+  writeFileSync(join(g.dir, 'check.mjs'), "import { writeFileSync } from 'node:fs'; writeFileSync('ran.txt', 'x'); export default () => false;");
+  assert.deepEqual(await decide(g, BASH('x'), T), { fire: true });
+  assert.equal(existsSync(join(g.dir, 'ran.txt')), false);
+});
+
 test('decide: bad regex in match -> error bad-regex:match-command, fire false', async () => {
   assert.deepEqual(await decide(mk({ 'match-command': '(' }), BASH('ls'), T), { fire: false, error: 'bad-regex:match-command' });
 });

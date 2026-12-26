@@ -86,7 +86,7 @@ function setup(ctx: TuiCtx) {
   const bindCurrent = () => {
     if (disposed) return;
     try {
-      const route = routerCurrent();
+      const route = routerCurrent.call(ctx.ui?.router);
       if (route?.type !== 'session') return;
       const sid = route.sessionID;
       if (typeof sid !== 'string' || !SID_RE.test(sid) || seen.has(sid) || isChild(sid)) return;
@@ -97,7 +97,7 @@ function setup(ctx: TuiCtx) {
   };
   try {
     bindCurrent();
-    const unsub = listen(e => {
+    const unsub = listen.call(data, e => {
       if (disposed) return;
       try {
         const d = e?.details?.data ?? e?.data;
