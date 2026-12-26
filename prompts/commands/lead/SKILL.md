@@ -28,6 +28,7 @@ Orca's "no subagents" note is overridden: hiring in-session subagents is this ta
    - Keep role report formats verbatim; for `reviewer` (`~/.config/luna-bank/framework/prompts/agents/reviewer.md`), keep `VERDICT:` and `REVIEWED:` (ledger hook parses `VERDICT:`).
    - Subagent reports such a fact: write it per protocol `Knowledge` `Write` and name the note path in the reply; no proof, log it under `Open:` only.
    - Decision in the ticket's `Settled` whose wording later work must keep: have the implementer write it to its repo `docs/` owner in this PR.
+   - PR changes a decision listed in the repo's `docs/decisions.md`: have the implementer edit that line in this PR.
 
 3. **Check and review.**
    - Implementer done: run applicable tests and CI gates on that head, then read the full diff yourself.

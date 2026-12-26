@@ -11,6 +11,7 @@ Group memory bank CLI: group context, inbox and lesson drop, search, check, sync
 ## Standards
 
 - Before searching the code for where a task lives: Read `docs/map.md`.
+- Before removing or replacing something, or proposing to: Read `docs/decisions.md`.
 - Before editing prompts or this file: Read `docs/policies/prompt-standards.md`.
 - Before editing code (`bin/`, `tools/`) or tests: Read `docs/policies/coding-standards.md`.
 - Before editing `hooks/` or `adapters/`: Read `docs/policies/hook-standards.md`.
