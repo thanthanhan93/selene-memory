@@ -1,3 +1,4 @@
+// Shell command parsing: `commandsIn` splits a command line into Commands.
 import { statSync } from 'node:fs';
 import { basename, resolve } from 'node:path';
 

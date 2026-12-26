@@ -1,4 +1,4 @@
-import { commandsIn } from './shell-line.mjs';
+import { commandsIn } from '../../../bin/infra/shell-line.mjs';
 
 export const CAPS = {
   researcher: 50,
@@ -23,7 +23,7 @@ const valid = n => Number.isInteger(n) && n > 0;
 
 const READ_TEXT = /(?:^|[\s;&|()])(?:cat|grep|rg)(?=[\s;|&()]|$)/;
 
-/** @param {import('./shell-line.mjs').Command} command */
+/** @param {import('../../../bin/infra/shell-line.mjs').Command} command */
 const readsFile = ({ words: [head, ...args], text, inert, stdin }) => {
   if (!inert || (head === 'git' && args[0] === 'grep')) return READ_TEXT.test(text);
   if (head === 'cat') return stdin === 'file' || args.some(a => !a.startsWith('-'));

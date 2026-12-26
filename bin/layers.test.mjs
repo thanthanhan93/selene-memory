@@ -7,8 +7,7 @@ import { dirname, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const req = createRequire(import.meta.url);
-const eslintReq = createRequire(req.resolve('eslint'));
-const espree = eslintReq('espree');
+const { parseForESLint } = req('@babel/eslint-parser');
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const ALLOWED_BIN_DIRS = new Set(['cmd', 'feature', 'entity', 'infra', 'testkit']);
@@ -70,6 +69,7 @@ const toPosix = p => p.split(sep).join('/');
 
 const isTestHelper = rel =>
   rel.endsWith('.test.mjs') ||
+  rel.endsWith('.test.ts') ||
   rel.startsWith('bin/testkit/') ||
   rel === 'bin/testkit.mjs' ||
   rel === 'bin/feature/setup/setup-helpers.mjs' ||
@@ -86,7 +86,7 @@ function walk(dir, out = []) {
     if (SKIP_DIRS.has(e.name)) continue;
     const full = join(dir, e.name);
     if (e.isDirectory()) walk(full, out);
-    else if (e.isFile() && (e.name.endsWith('.mjs') || e.name.endsWith('.js'))) out.push(full);
+    else if (e.isFile() && (e.name.endsWith('.mjs') || e.name.endsWith('.js') || e.name.endsWith('.ts'))) out.push(full);
   }
   return out;
 }
@@ -94,7 +94,7 @@ function walk(dir, out = []) {
 function resolveImport(fromFile, spec) {
   if (!spec.startsWith('.')) return null;
   const base = resolve(dirname(fromFile), spec);
-  for (const cand of [base, `${base}.mjs`, `${base}.js`, join(base, 'index.mjs'), join(base, 'index.js')]) {
+  for (const cand of [base, `${base}.mjs`, `${base}.ts`, `${base}.js`, join(base, 'index.mjs'), join(base, 'index.ts'), join(base, 'index.js')]) {
     if (existsSync(cand) && statSync(cand).isFile()) return cand;
   }
   return null;
@@ -140,7 +140,12 @@ function walkAst(node, fn) {
 function analyzeModule(file, rel) {
   if (rel.startsWith('plugin/ui/')) return { imports: [], exports: [] };
   const code = readFileSync(file, 'utf8');
-  const ast = espree.parse(code, { ecmaVersion: 'latest', sourceType: 'module', loc: true });
+  const { ast } = parseForESLint(code, {
+    requireConfigFile: false,
+    babelOptions: { presets: ['@babel/preset-typescript'] },
+    sourceType: 'module',
+    loc: true,
+  });
   const imports = [];
   const exports = [];
   for (const stmt of ast.body) {
@@ -302,7 +307,7 @@ export function checkLayers(rootDir, { allowlist = EXPORT_ALLOWLIST } = {}) {
       const resolved = resolveImport(full, imp.spec);
       if (!resolved) continue;
       const targetRel = toPosix(relative(rootDir, resolved));
-      if (targetRel.startsWith('tools/') || targetRel.startsWith('plugin/')) {
+      if (targetRel.startsWith('tools/') || targetRel.startsWith('plugin/') || targetRel.startsWith('guards/')) {
         violations.push(`${rel}:${imp.line}: forbidden import from ${targetRel}`);
       }
       const toLayer = layerRank(targetRel);
@@ -422,6 +427,44 @@ test('layers: rejects imports from tools/ or plugin/ inside bin/', t => {
   const v = checkLayers(dir, { allowlist: [] });
   assert.ok(v.some(s => s.includes('forbidden import from tools/helper.mjs')), v.join('\n'));
   assert.ok(v.some(s => s.includes('forbidden import from plugin/worker.mjs')), v.join('\n'));
+});
+
+test('layers: rejects imports from guards/ inside bin/', t => {
+  const dir = makeFixture(t, {
+    'guards/global/g/check.mjs': 'export default () => true;\n',
+    'bin/cmd/run.mjs': "import check from '../../guards/global/g/check.mjs';\nexport const r = () => check();\n",
+  });
+  const v = checkLayers(dir, { allowlist: [] });
+  assert.deepEqual(v, ['bin/cmd/run.mjs:1: forbidden import from guards/global/g/check.mjs']);
+});
+
+test('layers: scans .ts modules and resolves .ts and extensionless imports to .ts files', t => {
+  const dir = makeFixture(t, {
+    'bin/cmd/run.mjs': "import { util } from '../infra/util.ts';\nimport { app } from '../feature/app/main.ts';\nexport const r = () => app(util());\n",
+    'bin/feature/app/main.ts': "import { item } from '../../entity/item';\nexport const app = (x: number): number => item(x);\n",
+    'bin/entity/item.ts': "import { util } from '../infra/util';\nexport const item = (x: number): number => util() + x;\n",
+    'bin/infra/util.ts': 'export const util = (): number => 1;\n',
+  });
+  assert.deepEqual(checkLayers(dir, { allowlist: [] }), []);
+});
+
+test('layers: .ts modules get export checks', t => {
+  const dir = makeFixture(t, {
+    'bin/cmd/run.mjs': "import { used } from '../entity/m.ts';\nexport const r = () => used();\n",
+    'bin/entity/m.ts': 'export const used = (): number => 1;\nexport const dead = 2;\n',
+  });
+  const v = checkLayers(dir, { allowlist: [] });
+  assert.deepEqual(v, ["bin/entity/m.ts: export 'dead' is not used by any file"]);
+});
+
+test('layers: .test.ts files are test helpers, not production modules', t => {
+  const dir = makeFixture(t, {
+    'bin/cmd/run.mjs': "import { used } from '../entity/m.mjs';\nexport const r = () => used();\n",
+    'bin/entity/m.mjs': 'export const used = () => 1;\nexport const testOnly = () => 2;\n',
+    'bin/entity/m.test.ts': "import { testOnly } from './m.mjs';\nconst check: () => number = () => testOnly();\ncheck();\n",
+  });
+  const v = checkLayers(dir, { allowlist: [] });
+  assert.deepEqual(v, ["bin/entity/m.mjs: export 'testOnly' is used only by tests or tools"]);
 });
 
 test('layers: enforces allowed cross-domain feature/ edges only', t => {
