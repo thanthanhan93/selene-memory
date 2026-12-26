@@ -57,7 +57,7 @@ test('a caller HOME holding group-memory state.json on does not change context o
   put(bank, 'me.md', '## Replies\n- ME_REPLY\n\n## Before acting\n- ME_WORK\n');
   put(bank, 'groups/cds/group.json', JSON.stringify({ repos: [repo], bots: [] }));
   put(bank, 'groups/cds/guide.md', '## Guide\n- GUIDE_LINE\n');
-  const runWith = (caller) => {
+  const runWith = (caller: string) => {
     const home = tmp('run-home-');
     const env = buildTestEnv({ baseEnv: { ...process.env, HOME: caller, BANK_FOO: '1', ORCA_TERMINAL_HANDLE: 'term_x' }, home, bank });
     const r = spawnBank(['context', 'glossary'], { env, cwd: repo });
