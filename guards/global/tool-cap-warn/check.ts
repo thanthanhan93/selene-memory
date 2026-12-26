@@ -1,10 +1,11 @@
 import { appendFileSync, closeSync, openSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { capFor, isRead } from '../tool-cap-block/caps.mjs';
+import { capFor, isRead } from '../tool-cap-block/caps.ts';
+import type { CheckResult, GuardCtx, HookEvent } from '../tool-cap-block/caps.ts';
 
 const WARN_FRACTION = 0.8;
 
-export default (event, ctx) => {
+export default (event: HookEvent, ctx?: GuardCtx): CheckResult => {
   try {
     const id = String(event.agent_id || '').replace(/[^A-Za-z0-9_-]/g, '');
     const dir = ctx?.state?.dir;

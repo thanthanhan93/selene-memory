@@ -57,13 +57,13 @@ export default [
     },
   },
   {
-    files: ['**/*.ts'],
+    files: ['**/*.ts', 'prompts/skills/utility/gemini-research/scripts/ask-gemini.mjs'],
     languageOptions: {
       parser: babelParser,
       parserOptions: {
         requireConfigFile: false,
         babelOptions: {
-          presets: ['@babel/preset-typescript'],
+          presets: [['@babel/preset-typescript', { ignoreExtensions: true }]],
         },
       },
     },

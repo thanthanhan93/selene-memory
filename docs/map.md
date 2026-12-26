@@ -14,7 +14,7 @@ Run one test: `HOME=$(mktemp -d) MEMORY_BANK=$(mktemp -d) node --test <file>`. F
 | Backlog verbs, ticket close | `bin/feature/work/backlog.ts` | `bin/feature/work/backlog.test.ts` |
 | Ledger rows, roles | `bin/feature/work/ledger-hook.ts` | `bin/feature/work/ledger-hook.test.ts` |
 | Session context text | `bin/feature/session/context.ts` | `bin/feature/session/context.test.ts` |
-| Hook or adapter wiring | `hooks/hooks.json` | `adapters/claude/hooks.test.mjs` |
+| Hook or adapter wiring | `hooks/hooks.json` | `adapters/claude/hooks.test.ts` |
 | Add or change a guard | `prompts/protocol/guard.md` | `node bin/bank.ts check` |
 | Group learn | `bin/feature/group/learn.ts` | `bin/feature/group/learn.test.ts` |
 | Group proposals, decide, report | `bin/feature/group/proposals.ts`, `bin/feature/group/report.ts` | `bin/feature/group/proposals.test.ts`, `bin/feature/group/report.test.ts` |

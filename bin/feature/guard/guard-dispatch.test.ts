@@ -17,7 +17,7 @@ const withEnv = async <T>(vars: Record<string, string | undefined>, fn: () => Pr
   try { return await fn(); } finally { for (const [k, v] of Object.entries(old)) { if (v === undefined) delete process.env[k]; else process.env[k] = v; } }
 };
 const T = (name: string, fn: () => Promise<void>, env: Record<string, string | undefined> = {}) => test(name, () => withEnv({ TMPDIR: tmp(), ...env }, fn));
-const addGuard = (bank: string, id: string, fm: Record<string, unknown>, body = 'stop it', check?: string) => { const d = join(bank, 'guards', 'global', id); mkdirSync(d, { recursive: true }); const head = Object.entries({ id, behaviour: 'b', fact: 'f', parent: 'user order', source: 'user order', created: '2026-11-02', ...fm }).map(([k, v]) => `${k}: ${v}`).join('\n'); writeFileSync(join(d, 'GUARD.md'), `---\n${head}\n---\n${body}\n`); if (check) writeFileSync(join(d, 'check.mjs'), check); return d; };
+const addGuard = (bank: string, id: string, fm: Record<string, unknown>, body = 'stop it', check?: string) => { const d = join(bank, 'guards', 'global', id); mkdirSync(d, { recursive: true }); const head = Object.entries({ id, behaviour: 'b', fact: 'f', parent: 'user order', source: 'user order', created: '2026-11-02', ...fm }).map(([k, v]) => `${k}: ${v}`).join('\n'); writeFileSync(join(d, 'GUARD.md'), `---\n${head}\n---\n${body}\n`); if (check) writeFileSync(join(d, 'check.ts'), check); return d; };
 const NOW = new Date('2026-11-02T10:00:00Z');
 const ev = (o: Record<string, any> = {}) => ({ session_id: 'sess-aaaa1111', cwd: tmp(), hook_event_name: 'PreToolUse', tool_name: 'Bash', tool_input: { command: 'rm -rf x' }, ...o });
 const go = async (bank: string, o: Record<string, any> = {}, deps?: any) => { const r = await dispatch({ moment: 'before-tool', cli: 'claude', event: ev(o.event), bank, root: bank, now: NOW, ...o.args }, deps); const { sent = () => {}, ...rest } = r; sent(); return rest; };
@@ -698,13 +698,13 @@ const stageCapTable = (/** @type {string} */ bank) => {
   const infra = join(bank, 'bin', 'infra');
   mkdirSync(dir, { recursive: true });
   mkdirSync(infra, { recursive: true });
-  copyFileSync(new URL('../../../guards/global/tool-cap-block/caps.mjs', import.meta.url), join(dir, 'caps.mjs'));
+  copyFileSync(new URL('../../../guards/global/tool-cap-block/caps.ts', import.meta.url), join(dir, 'caps.ts'));
   copyFileSync(new URL('../../../bin/infra/shell-line.ts', import.meta.url), join(infra, 'shell-line.ts'));
 };
 
 T('role map: main-role sessions are uncapped while their subagents and workers remain capped', async () => {
   const bank = mkbank();
-  const load = /** @param {string} name */ name => readFileSync(new URL(`../../../guards/global/${name}/check.mjs`, import.meta.url), 'utf8');
+  const load = /** @param {string} name */ name => readFileSync(new URL(`../../../guards/global/${name}/check.ts`, import.meta.url), 'utf8');
   stageCapTable(bank);
   addGuard(bank, 'tool-cap-block', { event: 'before-tool', effect: 'block' }, 'read budget spent', load('tool-cap-block'));
   addGuard(bank, 'tool-cap-warn', { event: 'after-tool', effect: 'inject' }, 'read budget warning', load('tool-cap-warn'));
@@ -744,7 +744,7 @@ T('role map: main-role sessions are uncapped while their subagents and workers r
 
 T('role map: every worker role and prompt-defined agent gets its explicit default budget without env override', async () => {
   const bank = mkbank();
-  const load = /** @param {string} name */ name => readFileSync(new URL(`../../../guards/global/${name}/check.mjs`, import.meta.url), 'utf8');
+  const load = /** @param {string} name */ name => readFileSync(new URL(`../../../guards/global/${name}/check.ts`, import.meta.url), 'utf8');
   stageCapTable(bank);
   addGuard(bank, 'tool-call-inject', { event: 'subagent-start', effect: 'inject' }, 'read budget', load('tool-call-inject'));
   const workerCaps = {

@@ -7,8 +7,8 @@ import { pathToFileURL } from 'node:url';
 import { mkrepo, put, tmp } from '../../bin/testkit.mjs';
 import { readRoleEntry, writeRoleEntry } from '../../bin/entity/role-map.ts';
 import { BASE, ROOT_DIR, claudeBin, run, seedPinnedPstack } from '../../bin/feature/setup/setup-helpers.ts';
-import { fx, ev, withEnv, pollUntil, loadPlugin, contextText } from './harness.mjs';
-import { ledgerSandbox, readLedger } from '../test-helpers.mjs';
+import { fx, ev, withEnv, pollUntil, loadPlugin, contextText } from './harness.ts';
+import { ledgerSandbox, readLedger } from '../test-helpers.ts';
 
 // adapters/opencode/fixtures/session.context.json is not a CLI-dumped event: its shape follows the opencode 2.6.7 session.context reply with synthetic text. The prompt hook event in this file is also constructed, following the opencode session prompt hook shape ({ sessionID, prompt: { text } }).
 
@@ -493,7 +493,8 @@ test('opencode adapter reads its session handles from MEMORY_BANK, the config ba
   makeBank(bank3);
   const env3 = { ...baseEnv(), HOME: home3 };
 
-  for (const [name, env] of [['MEMORY_BANK', env1], ['config link', env2], ['default ~/bank', env3]]) {
+  const cases: Array<[string, NodeJS.ProcessEnv]> = [['MEMORY_BANK', env1], ['config link', env2], ['default ~/bank', env3]];
+  for (const [name, env] of cases) {
     const r = spawnSync(process.execPath, ['--input-type=module', '-e', SERVER_CHILD(adapterUrl), 'serve'], { cwd: repo, env, encoding: 'utf8', timeout: 15000 });
     assert.equal(r.status, 0, `${name}: ${r.stderr}`);
     const text = JSON.parse(r.stdout);
@@ -508,6 +509,7 @@ test('opencode adapter imports and setup succeeds when config/defaults.json is m
   mkdirSync(join(root, 'adapters/opencode'), { recursive: true });
   mkdirSync(join(root, 'bin/infra'), { recursive: true });
   copyFileSync(join(src, 'bank.js'), join(root, 'adapters/opencode/bank.js'));
+  copyFileSync(join(src, 'bank.ts'), join(root, 'adapters/opencode/bank.ts'));
   for (const f of ['config.ts', 'detach.ts', 'roots.ts']) copyFileSync(join(src, '../../bin/infra', f), join(root, 'bin/infra', f));
   const adapter = pathToFileURL(join(root, 'adapters/opencode/bank.js')).href;
   const child = `

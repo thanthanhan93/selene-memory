@@ -61,4 +61,4 @@ The Bank view is read-only over bank files; only `move` changes a ticket, throug
 
 ## Performance budget
 
-- Sidebar tree build and HTML render must complete in `<= 16 ms` on a synthetic one-year bank (~365 files), measured by `node tools/perf-bank.mjs`.
+- Sidebar tree build and HTML render must complete in `<= 16 ms` on a synthetic one-year bank (~365 files), measured by `node tools/perf-bank.ts`.

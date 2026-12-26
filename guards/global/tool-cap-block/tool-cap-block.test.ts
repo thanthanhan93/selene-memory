@@ -14,11 +14,11 @@ const { tmp } = await load('bin/testkit.mjs');
 const { runFixtures } = await load('bin/feature/guard/guard-check.ts');
 const ENV = 'BANK_TOOL_CAP_TABLE';
 
-const run = async (event, dir, table) => {
+const run = async (event, dir, table?: string) => {
   const old = process.env[ENV];
   if (table === undefined) delete process.env[ENV]; else process.env[ENV] = table;
   try {
-    return (await import('./check.mjs')).default(event, { state: { dir } });
+    return (await import('./check.ts')).default(event, { state: { dir } });
   } finally {
     if (old === undefined) delete process.env[ENV]; else process.env[ENV] = old;
   }
@@ -56,7 +56,7 @@ test('SubagentHandback is not counted', async () => {
 });
 
 test('reviewer, thinker, pstack:poteto-agent, self and research are blocked at their caps; an unknown type at the default', async () => {
-  for (const [type, cap] of /** @type {Array<[string | undefined, number]>} */ ([['reviewer', 50], ['thinker', 50], ['pstack:poteto-agent', 80], ['self', 60], ['research', 50], ['zzz-unknown', 120]])) {
+  for (const [type, cap] of [['reviewer', 50], ['thinker', 50], ['pstack:poteto-agent', 80], ['self', 60], ['research', 50], ['zzz-unknown', 120]] as Array<[string | undefined, number]>) {
     const dir = tmp(), id = 'cap-' + String(type).replace(/\W/g, '');
     for (let i = 1; i < cap; i++) assert.equal((await run(ev(id, type), dir)).fire, false, `${type} attempt ${i}`);
     assert.equal((await run(ev(id, type), dir)).fire, true, `${type} attempt ${cap}`);
@@ -97,7 +97,7 @@ test('read commands count and Edit remains allowed after cap', async () => {
 });
 
 test('a Bash command counts when it reads a file, not when it writes one, filters a pipe or mentions a reader', async () => {
-  const { isRead } = await import('./caps.mjs');
+  const { isRead } = await import('./caps.ts');
   const counts = command => isRead({ tool_name: 'Bash', tool_input: { command } });
   for (const c of [
     'cat file', 'grep x file', 'rg x', 'grep -rn x', 'cd d && cat file', 'ls\ncat file', '(cat file)', 'cat a b > c', 'cat < file', 'cat file | grep x', 'ls | grep x file',

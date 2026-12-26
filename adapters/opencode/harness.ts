@@ -13,7 +13,7 @@ export const fx = kind => {
 
 export const REC_SID = fx('hook.context').sessionID;
 
-const makeSubscribe = subs => (/** @type {{ signal?: AbortSignal }} */ { signal } = {}) => {
+const makeSubscribe = subs => ({ signal }: { signal?: AbortSignal } = {}) => {
   const sub = { q: [], wake: null, signal, waiting: false, done: false };
   subs.push(sub);
   if (signal) {
@@ -50,7 +50,7 @@ export const ev = (type, sessionID, data = {}) => {
 };
 
 export async function withEnv(patch, fn) {
-  const prev = {};
+  const prev: Record<string, string | undefined> = {};
   for (const k of Object.keys(patch)) {
     prev[k] = process.env[k];
     if (patch[k] === undefined) delete process.env[k];
@@ -74,8 +74,8 @@ export async function pollUntil(pred, { timeoutMs = Number(process.env.BANK_TEST
   return await pred();
 }
 
-export function makeCtx({ directory, get, context, subs = [] } = {}) {
-  const hooks = {}, tools = {}, perms = {};
+export function makeCtx({ directory, get, context, subs = [] }: any = {}) {
+  const hooks: Record<string, any> = {}, tools: Record<string, any> = {}, perms: Record<string, any> = {};
   const subscribe = makeSubscribe(subs);
   const emit = e => {
     for (const sub of subs) {
@@ -99,7 +99,7 @@ export function makeCtx({ directory, get, context, subs = [] } = {}) {
   return { ctx, hooks, tools, perms, emit, subs };
 }
 
-export async function loadPlugin(opts = {}) {
+export async function loadPlugin(opts: any = {}) {
   const { url = './bank.js', ...ctxOpts } = opts;
   const { default: plugin } = await import(url);
   const h = makeCtx(ctxOpts);

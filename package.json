@@ -7,7 +7,7 @@
     "node": ">=24"
   },
   "scripts": {
-    "test": "node tools/test-run.mjs"
+    "test": "node tools/test-run.ts"
   },
   "devDependencies": {
     "@babel/core": "8.1.9",

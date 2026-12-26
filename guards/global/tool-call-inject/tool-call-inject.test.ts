@@ -11,10 +11,10 @@ const FW = process.env.BANK_FRAMEWORK || (existsSync(join(repoFW, 'bin/bank.mjs'
 const { runFixtures } = await import(pathToFileURL(join(FW, 'bin/feature/guard/guard-check.ts')).href);
 const ENV = 'BANK_TOOL_CAP_TABLE';
 
-const run = async (event, table) => {
+const run = async (event, table?: string) => {
   const old = process.env[ENV];
   if (table === undefined) delete process.env[ENV]; else process.env[ENV] = table;
-  try { return (await import('./check.mjs')).default(event); }
+  try { return (await import('./check.ts')).default(event); }
   finally { if (old === undefined) delete process.env[ENV]; else process.env[ENV] = old; }
 };
 const ev = (agent_id, agent_type) => ({ hook_event_name: 'SubagentStart', session_id: 's1', ...(agent_id ? { agent_id } : {}), ...(agent_type ? { agent_type } : {}) });
