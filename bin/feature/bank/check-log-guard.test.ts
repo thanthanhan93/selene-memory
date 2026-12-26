@@ -95,6 +95,14 @@ test('check: a broken guard declaration is an error in checkData and checkWithFi
   assert.match(r.stdout, /guards\/global\/bad: unknown effect 'explode'/);
 });
 
+test('checkData: a match-key guard folder with only check.mjs is an error naming check.mjs', () => {
+  const root = repoRoot();
+  putGuard(root, 'global', 'legacy', { fm: { fact: 'push command', 'match-command': '^git push' } });
+  put(root, 'guards/global/legacy/check.mjs', 'export default () => true;\n');
+  const d = checkData({ root });
+  assert.deepEqual(d.bad, ['guards/global/legacy: check.mjs is not supported; migrate it to check.ts']);
+});
+
 test('checkWithFixtures: a guard whose fixture fails reports fixtures failed and exits 1', () => {
   const root = repoRoot();
   putGuard(root, 'global', 'fx', {

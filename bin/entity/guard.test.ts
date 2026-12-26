@@ -123,6 +123,20 @@ test('readGuards: check.mjs is not a valid check; check.ts stays authoritative w
   assert.equal(by.get('g-both'), true);
 });
 
+test('readGuards: legacyCheck is true only when check.mjs exists in the guard folder', () => {
+  const b = tmp();
+  put(b, 'guards/global/g-plain/GUARD.md', decl());
+  put(b, 'guards/global/g-mjs/GUARD.md', decl());
+  put(b, 'guards/global/g-mjs/check.mjs', 'export default () => true;\n');
+  put(b, 'guards/global/g-both/GUARD.md', decl());
+  put(b, 'guards/global/g-both/check.mjs', 'export default () => true;\n');
+  put(b, 'guards/global/g-both/check.ts', 'export default () => true;\n');
+  const by = new Map(readGuards(b).map(g => [g.id, g.legacyCheck]));
+  assert.equal(by.get('g-plain'), false);
+  assert.equal(by.get('g-mjs'), true);
+  assert.equal(by.get('g-both'), true);
+});
+
 test('readGuards: skips .removed at scope and id level, and skips .locks', () => {
   const b = tmp();
   put(b, G, decl());
@@ -192,6 +206,7 @@ test('readGuards: unreadable GUARD.md returns error unreadable with empty fields
     body: '',
     version: '',
     hasCheck: false,
+    legacyCheck: false,
     error: 'unreadable',
   }]);
 });

@@ -251,7 +251,7 @@ export function checkData({ root = ROOT }: { root?: string } = {}): CheckResult 
   bad.push(...groupProblems());
   const guards = readGuards(root);
   for (const g of guards) {
-    const r = guardProblems(`guards/${g.scope}/${g.id}`, g.fm, g.body, g.hasCheck);
+    const r = guardProblems(`guards/${g.scope}/${g.id}`, g.fm, g.body, g.hasCheck, g.legacyCheck);
     bad.push(...r.bad);
     warn.push(...r.warn.map(w => `warn: ${w}`));
   }

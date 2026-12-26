@@ -48,6 +48,7 @@ export interface Guard {
   body: string;
   version: string;
   hasCheck: boolean;
+  legacyCheck: boolean;
   error?: string;
 }
 
@@ -60,9 +61,9 @@ export function readGuards(root: string = ROOT): Guard[] {
     if (!existsSync(file)) continue;
     let raw;
     try { raw = readFileSync(file, 'utf8'); }
-    catch { out.push({ id, scope, dir, fm: null, body: '', version: '', hasCheck: false, error: 'unreadable' }); continue; }
+    catch { out.push({ id, scope, dir, fm: null, body: '', version: '', hasCheck: false, legacyCheck: false, error: 'unreadable' }); continue; }
     const { fm, body } = parse(raw);
-    out.push({ id, scope, dir, fm, body, version: declVersion(raw), hasCheck: checkFile(dir) !== null });
+    out.push({ id, scope, dir, fm, body, version: declVersion(raw), hasCheck: checkFile(dir) !== null, legacyCheck: legacyCheckFile(dir) !== null });
   }
   return out;
 }

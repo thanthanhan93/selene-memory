@@ -190,3 +190,10 @@ test('guardProblems: list/witness edge cases, 60-char id boundary, missing body,
 test('guardProblems: an empty event value is a missing field, not an unknown event', () => {
   assert.deepEqual(P(ok({ event: '' })).bad, [`${R}: missing frontmatter field 'event'`]);
 });
+
+test('guardProblems: check.mjs in the guard folder is bad, with or without check.ts', () => {
+  const msg = `${R}: check.mjs is not supported; migrate it to check.ts`;
+  assert.deepEqual(guardProblems(R, ok(), 'x\n', false, true).bad, [msg]);
+  assert.deepEqual(guardProblems(R, ok(), 'x\n', true, true).bad, [msg]);
+  assert.deepEqual(guardProblems(R, ok(), 'x\n', true, false).bad, []);
+});
