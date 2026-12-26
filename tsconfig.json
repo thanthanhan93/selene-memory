@@ -18,6 +18,8 @@
     "tools/**/*.ts",
     "plugin/**/*.mjs",
     "plugin/**/*.ts",
-    "plugin/ui/*.js"
+    "plugin/ui/*.js",
+    "guards/**/*.ts",
+    "adapters/**/*.ts"
   ]
 }
