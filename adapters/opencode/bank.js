@@ -1,10 +1,10 @@
 // opencode loads only .js/.ts plugin files.
 import { execFile } from 'node:child_process';
 import { mkdirSync, readdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
-import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { detachBg } from '../../bin/infra/detach.mjs';
+import { BANK } from '../../bin/infra/roots.mjs';
 
 const REAL_URL = pathToFileURL(realpathSync(fileURLToPath(import.meta.url))).href;
 const SCRIPT = fileURLToPath(new URL('../../bin/bank.mjs', REAL_URL));
@@ -79,15 +79,9 @@ const dump = (kind, data) => {
   } catch (e) { console.error('bank: dump:', e.message); }
 };
 
-const bankRoot = () => {
-  if (process.env.MEMORY_BANK) return process.env.MEMORY_BANK;
-  try { return realpathSync(join(homedir(), '.config', 'luna-bank', 'bank')); } catch {}
-  return join(homedir(), 'bank');
-};
-
 const HANDLE_RE = /^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$/;
 const SID_RE = /^[A-Za-z0-9_.:-]{4,128}$/;
-const readSessionHandle = (sid, bankDir = bankRoot()) => {
+const readSessionHandle = (sid, bankDir = BANK) => {
   if (typeof sid !== 'string' || !SID_RE.test(sid) || !bankDir) return '';
   const file = join(bankDir, '.cache', 'opencode-session-handles', `${sid}.json`);
   let raw;
