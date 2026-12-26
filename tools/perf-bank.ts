@@ -1,4 +1,4 @@
-// Tool: Benchmark Bank sidebar redraw and worker file handlers on a synthetic one-year bank. Run: node tools/perf-bank.mjs. Used by: owner.
+// Tool: Benchmark Bank sidebar redraw and worker file handlers on a synthetic one-year bank. Run: node tools/perf-bank.ts. Used by: owner.
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -42,7 +42,7 @@ function median(nums) {
 try {
   seedYearBank();
   const { default: activate, deactivate } = await import('../plugin/worker.mjs');
-  const handlers = {};
+  const handlers: Record<string, any> = {};
   const posts = [];
   const orca = {
     panels: { handle: (n, fn) => { handlers[n] = fn; }, post: (e, p) => posts.push({ e, p }) },
@@ -96,7 +96,7 @@ try {
   for (const name of ['base.js', 'state.js', 'theme.js', 'sidebar.js']) {
     vm.runInContext(readFileSync(new URL(`../plugin/ui/${name}`, import.meta.url), 'utf8'), ctx, { filename: name });
   }
-  const B = /** @type {any} */ (win).Bank;
+  const B = (win as any).Bank;
   await B.ready;
   B.setFiles(filesRes.files);
   const tRedraw = [];
