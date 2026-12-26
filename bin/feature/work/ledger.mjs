@@ -38,7 +38,10 @@ function addSubcommand(args, { bank = BANK, cwd = process.cwd(), env = process.e
     console.error(usageError('ledger', `bank: ledger add: ${resolvedProj ? `invalid project name '${resolvedProj}'` : 'needs a project (git repo or --project <name>)'}`));
     return 2;
   }
-  const resolvedItem = item !== undefined ? (resolveItemFile(resolvedProj, item, bank)?.id || item) : undefined;
+  let resolvedItem = item;
+  if (item !== undefined) {
+    try { resolvedItem = resolveItemFile(resolvedProj, item, bank)?.id || item; } catch {}
+  }
   try {
     appendAction(
       { action, detail: detail || '', ...(resolvedItem !== undefined ? { item: resolvedItem } : {}), ...(br ? { branch: br } : {}), ...(cli ? { cli } : {}), ...(session !== undefined ? { session } : {}), ...(proj ? { project: proj } : {}), ...(actor ? { actor } : {}), ...(role ? { role } : {}) },
