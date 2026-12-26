@@ -7,36 +7,45 @@ import { botRoleFromCwd, isValidHandle, markWorkerSession, orcaTerminalHandle, p
 import { isReview, parseReportFields, reviewRow, sameReviewReport } from './ledger-report.ts';
 
 const GENERIC_WORKER_TYPES = new Set(['poteto-agent']);
-/** @param {unknown} role */
-const isRefinableRole = role => role === '?' || role === GENERIC_ROLE || GENERIC_WORKER_TYPES.has(/** @type {string} */ (role));
-const AGENT_TYPE_ROLES = /** @type {Record<string, string>} */ ({
+const isRefinableRole = (role: unknown) => role === '?' || role === GENERIC_ROLE || (typeof role === 'string' && GENERIC_WORKER_TYPES.has(role));
+const AGENT_TYPE_ROLES: Record<string, string> = {
   'thermo-nuclear-code-quality-review-subagent': 'reviewer',
   'thermo-nuclear-review-subagent': 'reviewer',
-});
+};
 
 type HookCtx = { bank: string; cwd: string; env: NodeJS.ProcessEnv; cli: string };
+type LedgerRow = { cli: string; session: string; actor: string; action: string; role: string; item: string; meta?: Record<string, unknown> };
 
-/** @param {unknown} raw */
-function normalizeRole(raw) {
+function asRecord(value: unknown): Record<string, unknown> | null {
+  return value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : null;
+}
+
+function firstString(...values: unknown[]): string | null {
+  for (const value of values) if (typeof value === 'string' && value) return value;
+  return null;
+}
+
+function stringField(value: unknown): string {
+  return typeof value === 'string' ? value : '';
+}
+
+function normalizeRole(raw: unknown) {
   const clean = String(raw ?? '').replace(/^(?:luna-bank|pstack):/, '').trim().toLowerCase();
   if (!clean) return '?';
   if (roleMode(clean)) return clean;
   return AGENT_TYPE_ROLES[clean] || GENERIC_ROLE;
 }
 
-/** Item claimed by a branch; '' when the project or branch is unknown.
- * @param {string} proj @param {string | undefined} br @param {string} bank */
-export const claimedItem = (proj, br, bank) => (proj && br && br !== '?' && br !== 'HEAD' ? claimedBy(proj, br, bank) : '');
+/** Item claimed by a branch; '' when the project or branch is unknown. */
+export const claimedItem = (proj: string, br: string | undefined, bank: string) => (proj && br && br !== '?' && br !== 'HEAD' ? claimedBy(proj, br, bank) : '');
 
-/** Item the event's terminal is registered with, the terminal found by session id when no handle is given; '' when none.
- * @param {string} handle @param {string} session @param {string} bank */
-export function terminalItem(handle, session, bank) {
+/** Item the event's terminal is registered with, the terminal found by session id when no handle is given; '' when none. */
+export function terminalItem(handle: string, session: string, bank: string) {
   const terminal = handle || (session ? readSessionHandle(session, bank) : '');
   return (terminal ? readRoleEntry(terminal, bank)?.item : '') || '';
 }
 
-/** Item for a dispatch: claim of the target worktree branch, else of the dispatcher's own branch, else the one open item id named in the spec.
- * @param {string} proj @param {string} bank @param {string} targetBranch @param {string} cwd @param {string} specText */
+/** Item for a dispatch: claim of the target worktree branch, else of the dispatcher's own branch, else the one open item id named in the spec. */
 export function dispatchItem(proj: string, bank: string, targetBranch: string | undefined, cwd: string, specText: string): string {
   if (!proj) return '';
   const direct = claimedItem(proj, targetBranch, bank) || (project(cwd) === proj ? claimedItem(proj, branch(cwd), bank) : '');
@@ -57,9 +66,8 @@ export function dispatchItem(proj: string, bank: string, targetBranch: string | 
   return keyMatched.size === 1 ? [...keyMatched][0] : '';
 }
 
-/** @param {Record<string, any>} event @param {HookCtx} ctx */
-export function handleSubagentStart(event: Record<string, any>, { bank, cwd, env, cli }: HookCtx) {
-  const childSession = event.agent_id || null;
+export function handleSubagentStart(event: Record<string, unknown>, { bank, cwd, env, cli }: HookCtx) {
+  const childSession = firstString(event.agent_id);
   let role = normalizeRole(event.agent_type);
   if (isRefinableRole(role)) {
     const fromPrompt = roleFromSpec(event.prompt);
@@ -74,7 +82,7 @@ export function handleSubagentStart(event: Record<string, any>, { bank, cwd, env
     {
       action: 'dispatch',
       cli,
-      session: event.session_id || '',
+      session: stringField(event.session_id),
       role,
       ...(item ? { item } : {}),
       detail,
@@ -84,11 +92,10 @@ export function handleSubagentStart(event: Record<string, any>, { bank, cwd, env
   );
 }
 
-/** @param {Record<string, any>} event @param {HookCtx} ctx */
-export function handleSubagentDispatch(event: Record<string, any>, { bank, cwd, env, cli }: HookCtx) {
-  const input = event.tool_input ?? {};
-  const resp = event.tool_response && typeof event.tool_response === 'object' ? event.tool_response : {};
-  const childSession = resp.agentId ?? resp.sessionID ?? resp.metadata?.sessionID ?? resp.output?.sessionID ?? null;
+export function handleSubagentDispatch(event: Record<string, unknown>, { bank, cwd, env, cli }: HookCtx) {
+  const input = asRecord(event.tool_input) ?? {};
+  const resp = asRecord(event.tool_response) ?? {};
+  const childSession = firstString(resp.agentId, resp.sessionID, asRecord(resp.metadata)?.sessionID, asRecord(resp.output)?.sessionID);
   const rawType = input.subagent_type ?? input.type_name ?? input.agent ?? input.role ?? '';
   let role = normalizeRole(rawType);
   if (isRefinableRole(role)) {
@@ -107,7 +114,7 @@ export function handleSubagentDispatch(event: Record<string, any>, { bank, cwd, 
     {
       action: 'dispatch',
       cli,
-      session: event.session_id || '',
+      session: stringField(event.session_id),
       role,
       ...(item ? { item } : {}),
       detail,
@@ -117,8 +124,7 @@ export function handleSubagentDispatch(event: Record<string, any>, { bank, cwd, 
   );
 }
 
-/** @param {Array<Record<string, any>>} arr @param {string} cli @param {string} session @param {string} actor */
-function findUnmatchedSubagent(arr, cli, session, actor) {
+function findUnmatchedSubagent(arr: LedgerRow[], cli: string, session: string, actor: string) {
   if (session) {
     for (let i = arr.length - 1; i >= 0; i--) {
       if (arr[i].cli === cli && arr[i].session === session) return i;
@@ -132,8 +138,7 @@ function findUnmatchedSubagent(arr, cli, session, actor) {
   return -1;
 }
 
-/** @param {Array<Record<string, any>>} rows @param {{ cli: string, actor: string, childSession: string | null, session?: string }} target */
-function matchSubagentDispatch(rows, { cli, actor, childSession, session }) {
+function matchSubagentDispatch(rows: LedgerRow[], { cli, actor, childSession, session }: { cli: string; actor: string; childSession: string | null; session?: string }) {
   if (childSession) {
     for (let i = rows.length - 1; i >= 0; i--) {
       const r = rows[i];
@@ -141,23 +146,22 @@ function matchSubagentDispatch(rows, { cli, actor, childSession, session }) {
     }
   }
   if (!session && (!actor || actor === '?')) return null;
-  /** @type {Set<string>} */
-  const dispatchedChildIds = new Set();
-  /** @type {Array<Record<string, any>>} */
-  const unmatched = [];
-  /** @type {Set<string>} */
-  const stoppedChildren = new Set();
+  const dispatchedChildIds = new Set<string>();
+  const unmatched: LedgerRow[] = [];
+  const stoppedChildren = new Set<string>();
   for (const r of rows) {
     if (r.action === 'dispatch' && r.meta?.via === 'subagent') {
-      if (r.meta?.child_session) dispatchedChildIds.add(r.meta.child_session);
+      const cs = typeof r.meta.child_session === 'string' ? r.meta.child_session : '';
+      if (cs) dispatchedChildIds.add(cs);
       else unmatched.push(r);
     } else if (r.action === 'unit:done' && r.meta?.via === 'subagent') {
-      if (r.meta?.child_session) {
-        const key = `${r.cli}\0${r.meta.child_session}`;
+      const cs = typeof r.meta.child_session === 'string' ? r.meta.child_session : '';
+      if (cs) {
+        const key = `${r.cli}\0${cs}`;
         if (stoppedChildren.has(key)) continue;
         stoppedChildren.add(key);
       }
-      if (r.meta?.child_session && dispatchedChildIds.has(r.meta.child_session)) continue;
+      if (cs && dispatchedChildIds.has(cs)) continue;
       const idx = findUnmatchedSubagent(unmatched, r.cli, r.session || '', r.actor || '');
       if (idx !== -1) unmatched.splice(idx, 1);
     }
@@ -166,9 +170,8 @@ function matchSubagentDispatch(rows, { cli, actor, childSession, session }) {
   return idx !== -1 ? unmatched[idx] : null;
 }
 
-/** @param {Record<string, any>} event @param {HookCtx} ctx */
-export function handleSubagentStop(event: Record<string, any>, { bank, cwd, env, cli }: HookCtx) {
-  const childSession = event.agent_id || null;
+export function handleSubagentStop(event: Record<string, unknown>, { bank, cwd, env, cli }: HookCtx) {
+  const childSession = firstString(event.agent_id);
   const session = event.session_id ? String(event.session_id) : '';
   const proj = project(cwd);
   const br = branch(cwd);
@@ -205,7 +208,7 @@ export function handleSubagentStop(event: Record<string, any>, { bank, cwd, env,
           project: proj,
           branch: br || '?',
           cli,
-          session: event.session_id || '',
+          session: stringField(event.session_id),
           role,
           item,
           detail: `child=${childSession || '-'} role=${role} status=${status}${report.commit ? ` commit=${report.commit}` : ''}`,
@@ -222,7 +225,7 @@ export function handleSubagentStop(event: Record<string, any>, { bank, cwd, env,
           project: proj,
           branch: br,
           cli,
-          session: event.session_id || '',
+          session: stringField(event.session_id),
           role,
           item,
           report,
@@ -237,8 +240,7 @@ export function handleSubagentStop(event: Record<string, any>, { bank, cwd, env,
   }, { bank });
 }
 
-/** @param {Record<string, any>} event @param {HookCtx} ctx */
-export function handleLeadPrompt(event: Record<string, any>, { bank, cwd, env, cli }: HookCtx) {
+export function handleLeadPrompt(event: Record<string, unknown>, { bank, cwd, env, cli }: HookCtx) {
   if (parseLeadKickoff(event.prompt) === null) return;
   const prompt = String(event.prompt ?? '');
   const session = String(event.session_id || event.conversationId || '');
@@ -250,8 +252,7 @@ export function handleLeadPrompt(event: Record<string, any>, { bank, cwd, env, c
     const existing = readRoleEntry(terminal, bank);
     const roleItem = item || existing?.item || '';
     try { writeRoleEntry(terminal, 'lead', { bank, ...(roleItem ? { item: roleItem } : {}) }); } catch (e) {
-      const err = /** @type {Error} */ (e);
-      console.error(`bank: ledger-hook: writeRoleEntry: ${err.message}`);
+      console.error(`bank: ledger-hook: writeRoleEntry: ${(e as Error).message}`);
     }
   }
   if (session) markWorkerSession(session, bank, 'lead');
@@ -275,8 +276,7 @@ export function handleLeadPrompt(event: Record<string, any>, { bank, cwd, env, c
   }, { bank });
 }
 
-/** @param {Record<string, any>} event @param {HookCtx} ctx */
-export function handleSessionStop(event: Record<string, any>, { bank, cwd, env, cli }: HookCtx) {
+export function handleSessionStop(event: Record<string, unknown>, { bank, cwd, env, cli }: HookCtx) {
   const sessionId = String(event.session_id || event.conversationId || '');
   const proj = project(cwd);
   const rawRole = event.agent_type || event.agent || event.role || '';

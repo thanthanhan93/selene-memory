@@ -11,8 +11,10 @@ import { usageError } from '../../infra/help.ts';
 const USAGE = 'usage: bank ledger [--item <id|key>] [--action <action>] [--role <role>] [--since <date|Nd>] [--actor <handle>] [--session <id>] [--project <name>] | ledger add --action <action> [--item <id>] [--detail <text>] [--branch <b>] [--cli <c>] [--session <id>] [--project <name>] [--actor <handle>] [--role <role>]';
 const VALUE_FLAGS = new Set(['--action', '--item', '--detail', '--branch', '--cli', '--session', '--project', '--actor', '--role', '--since']);
 
-/** @param {string[]} args @returns {{ ok: true, flags: Record<string, string> } | { ok: false, error: string }} */
-function parseFlags(args) {
+type ParseResult = { ok: true; flags: Record<string, string> } | { ok: false; error: string };
+type PrLookup = (cwd: string, branch: string) => { ok?: boolean; prs?: Array<{ number?: number }> };
+
+function parseFlags(args: string[]): ParseResult {
   const out: Record<string, string> = {};
   for (let i = 0; i < args.length; i++) {
     const k = args[i];
@@ -25,10 +27,9 @@ function parseFlags(args) {
   return { ok: true, flags: out };
 }
 
-/** @param {string[]} args @param {{ bank?: string, cwd?: string, env?: NodeJS.ProcessEnv }} [opts] */
-function addSubcommand(args, { bank = BANK, cwd = process.cwd(), env = process.env } = {}) {
+function addSubcommand(args: string[], { bank = BANK, cwd = process.cwd(), env = process.env }: { bank?: string; cwd?: string; env?: NodeJS.ProcessEnv } = {}) {
   const parsed = parseFlags(args);
-  if (!parsed.ok) { console.error(usageError('ledger', `bank: ledger add: ${/** @type {{ ok: false, error: string }} */ (parsed).error}`)); return 2; }
+  if (parsed.ok === false) { console.error(usageError('ledger', `bank: ledger add: ${parsed.error}`)); return 2; }
   const { action, item, detail, branch: br, cli, session, project: proj, actor, role } = parsed.flags;
   if (!action) { console.error(usageError('ledger', 'bank: ledger add: missing --action')); return 2; }
   if (!existsSync(bank)) return 0;
@@ -47,12 +48,12 @@ function addSubcommand(args, { bank = BANK, cwd = process.cwd(), env = process.e
       { bank, cwd, env },
     );
   } catch (e) {
-    console.error(`bank: ledger add: ${/** @type {Error} */ (e).message}`);
+    console.error(`bank: ledger add: ${(e as Error).message}`);
   }
   return 0;
 }
 
-function joinPrLabel(row: { action?: string; branch?: string }, cache: Map<string, string>, cwd: string, lookupPrs: (cwd: string, branch: string) => { ok?: boolean; prs?: Array<{ number?: number }> }): string {
+function joinPrLabel(row: { action?: string; branch?: string }, cache: Map<string, string>, cwd: string, lookupPrs: PrLookup): string {
   if (row.action !== 'commit') return '';
   const br = row.branch;
   if (!br || br === '?' || br === 'HEAD' || !cwd) return '';
@@ -67,14 +68,12 @@ function joinPrLabel(row: { action?: string; branch?: string }, cache: Map<strin
     } catch {}
     cache.set(br, label);
   }
-  return cache.get(br) as string;
+  return cache.get(br) ?? '';
 }
 
-/** @param {Array<{ t?: string, cli?: string, session?: string, actor?: string, role?: string, item?: string, action?: string, detail?: string, branch?: string }>} rows @param {{ cwd?: string, lookupPrs?: typeof prsByHead }} [opts] */
-export function formatLedgerLines(rows, { cwd = process.cwd(), lookupPrs = prsByHead } = {}) {
+export function formatLedgerLines(rows: Array<{ t?: string; cli?: string; session?: string; actor?: string; role?: string; item?: string; action?: string; detail?: string; branch?: string }>, { cwd = process.cwd(), lookupPrs = prsByHead }: { cwd?: string; lookupPrs?: PrLookup } = {}) {
   if (!rows.length) return ['no ledger events'];
-  /** @type {Map<string, string>} */
-  const prCache = new Map();
+  const prCache = new Map<string, string>();
   const cells = rows.map(r => {
     const pr = joinPrLabel(r, prCache, cwd, lookupPrs);
     const detail = [r.detail || '', pr ? `(${pr})` : ''].filter(Boolean).join(' ');
@@ -88,11 +87,10 @@ export function formatLedgerLines(rows, { cwd = process.cwd(), lookupPrs = prsBy
   });
 }
 
-/** @param {string[]} args @param {{ bank?: string, cwd?: string, lookupPrs?: typeof prsByHead }} [opts] */
-function readSubcommand(args, { bank = BANK, cwd = process.cwd(), lookupPrs = prsByHead } = {}) {
+function readSubcommand(args: string[], { bank = BANK, cwd = process.cwd(), lookupPrs = prsByHead }: { bank?: string; cwd?: string; lookupPrs?: PrLookup } = {}) {
   if (!existsSync(bank)) { console.error(NO_BANK); return 2; }
   const parsed = parseFlags(args);
-  if (!parsed.ok) { console.error(usageError('ledger', `bank: ledger: ${/** @type {{ ok: false, error: string }} */ (parsed).error}\n${USAGE}`)); return 2; }
+  if (parsed.ok === false) { console.error(usageError('ledger', `bank: ledger: ${parsed.error}\n${USAGE}`)); return 2; }
   const { item = '', action = '', role = '', since = '', actor = '', session = '', project: rawProj = '' } = parsed.flags;
   const proj = rawProj || project(cwd);
   if (!proj || !isProjectName(proj)) {
@@ -103,13 +101,12 @@ function readSubcommand(args, { bank = BANK, cwd = process.cwd(), lookupPrs = pr
     console.error(usageError('ledger', `bank: ledger: invalid --since '${since}' (use YYYY-MM-DD, Nd, or ISO timestamp)`));
     return 2;
   }
-  const rows = readActions(/** @type {Parameters<typeof readActions>[0]} */ (/** @type {unknown} */ ({ project: proj, item, action, role, since, actor, session, bank })));
+  const rows = readActions({ project: proj, item, action, role, since, actor, session, bank });
   for (const line of formatLedgerLines(rows, { cwd, lookupPrs })) console.log(line);
   return 0;
 }
 
-/** @param {string[]} [args] @param {{ bank?: string, cwd?: string, env?: NodeJS.ProcessEnv, lookupPrs?: typeof prsByHead }} [opts] */
-export async function ledgerMain(args = [], opts = {}) {
+export async function ledgerMain(args: string[] = [], opts: { bank?: string; cwd?: string; env?: NodeJS.ProcessEnv; lookupPrs?: PrLookup } = {}) {
   const clean = args.filter(x => x !== undefined && x !== null);
   if (clean[0] === 'add') return addSubcommand(clean.slice(1), opts);
   return readSubcommand(clean, opts);

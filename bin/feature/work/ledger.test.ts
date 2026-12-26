@@ -9,7 +9,6 @@ import { appendAction, readActions } from '../../entity/action-ledger.ts';
 import { linkText } from '../../entity/backlog.ts';
 import { formatLedgerLines } from './ledger.ts';
 
-/** @param {string} [proj] */
 function makeEnvSandbox(proj = 'demo-proj') {
   const root = tmp();
   const bank = join(root, 'bank');
@@ -20,18 +19,15 @@ function makeEnvSandbox(proj = 'demo-proj') {
   return { root, bank, repo, wt, proj };
 }
 
-/** @param {string} bank @param {Record<string, string>} [extra] @returns {NodeJS.ProcessEnv} */
-function cleanCliEnv(bank, extra = {}) {
-  /** @type {NodeJS.ProcessEnv} */
-  const env = { ...process.env, MEMORY_BANK: bank };
+function cleanCliEnv(bank: string, extra: Record<string, string> = {}): NodeJS.ProcessEnv {
+  const env: NodeJS.ProcessEnv = { ...process.env, MEMORY_BANK: bank };
   for (const k of ['ORCA_TERMINAL_HANDLE', 'ORCA_AGENT_LAUNCH', 'ORCA_AGENT_SESSION_ID', 'CLAUDECODE', 'CLAUDE_CODE_SESSION_ID', 'OPENCODE', 'OPENCODE_CLIENT', 'OPENCODE_PID', 'OPENCODE_SESSION_ID', 'ANTIGRAVITY_AGENT', 'ANTIGRAVITY_CONVERSATION_ID', 'AGY']) {
     delete env[k];
   }
   return { ...env, ...extra };
 }
 
-/** @param {string[]} args @param {{ cwd: string, env: NodeJS.ProcessEnv }} opts */
-const runBank = (args, { cwd, env }) => spawnSync(process.execPath, [SCRIPT, ...args], { cwd, env, encoding: 'utf8' });
+const runBank = (args: string[], { cwd, env }: { cwd: string; env: NodeJS.ProcessEnv }) => spawnSync(process.execPath, [SCRIPT, ...args], { cwd, env, encoding: 'utf8' });
 
 test('bank ledger add/read round-trips in time order, fails open on add, and joins PRs on read', () => {
   const { root, bank, wt, proj } = makeEnvSandbox();

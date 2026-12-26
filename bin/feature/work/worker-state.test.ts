@@ -37,9 +37,8 @@ const CHILD_SHOW = {
   projection: {},
 };
 
-/** @param {Array<Record<string, unknown>>} workers */
-function fakeOrca(workers) {
-  return async (/** @type {string[]} */ args) => {
+function fakeOrca(workers: Array<Record<string, unknown>>) {
+  return async (args: string[]) => {
     if (args[1] === 'worker-list') return { workers };
     if (args[1] === 'worker-show') return args[3] === 'ctx_child' ? CHILD_SHOW : SHOW;
     if (args[1] === 'task-list') return { tasks: [] };
@@ -49,7 +48,7 @@ function fakeOrca(workers) {
 
 const LEAD_ITEMS = [{ id: 'item-1', checkout: '/repo/.worktrees/item-1', owner: 'item-1', status: 'running' }];
 
-const leadWorker = (/** @type {string} */ state, /** @type {string} */ liveness) => ({
+const leadWorker = (state: string, liveness: string) => ({
   dispatchId: 'ctx_lead',
   state,
   liveness,
@@ -58,7 +57,7 @@ const leadWorker = (/** @type {string} */ state, /** @type {string} */ liveness)
   terminal: 'term_lead',
 });
 
-const childWorker = (/** @type {string} */ state, /** @type {string} */ liveness) => ({
+const childWorker = (state: string, liveness: string) => ({
   dispatchId: 'ctx_child',
   state,
   liveness,
