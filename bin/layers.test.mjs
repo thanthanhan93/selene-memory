@@ -459,6 +459,18 @@ test('layers: flags test-only and unused exports unless allowlisted with non-emp
   assert.ok(!v2.some(s => s.includes("export 'testOnly'")), v2.join('\n'));
 });
 
+test('layers: flags a bin export imported only by a tools/ file', t => {
+  const dir = makeFixture(t, {
+    'bin/cmd/run.mjs': "import { used } from '../entity/m.mjs';\nexport const r = () => used();\n",
+    'bin/entity/m.mjs': 'export const used = () => 1;\nexport const toolOnly = () => 2;\n',
+    'tools/bench.mjs': "import { toolOnly } from '../bin/entity/m.mjs';\ntoolOnly();\n",
+  });
+  const v = checkLayers(dir, { allowlist: [] });
+  assert.deepEqual(v, [
+    "bin/entity/m.mjs: export 'toolOnly' is used only by tests or tools",
+  ]);
+});
+
 test('layers: rejects loose production files directly in bin/ while allowing bank.mjs, registry.mjs, and testkit.mjs', t => {
   const dir = makeFixture(t, {
     'bin/bank.mjs': "import { x } from './extra.mjs';\nexport const b = () => x;\n",
