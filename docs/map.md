@@ -63,7 +63,7 @@ Behaviour is in `bin/`; the adapters and the Orca plugin are front ends to it.
 | `<bank>/work/<p>/log/` | session logs | `bin/entity/log.mjs`, `bin/entity/log-list.mjs` |
 | `<bank>/me.md`, `groups/<g>/` | `group.json`, `guide.md`, `howto/`, `inbox.jsonl`, `cases.jsonl` | `bin/entity/group-memory.mjs` |
 | `<bank>/groups/learn/<day>.jsonl` | proposals and decisions | `bin/entity/learn-proposals.mjs`, `bin/entity/learn-decisions.mjs` |
-| `<bank>/.cache/` | rebuildable or local state: search db, sync cache, role map, guard signals and state, learn cursor, `owner-evidence/<16-hex>.json`, `group-learn/events-state.json`, `group-learn/incidents.jsonl`, `group-learn/receipts/<date>-<runId>.json`, `.cache/learn-index.json`, locks | `bin/entity/cache.mjs` and the writing entity |
+| `<bank>/.cache/` | rebuildable or local state: search db, sync cache, role map, guard signals and state, learn cursor, `owner-evidence/<16-hex>.json`, `group-learn/events-state.json`, `group-learn/incidents.jsonl`, `group-learn/receipts/<date>-<runId>.json`, `learn-index.json`, locks | `bin/entity/cache.mjs` and the writing entity |
 | `~/.config/luna-bank/` | `framework` and `bank` links, staged `plugin-source`, bot SOUL hashes | `bin/feature/setup/` |
 
 `<p>` is the main checkout's folder name (`project()` in `bin/infra/git.mjs`), so all worktrees of a repo share it.

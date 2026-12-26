@@ -7,7 +7,7 @@ import { dirname, join } from 'node:path';
 import { ROOT } from './infra/roots.mjs';
 
 const REPO_ROOTS = ['bin/', 'docs/', 'tools/', 'config/', 'guards/', 'prompts/', 'hooks/', 'adapters/', 'plugin/', '.claude-plugin/'];
-const DATA_NAMES = new Set(['group.json', 'guide.md', 'inbox.jsonl', 'cases.jsonl', 'overview.md', 'SOUL.md']);
+const DATA_NAMES = new Set(['group.json', 'guide.md', 'inbox.jsonl', 'cases.jsonl', 'overview.md', 'SOUL.md', 'learn-index.json']);
 const LINK_RE = /\[[^\]]+\]\(([^)]+)\)/g;
 const CODE_RE = /`([^`]+)`/g;
 const FILE_NAME_RE = /^[A-Za-z0-9_.-]+\.(mjs|js|md|json)$/;
