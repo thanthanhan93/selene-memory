@@ -1,5 +1,5 @@
 (() => {
-  const B = /** @type {any} */ (window).Bank;
+  const B = /** @type {import('../protocol.ts').BankUi} */ (/** @type {any} */ (window).Bank);
   const { esc } = B;
   const ME_GROUP_KEY = '__me__';
   const ME_GROUP_LABEL = 'Chung cho mọi repo';
@@ -23,40 +23,41 @@
   const dmy = d => (d && d.length >= 10 ? `${d.slice(8, 10)}/${d.slice(5, 7)}/${d.slice(0, 4)}` : d || '');
   /** @param {string} n */
   const prettyGroup = n => (n === ME_GROUP_KEY ? ME_GROUP_LABEL : n ? n.replace(/[-_]+/g, ' ').replace(/^./, c => c.toUpperCase()) : 'Khác');
-  /** @param {any} p */
-  const isMeOnly = p => Array.isArray(p.targets) && p.targets.length > 0 && p.targets.every((/** @type {any} */ t) => t && t.target === 'me.md');
-  /** @param {any} p */
+  /** @param {import('../protocol.ts').LearnLine} p */
+  const isMeOnly = p => Array.isArray(p.targets) && p.targets.length > 0 && p.targets.every((/** @type {import('../protocol.ts').LearnTarget} */ t) => t && t.target === 'me.md');
+  /** @param {import('../protocol.ts').LearnLine} p */
   const groupKeyOf = p => (isMeOnly(p) ? ME_GROUP_KEY : ((p.targets && p.targets[0] && p.targets[0].group) || ''));
 
-  /** @param {Array<{ sign: string, text: string }>} lines */
+  /** @param {import('../protocol.ts').LearnDiffLine[]} lines */
   function diffLinesHtml(lines) {
     if (!Array.isArray(lines) || !lines.length) return '';
     return `<div class="dif">${lines.map(l => `<div class="dl ${l.sign === '+' ? 'a' : 'd'}">${esc(l.sign)} ${esc(l.text)}</div>`).join('')}</div>`;
   }
 
-  /** @param {any} t */
+  /** @param {import('../protocol.ts').LearnTarget} t */
   function targetDiffHtml(t) {
+    /** @type {import('../protocol.ts').LearnDiffLine[]} */
     const diffs = [];
     if (t.before) diffs.push({ sign: '-', text: t.before });
     if (t.text) diffs.push({ sign: '+', text: t.text });
     return `<div class="tgt"><code class="num">${esc(t.target || '')}</code>${diffLinesHtml(diffs)}</div>`;
   }
 
-  /** @param {any} p */
+  /** @param {import('../protocol.ts').LearnLine} p */
   function proposalTitle(p) {
     if (p.title) return p.title;
     const first = Array.isArray(p.targets) && p.targets[0];
     return (first && (first.text || first.target)) || `Đề xuất #${p.number}`;
   }
 
-  /** @param {any} p */
+  /** @param {import('../protocol.ts').LearnLine} p */
   function ownerWordsOf(p) {
     if (p.ownerWords) return p.ownerWords;
     if (!Array.isArray(p.targets)) return '';
-    return p.targets.map((/** @type {any} */ t) => t && t.ownerWords).filter(Boolean).join(' · ');
+    return p.targets.map((/** @type {import('../protocol.ts').LearnTarget} */ t) => t && t.ownerWords).filter(Boolean).join(' · ');
   }
 
-  /** @param {any} p */
+  /** @param {import('../protocol.ts').LearnLine} p */
   function kvHtml(p) {
     const words = ownerWordsOf(p);
     const targets = Array.isArray(p.targets) ? p.targets : [];
@@ -91,7 +92,7 @@
     return `<span class="tag${cls ? ` ${cls}` : ''}">${esc(label)}</span>`;
   }
 
-  /** @param {any} p @param {string} day @param {boolean} busy */
+  /** @param {import('../protocol.ts').LearnLine} p @param {string} day @param {boolean} busy */
   function waitingCardHtml(p, day, busy) {
     const rec = p.recommendation === 'accept' ? 'Gợi ý: Nhận' : p.recommendation === 'reject' ? 'Gợi ý: Bỏ' : '';
     const errReason = p.decision && p.decision.reason ? `<div class="bad"><b>Ghi thất bại:</b> ${esc(p.decision.reason)}</div>` : '';
@@ -111,9 +112,9 @@
       + `</article>`;
   }
 
-  /** @param {any[]} waiting @param {string} day @param {boolean} busy */
+  /** @param {import('../protocol.ts').LearnLine[]} waiting @param {string} day @param {boolean} busy */
   function groupedWaitingHtml(waiting, day, busy) {
-    /** @type {Map<string, any[]>} */
+    /** @type {Map<string, import('../protocol.ts').LearnLine[]>} */
     const byGroup = new Map();
     for (const p of waiting) {
       const k = groupKeyOf(p);
@@ -133,7 +134,7 @@
     }).join('');
   }
 
-  /** @param {any} p @param {Set<number>} expanded @param {boolean} [showDay] */
+  /** @param {import('../protocol.ts').LearnLine} p @param {Set<number>} expanded @param {boolean} [showDay] */
   function decidedRowHtml(p, expanded, showDay = false) {
     const status = (p.decision && p.decision.status) || 'waiting';
     const dayPrefix = showDay && p.day ? `<span class="num soft">${esc(dmy(p.day))}</span>` : '';
@@ -163,7 +164,7 @@
       + `</div>`;
   }
 
-  /** @param {any[]} items */
+  /** @param {import('../protocol.ts').LearnUnapprovedEdit[]} items */
   function unapprovedHtml(items) {
     if (!Array.isArray(items) || !items.length) return '';
     return `<section class="unapp"><h2>Sửa ngoài tab Học</h2>`
@@ -175,7 +176,7 @@
   }
 
   /**
-   * @param {any} data
+   * @param {import('../protocol.ts').LearnDayResponse | null} data
    * @param {{ expanded?: Set<number>, busy?: boolean, neverRun?: boolean }} [opts]
    */
   B.learnDayHtml = (data, opts = {}) => {
@@ -213,7 +214,7 @@
   };
 
   /**
-   * @param {any} data
+   * @param {import('../protocol.ts').LearnFileResponse | null} data
    * @param {{ expanded?: Set<number>, busy?: boolean }} [opts]
    */
   B.learnFileHtml = (data, opts = {}) => {

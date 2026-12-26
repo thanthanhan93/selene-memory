@@ -1,5 +1,5 @@
 (() => {
-  const B = /** @type {any} */ (window).Bank;
+  const B = /** @type {import('../protocol.ts').BankUi} */ (/** @type {any} */ (window).Bank);
   const { S, $ } = B;
   const RETRY_MS = 5000;
   const DEFAULTS = {
@@ -90,15 +90,16 @@
     B.draws++;
   };
 
+  /** @returns {import('../protocol.ts').BoardRequest} */
   function request() {
     return { rev, scope: S.r, parent: S.pa, q: S.q, doneMore: S.doneMore };
   }
 
   async function refreshFileRefs() {
-    const out = await B.request('files', { rev: bankRev }).catch(() => null);
-    if (out && !out.unchanged && Array.isArray(out.files)) {
-      bankRev = out.rev;
-      bankFiles = out.files;
+    const out = /** @type {import('../protocol.ts').FilesResponse | null} */ (await B.request('files', { rev: bankRev }).catch(() => null));
+    if (out && !out.unchanged && Array.isArray(/** @type {import('../protocol.ts').FilesView} */ (out).files)) {
+      bankRev = /** @type {import('../protocol.ts').FilesView} */ (out).rev;
+      bankFiles = /** @type {import('../protocol.ts').FilesView} */ (out).files;
     }
   }
 
@@ -106,17 +107,18 @@
     if (busy) return;
     busy = true;
     try {
-      const out = await B.request('board', { ...request(), rev: force ? '' : rev });
-      if (out.schema !== undefined && out.schema !== B.SCHEMA) throw Object.assign(new Error('Tab và worker khác phiên bản. Nạp lại plugin.'), { code: 'schema' });
+      const out = /** @type {import('../protocol.ts').BoardResponse} */ (await B.request('board', { ...request(), rev: force ? '' : rev }));
+      const schema = /** @type {{ schema?: number }} */ (out).schema;
+      if (schema !== undefined && schema !== B.SCHEMA) throw Object.assign(new Error('Tab và worker khác phiên bản. Nạp lại plugin.'), { code: 'schema' });
       let changed = false;
       if (!out.unchanged) {
-        rev = out.rev;
-        pollMs = out.pollMs;
+        rev = /** @type {import('../protocol.ts').BoardView} */ (out).rev;
+        pollMs = /** @type {import('../protocol.ts').BoardView} */ (out).pollMs;
         B.data = out;
-        B.refs.keys = out.keys;
+        B.refs.keys = /** @type {import('../protocol.ts').BoardView} */ (out).keys;
         loaded = true;
         changed = true;
-        if (S.r && !scopeExists(S.r, out.groups)) {
+        if (S.r && !scopeExists(S.r, /** @type {import('../protocol.ts').BoardView} */ (out).groups)) {
           S.r = '';
           persist();
           busy = false;
@@ -144,7 +146,7 @@
     schedule();
   };
 
-  /** @param {string} scope @param {any[]} groups */
+  /** @param {string} scope @param {import('../protocol.ts').BoardPickerGroup[]} groups */
   function scopeExists(scope, groups) {
     if (scope === B.scopeOf(B.NOG)) return true;
     if (scope.startsWith('g:')) return groups.some(g => g.name === scope.slice(2));

@@ -1,5 +1,5 @@
 (() => {
-  const B = /** @type {any} */ (window).Bank;
+  const B = /** @type {import('../protocol.ts').BankUi} */ (/** @type {any} */ (window).Bank);
   const { STATE, esc } = B;
   const DONE_NOTE = 'Không kéo ticket vào hoặc ra khỏi Done: đóng ticket cần PR đã merge hoặc bằng chứng.';
   let dragged = '';
@@ -9,7 +9,7 @@
   /** @param {string} ref @param {string} status */
   async function ask(ref, status) {
     const { project, id } = B.unref(ref);
-    const out = await B.request('move', { project, id, status });
+    const out = /** @type {import('../protocol.ts').MoveResponse} */ (await B.request('move', { project, id, status }));
     if (!out.ok) throw new Error(out.message);
     return out;
   }

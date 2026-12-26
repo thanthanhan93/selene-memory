@@ -14,7 +14,7 @@ Dragging a card (or the status control in the ticket detail) changes the real ti
 ## Layout
 
 - `orca-plugin.json`: manifest with every contribution (`statusBarItems`, `commands`, `panels`, `customEditors`) and capability (`storage:own`, `workspace:read`, `workspace:write`). No new capabilities are required for the sidebar, reader or Học tab.
-- `worker.mjs` and `lib/`: the worker; it reads the bank through `bin/entity` and answers requests with `orca.plugin.request`. `lib/open-board.mjs` creates `Bank.bankboard` and `Bank.bankread` kept out of git; `lib/reader.mjs` tracks the last file or Hoc view and posts `bank.open` / `bank.learn`; `lib/learn.mjs` serves Hoc days, day detail, per-file proposals and git history, search and decisions; `lib/learn-git.mjs` reads and caches git history and unapproved edits of the write targets.
+- `worker.ts` and `lib/`: the worker; it reads the bank through `bin/entity` and answers requests with `orca.plugin.request`. `lib/open-board.ts` creates `Bank.bankboard` and `Bank.bankread` kept out of git; `lib/reader.ts` tracks the last file or Hoc view and posts `bank.open` / `bank.learn`; `lib/learn.ts` serves Hoc days, day detail, per-file proposals and git history, search and decisions; `lib/learn-git.ts` reads and caches git history and unapproved edits of the write targets.
 - `ui/`:
   - Shared: `base.js`, `state.js`, `theme.js`, `theme.css`, `markdown.js`.
   - Kanban tab (`Bank.bankboard`): `tab.html`, `tab.css`, `kanban.js`, `drag.js`, `panel.js`, `picker.js`, `tab.js`.
@@ -39,7 +39,7 @@ See the [plugin spec](../docs/spec/plugin/README.md#handlers) for each handler's
 
 ## Test & perf
 
-- `npm test` (or `node --test plugin/*.test.mjs`) runs the `*.test.mjs` files with a temp HOME and a temp `MEMORY_BANK`.
+- `npm test` (or `node --test plugin/*.test.ts`) runs the `*.test.ts` files with a temp HOME and a temp `MEMORY_BANK`.
 - `node tools/perf-bank.ts` generates a synthetic one-year bank (~365 files) and measures sidebar redraw plus worker `files`, `file`, and `openFile` latency (target: redraw <= 16 ms).
 - `node tools/bench-learn.ts` measures `learnDays`, `learnDay`, `learnFile`, `learnSearch` and Hoc reader rendering.
 - Manual Orca timing check: load the plugin in Orca, open the Bank sidebar on a full bank, click between files, and confirm switching updates the single `Bank.bankread` tab immediately with smooth scrolling and instant theme sync across all three frames.

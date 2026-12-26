@@ -1,5 +1,5 @@
 (() => {
-  const B = {};
+  const B = /** @type {import('../protocol.ts').BankUi} */ ({});
   /** @type {any} */ (window).Bank = B;
 
   B.SCHEMA = 2;
@@ -68,7 +68,12 @@
   /** @param {string | null | undefined} state */
   B.prState = state => (state ? ` ${B.esc(state.toLowerCase())}` : '');
 
-  /** @param {string} name @param {unknown} input */
+  /**
+   * @template {import('../protocol.ts').RequestName} K
+   * @param {K} name
+   * @param {import('../protocol.ts').Requests[K]} input
+   * @returns {Promise<import('../protocol.ts').Responses[K]>}
+   */
   B.request = (name, input) => B.bridge.plugin.request(name, input);
 
   const banner = () => B.$('#err');

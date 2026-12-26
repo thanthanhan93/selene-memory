@@ -1,0 +1,63 @@
+import { BANK } from '../../bin/infra/roots.ts';
+import { DATE_RE } from '../../bin/infra/time.ts';
+import { validateWriteTarget } from '../../bin/entity/learn-decisions.ts';
+import { describePath } from './bank-list.ts';
+import { openReader } from './open-board.ts';
+import type { Host } from './open-board.ts';
+import type { CurrentFileResponse, CurrentViewResponse, FileView, LearnMode, LearnView, OpenFileResponse, OpenLearnResponse } from '../protocol.ts';
+
+let lastPath = '';
+let lastId = '';
+let reqSeq = 0;
+let lastView: FileView | LearnView | null = null;
+
+const invalid = (message: string): Error & { code: string } => Object.assign(new Error(message), { code: 'invalid_params' });
+
+export async function openFile(input: unknown, host: Host, panels?: { post?: (event: string, payload: unknown) => void }): Promise<OpenFileResponse> {
+  const p = (input as { path?: unknown } | null)?.path;
+  const info = describePath(p);
+  if (!info) throw invalid('Đường dẫn không hợp lệ');
+  lastPath = info.path;
+  lastId = `${Date.now()}-${++reqSeq}`;
+  lastView = { kind: 'file', path: info.path, id: lastId };
+  const opened = await openReader(host);
+  if (typeof panels?.post === 'function') panels.post('bank.open', { path: info.path, id: lastId });
+  return { ok: true, path: info.path, id: lastId, opened: opened.ok, message: opened.ok ? '' : opened.message };
+}
+
+export async function openLearn(input: unknown, host: Host, panels?: { post?: (event: string, payload: unknown) => void }): Promise<OpenLearnResponse> {
+  const a = input as { mode?: unknown; key?: unknown } | null;
+  const mode = a?.mode;
+  const key = a?.key;
+  if (mode === 'day') {
+    if (typeof key !== 'string' || !DATE_RE.test(key)) throw invalid('Ngày không hợp lệ');
+  } else if (mode === 'file') {
+    try {
+      validateWriteTarget(key as string, BANK);
+    } catch {
+      throw invalid('Đường dẫn không hợp lệ');
+    }
+  } else {
+    throw invalid('Chế độ không hợp lệ');
+  }
+  const id = `${Date.now()}-${++reqSeq}`;
+  lastView = { kind: 'learn', mode, key: key as string, id };
+  const opened = await openReader(host);
+  if (typeof panels?.post === 'function') panels.post('bank.learn', { mode, key, id });
+  return { ok: true, mode, key: key as string, id, opened: opened.ok, message: opened.ok ? '' : opened.message };
+}
+
+export function currentFile(): CurrentFileResponse {
+  return { path: lastPath, id: lastId };
+}
+
+export function currentView(): CurrentViewResponse {
+  return lastView;
+}
+
+export function resetReader(): void {
+  lastPath = '';
+  lastId = '';
+  reqSeq = 0;
+  lastView = null;
+}

@@ -1,11 +1,11 @@
 (() => {
-  const B = /** @type {any} */ (window).Bank;
+  const B = /** @type {import('../protocol.ts').BankUi} */ (/** @type {any} */ (window).Bank);
   const { esc, S, lc, gLabel } = B;
   const open = new Set();
   let shown = false, pinned = false, filter = '';
 
   /** @param {string} r */
-  const groupOfScope = r => (!r ? null : r.startsWith('g:') ? r.slice(2) : (B.data.groups.find((/** @type {any} */ g) => g.projects.some((/** @type {any} */ p) => p.name === r)) || {}).name ?? null);
+  const groupOfScope = r => (!r ? null : r.startsWith('g:') ? r.slice(2) : (B.data.groups.find((/** @type {import('../protocol.ts').BoardPickerGroup} */ g) => g.projects.some((/** @type {import('../protocol.ts').BoardPickerProject} */ p) => p.name === r)) || {}).name ?? null);
   /** @param {string} scopeName */
   const groupKey = scopeName => (scopeName === B.NOG ? '' : scopeName);
 
@@ -23,13 +23,13 @@
     const label = S.r ? (cur === null ? S.r : gLabel(cur)) : 'Tất cả nhóm';
     B.$('#pick').innerHTML = `<span class="el">${esc(label)}</span>${repo ? `<span class="chip el">${esc(repo)}</span>` : ''}<span class="dn" aria-hidden="true">▾</span>`;
     B.$('#pick').setAttribute('aria-expanded', String(shown || pinned));
-    const rows = groups.map((/** @type {any} */ g) => {
+    const rows = groups.map((/** @type {import('../protocol.ts').BoardPickerGroup} */ g) => {
       const gm = lc(gLabel(g.name)).includes(q);
-      const repos = q && !gm ? g.projects.filter((/** @type {any} */ p) => lc(p.name).includes(q)) : g.projects;
+      const repos = q && !gm ? g.projects.filter((/** @type {import('../protocol.ts').BoardPickerProject} */ p) => lc(p.name).includes(q)) : g.projects;
       if (q && !gm && !repos.length) return '';
       const isOpen = q ? !gm || repos.length < 9 : open.has(g.name) !== (g.name === cur);
       return `<div class="pg"><button class="pt" data-pkg="${esc(g.name)}" aria-expanded="${isOpen}" aria-label="${isOpen ? 'Thu' : 'Mở'} repo của ${esc(gLabel(g.name))}">${repos.length ? B.car(isOpen) : ''}</button>${item(B.scopeOf(g.name), `<span class="el">${esc(gLabel(g.name))}</span>`, g.count, 'g')}</div>`
-        + (isOpen ? repos.map((/** @type {any} */ p) => item(`r:${p.name}`, `<span class="el">${esc(p.name)}</span>`, p.count, 'r')).join('') : '');
+        + (isOpen ? repos.map((/** @type {import('../protocol.ts').BoardPickerProject} */ p) => item(`r:${p.name}`, `<span class="el">${esc(p.name)}</span>`, p.count, 'r')).join('') : '');
     }).join('');
     B.$('#pkl').innerHTML = (q ? '' : item('', '<span class="el">Tất cả nhóm</span>', B.data.total, 'g top')) + (rows || '<p class="none">Không có nhóm hay repo nào khớp.</p>');
     B.$('#pin').textContent = pinned ? 'Bỏ ghim' : 'Ghim bên trái';
