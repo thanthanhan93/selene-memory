@@ -15,6 +15,7 @@ import {
   withGeminiLock,
   askGemini,
 } from './ask-gemini.ts';
+import type { Runner } from './ask-gemini.ts';
 
 const NEW_CHAT_TREE = `App=com.google.GeminiMacOS (pid 91093)
 Window: "Gemini — New chat", App: Gemini.
@@ -132,7 +133,7 @@ test('detectFailureState identifies not-signed-in and quota-limit fixtures', () 
 });
 
 test('askGemini returns distinct non-zero exit codes and actionable stderr for each failure fixture', async () => {
-  const cases = [
+  const cases: Array<{ name: string; expectedCode: number; match: RegExp; runner: Runner; extraOpts?: { timeoutMs?: number; pollMs?: number } }> = [
     {
       name: 'app not running',
       expectedCode: EXIT.APP_NOT_RUNNING,
@@ -212,7 +213,7 @@ test('askGemini returns distinct non-zero exit codes and actionable stderr for e
 });
 
 test('askGemini happy path switches model if needed, submits prompt, waits for stable answer, and prints stdout', async () => {
-  const calls = [];
+  const calls: string[][] = [];
   let stateCalls = 0;
   const res = await askGemini({
     prompt: 'Reply with PONG 42',
@@ -265,7 +266,7 @@ test('askGemini happy path switches model if needed, submits prompt, waits for s
 
 test('askGemini selects model directly when model picker popover is already open', async () => {
   const OPEN_PICKER_TREE = `${NEW_CHAT_TREE.replace('40 button 4 Neon, Choose model, Secondary Actions: 4 Neon', '40 button 4 Hydrogen, Choose model, Secondary Actions: 4 Hydrogen')}\n\t\t\t54 popover\n\t\t\t\t56 button Everyday help, 4 Hydrogen\n\t\t\t\t57 button Deeper analysis, 4 Neon`;
-  const calls = [];
+  const calls: string[][] = [];
   let stateCalls = 0;
   const res = await askGemini({
     prompt: 'Reply with PONG 42',
@@ -310,7 +311,7 @@ test('askGemini selects model directly when model picker popover is already open
 
 test('askGemini fails with MODEL_UNAVAILABLE without clicking when open picker option is disabled', async () => {
   const OPEN_DISABLED_TREE = `${NEW_CHAT_TREE.replace('40 button 4 Neon, Choose model, Secondary Actions: 4 Neon', '40 button 4 Hydrogen, Choose model, Secondary Actions: 4 Hydrogen')}\n\t\t\t54 popover\n\t\t\t\t56 button Everyday help, 4 Hydrogen\n\t\t\t\t57 button (disabled) Deeper analysis, 4 Neon`;
-  const calls = [];
+  const calls: string[][] = [];
   const res = await askGemini({
     prompt: 'Reply with PONG 42',
     model: 'neon',
@@ -335,10 +336,10 @@ test('askGemini fails with MODEL_UNAVAILABLE without clicking when open picker o
 test('withGeminiLock serializes concurrent calls and fails fast with LOCK_BUSY when held past waitMs', async () => {
   const lockDir = mkdtempSync(join(tmpdir(), 'ask-gemini-lock-test-'));
   try {
-    let releaseFirst;
-    const firstDone = new Promise((r) => { releaseFirst = r; });
-    let firstStarted;
-    const firstStartedP = new Promise((r) => { firstStarted = r; });
+    let releaseFirst!: () => void;
+    const firstDone = new Promise<void>((r) => { releaseFirst = r; });
+    let firstStarted!: () => void;
+    const firstStartedP = new Promise<void>((r) => { firstStarted = r; });
 
     const p1 = withGeminiLock({ lockDir, waitMs: 500, pollMs: 10, staleMs: 60000 }, async () => {
       firstStarted();
@@ -526,7 +527,7 @@ Window: "Gemini — Summary", App: Gemini.
 
 const ASK_GEMINI_BIN = fileURLToPath(new URL('./ask-gemini.ts', import.meta.url));
 
-function makeFakeOrca(dir, scriptBody) {
+function makeFakeOrca(dir: string, scriptBody: string) {
   const scriptPath = join(dir, 'fake-orca.mjs');
   writeFileSync(scriptPath, `#!/usr/bin/env node\n${scriptBody}`, 'utf8');
   chmodSync(scriptPath, 0o755);
@@ -554,7 +555,7 @@ async function runAskGeminiCli(args: string[], { env = {}, stdin }: { env?: Reco
 }
 
 test('askGemini requests --full-tree on actions and falls back to get-app-state when treeDiff is returned', async () => {
-  const seenActions = [];
+  const seenActions: string[][] = [];
   let forceDiffOnce = true;
   let stateCalls = 0;
 
@@ -813,7 +814,7 @@ Window: "Gemini — PONG 42", App: Gemini.
   assert.equal(res.stdout, 'Complete answer');
 });
 
-function makeFakeOrcaSh(dir, name, scriptBody) {
+function makeFakeOrcaSh(dir: string, name: string, scriptBody: string) {
   const scriptPath = join(dir, name);
   writeFileSync(scriptPath, `#!/bin/sh\n${scriptBody}`, 'utf8');
   chmodSync(scriptPath, 0o755);
@@ -1070,7 +1071,7 @@ Showing element 37 and its descendants.
 \t38 text Part 1
 \t41 text Part 2`;
 
-  const expandedOrder = [];
+  const expandedOrder: string[] = [];
   const res = await askGemini({
     prompt: 'Reply with PONG 42',
     model: 'neon',
@@ -1229,7 +1230,8 @@ test('askGemini rejects missing modelPicker when model is explicit and allows om
   assert.equal(findControl(parseTree(NO_PICKER_TREE), 'modelPicker'), null);
 
   for (const model of ['hydrogen', 'neon']) {
-    const calls = [];
+    const calls: string[][] = [];
+
     let stateCalls = 0;
     const res = await askGemini({
       prompt: 'Reply with PONG 42',

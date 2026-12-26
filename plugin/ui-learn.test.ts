@@ -3,9 +3,38 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
 
+type JsonObject = Record<string, unknown>;
+type RequestImpl = (name: string, input: JsonObject) => unknown;
+
+interface UiEl {
+  id?: string;
+  innerHTML: string;
+  value: string;
+  textContent: string;
+  hidden: boolean;
+  disabled: boolean;
+  scrollTop: number;
+  scrollLeft: number;
+  dataset: Record<string, string>;
+  classList: { _s: Set<string>; add(c: string): void; remove(c: string): void; toggle(c: string, f?: boolean): void; contains(c: string): boolean };
+  setAttribute(k: string, v: unknown): void;
+  addEventListener(): void;
+  focus(): void;
+  querySelector(): null;
+  [key: string]: unknown;
+}
+interface FakeEvent {
+  target: {
+    id?: string;
+    value?: string;
+    closest?: (selector?: string) => { dataset?: Record<string, string>; matches?: () => boolean } | null;
+  };
+}
+type FakeListener = (event: FakeEvent) => void;
+
 function makeDom() {
-  const els = new Map();
-  const el = id => {
+  const els = new Map<string, UiEl>();
+  const el = (id: string): UiEl => {
     if (!els.has(id)) {
       els.set(id, {
         id,
@@ -18,7 +47,7 @@ function makeDom() {
         scrollLeft: 0,
         dataset: {},
         classList: {
-          _s: new Set(),
+          _s: new Set<string>(),
           add(c) { this._s.add(c); },
           remove(c) { this._s.delete(c); },
           toggle(c, f) { if (f === undefined) { if (this._s.has(c)) this._s.delete(c); else this._s.add(c); } else if (f) this._s.add(c); else this._s.delete(c); },
@@ -30,33 +59,37 @@ function makeDom() {
         querySelector: () => null,
       });
     }
-    return els.get(id);
+    return els.get(id)!;
   };
   const back = { disabled: true, dataset: { nav: 'back' } };
   const fwd = { disabled: true, dataset: { nav: 'forward' } };
-  const listeners = new Map();
+  const listenerMap = new Map<string, FakeListener[]>();
+  const listeners = {
+    get: (type: string): FakeListener[] => listenerMap.get(type) ?? [],
+    add: (type: string, fn: FakeListener) => {
+      if (!listenerMap.has(type)) listenerMap.set(type, []);
+      listenerMap.get(type)?.push(fn);
+    },
+  };
   const document = {
     title: '',
     activeElement: null,
     documentElement: { dataset: {} as Record<string, string>, toggleAttribute() {} },
-    querySelector: s => (s === '[data-nav="back"]' ? back : s === '[data-nav="forward"]' ? fwd : s.startsWith('#') ? el(s) : null),
+    querySelector: (s: string) => (s === '[data-nav="back"]' ? back : s === '[data-nav="forward"]' ? fwd : s.startsWith('#') ? el(s) : null),
     querySelectorAll: () => [],
-    addEventListener: (type, fn) => {
-      if (!listeners.has(type)) listeners.set(type, []);
-      listeners.get(type).push(fn);
-    },
+    addEventListener: (type: string, fn: FakeListener) => { listeners.add(type, fn); },
   };
   return { document, el, back, fwd, listeners };
 }
 
-function loadSidebar(requestImpl?: any) {
+function loadSidebar(requestImpl?: RequestImpl) {
   const { document, el, listeners } = makeDom();
-  const pluginListeners = new Map();
-  const storageData = new Map<string, any>();
-  const calls = [];
+  const pluginListeners = new Map<string, (payload: JsonObject) => void>();
+  const storageData = new Map<string, unknown>();
+  const calls: Array<{ name: string; input: JsonObject }> = [];
   const orca = {
     plugin: {
-      request: async (name, input) => {
+      request: async (name: string, input: JsonObject) => {
         calls.push({ name, input });
         if (requestImpl) return requestImpl(name, input);
         if (name === 'files') return { rev: '1', pollMs: 60000, files: [] };
@@ -64,11 +97,11 @@ function loadSidebar(requestImpl?: any) {
         if (name === 'learnSearch') return { total: 0, results: [] };
         return {};
       },
-      on: (ev, fn) => pluginListeners.set(ev, fn),
+      on: (ev: string, fn: (payload: JsonObject) => void) => pluginListeners.set(ev, fn),
     },
     storage: {
-      get: async k => storageData.get(k) ?? null,
-      set: async (k, v) => { storageData.set(k, v); },
+      get: async (k: string) => storageData.get(k) ?? null,
+      set: async (k: string, v: unknown) => { storageData.set(k, v); },
       onDidChange: () => {},
     },
   };
@@ -80,15 +113,15 @@ function loadSidebar(requestImpl?: any) {
   return { B: (window as any).Bank, el, listeners, pluginListeners, calls, storageData };
 }
 
-function loadReader(requestImpl?: any) {
+function loadReader(requestImpl?: RequestImpl) {
   const { document, el, back, fwd, listeners } = makeDom();
-  const pluginListeners = new Map();
-  const storageData = new Map<string, any>();
-  const calls = [];
+  const pluginListeners = new Map<string, (payload: JsonObject) => void>();
+  const storageData = new Map<string, unknown>();
+  const calls: Array<{ name: string; input: JsonObject }> = [];
   const orca = {
     document: { get: async () => ({}) },
     plugin: {
-      request: async (name, input) => {
+      request: async (name: string, input: JsonObject) => {
         calls.push({ name, input });
         if (requestImpl) return requestImpl(name, input);
         if (name === 'files') return { files: [] };
@@ -96,11 +129,11 @@ function loadReader(requestImpl?: any) {
         if (name === 'currentFile') return { path: '' };
         return {};
       },
-      on: (ev, fn) => pluginListeners.set(ev, fn),
+      on: (ev: string, fn: (payload: JsonObject) => void) => pluginListeners.set(ev, fn),
     },
     storage: {
-      get: async k => storageData.get(k) ?? null,
-      set: async (k, v) => { storageData.set(k, v); },
+      get: async (k: string) => storageData.get(k) ?? null,
+      set: async (k: string, v: unknown) => { storageData.set(k, v); },
       onDidChange: () => {},
     },
   };
@@ -112,7 +145,7 @@ function loadReader(requestImpl?: any) {
   return { B: (window as any).Bank, document, el, back, fwd, listeners, pluginListeners, calls, storageData };
 }
 
-const makeDay = (overrides = {}) => ({
+const makeDay = (overrides: Record<string, unknown> = {}) => ({
   day: '2026-12-25',
   state: 'waiting',
   count: 2,
@@ -149,7 +182,7 @@ const makeDay = (overrides = {}) => ({
   ...overrides,
 });
 
-const countButtons = (html, attr) => (html.match(new RegExp(attr, 'g')) || []).length;
+const countButtons = (html: string, attr: string) => (html.match(new RegExp(attr, 'g')) || []).length;
 
 test('sidebar Học tab shows badge when totalWaiting > 0 and hides at 0', async () => {
   const { B, el } = loadSidebar();
@@ -345,14 +378,14 @@ test('learn-reader file view renders me.md privacy note, pagination, git history
 });
 
 test('reader navigates back/forward mixing Bank files and Học views', async () => {
-  const docs = {
+  const docs: Record<string, object> = {
     'groups/alpha/guide.md': { path: 'groups/alpha/guide.md', kind: 'guide', group: 'alpha', repo: '', name: 'guide', date: '2026-01-01', format: 'md', body: '# Guide', truncated: false },
   };
   const { B, el, back, fwd, pluginListeners, calls } = loadReader(async (name, input) => {
     if (name === 'files') return { files: Object.values(docs) };
     if (name === 'currentView') return null;
     if (name === 'currentFile') return { path: '' };
-    if (name === 'file') return docs[input.path];
+    if (name === 'file') { const p = input.path; return typeof p === 'string' ? docs[p] : undefined; }
     if (name === 'learnDay') return makeDay({ day: input.day });
     if (name === 'learnFile') return { target: input.target, total: 0, offset: 0, limit: 20, hasMore: false, lines: [], history: [] };
     if (name === 'learnDecide') return { ok: true, ...input };
@@ -363,7 +396,7 @@ test('reader navigates back/forward mixing Bank files and Học views', async ()
   await B.openFile('groups/alpha/guide.md');
   assert.equal(el('#rlabel').textContent, 'Bank / Alpha');
 
-  pluginListeners.get('bank.learn')({ mode: 'day', key: '2026-12-25', id: 'v1' });
+  pluginListeners.get('bank.learn')!({ mode: 'day', key: '2026-12-25', id: 'v1' });
   await new Promise(r => setImmediate(r));
   assert.ok(el('#rlabel').textContent.includes('25/12/2026'));
   assert.equal(back.disabled, false);
@@ -400,7 +433,7 @@ test('reader preserves scrollTop after Nhận, Bỏ, and Làm theo gợi ý', as
   await B.openLearn('day', '2026-12-25');
 
   const click = listeners.get('click')[0];
-  const fireBtn = async (dataset) => {
+  const fireBtn = async (dataset: Record<string, string>) => {
     el('#rmain').scrollTop = 345;
     click({ target: { closest: () => ({ dataset, matches: () => false }) } });
     await new Promise(r => setImmediate(r));

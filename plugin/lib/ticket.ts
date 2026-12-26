@@ -78,7 +78,7 @@ export function ticket(input: unknown): TicketResponse {
     prState: sync?.prState ?? null,
     color: colorOf(fm),
     todos: todoItems(body).map(t => ({ on: t.done, text: mask(t.text) })),
-    comments: commentsOf(body).map(parseComment).filter(c => c).map(c => ({ d: c?.date, h: c?.time, w: mask(c?.author), t: mask(c?.text) })),
+    comments: commentsOf(body).map(parseComment).filter((c): c is NonNullable<ReturnType<typeof parseComment>> => c !== null).map(c => ({ d: c.date, h: c.time, w: mask(c.author), t: mask(c.text) })),
     notes: notes.text,
     truncated: notes.truncated,
     logs: logsOf(project, key),

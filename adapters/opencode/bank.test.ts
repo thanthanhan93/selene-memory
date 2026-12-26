@@ -12,7 +12,7 @@ import { ledgerSandbox, readLedger } from '../test-helpers.ts';
 
 // adapters/opencode/fixtures/session.context.json is not a CLI-dumped event: its shape follows the opencode 2.6.7 session.context reply with synthetic text. The prompt hook event in this file is also constructed, following the opencode session prompt hook shape ({ sessionID, prompt: { text } }).
 
-const fakeBin = (workers = []) => {
+const fakeBin = (workers: unknown[] = []) => {
   const dir = tmp('oc-bin-');
   writeFileSync(join(dir, 'orca'), `#!/bin/sh\ncat <<'EOF'\n${JSON.stringify({ ok: true, result: { workers } })}\nEOF\n`);
   writeFileSync(join(dir, 'gh'), '#!/bin/sh\nexit 1\n');
@@ -32,7 +32,7 @@ exec "${process.execPath}" "$@"
   return bin;
 };
 
-const contextLoadCalls = log => readFileSync(log, 'utf8').trim().split('\n').filter(s => /^context (?!role(?: |$))/.test(s));
+const contextLoadCalls = (log: string) => readFileSync(log, 'utf8').trim().split('\n').filter(s => /^context (?!role(?: |$))/.test(s));
 
 const opencodeBinary = () => {
   const dir = tmp('oc-opencode-bin-');
@@ -42,13 +42,13 @@ const opencodeBinary = () => {
   return bin;
 };
 
-const withExecPath = async (value, fn) => {
+const withExecPath = async <T>(value: string, fn: () => Promise<T> | T): Promise<T> => {
   const prev = process.execPath;
   process.execPath = value;
   try { return await fn(); } finally { process.execPath = prev; }
 };
 
-const groupBank = (repo, prefix) => {
+const groupBank = (repo: string, prefix: string) => {
   const bank = join(tmp(prefix), 'bank');
   put(bank, 'me.md', '## Replies\n- REPLIES_WORD\n\n## Decisions\n- DECISIONS_WORD\n\n## Before acting\n- BEFORE_ACTING_WORD\n');
   put(bank, 'groups/cds/group.json', JSON.stringify({ repos: [repo], bots: [] }));
@@ -76,11 +76,11 @@ test('top-level Stop: a reviewer session records one review with meta.via sessio
     assert.equal(rows[0].cli, 'opencode');
     assert.equal(rows[0].session, sid);
     assert.equal(rows[0].role, 'reviewer');
-    assert.equal(rows[0].meta.via, 'session');
-    assert.equal(rows[0].meta.child_session, null);
-    assert.equal(rows[0].meta.dispatch_id, null);
-    assert.equal(rows[0].meta.verdict, 'APPROVE');
-    assert.equal(rows[0].meta.range, '1111111..2222222');
+    assert.equal(rows[0].meta?.via, 'session');
+    assert.equal(rows[0].meta?.child_session, null);
+    assert.equal(rows[0].meta?.dispatch_id, null);
+    assert.equal(rows[0].meta?.verdict, 'APPROVE');
+    assert.equal(rows[0].meta?.range, '1111111..2222222');
     assert.equal(readLedger(bank, proj).filter(r => r.action === 'unit:done').length, 0);
     await p.dispose();
   });
@@ -183,7 +183,7 @@ test('Stop: plugin records a review with node when opencode runs it with its own
   });
 });
 
-const plainEnv = (prefix, bank, bin, log) => ({
+const plainEnv = (prefix: string, bank: string, bin: string, log: string) => ({
   HOME: join(tmp(`${prefix}home-`), 'home'),
   MEMORY_BANK: bank,
   PATH: `${bin}:${process.env.PATH}`,
@@ -260,7 +260,7 @@ test('worker: a failed compact load retries next turn and an empty successful co
   writeRoleEntry(handle, 'implementer', { bank });
   const bin = watchingBin();
   const log = join(tmp('oc-worker-log-'), 'calls.log');
-  const compactCalls = target => contextLoadCalls(target).filter(s => s.startsWith('context subagent'));
+  const compactCalls = (target: string) => contextLoadCalls(target).filter(s => s.startsWith('context subagent'));
   await withEnv({ ...plainEnv('oc-worker-', bank, bin, log), ORCA_TERMINAL_HANDLE: handle }, async () => {
     const p = await loadPlugin({ directory: repo });
     const sid = 'ses_demo_worker_retry';
@@ -302,7 +302,7 @@ test('subagent: a failed compact load retries next turn and an empty successful 
   const bin = watchingBin();
   const log = join(tmp('oc-subagent-log-'), 'calls.log');
   const get = async () => ({ ...fx('session.get'), location: { directory: repo }, parentID: 'ses_parent_demo', agent: 'explore' });
-  const compactCalls = target => contextLoadCalls(target).filter(s => s.startsWith('context subagent'));
+  const compactCalls = (target: string) => contextLoadCalls(target).filter(s => s.startsWith('context subagent'));
   await withEnv(plainEnv('oc-subagent-', bank, bin, log), async () => {
     const p = await loadPlugin({ directory: repo, get });
     const sid = 'ses_demo_subagent_retry';
@@ -412,7 +412,7 @@ test('bot worker-start in script, loop and background forms plus /lead prompt re
 test('an adapter error log line carries the event and session it receives', async () => {
   const { bank, wt, env } = ledgerSandbox('oc-log-');
   const sid = 'ses_demo_log_line';
-  const lines = [];
+  const lines: string[] = [];
   const origError = console.error;
   console.error = (...a) => { lines.push(a.map(String).join(' ')); };
   try {
@@ -436,7 +436,7 @@ test('an adapter error log line carries the event and session it receives', asyn
   assert.match(line, /\[session=ses_demo_log_line\]/);
 });
 
-const SERVER_CHILD = (adapterUrl) => `
+const SERVER_CHILD = (adapterUrl: string) => `
 import plugin from ${JSON.stringify(adapterUrl)};
 const repo = process.env.OC_TEST_REPO;
 const sid = process.env.OC_TEST_SID;
@@ -463,7 +463,7 @@ test('opencode adapter reads its session handles from MEMORY_BANK, the config ba
   const sid = 'ses_root_oc';
   const handle = 'term_root_oc';
   const repo = mkrepo('oc-root-proj', 'main');
-  const makeBank = (bank) => {
+  const makeBank = (bank: string) => {
     put(bank, 'me.md', '## Replies\n- REPLIES_ROOT\n\n## Decisions\n- DECISIONS_ROOT\n\n## Before acting\n- WORK_ROOT\n');
     put(bank, 'groups/cds/group.json', JSON.stringify({ repos: [repo], bots: [] }));
     put(bank, 'groups/cds/guide.md', '## Guide\n- GUIDE_ROOT\n');
@@ -471,8 +471,8 @@ test('opencode adapter reads its session handles from MEMORY_BANK, the config ba
     put(bank, '.cache/opencode-session-handles/' + sid + '.json', JSON.stringify({ sessionId: sid, handle, writtenAt: new Date().toISOString() }));
   };
   const nodeBin = dirname(process.execPath);
-  const baseEnv = () => {
-    const env = { ...process.env, PATH: `${nodeBin}:${process.env.PATH}`, OC_TEST_REPO: repo, OC_TEST_SID: sid };
+  const baseEnv = (): NodeJS.ProcessEnv => {
+    const env: NodeJS.ProcessEnv = { ...process.env, PATH: `${nodeBin}:${process.env.PATH}`, OC_TEST_REPO: repo, OC_TEST_SID: sid };
     for (const k of ['MEMORY_BANK', 'ORCA_TERMINAL_HANDLE', 'ORCA_AGENT_LAUNCH', 'ORCA_AGENT_SESSION_ID', 'ORCA_STRUCTURED_SESSION', 'BANK_DISPATCH']) delete env[k];
     return env;
   };
@@ -528,7 +528,7 @@ await hooks.context(e);
 await dispose();
 process.stdout.write(JSON.stringify({ system: e.system }));
 `;
-  const env = { ...process.env, HOME: join(root, 'home'), MEMORY_BANK: join(root, 'bank') };
+  const env: NodeJS.ProcessEnv = { ...process.env, HOME: join(root, 'home'), MEMORY_BANK: join(root, 'bank') };
   for (const k of ['ORCA_TERMINAL_HANDLE', 'ORCA_AGENT_LAUNCH', 'ORCA_AGENT_SESSION_ID', 'BANK_DISPATCH']) delete env[k];
   const r = spawnSync(process.execPath, ['--input-type=module', '-e', child], { cwd: root, env, encoding: 'utf8', timeout: 15000 });
   assert.equal(r.status, 0, r.stderr);

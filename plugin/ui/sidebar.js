@@ -242,7 +242,7 @@
   }
 
   function learnFilesHtml() {
-    const allFiles = Array.isArray(learnData && learnData.files) ? learnData.files : [];
+    const allFiles = learnData && Array.isArray(learnData.files) ? learnData.files : [];
     const filtered = group ? allFiles.filter((/** @type {import('../protocol.ts').LearnFileSummary} */ f) => groupOfTarget(f.target) === group) : allFiles;
     if (!filtered.length) return '<p class="none">Chưa có file nào.</p>';
     return filtered.map((/** @type {import('../protocol.ts').LearnFileSummary} */ f) => {
@@ -271,7 +271,7 @@
     if (tab === 'learn') {
       const hideInDays = learnMode === 'days' && !q.trim();
       sel.hidden = hideInDays;
-      const allFiles = Array.isArray(learnData && learnData.files) ? learnData.files : [];
+      const allFiles = learnData && Array.isArray(learnData.files) ? learnData.files : [];
       const names = [...new Set(allFiles.map((/** @type {import('../protocol.ts').LearnFileSummary} */ f) => groupOfTarget(f.target)).filter(Boolean))].sort();
       const opts = [['', 'Tất cả nhóm'], ...names.map(g => [g, gLabel(g)])];
       sel.innerHTML = opts.map(([v, label]) => `<option value="${esc(v)}"${v === group ? ' selected' : ''}>${esc(label)}</option>`).join('');

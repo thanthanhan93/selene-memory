@@ -67,7 +67,7 @@
   /** @param {string} st */
   function openBody(st) {
     const cards = laneCards(st);
-    return B.data.groups.map((/** @type {import('../protocol.ts').BoardPickerGroup} */ g) => ({ g: g.name, list: byRepo(cards.filter(c => c.group === g.name)) })).filter((/** @type {any} */ x) => x.list.length)
+    return B.data.groups.map((/** @type {import('../protocol.ts').BoardPickerGroup} */ g) => ({ g: g.name, list: byRepo(cards.filter((/** @type {import('../protocol.ts').KanbanCard} */ c) => c.group === g.name)) })).filter((/** @type {any} */ x) => x.list.length)
       .map((/** @type {any} */ x) => groupBox(st, x.g, x.list)).join('');
   }
 

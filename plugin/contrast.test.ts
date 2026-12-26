@@ -2,13 +2,13 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 
-function hexToRgb(hex) {
+function hexToRgb(hex: string): number[] {
   const h = hex.replace('#', '');
   const full = h.length === 3 ? [...h].map(c => c + c).join('') : h;
   return [0, 2, 4].map(i => parseInt(full.slice(i, i + 2), 16));
 }
 
-function luminance(hex) {
+function luminance(hex: string): number {
   const [r, g, b] = hexToRgb(hex).map(v => {
     const s = v / 255;
     return s <= 0.03928 ? s / 12.92 : Math.pow((s + 0.055) / 1.055, 2.4);
@@ -16,16 +16,16 @@ function luminance(hex) {
   return 0.2126 * r + 0.7152 * g + 0.0722 * b;
 }
 
-function contrast(a, b) {
+function contrast(a: string, b: string): number {
   const l1 = luminance(a), l2 = luminance(b);
   return (Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05);
 }
 
-function parseThemes(css) {
-  const out = {};
+function parseThemes(css: string): Record<string, Record<string, string>> {
+  const out: Record<string, Record<string, string>> = {};
   const re = /html\[data-theme=(\w+)\]\{([^}]+)\}/g;
   for (const m of css.matchAll(re)) {
-    const vars = {};
+    const vars: Record<string, string> = {};
     for (const part of m[2].split(';')) {
       const i = part.indexOf(':');
       if (i > 0) vars[part.slice(0, i).trim()] = part.slice(i + 1).trim();
@@ -35,16 +35,16 @@ function parseThemes(css) {
   return out;
 }
 
-function mix(a, b, p) {
+function mix(a: string, b: string, p: number): string {
   const A = hexToRgb(a), B = hexToRgb(b);
   return `#${A.map((v, i) => Math.round(v * p + B[i] * (1 - p)).toString(16).padStart(2, '0')).join('')}`;
 }
 
-function parseVars(css, selector) {
+function parseVars(css: string, selector: string): Record<string, string> {
   const escaped = selector.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
   const m = new RegExp(`${escaped}\\{([^}]+)\\}`).exec(css);
   if (!m) return {};
-  const vars = {};
+  const vars: Record<string, string> = {};
   for (const part of m[1].split(';')) {
     const i = part.indexOf(':');
     if (i > 0) vars[part.slice(0, i).trim()] = part.slice(i + 1).trim();
@@ -52,10 +52,10 @@ function parseVars(css, selector) {
   return vars;
 }
 
-function rulesOf(css) {
-  const out = [];
+function rulesOf(css: string): Array<{ selector: string; decls: Record<string, string> }> {
+  const out: Array<{ selector: string; decls: Record<string, string> }> = [];
   for (const m of css.replace(/\/\*[\s\S]*?\*\//g, '').matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
-    const decls = {};
+    const decls: Record<string, string> = {};
     for (const part of m[2].split(';')) {
       const i = part.indexOf(':');
       if (i > 0) decls[part.slice(0, i).trim()] = part.slice(i + 1).trim();
@@ -65,8 +65,8 @@ function rulesOf(css) {
   return out;
 }
 
-function splitTop(value) {
-  const out = [];
+function splitTop(value: string): string[] {
+  const out: string[] = [];
   let depth = 0, buf = '';
   for (const ch of value) {
     if (ch === '(') depth++;
@@ -77,13 +77,13 @@ function splitTop(value) {
   return out.map(x => x.trim());
 }
 
-function colorValue(theme, value, depth = 0) {
+function colorValue(theme: Record<string, string>, value: string, depth = 0): string {
   if (depth > 8) throw new Error(`color loop: ${value}`);
   const v = value.trim();
   const mixMatch = /^color-mix\(in srgb,(.+)\)$/.exec(v);
   if (mixMatch) {
     const [a, b] = splitTop(mixMatch[1]);
-    const part = p => {
+    const part = (p: string) => {
       const pct = /(\d+(?:\.\d+)?)%/.exec(p);
       return { color: p.replace(/\s*\d+(?:\.\d+)?%/, '').trim(), share: pct ? Number(pct[1]) / 100 : null };
     };
@@ -100,13 +100,13 @@ function colorValue(theme, value, depth = 0) {
   return v;
 }
 
-function allThemes(css) {
+function allThemes(css: string): Record<string, Record<string, string>> {
   const root = parseVars(css, ':root');
   const dark = parseVars(css, 'html.dark');
   const generic = parseVars(css, 'html:not([data-theme=orca])');
   const orca = parseVars(css, 'html[data-theme=orca]');
   const orcaDark = parseVars(css, 'html.dark[data-theme=orca]');
-  const themes = {};
+  const themes: Record<string, Record<string, string>> = {};
   for (const name of ['indigo', 'light', 'dark', 'terminal', 'forest', 'ember', 'rose', 'paper', 'sea']) {
     const own = parseVars(css, `html[data-theme=${name}]`);
     themes[name] = { ...root, ...own, '--sel': name === 'light' ? own['--sel'] : generic['--sel'] };

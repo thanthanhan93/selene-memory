@@ -34,9 +34,9 @@ export function ledgerSandbox(prefix = 'adapter-') {
   return { root, bank, repo, wt, proj, bin, env };
 }
 
-export const readLedger = (bank, proj) => readActions({ project: proj, bank });
+export const readLedger = (bank: string, proj: string) => readActions({ project: proj, bank });
 
-export function contextBank(repo, prefix = 'ctx-bank-') {
+export function contextBank(repo: string, prefix = 'ctx-bank-') {
   const bank = join(tmp(prefix), 'bank');
   return { bank, repo };
 }

@@ -12,7 +12,7 @@ const bankRoot = () => {
   return join(homedir(), 'bank');
 };
 
-function writeSessionHandle(sid, handle) {
+function writeSessionHandle(sid: string, handle: string) {
   const bankDir = bankRoot();
   if (!bankDir || !existsSync(bankDir)) return false;
   const cache = join(bankDir, '.cache');
@@ -40,20 +40,44 @@ function writeSessionHandle(sid, handle) {
   }
 }
 
-function setup(ctx) {
+interface TuiData {
+  parentID?: unknown;
+  sessionID?: unknown;
+}
+interface TuiDataEvent {
+  details?: { data?: TuiData };
+  data?: TuiData;
+}
+interface TuiCtx {
+  data?: {
+    listen?: (cb: (event: TuiDataEvent) => void) => unknown;
+    get?: (sid: string) => TuiData | undefined;
+    root?: (sid: string) => string | undefined;
+  };
+  ui?: {
+    router?: {
+      current?: () => { type?: string; sessionID?: unknown } | undefined;
+    };
+  };
+}
+
+function setup(ctx: TuiCtx) {
   const handle = String(process.env.ORCA_TERMINAL_HANDLE || '').trim();
-  if (!handle || !HANDLE_RE.test(handle) || typeof ctx?.data?.listen !== 'function' || typeof ctx?.ui?.router?.current !== 'function') {
+  const listen = ctx?.data?.listen;
+  const routerCurrent = ctx?.ui?.router?.current;
+  if (!handle || !HANDLE_RE.test(handle) || typeof listen !== 'function' || typeof routerCurrent !== 'function') {
     return () => {};
   }
-  const seen = new Set();
-  const children = new Set();
+  const data = ctx.data;
+  const seen = new Set<string>();
+  const children = new Set<string>();
   let disposed = false;
-  const isChild = sid => {
+  const isChild = (sid: string): boolean => {
     if (children.has(sid)) return true;
     try {
-      if (ctx.data.get?.(sid)?.parentID) return true;
-      if (typeof ctx.data.root === 'function') {
-        const root = ctx.data.root(sid);
+      if (data?.get?.(sid)?.parentID) return true;
+      if (typeof data?.root === 'function') {
+        const root = data.root(sid);
         if (root && root !== sid) return true;
       }
     } catch {}
@@ -62,7 +86,7 @@ function setup(ctx) {
   const bindCurrent = () => {
     if (disposed) return;
     try {
-      const route = ctx.ui.router.current();
+      const route = routerCurrent();
       if (route?.type !== 'session') return;
       const sid = route.sessionID;
       if (typeof sid !== 'string' || !SID_RE.test(sid) || seen.has(sid) || isChild(sid)) return;
@@ -73,7 +97,7 @@ function setup(ctx) {
   };
   try {
     bindCurrent();
-    const unsub = ctx.data.listen(e => {
+    const unsub = listen(e => {
       if (disposed) return;
       try {
         const d = e?.details?.data ?? e?.data;

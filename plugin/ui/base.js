@@ -12,7 +12,7 @@
   /** @param {string} s */
   B.$ = s => /** @type {any} */ (document.querySelector(s));
   /** @param {unknown} s */
-  B.esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
+  B.esc = s => String(s).replace(/[&<>"]/g, c => (/** @type {Record<string, string>} */ ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }))[c]);
   /** @param {unknown} s */
   B.plain = s => B.esc(String(s).replace(/[`*]/g, ''));
   /** @param {string} s */

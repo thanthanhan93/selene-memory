@@ -29,7 +29,7 @@
   const typeOf = f => /** @type {'g' | 'h' | 'x' | 'k'} */ (TYPE[/** @type {'guide'} */ (f.kind)] || 'x');
   /** @param {'day'|'file'} mode @param {string} key */
   const encodeLearn = (mode, key) => `learn:${mode}:${key}`;
-  /** @param {string} entry */
+  /** @param {string} entry @returns {{ kind: 'learn', mode: 'day' | 'file', key: string } | { kind: 'file', path: string }} */
   const parseHistEntry = entry => {
     if (typeof entry === 'string' && entry.startsWith('learn:day:')) {
       return { kind: 'learn', mode: /** @type {'day'} */ ('day'), key: entry.slice('learn:day:'.length) };
@@ -122,7 +122,7 @@
       return true;
     } catch (e) {
       if (id !== reqId) return false;
-      if (restoring && e && e.code === 'invalid_params') {
+      if (restoring && typeof e === 'object' && e !== null && 'code' in e && e.code === 'invalid_params') {
         history = history.filter(p => p !== path);
         index = Math.min(index, history.length - 1);
         current = null;
@@ -157,7 +157,7 @@
       return true;
     } catch (e) {
       if (id !== reqId) return false;
-      if (restoring && e && e.code === 'invalid_params') {
+      if (restoring && typeof e === 'object' && e !== null && 'code' in e && e.code === 'invalid_params') {
         history = history.filter(p => p !== entry);
         index = Math.min(index, history.length - 1);
         currentLearn = null;

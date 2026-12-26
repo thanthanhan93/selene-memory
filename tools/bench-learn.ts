@@ -23,22 +23,22 @@ const { readLearnIndex } = await import('../bin/entity/learn-proposals.ts');
 const { learnDays, learnDay, learnFile, learnSearch } = await import('../plugin/lib/learn.ts');
 const { resetLearnGitCache } = await import('../plugin/lib/learn-git.ts');
 
-function put(rel, text) {
+function put(rel: string, text: string) {
   const file = join(bank, rel);
   mkdirSync(dirname(file), { recursive: true });
   writeFileSync(file, text);
 }
 
-function gitExec(...args) {
+function gitExec(...args: string[]) {
   return execFileSync('git', args, { cwd: bank, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
 }
 
-function dayIso(offsetFromStart) {
+function dayIso(offsetFromStart: number) {
   const d = new Date(Date.UTC(2025, 11, 26 + offsetFromStart));
   return d.toISOString().slice(0, 10);
 }
 
-function median(values) {
+function median(values: number[]) {
   const sorted = [...values].sort((a, b) => a - b);
   const mid = Math.floor(sorted.length / 2);
   return sorted.length % 2 === 1 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2;
@@ -46,19 +46,57 @@ function median(values) {
 
 function measure<T>(fn: () => T, { before }: { before?: (i: number) => void } = {}): { ms: number; result: T } {
   const times: number[] = [];
-  let last: T;
+  const results: T[] = [];
   for (let i = 0; i < RUNS; i++) {
     if (before) before(i);
     const t0 = performance.now();
-    last = fn();
+    results.push(fn());
     times.push(performance.now() - t0);
   }
-  return { ms: median(times), result: last };
+  return { ms: median(times), result: results[results.length - 1] };
+}
+
+interface DomEl {
+  id: string;
+  innerHTML: string;
+  value: string;
+  textContent: string;
+  hidden: boolean;
+  disabled: boolean;
+  scrollTop: number;
+  scrollLeft: number;
+  dataset: Record<string, unknown>;
+  classList: {
+    _s: Set<string>;
+    add(c: string): void;
+    remove(c: string): void;
+    toggle(c: string, f?: boolean): void;
+    contains(c: string): boolean;
+  };
+  setAttribute(k: string, v: unknown): void;
+  addEventListener(): void;
+  focus(): void;
+  querySelector(): null;
+  [key: string]: unknown;
+}
+
+interface UiBank {
+  setTab(tab: string): void;
+  setLearnData(data: unknown): void;
+  sidebarHtml(): string;
+  learnDayHtml(data: unknown): unknown;
+}
+
+interface BenchWindow {
+  orca: { plugin: { request: () => Promise<unknown>; on(): void }; storage: { get: () => Promise<unknown>; set: () => Promise<void>; onDidChange(): void } };
+  setTimeout: () => number;
+  clearTimeout: () => void;
+  Bank?: UiBank;
 }
 
 function makeDom() {
-  const els = new Map();
-  const el = id => {
+  const els = new Map<string, DomEl>();
+  const el = (id: string): DomEl | undefined => {
     if (!els.has(id)) {
       els.set(id, {
         id,
@@ -71,7 +109,7 @@ function makeDom() {
         scrollLeft: 0,
         dataset: {},
         classList: {
-          _s: new Set(),
+          _s: new Set<string>(),
           add(c) { this._s.add(c); },
           remove(c) { this._s.delete(c); },
           toggle(c, f) {
@@ -95,7 +133,7 @@ function makeDom() {
     title: '',
     activeElement: null,
     documentElement: { dataset: {}, toggleAttribute() {} },
-    querySelector: s => (s.startsWith('#') ? el(s) : null),
+    querySelector: (s: string) => (s.startsWith('#') ? el(s) : null),
     querySelectorAll: () => [],
     addEventListener() {},
   };
@@ -107,12 +145,14 @@ function loadSidebarVm() {
     plugin: { request: async () => ({}), on() {} },
     storage: { get: async () => null, set: async () => {}, onDidChange() {} },
   };
-  const window = { orca, setTimeout: () => 0, clearTimeout: () => {} };
+  const window: BenchWindow = { orca, setTimeout: () => 0, clearTimeout: () => {} };
   const context = vm.createContext({ window, document, setTimeout: window.setTimeout, clearTimeout: window.clearTimeout });
   for (const name of ['base.js', 'state.js', 'theme.js', 'sidebar.js']) {
     vm.runInContext(readFileSync(new URL(`../plugin/ui/${name}`, import.meta.url), 'utf8'), context, { filename: name });
   }
-  return (window as any).Bank;
+  const Bank = window.Bank;
+  if (!Bank) throw new Error('sidebar ui did not define Bank');
+  return Bank;
 }
 
 function loadLearnReaderVm() {
@@ -121,12 +161,14 @@ function loadLearnReaderVm() {
     plugin: { request: async () => ({}), on() {} },
     storage: { get: async () => null, set: async () => {}, onDidChange() {} },
   };
-  const window = { orca, setTimeout: () => 0, clearTimeout: () => {} };
+  const window: BenchWindow = { orca, setTimeout: () => 0, clearTimeout: () => {} };
   const context = vm.createContext({ window, document, setTimeout: window.setTimeout, clearTimeout: window.clearTimeout });
   for (const name of ['base.js', 'learn-reader.js']) {
     vm.runInContext(readFileSync(new URL(`../plugin/ui/${name}`, import.meta.url), 'utf8'), context, { filename: name });
   }
-  return (window as any).Bank;
+  const Bank = window.Bank;
+  if (!Bank) throw new Error('learn reader ui did not define Bank');
+  return Bank;
 }
 
 function seedSyntheticBank() {
@@ -199,7 +241,7 @@ function seedSyntheticBank() {
   return { busyDay, totalLines };
 }
 
-function byteLen(value) {
+function byteLen(value: unknown) {
   return Buffer.byteLength(typeof value === 'string' ? value : JSON.stringify(value), 'utf8');
 }
 

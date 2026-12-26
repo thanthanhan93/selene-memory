@@ -5,16 +5,17 @@ import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { homedir } from 'node:os';
 import { pathToFileURL } from 'node:url';
+import type { CheckResult, HookEvent } from '../tool-cap-block/caps.ts';
 
 const HERE = fileURLToPath(new URL('.', import.meta.url));
 const repoFW = resolve(HERE, '../../..');
 const FW = process.env.BANK_FRAMEWORK || (existsSync(join(repoFW, 'bin/bank.ts')) ? repoFW : join(homedir(), '.config/luna-bank/framework'));
-const load = rel => import(pathToFileURL(join(FW, rel)).href);
+const load = (rel: string) => import(pathToFileURL(join(FW, rel)).href);
 const { tmp } = await load('bin/testkit.ts');
 const { runFixtures } = await load('bin/feature/guard/guard-check.ts');
 const ENV = 'BANK_TOOL_CAP_TABLE';
 
-const run = async (event, dir, table?: string) => {
+const run = async (event: HookEvent, dir: string, table?: string): Promise<CheckResult> => {
   const old = process.env[ENV];
   if (table === undefined) delete process.env[ENV]; else process.env[ENV] = table;
   try {
@@ -23,7 +24,7 @@ const run = async (event, dir, table?: string) => {
     if (old === undefined) delete process.env[ENV]; else process.env[ENV] = old;
   }
 };
-const ev = (agent_id, agent_type, tool_name = 'Read') => ({
+const ev = (agent_id: string, agent_type: string | undefined, tool_name = 'Read'): HookEvent => ({
   hook_event_name: 'PostToolUse', session_id: 's1', ...(agent_id ? { agent_id } : {}),
   ...(agent_type ? { agent_type } : {}), tool_name, tool_input: { command: 'ls' },
 });
@@ -36,14 +37,14 @@ test('fixtures pass', async () => {
 test('sequence: warns once at 80 percent per agent_id, leaves a marker', async () => {
   const dir = tmp(), t = '{"probe":10}';
   const fires = [];
-  let detail;
+  let detail: string | undefined;
   for (let i = 1; i <= 12; i++) {
     const r = await run(ev('a1', 'probe'), dir, t);
     fires.push(r.fire);
     if (r.fire) detail = r.detail;
   }
   assert.deepEqual(fires, [...Array(7).fill(false), true, false, false, false, false]);
-  assert.match(detail, /8\/10/);
+  assert.match(detail ?? '', /8\/10/);
   assert.equal(existsSync(join(dir, 'warned-a1')), true);
   for (let i = 1; i < 8; i++) assert.equal((await run(ev('a2', 'probe'), dir, t)).fire, false, `a2 call ${i}`);
   assert.equal((await run(ev('a2', 'probe'), dir, t)).fire, true);

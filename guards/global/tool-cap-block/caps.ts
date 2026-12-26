@@ -58,10 +58,15 @@ const readsFile = ({ words: [head, ...args], text, inert, stdin }: Command): boo
 export const isRead = (event: HookEvent): boolean => ['Read', 'Grep'].includes(event.tool_name || '')
   || (event.tool_name === 'Bash' && commandsIn(event.tool_input?.command || '', event.cwd || process.cwd()).some(readsFile));
 
+const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
+
 export const capFor = (type?: string): number => {
   const keys = type ? [type, type.slice(type.lastIndexOf(':') + 1)] : [];
   let env: Record<string, unknown> = {};
-  try { env = JSON.parse(process.env.BANK_TOOL_CAP_TABLE) || {}; } catch {}
+  try {
+    const parsed: unknown = JSON.parse(process.env.BANK_TOOL_CAP_TABLE ?? '');
+    if (isRecord(parsed)) env = parsed;
+  } catch {}
   for (const table of [env, CAPS]) for (const k of keys) {
     const value = table[k];
     if (valid(value)) return value;
