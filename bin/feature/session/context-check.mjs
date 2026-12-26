@@ -4,11 +4,10 @@ import { join } from 'node:path';
 import { BANK } from '../../infra/roots.mjs';
 import { project } from '../../infra/git.mjs';
 import { say, stopBlock } from '../../infra/hook.mjs';
-import { botRoleFromCwd, isValidHandle, isWorkerRole, markWorkerSession, orcaTerminalHandle, readRoleEntry, readSessionRoles, writeRoleEntry } from '../../entity/role-map.mjs';
+import { botRoleFromCwd, isValidHandle, isWorkerRole, markWorkerSession, orcaTerminalHandle, parseLeadKickoff, readRoleEntry, readSessionRoles, writeRoleEntry } from '../../entity/role-map.mjs';
 import { cfg } from '../../infra/config.mjs';
 const CTX_TAIL = 1 << 20;
 const TURN_EVENTS = new Set(['UserPromptSubmit', 'opencode']);
-const LEAD_KICKOFF_RE = /^[ \t]*(?:\/lead(?:\s|$)|read\s+\S*prompts\/commands\/lead\/SKILL\.md\b)/im;
 const COMPACT_NOTE = 'Leave out of the summary any context size or token count and any advice to run /handoff or /compact taken from a "Context <N>k tokens" warning: it measured the context before this compaction.\n';
 /** @param {number} k */
 const leadMessage = k => `Context ${k}k tokens, past the lead limit. HANDOFF REQUIRED. Do not start a new unit or compact. Finish only the unit already in progress, if any. Then follow "Handoff at context limit" in prompts/commands/lead/SKILL.md and wait for the coordinator to replace you.`;
@@ -50,7 +49,7 @@ function collect(h, out) {
   const turn = TURN_EVENTS.has(/** @type {string} */ (h.hook_event_name));
   const sessionRole = h.session_id ? readSessionRoles(BANK).get(h.session_id) : undefined;
   let lead = entry?.role === 'lead' || sessionRole === 'lead';
-  if (!lead && turn && typeof h.prompt === 'string' && LEAD_KICKOFF_RE.test(h.prompt)) {
+  if (!lead && turn && typeof h.prompt === 'string' && parseLeadKickoff(h.prompt) !== null) {
     lead = true;
     if (h.session_id) markWorkerSession(h.session_id, BANK, 'lead');
     if (handle && !entry && isValidHandle(handle) && existsSync(BANK)) writeRoleEntry(handle, 'lead', { bank: BANK });

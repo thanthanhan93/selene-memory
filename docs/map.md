@@ -77,7 +77,7 @@ Behaviour is in `bin/`; the adapters and the Orca plugin are front ends to it.
 - A hook added for one CLI does not reach the other two; the session context list is repeated in `hooks.json` and both adapters.
 - `bank sync` commits every file in `<bank>` except secret hits and ignored paths; put local state under `.cache/` through `initCacheDir`.
 - Guards fail open: a broken guard blocks nothing and is noted at most once per session; check the `errors` column of `bank guard list`.
-- Prompt paths and report lines are parsed: `prompts/commands/lead/SKILL.md`, `/lead <id>`, `prompts/agents/<role>.md` (`roleFromSpec`, `LEAD_KICKOFF_RE`), `VERDICT:`/`REVIEWED:` (`parseReportFields`). Renaming one drops role or review rows silently.
+- Prompt paths and report lines are parsed: `prompts/commands/lead/SKILL.md`, `/lead <id>`, `prompts/agents/<role>.md` (`roleFromSpec`, `parseLeadKickoff`), `VERDICT:`/`REVIEWED:` (`parseReportFields`). Renaming one drops role or review rows silently.
 - `bank context` truncates the `glossary`, `protocol` and `rules` outputs, and Claude's subagent block, at 10000 chars or `context.slice_max_chars`, whichever is lower.
 - `bank check` fails on a `prompts/protocol/*.md` file named in neither `prompts/group-protocol.md` nor `CLAUDE.md` (`backlog.md` excepted), and on a model name outside the `Models` table in role, pstack or dispatch prompts.
 - The opencode session-handle file is written by `adapters/opencode/session-handle/tui.js` and read by both `adapters/opencode/bank.js` and `bin/entity/role-map.mjs`, each with its own path code.

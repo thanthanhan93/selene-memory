@@ -258,12 +258,12 @@ export async function workerStates(proj, { bank = BANK, orca = orcaJsonAsync, it
 
   const { sessions, rootByMember } = foldFollowUpChains(records, metaByDispatch);
   const out = new Map();
-  /** @type {Map<string, { state: string, liveness: string, children: Array<{ state: string, liveness: string }> }>} */
+  /** @type {Map<string, { state: string, liveness: string, children: Array<{ kind: 'orca' | 'subagent', state: string, liveness: string }> }>} */
   const leadsById = new Map();
 
   for (const session of sessions.values()) {
     if (session._depth === 1 && session._itemId) {
-      const lead = { state: session.state, liveness: session.liveness, children: /** @type {Array<{ state: string, liveness: string }>} */ ([]) };
+      const lead = { state: session.state, liveness: session.liveness, children: /** @type {Array<{ kind: 'orca' | 'subagent', state: string, liveness: string }>} */ ([]) };
       leadsById.set(session.dispatchId, lead);
       let entry = out.get(session._itemId);
       if (!entry) out.set(session._itemId, entry = { leads: [] });
@@ -286,10 +286,10 @@ export async function workerStates(proj, { bank = BANK, orca = orcaJsonAsync, it
   for (const session of sessions.values()) {
     if (session._depth <= 1) continue;
     const lead = boxLeadOf(session);
-    if (lead) lead.children.push({ state: session.state, liveness: session.liveness });
+    if (lead) lead.children.push({ kind: 'orca', state: session.state, liveness: session.liveness });
   }
 
-  /** @type {Map<string, { state: string, liveness: string, children: Array<{ state: string, liveness: string }> }>} */
+  /** @type {Map<string, { state: string, liveness: string, children: Array<{ kind: 'orca' | 'subagent', state: string, liveness: string }> }>} */
   const leadByTerminal = new Map();
   for (const { w } of records) {
     const rootId = rootByMember.get(w.dispatchId) || w.dispatchId;
@@ -341,18 +341,18 @@ export async function workerStates(proj, { bank = BANK, orca = orcaJsonAsync, it
     const leadLive = !TERMINAL_STATES.has(lead.state) && lead.liveness === 'live';
     if (done) {
       const doneStatus = String(done.meta?.status || 'stopped');
-      lead.children.push({ state: doneStatus === 'failed' ? 'failed' : 'succeeded', liveness: 'dead' });
+      lead.children.push({ kind: 'subagent', state: doneStatus === 'failed' ? 'failed' : 'succeeded', liveness: 'dead' });
     } else if (leadLive) {
-      lead.children.push({ state: 'running', liveness: 'live' });
+      lead.children.push({ kind: 'subagent', state: 'running', liveness: 'live' });
     } else {
-      lead.children.push({ state: 'stopped', liveness: 'dead' });
+      lead.children.push({ kind: 'subagent', state: 'stopped', liveness: 'dead' });
     }
   }
 
   return out;
 }
 
-/** @param {{ leads?: Array<{ state?: string, liveness?: string, children?: Array<{ state?: string, liveness?: string }> }> } | null | undefined} summary @param {string} status @returns {string[]} */
+/** @param {{ leads?: Array<{ state?: string, liveness?: string, children?: Array<{ kind?: string, state?: string, liveness?: string }> }> } | null | undefined} summary @param {string} status @returns {string[]} */
 export function workerFlags(summary, status) {
   if (status !== 'running' || !summary) return [];
   const leads = summary.leads || [];
@@ -365,7 +365,7 @@ export function workerFlags(summary, status) {
     if (l.liveness === 'live') anyLive = true;
     for (const c of l.children || []) {
       if (c.liveness === 'live') anyLive = true;
-      if (c.state === 'failed' || c.state === 'stopped') deadChildren++;
+      if (c.kind === 'orca' && (c.state === 'failed' || c.state === 'stopped')) deadChildren++;
     }
   }
   if (deadChildren > 0) flags.push(`${deadChildren} worker dead`);

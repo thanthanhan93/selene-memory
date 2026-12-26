@@ -155,6 +155,15 @@
             "timeout": 10
           }
         ]
+      },
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node \"${BANK_FRAMEWORK:-$HOME/.config/luna-bank/framework}/bin/bank.mjs\" ledger-hook --cli=claude",
+            "timeout": 10
+          }
+        ]
       }
     ],
     "Stop": [

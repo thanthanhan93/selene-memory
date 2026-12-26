@@ -98,6 +98,23 @@ function readChildReport(input) {
   return lastSendMessage || lastContent;
 }
 
+function readChildPrompt(input) {
+  const file = findTranscript(input, { preferFull: true });
+  if (!file) return '';
+  try {
+    const raw = readFileSync(file, 'utf8');
+    for (const line of raw.split('\n')) {
+      if (!line.includes('SYSTEM_MESSAGE')) continue;
+      const rec = parse(line);
+      if (rec?.type !== 'SYSTEM_MESSAGE' || typeof rec.content !== 'string') continue;
+      if (!rec.content.includes('[Message]')) continue;
+      const m = rec.content.match(/content=([\s\S]*?)\s*<\/SYSTEM_MESSAGE>/);
+      if (m && m[1].trim()) return m[1];
+    }
+  } catch {}
+  return '';
+}
+
 function hasUserInput(input) {
   const file = findTranscript(input);
   if (!file) return false;
@@ -214,6 +231,7 @@ const HANDLERS = {
     if (input.invocationNum !== 0) return null;
     const replies = (await Promise.all([
       isChild(input) ? '' : run('context-check'),
+      isChild(input) ? '' : run('ledger-hook', '--cli', 'agy'),
       run('guard', 'run', 'prompt-submit', '--cli', 'agy'),
     ])).map(parse);
     const blocked = replies.find(r => r.decision === 'block');
@@ -242,6 +260,8 @@ const HANDLERS = {
       if (info?.agent) ev.agent_type = info.agent;
       const report = readChildReport(input);
       if (report) ev.last_assistant_message = report;
+      const prompt = readChildPrompt(input);
+      if (prompt) ev.prompt = prompt;
       await run('ledger-hook', '--cli', 'agy');
       return null;
     }

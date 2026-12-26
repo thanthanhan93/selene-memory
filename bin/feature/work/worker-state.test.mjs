@@ -4,6 +4,7 @@ import { mkdirSync, writeFileSync, chmodSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmp, put, mkrepo, mkbank, spawnBank } from '../../testkit.mjs';
 import { workerStates, workerFlags } from './worker-state.mjs';
+import { appendAction } from '../../entity/action-ledger.mjs';
 import { linkText } from '../../entity/backlog.mjs';
 
 const SHOW = {
@@ -92,6 +93,28 @@ test('workerStates with a dead child reports N worker dead while a live lead sta
   assert.equal(lead.children?.length, 1);
   assert.equal(lead.children?.[0].state, 'failed');
   assert.deepEqual(workerFlags(ws.get('item-1'), 'running'), ['1 worker dead']);
+});
+
+test('workerStates: a failed subagent child does not count as a dead worker; Orca dead children still do', async () => {
+  const bank = tmp();
+  appendAction({
+    action: 'dispatch', project: 'p', cli: 'claude', session: 'ses-parent', actor: 'term_lead', role: 'implementer', item: 'item-1', detail: '',
+    meta: { via: 'subagent', child_session: 'child-sub-1', dispatch_id: null },
+  }, { bank, now: new Date() });
+  appendAction({
+    action: 'unit:done', project: 'p', cli: 'claude', session: 'ses-parent', actor: 'term_lead', role: 'implementer', item: 'item-1', detail: '',
+    meta: { via: 'subagent', child_session: 'child-sub-1', dispatch_id: null, status: 'failed' },
+  }, { bank, now: new Date() });
+  const ws = await workerStates('p', {
+    bank,
+    orca: fakeOrca([leadWorker('running', 'live')]),
+    items: LEAD_ITEMS,
+  });
+  assert.ok(ws);
+  const lead = ws.get('item-1')?.leads[0];
+  assert.equal(lead.children?.length, 1);
+  assert.equal(lead.children?.[0].state, 'failed');
+  assert.deepEqual(workerFlags(ws.get('item-1'), 'running'), []);
 });
 
 test('workerStates with a succeeded lead and no live workers reports no live worker only', async () => {

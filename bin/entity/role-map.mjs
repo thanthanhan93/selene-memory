@@ -26,6 +26,35 @@ export const roleMode = role => (typeof role === 'string' && Object.hasOwn(ROLE_
 /** @param {any} role */
 export const isWorkerRole = role => roleMode(role) === 'worker';
 
+const LEAD_KICKOFF_RE = /^[ \t]*(?:\/lead(?:\s|$)|read\s+\S*prompts\/commands\/lead\/SKILL\.md\b)/im;
+const ACT_AS_RE = /prompts\/(?:agents\/([a-z0-9-]+)\.md|commands\/lead\/SKILL\.md)(?:(?!prompts\/(?:agents\/[a-z0-9-]+\.md|commands\/lead\/SKILL\.md))[^\n])*?\bact as that role\b/gim;
+const ROLE_MARKER_RE = /prompts\/commands\/lead\/SKILL\.md|^[ \t]*\/lead[ \t]+[a-z0-9][a-z0-9_-]*|prompts\/agents\/([a-z0-9-]+)\.md/gim;
+
+/** First token after a line-anchored `/lead` kickoff prompt, `''` for a kickoff naming the lead skill file, or `null` when the prompt is not a lead kickoff.
+ * @param {unknown} text @returns {string | null} */
+export function parseLeadKickoff(text) {
+  const s = String(text ?? '');
+  if (!LEAD_KICKOFF_RE.test(s)) return null;
+  return s.match(/^[ \t]*\/lead[ \t]+([^\s]+)/im)?.[1] || '';
+}
+
+/** Role a worker task spec names: the role file it says to act as, else its first lead marker (lead skill path, `/lead <id>`) or valid `prompts/agents/<role>.md`; `?` when none.
+ * @param {unknown} specText */
+export function roleFromSpec(specText) {
+  const s = String(specText ?? '');
+  for (const m of s.matchAll(ACT_AS_RE)) {
+    if (m[1] === undefined) return 'lead';
+    const role = m[1].toLowerCase();
+    if (roleMode(role)) return role;
+  }
+  for (const m of s.matchAll(ROLE_MARKER_RE)) {
+    if (m[1] === undefined) return 'lead';
+    const role = m[1].toLowerCase();
+    if (roleMode(role)) return role;
+  }
+  return '?';
+}
+
 const HANDLE_RE = /^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$/;
 /** @param {any} h */
 export const isValidHandle = h => typeof h === 'string' && HANDLE_RE.test(h);
@@ -79,7 +108,7 @@ export function writeRoleEntry(handle, role, { bank = BANK, now = Date.now(), it
   const mode = roleMode(role);
   if (!mode) throw new Error(`unknown role: ${String(role || '')}; use ${ROLES.join(' | ')}`);
   initCacheDir(bank);
-  const cleanItem = typeof item === 'string' ? item.trim() : '';
+  const cleanItem = (typeof item === 'string' ? item.trim() : '') || readRoleEntry(handle, bank)?.item || '';
   const entry = { handle, role, mode, ...(cleanItem ? { item: cleanItem } : {}), registeredAt: new Date(now).toISOString() };
   writeJson(roleEntryPath(handle, bank), entry);
   return entry;
