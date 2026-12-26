@@ -65,31 +65,45 @@ test('Stop: the hooks.json ledger-hook command records a top-level reviewer sess
   assert.equal(rows[0].meta.range, '1111111..2222222');
 });
 
-test('UserPromptSubmit: the hooks.json ledger-hook command records one lead row in a script, a loop and a background command', () => {
+test('bot worker-start in script, loop and background forms plus /lead prompt records exactly one lead row', () => {
   const commandsForPrompt = hooks.UserPromptSubmit.flatMap(g => g.hooks.map(h => h.command)).filter(c => /\bledger-hook\b/.test(c));
+  const commandsForPost = hooks.PostToolUse.flatMap(g => g.hooks.map(h => h.command)).filter(c => /\bledger-hook\b/.test(c));
   assert.equal(commandsForPrompt.length, 1);
+  assert.equal(commandsForPost.length, 1);
   const kickoff = 'Read ~/.config/luna-bank/framework/prompts/commands/lead/SKILL.md and act as that role.\n/lead feat-ledger cheap';
   for (const form of ['script', 'loop', 'background']) {
     const { root, bank, wt, proj, env } = ledgerSandbox(`claude-lead-${form}-`);
     const handle = `term_claude_lead_${form}`;
     const session = `ses_claude_lead_${form}`;
-    const input = JSON.stringify({ hook_event_name: 'UserPromptSubmit', session_id: session, cwd: wt, prompt: kickoff });
+    const workerStart = `orca orchestration worker-start --agent claude --worktree path:${wt} --spec ${JSON.stringify(kickoff)} --terminal ${handle} --json`;
+    const scriptFile = join(root, 'start-lead.sh');
+    writeFileSync(scriptFile, `#!/bin/sh\n${workerStart}\n`);
+    const command = form === 'script' ? `sh ${scriptFile}` : form === 'loop' ? `for i in 1; do ${workerStart}; done` : `${workerStart} &`;
     const runEnv = { ...env, MEMORY_BANK: bank, BANK_FRAMEWORK: ROOT, ORCA_TERMINAL_HANDLE: handle };
-    const command = commandsForPrompt[0];
-    let r;
-    if (form === 'script') {
-      const file = join(root, 'start-lead.sh');
-      writeFileSync(file, `#!/bin/sh\n${command}\n`);
-      r = spawnSync('/bin/sh', [file], { cwd: wt, env: runEnv, input, encoding: 'utf8' });
-    } else if (form === 'loop') {
-      r = spawnSync('/bin/sh', ['-c', `for i in 1; do ${command}; done`], { cwd: wt, env: runEnv, input, encoding: 'utf8' });
-    } else {
-      const eventFile = join(root, 'prompt-event.json');
-      writeFileSync(eventFile, input);
-      r = spawnSync('/bin/sh', ['-c', `${command} < "$1" & wait`, 'sh', eventFile], { cwd: wt, env: runEnv, encoding: 'utf8' });
-    }
-    assert.equal(r.status, 0, r.stderr);
-    const leads = readLedger(bank, proj).filter(row => row.action === 'lead');
+    const post = spawnSync('/bin/sh', ['-c', commandsForPost[0]], {
+      cwd: wt,
+      env: runEnv,
+      input: JSON.stringify({
+        hook_event_name: 'PostToolUse',
+        session_id: `ses_bot_${form}`,
+        cwd: wt,
+        tool_name: 'Bash',
+        tool_input: { command },
+        tool_response: JSON.stringify({ ok: true, result: { dispatchId: `ctx_claude_${form}`, terminal: handle } }),
+      }),
+      encoding: 'utf8',
+    });
+    assert.equal(post.status, 0, post.stderr);
+    assert.equal(readLedger(bank, proj).filter(row => row.action === 'lead').length, 0, `${form}: worker-start writes no lead row`);
+    const prompt = spawnSync('/bin/sh', ['-c', commandsForPrompt[0]], {
+      cwd: wt,
+      env: runEnv,
+      input: JSON.stringify({ hook_event_name: 'UserPromptSubmit', session_id: session, cwd: wt, prompt: kickoff }),
+      encoding: 'utf8',
+    });
+    assert.equal(prompt.status, 0, prompt.stderr);
+    const rows = readLedger(bank, proj);
+    const leads = rows.filter(row => row.action === 'lead');
     assert.equal(leads.length, 1, form);
     assert.equal(leads[0].cli, 'claude', form);
     assert.equal(leads[0].actor, handle, form);
@@ -98,6 +112,9 @@ test('UserPromptSubmit: the hooks.json ledger-hook command records one lead row 
     assert.equal(leads[0].item, 'feat-ledger', form);
     assert.equal(leads[0].detail, 'via=prompt', form);
     assert.deepEqual(leads[0].meta, { via: 'prompt' }, form);
+    const dispatchRows = rows.filter(row => row.action === 'dispatch');
+    assert.equal(dispatchRows.length, form === 'script' ? 0 : 1, form);
+    assert.ok(dispatchRows.every(row => row.role === 'lead'), form);
     assert.equal(readRoleEntry(handle, bank)?.role, 'lead', form);
     assert.equal(readRoleEntry(handle, bank)?.item, 'feat-ledger', form);
   }

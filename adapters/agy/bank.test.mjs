@@ -164,6 +164,62 @@ test('PreInvocation: a /lead kickoff records one lead row with cli, actor, sessi
   assert.equal(readRoleEntry(handle, bank)?.item, 'feat-ledger');
 });
 
+test('bot worker-start in script, loop and background forms plus /lead prompt records exactly one lead row', async () => {
+  const kickoff = 'Read ~/.config/luna-bank/framework/prompts/commands/lead/SKILL.md and act as that role.\n/lead feat-ledger cheap';
+  for (const form of ['script', 'loop', 'background']) {
+    const { root, bank, bin, wt, proj, env } = ledgerSandbox(`agy-lead-${form}-`);
+    const handle = `term_agy_lead_${form}`;
+    const botConv = `conv-agy-bot-${form}`;
+    const leadConv = `conv-agy-lead-${form}`;
+    const dispatchId = `ctx_agy_${form}`;
+    writeFileSync(join(bin, 'orca'), [
+      '#!/bin/sh',
+      'if [ "$1" = "orchestration" ] && [ "$2" = "worker-list" ]; then',
+      `  printf '%s' '${JSON.stringify({ ok: true, result: { workers: [{ dispatchId, state: 'ready', liveness: 'live', workspace: `w::${wt}`, terminal: handle }] } })}'`,
+      '  exit 0',
+      'fi',
+      'exit 1',
+      '',
+    ].join('\n'));
+    chmodSync(join(bin, 'orca'), 0o755);
+    const workerStart = `orca orchestration worker-start --agent claude --worktree path:${wt} --spec ${JSON.stringify(kickoff)} --terminal ${handle} --json`;
+    const scriptFile = join(root, 'start-lead.sh');
+    writeFileSync(scriptFile, `#!/bin/sh\n${workerStart}\n`);
+    const command = form === 'script' ? `sh ${scriptFile}` : form === 'loop' ? `for i in 1; do ${workerStart}; done` : `${workerStart} &`;
+    const runEnv = { ...env, ORCA_TERMINAL_HANDLE: handle };
+    await invoke(bank, {
+      hookEventName: 'PostToolUse',
+      conversationId: botConv,
+      cwd: wt,
+      toolCall: { name: 'run_command', args: { CommandLine: command } },
+    }, runEnv, wt);
+    assert.equal(readLedger(bank, proj).filter(r => r.action === 'lead').length, 0, `${form}: worker-start writes no lead row`);
+    await invoke(bank, {
+      hookEventName: 'PreInvocation',
+      invocationNum: 0,
+      conversationId: leadConv,
+      cwd: wt,
+      lastUserInput: kickoff,
+      continuationActive: false,
+    }, runEnv, wt);
+    const rows = readLedger(bank, proj);
+    const leads = rows.filter(r => r.action === 'lead');
+    assert.equal(leads.length, 1, form);
+    assert.equal(leads[0].cli, 'agy', form);
+    assert.equal(leads[0].actor, handle, form);
+    assert.equal(leads[0].session, leadConv, form);
+    assert.equal(leads[0].role, 'lead', form);
+    assert.equal(leads[0].item, 'feat-ledger', form);
+    assert.equal(leads[0].detail, 'via=prompt', form);
+    assert.deepEqual(leads[0].meta, { via: 'prompt' }, form);
+    const dispatchRows = rows.filter(r => r.action === 'dispatch');
+    assert.equal(dispatchRows.length, form === 'script' ? 0 : 1, form);
+    assert.ok(dispatchRows.every(r => r.role === 'lead'), form);
+    assert.equal(readRoleEntry(handle, bank)?.role, 'lead', form);
+    assert.equal(readRoleEntry(handle, bank)?.item, 'feat-ledger', form);
+  }
+});
+
 test('PostToolUse invoke_subagent without a model records inherit', async () => {
   const { bank, wt, proj, env } = ledgerSandbox('agy-model-');
   const event = {

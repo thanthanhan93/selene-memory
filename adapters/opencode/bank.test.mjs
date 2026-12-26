@@ -362,3 +362,48 @@ test('prompt hook: a /lead kickoff records one lead row with cli, actor, session
     await p.dispose();
   });
 });
+
+test('bot worker-start in script, loop and background forms plus /lead prompt records exactly one lead row', async () => {
+  const kickoff = 'Read ~/.config/luna-bank/framework/prompts/commands/lead/SKILL.md and act as that role.\n/lead feat-ledger cheap';
+  for (const form of ['script', 'loop', 'background']) {
+    const { root, bank, wt, proj, env } = ledgerSandbox(`oc-lead-${form}-`);
+    const handle = `term_oc_lead_${form}`;
+    const botSid = `ses_oc_bot_${form}`;
+    const leadSid = `ses_oc_lead_${form}`;
+    const workerStart = `orca orchestration worker-start --agent claude --worktree path:${wt} --spec ${JSON.stringify(kickoff)} --terminal ${handle} --json`;
+    const scriptFile = join(root, 'start-lead.sh');
+    writeFileSync(scriptFile, `#!/bin/sh\n${workerStart}\n`);
+    const command = form === 'script' ? `sh ${scriptFile}` : form === 'loop' ? `for i in 1; do ${workerStart}; done` : `${workerStart} &`;
+    await withEnv({ ...env, MEMORY_BANK: bank, ORCA_TERMINAL_HANDLE: handle, BANK_DISPATCH: '' }, async () => {
+      const p = await loadPlugin({
+        directory: wt,
+        get: async () => ({ ...fx('session.get'), location: { directory: wt }, agent: 'build' }),
+      });
+      await p.tools['execute.after']({
+        tool: 'bash',
+        sessionID: botSid,
+        input: { command },
+        status: 'completed',
+        result: { content: [{ type: 'text', text: JSON.stringify({ ok: true, result: { dispatchId: `ctx_oc_${form}`, terminal: handle } }) }] },
+      });
+      assert.equal(readLedger(bank, proj).filter(r => r.action === 'lead').length, 0, `${form}: worker-start writes no lead row`);
+      await p.hooks.prompt({ sessionID: leadSid, prompt: { text: kickoff } });
+      const rows = readLedger(bank, proj);
+      const leads = rows.filter(r => r.action === 'lead');
+      assert.equal(leads.length, 1, form);
+      assert.equal(leads[0].cli, 'opencode', form);
+      assert.equal(leads[0].actor, handle, form);
+      assert.equal(leads[0].session, leadSid, form);
+      assert.equal(leads[0].role, 'lead', form);
+      assert.equal(leads[0].item, 'feat-ledger', form);
+      assert.equal(leads[0].detail, 'via=prompt', form);
+      assert.deepEqual(leads[0].meta, { via: 'prompt' }, form);
+      const dispatchRows = rows.filter(r => r.action === 'dispatch');
+      assert.equal(dispatchRows.length, form === 'script' ? 0 : 1, form);
+      assert.ok(dispatchRows.every(r => r.role === 'lead'), form);
+      assert.equal(readRoleEntry(handle, bank)?.role, 'lead', form);
+      assert.equal(readRoleEntry(handle, bank)?.item, 'feat-ledger', form);
+      await p.dispose();
+    });
+  }
+});
