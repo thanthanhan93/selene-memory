@@ -5,16 +5,17 @@ import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { homedir } from 'node:os';
 import { pathToFileURL } from 'node:url';
+import type { CheckResult, GuardCtx, HookEvent } from './caps.ts';
 
 const HERE = fileURLToPath(new URL('.', import.meta.url));
 const repoFW = resolve(HERE, '../../..');
 const FW = process.env.BANK_FRAMEWORK || (existsSync(join(repoFW, 'bin/bank.ts')) ? repoFW : join(homedir(), '.config/luna-bank/framework'));
-const load = rel => import(pathToFileURL(join(FW, rel)).href);
+const load = (rel: string) => import(pathToFileURL(join(FW, rel)).href);
 const { tmp } = await load('bin/testkit.ts');
 const { runFixtures } = await load('bin/feature/guard/guard-check.ts');
 const ENV = 'BANK_TOOL_CAP_TABLE';
 
-const run = async (event, dir, table?: string) => {
+const run = async (event: HookEvent, dir: string, table?: string): Promise<CheckResult> => {
   const old = process.env[ENV];
   if (table === undefined) delete process.env[ENV]; else process.env[ENV] = table;
   try {
@@ -23,7 +24,7 @@ const run = async (event, dir, table?: string) => {
     if (old === undefined) delete process.env[ENV]; else process.env[ENV] = old;
   }
 };
-const ev = (agent_id, agent_type, tool_name = 'Read') => ({
+const ev = (agent_id: string, agent_type: string | undefined, tool_name = 'Read'): HookEvent => ({
   hook_event_name: 'PreToolUse', session_id: 's1', ...(agent_id ? { agent_id } : {}),
   ...(agent_type ? { agent_type } : {}), tool_name, tool_input: { command: 'ls' },
 });
@@ -98,7 +99,7 @@ test('read commands count and Edit remains allowed after cap', async () => {
 
 test('a Bash command counts when it reads a file, not when it writes one, filters a pipe or mentions a reader', async () => {
   const { isRead } = await import('./caps.ts');
-  const counts = command => isRead({ tool_name: 'Bash', tool_input: { command } });
+  const counts = (command: string) => isRead({ tool_name: 'Bash', tool_input: { command } });
   for (const c of [
     'cat file', 'grep x file', 'rg x', 'grep -rn x', 'cd d && cat file', 'ls\ncat file', '(cat file)', 'cat a b > c', 'cat < file', 'cat file | grep x', 'ls | grep x file',
     'ls | grep -e x file', 'ls | xargs grep x', 'ls | xargs cat', 'timeout 5 cat file', 'x=$(cat file)', 'echo "$(cat file)"', 'for f in a; do cat "$f"; done',

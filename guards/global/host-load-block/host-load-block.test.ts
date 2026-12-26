@@ -8,7 +8,7 @@ import { homedir, tmpdir } from 'node:os';
 const HERE = fileURLToPath(new URL('.', import.meta.url));
 const repoFW = resolve(HERE, '../../..');
 const FW = process.env.BANK_FRAMEWORK || (existsSync(join(repoFW, 'bin/bank.ts')) ? repoFW : join(homedir(), '.config/luna-bank/framework'));
-const load = rel => import(pathToFileURL(join(FW, rel)).href);
+const load = (rel: string) => import(pathToFileURL(join(FW, rel)).href);
 const { parse } = await load('bin/infra/frontmatter.ts');
 const { runFixtures, decide } = await load('bin/feature/guard/guard-check.ts');
 
@@ -26,7 +26,7 @@ test('blocks a command that runs a script file holding a busy loop, directly or 
   writeFileSync(join(dir, 'burn.mjs'), `${busyLoop}\n`);
   writeFileSync(join(dir, 'run-burn.sh'), 'node ./burn.mjs\n');
   writeFileSync(join(dir, 'ok.mjs'), 'console.log(1);\n');
-  const ev = command => ({ hook_event_name: 'PreToolUse', session_id: 's1', cwd: dir, tool_name: 'Bash', tool_input: { command } });
+  const ev = (command: string) => ({ hook_event_name: 'PreToolUse', session_id: 's1', cwd: dir, tool_name: 'Bash', tool_input: { command } });
   assert.equal((await decide(guard, ev('node ./burn.mjs'))).fire, true);
   assert.equal((await decide(guard, ev('sh ./run-burn.sh'))).fire, true);
   assert.equal((await decide(guard, ev('node ./ok.mjs'))).fire, false);
@@ -36,8 +36,8 @@ test('blocks a line that writes a burning file and then runs a program, whatever
   const dir = mkdtempSync(join(tmpdir(), 'host-load-block-'));
   const loop = ['for', '(;;)', '{}'].join(''), shLoop = ['while true', 'do :', 'done'].join('; ');
   writeFileSync(join(dir, 'burn.mjs'), `${loop}\n`);
-  const fired = async command => (await decide(guard, { hook_event_name: 'PreToolUse', session_id: 's1', cwd: dir, tool_name: 'Bash', tool_input: { command } })).fire;
-  const write = (file, text) => `cat > ${file} <<'EOF'\n${text}\nEOF\n`;
+  const fired = async (command: string) => (await decide(guard, { hook_event_name: 'PreToolUse', session_id: 's1', cwd: dir, tool_name: 'Bash', tool_input: { command } })).fire;
+  const write = (file: string, text: string) => `cat > ${file} <<'EOF'\n${text}\nEOF\n`;
   for (const c of [
     write('b.test.mjs', loop) + 'node --test', write('b.test.mjs', loop) + 'npm test', write('index.js', loop) + 'node .', write('b.js', loop) + 'node b',
     write('b.js', loop) + 'node -e "require(\'./b.js\')"', write('d/b.sh', shLoop) + 'bash d/*.sh', write('Makefile', `x:\n\t${shLoop}`) + 'make x', write('Makefile', `x:\n\t${shLoop}`) + 'make',
@@ -50,7 +50,7 @@ test('allows a command that only parses a script; blocks one that also runs it',
   const dir = mkdtempSync(join(tmpdir(), 'host-load-block-'));
   writeFileSync(join(dir, 'burn.mjs'), `${['for', '(;;)', '{}'].join('')}\n`);
   writeFileSync(join(dir, 'ok.mjs'), 'console.log(1);\n');
-  const fired = async command => (await decide(guard, { hook_event_name: 'PreToolUse', session_id: 's1', cwd: dir, tool_name: 'Bash', tool_input: { command } })).fire;
+  const fired = async (command: string) => (await decide(guard, { hook_event_name: 'PreToolUse', session_id: 's1', cwd: dir, tool_name: 'Bash', tool_input: { command } })).fire;
   for (const c of [
     'node --check burn.mjs', 'node --check ./burn.mjs && echo ok', 'node -c burn.mjs', 'timeout 5 node --check burn.mjs', 'bash -n burn.mjs', 'sh -n ./burn.mjs', 'python3 -m json.tool burn.mjs', 'python3 -m json.tool ./burn.mjs | head -3',
   ]) assert.equal(await fired(c), false, c);
@@ -68,7 +68,7 @@ test('blocks a script or text that burns only when the command runs it', async (
   writeFileSync(join(dir, 'burn.py'), `import os\n${pyLoop.replace(': ', ':\n    ')}\n`);
   writeFileSync(join(dir, 'burn.sh'), `${shLoop}\n`);
   writeFileSync(join(dir, 'ok.mjs'), 'console.log(1);\n');
-  const fired = async (command, cwd = dir) => (await decide(guard, { hook_event_name: 'PreToolUse', session_id: 's1', cwd, tool_name: 'Bash', tool_input: { command } })).fire;
+  const fired = async (command: string, cwd = dir) => (await decide(guard, { hook_event_name: 'PreToolUse', session_id: 's1', cwd, tool_name: 'Bash', tool_input: { command } })).fire;
   for (const c of [
     'node burn.mjs', 'python3 burn.py', 'python3 -u ./burn.py', 'bash burn.sh', '. burn.sh', './burn.sh',
     'timeout 5 node burn.mjs', 'nohup node burn.mjs &', 'A=1 node burn.mjs', 'ls\nnode burn.mjs', '(node burn.mjs)', 'for i in 1 2; do node burn.mjs & done',
@@ -93,7 +93,7 @@ test('finds a script in the hook working directory when the command moved to an 
   const root = mkdtempSync(join(tmpdir(), 'host-load-block-'));
   mkdirSync(join(root, 'd'));
   writeFileSync(join(root, 'burn.mjs'), `${['for', '(;;)', '{}'].join('')}\n`);
-  const fired = async command => (await decide(guard, { hook_event_name: 'PreToolUse', session_id: 's1', cwd: root, tool_name: 'Bash', tool_input: { command } })).fire;
+  const fired = async (command: string) => (await decide(guard, { hook_event_name: 'PreToolUse', session_id: 's1', cwd: root, tool_name: 'Bash', tool_input: { command } })).fire;
   assert.equal(await fired('cd d && bash -c "cd .. && node ./burn.mjs"'), true);
   for (const c of ['cd d && cat ../burn.mjs', 'cd d && git add ../burn.mjs', 'cd d && rm ../burn.mjs', 'cd d && bash -c "cd .. && cat ./burn.mjs"', 'cd d && bash -c "cd .. && git add ./burn.mjs"', 'cd d && bash -c "cd .. && rm ./burn.mjs"'])
     assert.equal(await fired(c), false, c);

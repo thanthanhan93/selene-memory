@@ -4,6 +4,7 @@ import { existsSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { homedir } from 'node:os';
+import type { CheckResult, HookEvent } from '../tool-cap-block/caps.ts';
 
 const HERE = fileURLToPath(new URL('.', import.meta.url));
 const repoFW = resolve(HERE, '../../..');
@@ -11,13 +12,13 @@ const FW = process.env.BANK_FRAMEWORK || (existsSync(join(repoFW, 'bin/bank.ts')
 const { runFixtures } = await import(pathToFileURL(join(FW, 'bin/feature/guard/guard-check.ts')).href);
 const ENV = 'BANK_TOOL_CAP_TABLE';
 
-const run = async (event, table?: string) => {
+const run = async (event: HookEvent, table?: string): Promise<CheckResult> => {
   const old = process.env[ENV];
   if (table === undefined) delete process.env[ENV]; else process.env[ENV] = table;
   try { return (await import('./check.ts')).default(event); }
   finally { if (old === undefined) delete process.env[ENV]; else process.env[ENV] = old; }
 };
-const ev = (agent_id, agent_type) => ({ hook_event_name: 'SubagentStart', session_id: 's1', ...(agent_id ? { agent_id } : {}), ...(agent_type ? { agent_type } : {}) });
+const ev = (agent_id: string | null, agent_type: string | null): HookEvent => ({ hook_event_name: 'SubagentStart', session_id: 's1', ...(agent_id ? { agent_id } : {}), ...(agent_type ? { agent_type } : {}) });
 
 test('fixtures pass', async () => {
   const r = await runFixtures({ id: 'tool-call-inject', scope: 'global', dir: HERE, fm: { event: 'subagent-start', effect: 'inject' } });
@@ -31,9 +32,9 @@ test('reviewer, thinker, pstack:poteto-agent, self and research are told their r
 });
 
 test('unknown type: default 120; env table overrides', async () => {
-  assert.match((await run(ev('a', 'mystery'))).detail, /Budget: 120 read calls /);
-  assert.match((await run(ev('a', 'external:mystery'))).detail, /Budget: 120 read calls /);
-  assert.match((await run(ev('a', 'mystery'), '{"mystery":9}')).detail, /Budget: 9 read calls /);
+  assert.match((await run(ev('a', 'mystery'))).detail ?? '', /Budget: 120 read calls /);
+  assert.match((await run(ev('a', 'external:mystery'))).detail ?? '', /Budget: 120 read calls /);
+  assert.match((await run(ev('a', 'mystery'), '{"mystery":9}')).detail ?? '', /Budget: 9 read calls /);
 });
 
 test('main session (no agent_id) never fires', async () => {
