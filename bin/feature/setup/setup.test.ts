@@ -192,6 +192,37 @@ test('setup installs a bank command that runs from the shell', () => {
   assert.match(h.stdout, /^\s+setup\s+install into Claude, opencode and agy$/m);
 });
 
+test('legacy bin/bank.mjs entry runs the CLI directly and through node', () => {
+  const home = setupTmp();
+  const env = claudeEnv(home);
+  const legacyEntry = join(ROOT_DIR, 'bin/bank.mjs');
+  const legacyLink = join(home, 'legacy-bank');
+  symlinkSync(legacyEntry, legacyLink);
+  assert.match(readFileSync(legacyEntry, 'utf8'), /^#!\/usr\/bin\/env node\n/);
+  for (const [label, r] of [
+    ['symlink direct', spawnSync(legacyLink, ['--help'], { env, encoding: 'utf8' })],
+    ['node', spawnSync(process.execPath, [legacyEntry, '--help'], { env, encoding: 'utf8' })],
+  ] as const) {
+    assert.equal(r.status, 0, `${label}: ${r.stdout}${r.stderr}${r.error?.message ?? ''}`);
+    assert.match(r.stdout, /^bank - memory and kanban for agents$/m);
+  }
+});
+
+test('setup relinks an old ~/.local/bin/bank link to this checkout bin/bank.mjs onto bin/bank.ts', () => {
+  const home = setupTmp();
+  seedPinnedPstack(home);
+  const linkPath = join(home, '.local/bin/bank');
+  mkdirSync(dirname(linkPath), { recursive: true });
+  symlinkSync(join(ROOT_DIR, 'bin/bank.mjs'), linkPath);
+  const env = claudeEnv(home);
+  const r = run(env, 'setup');
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  assert.match(r.stdout, /^relinked ~\/\.local\/bin\/bank /m);
+  assert.equal(readlinkSync(linkPath), join(ROOT_DIR, 'bin/bank.ts'));
+  const h = spawnSync(linkPath, ['--help'], { env, encoding: 'utf8' });
+  assert.equal(h.status, 0, h.stdout + h.stderr + (h.error?.message ?? ''));
+});
+
 /** @param {Array<[string, string]>} links */
 const seedLinks = links => {
   for (const [p, target] of links) {

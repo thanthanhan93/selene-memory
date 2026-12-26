@@ -72,6 +72,17 @@ function ownedFrameworkLink(path) {
   return Boolean(root) && (realOrSelf(root) !== ROOT || !existsSync(raw));
 }
 
+/** @param {string} path @param {string} target true when path links to a framework bin entry replaced by target in the same checkout */
+function legacyFrameworkEntryLink(path, target) {
+  const targetRoot = frameworkRootOf(target);
+  const raw = linkTargetOf(path);
+  if (!targetRoot || !raw) return false;
+  const rawRoot = frameworkRootOf(raw);
+  if (!rawRoot || realOrSelf(rawRoot) !== realOrSelf(targetRoot)) return false;
+  if (resolve(raw) === resolve(target)) return false;
+  return FRAMEWORK_BIN_ENTRIES.some(entry => resolve(raw) === join(rawRoot, 'bin', entry));
+}
+
 /** @param {string} target */
 export const commandLinkName = target => `${basename(dirname(target))}.md`;
 
@@ -173,7 +184,7 @@ function link(path, target, isDir = false) {
       rawMatches = same && readlinkSync(path) === target;
     } catch {}
     if (rawMatches) return say('ok', path, target);
-    if (st.isSymbolicLink() && (same || ownedFrameworkLink(path))) {
+    if (st.isSymbolicLink() && (same || ownedFrameworkLink(path) || legacyFrameworkEntryLink(path, target))) {
       if (dryMode) return say('would relink', path, target);
       unlinkSync(path);
       symlinkSync(target, path, process.platform === 'win32' && isDir ? 'junction' : undefined);
