@@ -26,3 +26,4 @@
 
 - Overwritten on each handoff of the session.
 - Three groups: **Settled** (decisions and finished work, as pointers), **Pending** (open items, running leads, unverified points) and **Next** (immediate actions, hard constraints, skills to use).
+- In **Next**, state the first action, where to look, and what result confirms it is done, so the receiving session can start without reading the old chat.
