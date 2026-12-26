@@ -1,23 +1,18 @@
-import { dayOf, describePath, readBankFile, rootOf } from './bank-list.mjs';
+import { dayOf, describePath, locatePath, readBankFile } from './bank-list.mjs';
 import { statSync } from 'node:fs';
 import { join } from 'node:path';
-import { BANK, inRoot } from '../../bin/infra/roots.mjs';
-import { safePath } from '../../bin/infra/fs.mjs';
+import { BANK } from '../../bin/infra/roots.mjs';
 import { cfg } from '../../bin/infra/config.mjs';
 import { invalid, maskedClip } from './clip.mjs';
 import { mask } from './mask.mjs';
 
-/** One file of `groups/` or `knowledge/`, read only, masked and clipped. Anything else, or a link that leaves its folder, is refused. */
+/** One file of `groups/`, `knowledge/` or bank-root `me.md`, read only, masked and clipped. Anything else, or a link that leaves its folder, is refused. */
 export function file(/** @type {unknown} */ input) {
   const a = /** @type {Record<string, unknown>} */ (input && typeof input === 'object' ? input : {});
   const d = describePath(a.path);
   if (!d) throw invalid('file: bad path');
-  const top = d.path.split('/')[0];
   let full;
-  try {
-    full = safePath(rootOf(top), d.path.slice(top.length + 1));
-    if (!full || !inRoot(rootOf(top), full) || !inRoot(BANK, full)) full = null;
-  } catch { full = null; }
+  try { full = locatePath(d.path); } catch { full = null; }
   if (!full) throw invalid('file: no such file');
   const { fm, body } = readBankFile(d.path);
   const isMd = d.path.endsWith('.md');

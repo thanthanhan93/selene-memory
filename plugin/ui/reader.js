@@ -24,7 +24,7 @@
   /** @param {string} d */
   const dmy = d => (d && d.length >= 10 ? `${d.slice(8, 10)}/${d.slice(5, 7)}/${d.slice(0, 4)}` : d || '');
   /** @param {any} f */
-  const fname = f => (f.kind === 'guide' ? 'Hướng dẫn chung' : f.kind === 'gfile' ? ({ inbox: 'Inbox', group: 'Repo và bot' }[/** @type {'inbox' | 'group'} */ (f.name)] || f.name) : f.name === 'overview' ? 'Tổng quan' : pretty(f.name));
+  const fname = f => (f.kind === 'me' ? 'Hồ sơ' : f.kind === 'guide' ? 'Hướng dẫn chung' : f.kind === 'gfile' ? ({ inbox: 'Inbox', group: 'Repo và bot' }[/** @type {'inbox' | 'group'} */ (f.name)] || f.name) : f.name === 'overview' ? 'Tổng quan' : pretty(f.name));
   /** @param {any} f */
   const typeOf = f => /** @type {'g' | 'h' | 'x' | 'k'} */ (TYPE[/** @type {'guide'} */ (f.kind)] || 'x');
   /** @param {'day'|'file'} mode @param {string} key */
@@ -90,7 +90,7 @@
       document.title = currentLearn.mode === 'day' ? `Học ${dmy(currentLearn.key)} | Bank` : `${currentLearn.key} | Học | Bank`;
       return;
     }
-    if (label) label.textContent = current ? `Bank / ${gLabel(current.group || '')}` : 'Bank';
+    if (label) label.textContent = current ? `Bank / ${current.kind === 'me' ? 'Hồ sơ' : gLabel(current.group || '')}` : 'Bank';
     if (main) main.innerHTML = current ? B.fileHtml(current) : '<p class="rempty">Chọn một file ở thanh Bank bên phải để đọc.</p>';
     document.title = current ? `${fname(current)} | Bank` : 'Bank';
   };

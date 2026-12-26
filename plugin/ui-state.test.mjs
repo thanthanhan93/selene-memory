@@ -32,19 +32,23 @@ function makeDom() {
   const readyIn = { scrollTop: 0, scrollLeft: 0 };
   const main = el('#main');
   main.querySelector = s => (s === '.cols' ? cols : s === '.col.ready .in' ? readyIn : null);
+  const listeners = new Map();
   const document = {
     title: '',
     activeElement: null,
     documentElement: { dataset: {}, toggleAttribute() {} },
     querySelector: s => (s === '[data-nav="back"]' ? el('__back') : s === '[data-nav="forward"]' ? el('__fwd') : s.startsWith('#') ? el(s) : null),
     querySelectorAll: () => [],
-    addEventListener: () => {},
+    addEventListener: (type, fn) => {
+      if (!listeners.has(type)) listeners.set(type, []);
+      listeners.get(type).push(fn);
+    },
   };
-  return { document, el, cols, readyIn };
+  return { document, el, cols, readyIn, listeners };
 }
 
 function boot(scripts, storageApi, requestImpl) {
-  const { document, el, cols, readyIn } = makeDom();
+  const { document, el, cols, readyIn, listeners } = makeDom();
   const window = {
     orca: {
       document: { get: async () => ({}) },
@@ -58,7 +62,7 @@ function boot(scripts, storageApi, requestImpl) {
   for (const name of scripts) {
     vm.runInContext(readFileSync(new URL(`./ui/${name}`, import.meta.url), 'utf8'), context, { filename: name });
   }
-  return { B: /** @type {any} */ (window).Bank, el, cols, readyIn };
+  return { B: /** @type {any} */ (window).Bank, el, cols, readyIn, listeners };
 }
 
 test('kanban waits for storage before first draw, restores every field, and clears missing ticket', async () => {
@@ -126,8 +130,35 @@ test('sidebar waits for storage before first draw and restores filter, search, o
   assert.equal(s.q, 'deploy');
   assert.deepEqual([...s.open], ['g:alpha', 's:alpha:howto']);
   assert.equal(s.current, 'groups/alpha/howto/deploy.md');
+  assert.equal(s.showDead, false);
   assert.equal(el('#slist').scrollTop, 140);
   assert.equal(el('#err').textContent, '');
+
+  const req2 = async name => {
+    if (name === 'files') return { rev: '1', pollMs: 60000, files: [{ path: 'knowledge/api/old.md', kind: 'knowledge', group: 'alpha', repo: 'api', name: 'old', date: '2026-01-01', summary: '', dead: true }] };
+    return {};
+  };
+  const booted = boot(['base.js', 'state.js', 'theme.js', 'sidebar.js'], st.api, req2);
+  await booted.B.ready;
+  for (const fn of booted.listeners.get('click') || []) fn({ target: { closest: () => ({ dataset: { deadToggle: '1' } }) } });
+  assert.equal(st.map.get('state:sidebar').showDead, true);
+});
+
+test('sidebar restores showDead from storage and persists toggling it off', async () => {
+  const st = makeStorage({
+    'state:sidebar': { showDead: true },
+  });
+  const req = async name => {
+    if (name === 'files') return { rev: '1', pollMs: 60000, files: [{ path: 'knowledge/api/old.md', kind: 'knowledge', group: 'alpha', repo: 'api', name: 'old', date: '2026-01-01', summary: '', dead: true }] };
+    return {};
+  };
+  const { B, el, listeners } = boot(['base.js', 'state.js', 'theme.js', 'sidebar.js'], st.api, req);
+  await B.ready;
+  assert.equal(B.getState().showDead, true);
+  assert.ok(el('#slist').innerHTML.includes('Ẩn note đã bỏ (1)'));
+  for (const fn of listeners.get('click') || []) fn({ target: { closest: () => ({ dataset: { deadToggle: '1' } }) } });
+  assert.equal(B.getState().showDead, false);
+  assert.equal(st.map.get('state:sidebar').showDead, false);
 });
 
 test('reader waits for storage before first draw, restores history/index/scroll, and clears missing file cleanly', async () => {

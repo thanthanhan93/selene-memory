@@ -24,14 +24,14 @@ function seed() {
   put('me.md', '# Me\n\nPrivate preferences.\n');
 }
 
-test('files lists only groups/ and knowledge/ with kind, group, repo, summary, when and dead flag', async () => {
+test('files lists groups/, knowledge/ and me.md with kind, group, repo, summary, when and dead flag', async () => {
   seed();
   const f = start();
   const out = await f.handlers.files({});
   const by = Object.fromEntries(out.files.map(x => [x.path, x]));
   assert.deepEqual(Object.keys(by).sort(), [
     'groups/team/group.json', 'groups/team/guide.md', 'groups/team/howto/planning.md', 'groups/team/howto/shipping.md', 'groups/team/inbox.jsonl',
-    'knowledge/alpha/old-fact.md', 'knowledge/alpha/overview.md', 'knowledge/global/style.md',
+    'knowledge/alpha/old-fact.md', 'knowledge/alpha/overview.md', 'knowledge/global/style.md', 'me.md',
   ]);
   assert.deepEqual([by['groups/team/guide.md'].kind, by['groups/team/guide.md'].group], ['guide', 'team']);
   assert.deepEqual([by['groups/team/howto/planning.md'].kind, by['groups/team/howto/planning.md'].summary], ['howto', 'When you plan work']);
@@ -39,6 +39,7 @@ test('files lists only groups/ and knowledge/ with kind, group, repo, summary, w
   assert.deepEqual([by['knowledge/alpha/overview.md'].kind, by['knowledge/alpha/overview.md'].repo, by['knowledge/alpha/overview.md'].group, by['knowledge/alpha/overview.md'].summary, by['knowledge/alpha/overview.md'].dead], ['knowledge', 'alpha', 'team', 'What alpha is', false]);
   assert.equal(by['knowledge/alpha/old-fact.md'].dead, true);
   assert.deepEqual([by['knowledge/global/style.md'].repo, by['knowledge/global/style.md'].group], ['global', '']);
+  assert.deepEqual([by['me.md'].kind, by['me.md'].group, by['me.md'].repo, by['me.md'].name, by['me.md'].summary, by['me.md'].dead], ['me', '', '', 'me', '', false]);
   assert.match(by['knowledge/alpha/overview.md'].date, /^\d{4}-\d{2}-\d{2}$/);
   assert.equal(JSON.stringify(out).includes('Private preferences'), false);
 });
@@ -48,6 +49,9 @@ test('files answers unchanged for its rev until a file changes', async () => {
   const f = start();
   const first = await f.handlers.files({});
   assert.deepEqual(await f.handlers.files({ rev: first.rev }), { unchanged: true });
+  put('me.md', '# Me\n\nPrivate preferences changed.\n');
+  const afterMe = await f.handlers.files({ rev: first.rev });
+  assert.notEqual(afterMe.rev, first.rev);
   put('knowledge/alpha/new-note.md', '---\nsummary: New\n---\n# New\n');
   const next = await f.handlers.files({ rev: first.rev });
   assert.notEqual(next.rev, first.rev);
@@ -70,6 +74,21 @@ test('file serves a guide, a knowledge note and a data file, masked and without 
   assert.equal(group.format, 'json');
 });
 
+test('file serves me.md masked without frontmatter and openFile accepts it', async () => {
+  seed();
+  put('me.md', '---\nsummary: Me summary\n---\n# Me\n\nPrivate preferences. password=hunter2hunter2\n');
+  const f = start();
+  const me = await f.handlers.file({ path: 'me.md' });
+  assert.deepEqual([me.path, me.kind, me.group, me.repo, me.name, me.format, me.title, me.summary, me.invalidAt], ['me.md', 'me', '', '', 'me', 'md', 'Me', 'Me summary', '']);
+  assert.match(me.body, /Private preferences/);
+  assert.equal(me.body.includes('hunter2'), false);
+  assert.equal(me.body.includes('summary:'), false);
+  assert.equal(me.body.includes('# Me'), false);
+  assert.match(me.date, /^\d{4}-\d{2}-\d{2}$/);
+  const opened = await f.handlers.openFile({ path: 'me.md' });
+  assert.deepEqual([opened.ok, opened.path], [true, 'me.md']);
+});
+
 test('file refuses .., absolute paths, other folders, odd names and links that leave the served folders', async () => {
   seed();
   const outside = tmp('outside-');
@@ -81,18 +100,41 @@ test('file refuses .., absolute paths, other folders, odd names and links that l
   mkdirSync(dirname(join(bank, 'work', 'alpha', 'backlog', 'x.md')), { recursive: true });
   writeFileSync(join(bank, 'work', 'alpha', 'backlog', 'x.md'), '# ticket\n');
   symlinkSync(join(bank, 'work', 'alpha', 'backlog', 'x.md'), join(bank, 'groups', 'team', 'link-ticket.md'));
+  symlinkSync(join(bank, 'me.md'), join(bank, 'groups', 'team', 'link-me.md'));
+  mkdirSync(join(bank, 'groups', 'learn'), { recursive: true });
+  writeFileSync(join(bank, 'groups', 'learn', '2026-12-26.jsonl'), '{"at":"2026-12-26","text":"hidden"}\n');
   const f = start();
   const bad = [
-    '../me.md', 'knowledge/../me.md', 'groups/team/../../me.md', join(bank, 'me.md'), '/etc/hosts', '', 'me.md', 'work/alpha/backlog/x.md', '.cache/backlog-sync.json',
+    '../me.md', 'knowledge/../me.md', 'groups/team/../../me.md', join(bank, 'me.md'), './me.md', '/etc/hosts', '', 'work/alpha/backlog/x.md', '.cache/backlog-sync.json',
+    'groups/learn/2026-12-26.jsonl', 'groups/learn/guide.md',
     'knowledge', 'groups', 'groups/team', 'knowledge/alpha', 'knowledge/alpha/missing.md', 'knowledge/alpha/link-out.md', 'knowledge/alpha/link-me.md',
-    'knowledge/linked-dir/secret.md', 'groups/team/link-ticket.md', 'knowledge/alpha/overview.md\0.png', 'knowledge\\alpha\\..\\..\\me.md', 'knowledge/alpha/overview.txt',
+    'knowledge/linked-dir/secret.md', 'groups/team/link-ticket.md', 'groups/team/link-me.md', 'knowledge/alpha/overview.md\0.png', 'knowledge/alpha/overview.txt',
+    'knowledge\\alpha\\..\\..\\me.md',
     null, 7, {}, [], 'x'.repeat(5000),
   ];
   for (const path of bad) await assert.rejects(() => f.handlers.file({ path }), code, `path ${JSON.stringify(path)}`);
   await assert.rejects(() => f.handlers.file(), code);
   const listed = (await f.handlers.files({})).files.map(x => x.path);
-  assert.deepEqual(listed.filter(p => /link-|linked-dir/.test(p)), []);
+  assert.deepEqual(listed.filter(p => /link-|linked-dir|groups\/learn/.test(p)), []);
   assert.equal((await f.handlers.file({ path: 'knowledge/alpha/overview.md' })).kind, 'knowledge');
+});
+
+test('groups/learn is hidden from files, file and bankSearch while me.md is searchable and outside the global filter', async () => {
+  seed();
+  put('groups/learn/2026-12-26.jsonl', '{"at":"2026-12-26","text":"hidden xylophone lesson"}\n');
+  put('knowledge/alpha/lesson.md', '---\nsummary: Lesson\n---\n# Lesson\n\nLesson xylophone.\n');
+  put('knowledge/global/prefs.md', '---\nsummary: Prefs\n---\n# Prefs\n\nPrivate preferences shared.\n');
+  const f = start();
+  const listed = (await f.handlers.files({})).files.map(x => x.path);
+  assert.equal(listed.some(p => p.startsWith('groups/learn/')), false);
+  assert.equal(listed.includes('me.md'), true);
+  await assert.rejects(() => f.handlers.file({ path: 'groups/learn/2026-12-26.jsonl' }), code);
+  const lesson = await f.handlers.bankSearch({ q: 'xylophone' });
+  assert.deepEqual(lesson.results.map(r => r.path), ['knowledge/alpha/lesson.md']);
+  const prefs = await f.handlers.bankSearch({ q: 'Private preferences' });
+  assert.equal(prefs.results.some(r => r.path === 'me.md'), true);
+  const glob = await f.handlers.bankSearch({ q: 'Private preferences', group: 'global' });
+  assert.deepEqual(glob.results.map(r => r.path), ['knowledge/global/prefs.md']);
 });
 
 test('bankSearch finds text in names and bodies, shows a masked snippet, and caps the results', async () => {

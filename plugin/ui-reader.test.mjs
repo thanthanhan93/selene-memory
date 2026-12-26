@@ -60,6 +60,7 @@ const DOCS = {
   'groups/alpha/guide.md': { path: 'groups/alpha/guide.md', kind: 'guide', group: 'alpha', repo: '', name: 'guide', date: '2026-01-01', format: 'md', body: '# Guide\nHello', truncated: false },
   'knowledge/global/note.md': { path: 'knowledge/global/note.md', kind: 'knowledge', group: '', repo: 'global', name: 'note', date: '2026-01-02', format: 'md', title: 'Note', summary: 'Sum', body: 'Body', truncated: false },
   'groups/alpha/group.json': { path: 'groups/alpha/group.json', kind: 'gfile', group: 'alpha', repo: '', name: 'group', date: '2026-01-03', format: 'json', body: '{"repos":["a"],"bots":["b"]}', truncated: false },
+  'me.md': { path: 'me.md', kind: 'me', group: '', repo: '', name: 'me', date: '2026-01-04', format: 'md', title: 'Me', summary: '', invalidAt: '', body: 'Private preference body', truncated: false },
 };
 
 test('reader opens files, navigates back/forward, and handles bank.open events', async () => {
@@ -98,6 +99,18 @@ test('reader opens files, navigates back/forward, and handles bank.open events',
   await B.openFile('groups/alpha/group.json');
   assert.ok(el('#rmain').innerHTML.includes('<h2>Repo</h2>'));
   assert.ok(el('#rmain').innerHTML.includes('<li>a</li>'));
+});
+
+test('reader renders me.md as Hồ sơ with the path line and body', async () => {
+  const { B, document, el } = loadReader(DOCS);
+  await B.ready;
+  await B.openFile('me.md');
+  assert.equal(el('#rlabel').textContent, 'Bank / Hồ sơ');
+  assert.equal(document.title, 'Hồ sơ | Bank');
+  const html = el('#rmain').innerHTML;
+  assert.ok(html.includes('<h1>Hồ sơ</h1>'));
+  assert.ok(html.includes('me.md, sửa 04/01'));
+  assert.ok(html.includes('Private preference body'));
 });
 
 test('theme.js exposes 10 themes with indigo default and syncs on storage.onDidChange', async () => {
