@@ -6,8 +6,8 @@ import { tmp, put, g, mkbank, mkrepo, spawnBank, note } from '../../testkit.ts';
 import { ROOT } from '../../infra/roots.ts';
 import { checkData, formatCheck, protocolProblems } from './check.ts';
 
-const envOf = (home, bank, extra = {}) => ({ ...process.env, HOME: home, MEMORY_BANK: bank, ...extra });
-const checkRun = (bank, { cwd = process.cwd(), home = process.env.HOME, env = {} } = {}) => spawnBank(['check'], { env: envOf(home, bank, env), cwd });
+const envOf = (home: string | undefined, bank: string, extra: Record<string, string> = {}): NodeJS.ProcessEnv => ({ ...process.env, HOME: home, MEMORY_BANK: bank, ...extra });
+const checkRun = (bank: string, { cwd = process.cwd(), home = process.env.HOME, env = {} }: { cwd?: string; home?: string; env?: Record<string, string> } = {}) => spawnBank(['check'], { env: envOf(home, bank, env), cwd });
 
 /** @param {{ source?: string, created?: string, summary?: string, extra?: string, body?: string }} [o] */
 function noteText({ source = 'src/a.ts', created = '2026-01-01', summary = 'ok', extra = '', body = 'body\n' } = {}) {

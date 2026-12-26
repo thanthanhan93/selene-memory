@@ -2,12 +2,10 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { composeReply } from './guard-reply.ts';
 
-/** @param {string} id @param {string} effect @param {string} [message] @param {Record<string, unknown>} [extra] */
-const f = (id, effect, message = 'm', extra = {}) => ({ id, effect, message, ...extra });
+const f = (id: string, effect: string, message: string = 'm', extra: Record<string, unknown> = {}) => ({ id, effect, message, ...extra });
 const MOMENTS = ['prompt-submit', 'before-tool', 'after-tool', 'pre-compact', 'subagent-start'];
 const EVENT: Record<string, string> = { 'prompt-submit': 'UserPromptSubmit', 'before-tool': 'PreToolUse', 'after-tool': 'PostToolUse', 'pre-compact': 'PreCompact', 'subagent-start': 'SubagentStart' };
-/** @template T @param {T} o @returns {T} */
-const deepFreeze = o => { if (o && typeof o === 'object') { Object.values(o).forEach(deepFreeze); Object.freeze(o); } return o; };
+const deepFreeze = <T>(o: T): T => { if (o && typeof o === 'object') { Object.values(o as object).forEach(deepFreeze); Object.freeze(o); } return o; };
 
 test('no fires and unknown moment give null reply and no errors', () => {
   assert.deepEqual(composeReply('before-tool', []), { reply: null, errors: [] });

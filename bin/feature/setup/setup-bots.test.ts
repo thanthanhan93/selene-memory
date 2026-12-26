@@ -10,8 +10,7 @@ import { BASE, ROOT_DIR, claudeBin, run, seedPinnedPstack, tmp } from './setup-h
 const TEMPLATE = bodyOf(readFileSync(join(ROOT_DIR, 'prompts', 'bots', 'bot.md'), 'utf8')).trim();
 const PRESET_REFS = '(Read `prompts/protocol/dispatch.md` and `prompts/pstack/models.md` for CLI and model choices).';
 
-/** @param {{ name: string, repos: string[], preset?: string | null }} config @param {{ legacy?: boolean }} [opts] */
-function expectedSoul({ name, repos, preset = null }, { legacy = false } = {}) {
+function expectedSoul({ name, repos, preset = null }: { name: string; repos: string[]; preset?: string | null }, { legacy = false }: { legacy?: boolean } = {}) {
   const reposBlock = repos.length === 1
     ? `Repo: \`${repos[0]}\`.`
     : `Repos:\n${repos.map(r => `- \`${r}\``).join('\n')}`;
@@ -41,8 +40,7 @@ function seedBot(home: string, slug: string, config?: object | string) {
   return dir;
 }
 
-/** @param {string} home @param {Record<string, string>} [extra] */
-const setupEnv = (home, extra = {}) => ({ HOME: home, PATH: [claudeBin(), BASE].join(':'), MEMORY_BANK: join(home, 'bank'), ...extra });
+const setupEnv = (home: string, extra: Record<string, string> = {}) => ({ HOME: home, PATH: [claudeBin(), BASE].join(':'), MEMORY_BANK: join(home, 'bank'), ...extra });
 
 test('bank setup renders SOUL.md for every bot with a valid bank-bot.json, with and without preset, one and several repos', () => {
   const home = prepareHome();

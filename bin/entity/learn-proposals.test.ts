@@ -29,7 +29,7 @@ function makeBank() {
   return bank;
 }
 
-function addDays(baseIso, offset) {
+function addDays(baseIso: string, offset: number): string {
   const d = new Date(baseIso);
   d.setUTCDate(d.getUTCDate() + offset);
   return d.toISOString().slice(0, 10);
@@ -235,7 +235,7 @@ test('dedup merges same-scope rules (me.md across groups, same group guide.md) a
     { group: 'beta', target: 'me.md', before: '', text: '-  keep   replies short.', ownerWords: 'be brief', agentReply: '' },
   ]);
   assert.equal(back[1].number, 2);
-  assert.deepEqual(back[1].targets.map(t => t.target), ['groups/alpha/guide.md', 'groups/alpha/guide.md']);
+  assert.deepEqual(back[1].targets.map((t: { target: string }) => t.target), ['groups/alpha/guide.md', 'groups/alpha/guide.md']);
   assert.equal(back[1].sources.length, 1);
   assert.equal(back[2].targets[0].target, 'groups/beta/guide.md');
   assert.equal(back[3].targets[0].target, 'groups/alpha/howto/ops.md');
@@ -454,8 +454,12 @@ test('orderDayProposals groups unpinned by group, me.md last, and pins explained
 
   orderDayProposals(DAY, { bank });
   const back = readDayProposals(DAY, { bank });
-  assert.equal(back.find(p => p.title === 'Pinned').number, 1);
-  assert.equal(back.find(p => p.decision.status === 'rejected').number, 2);
+  const pinnedBack = back.find(p => p.title === 'Pinned');
+  assert.ok(pinnedBack);
+  assert.equal(pinnedBack.number, 1);
+  const rejectedBack = back.find(p => p.decision.status === 'rejected');
+  assert.ok(rejectedBack);
+  assert.equal(rejectedBack.number, 2);
   const unpinned = back.filter(p => p.number >= 3).sort((a, b) => a.number - b.number);
   assert.deepEqual(unpinned.map(p => [p.number, p.targets[0].group, p.targets[0].target]), [
     [3, 'alpha', 'groups/alpha/guide.md'],
@@ -469,7 +473,7 @@ test('secrets are redacted in ownerWords/agentReply and skipped in text/before',
   const bank = makeBank();
   const fakeKey = 'AKIA' + 'IOSFODNN7EXAMPLE';
   const origErr = console.error;
-  const errs = [];
+  const errs: string[] = [];
   console.error = (...args) => errs.push(args.join(' '));
   try {
     recordProposalsWithRefs(DAY, [
@@ -642,6 +646,7 @@ test('resolveDecisionHistory resolves explicit decisions and returns unknown whe
     incidentAt: '2026-12-20T00:00:00.000Z',
   });
   assert.equal(rejected.ruleRevision, '2026-12-15#1');
+  assert.ok(rejected.priorDecision);
   assert.equal(rejected.priorDecision.status, 'rejected');
   assert.equal(rejected.priorDecision.reason, 'Owner wants lint.');
 
@@ -714,7 +719,7 @@ test('cross-day waiting dedup merges sources into earlier day without creating d
 test('secret-hit proposal is skipped on stderr while ownerWords/agentReply are redacted', () => {
   const bank = makeBank();
   const fakeToken = ['sk', 'proj', 'abcdefghijklmnopqrstuvwxyz123456'].join('-');
-  const errs = [];
+  const errs: string[] = [];
   const origErr = console.error;
   console.error = (...a) => { errs.push(a.join(' ')); };
   let res;

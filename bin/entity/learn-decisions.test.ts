@@ -22,9 +22,9 @@ import {
   validateWriteTarget,
 } from './learn-decisions.ts';
 
-function applyDecision(day, opts, ctx = {}) {
+function applyDecision(day: string, opts: { numbers: number[]; status: string; reason?: string; at?: string }, ctx: { bank?: string; onlyIfWaiting?: boolean } = {}) {
   const batch = applyDecisionsBatch(day, opts, ctx);
-  const failed = batch.results.find(r => !r.ok);
+  const failed = batch.results.find((r: { number: number; ok: boolean; status: string; message?: string; stale?: boolean }) => !r.ok);
   if (failed) throw new Error(failed.message || `proposal #${failed.number} failed`);
   return batch.proposals;
 }
@@ -41,7 +41,7 @@ function makeBank(prefix = 'learn-decisions-') {
   return { dir, bank };
 }
 
-function writeRawProposal(day, record, bank) {
+function writeRawProposal(day: string, record: Record<string, unknown>, bank: string) {
   const file = proposalDayPath(day, bank);
   mkdirSync(join(bank, 'groups', 'learn'), { recursive: true });
   const line = JSON.stringify(record) + '\n';

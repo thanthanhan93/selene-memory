@@ -15,8 +15,7 @@ const mk = (fm: Record<string, unknown>, check?: string, fixtures: Record<string
   }
   return { id: 'g', scope: 'global', dir, fm };
 };
-/** @param {string} command */
-const BASH = command => ({ session_id: 's1', cwd: '/r', hook_event_name: 'PreToolUse', tool_name: 'Bash', tool_input: { command } });
+const BASH = (command: string) => ({ session_id: 's1', cwd: '/r', hook_event_name: 'PreToolUse', tool_name: 'Bash', tool_input: { command } });
 const T = { timeoutMs: 20000 };
 const SECRET = 'AKIA' + 'A'.repeat(16);
 
@@ -343,8 +342,7 @@ const hangTimeoutMs = () => {
   return Number.isInteger(n) && n > 0 ? n : 1500;
 };
 
-/** @param {number} pid */
-const waitDead = (pid) => waitUntil(() => {
+const waitDead = (pid: number) => waitUntil(() => {
   try { process.kill(pid, 0); } catch (e) { const err = (e as NodeJS.ErrnoException); if (err.code === 'ESRCH') return true; throw e; }
   return false;
 }, { pollMs: 5 });

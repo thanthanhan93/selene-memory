@@ -9,14 +9,12 @@ import { checkData } from './check.ts';
 const ROOT = fileURLToPath(new URL('../../../', import.meta.url));
 const CHECK_URL = pathToFileURL(join(ROOT, 'bin', 'feature', 'bank', 'check.ts')).href;
 
-/** @param {string} bank @param {Record<string, string>} [env] */
-const checkRun = (bank, env = {}) => spawnBank(['check'], {
+const checkRun = (bank: string, env: Record<string, string> = {}) => spawnBank(['check'], {
   cwd: ROOT,
   env: { ...process.env, MEMORY_BANK: bank, ...env },
 });
 
-/** @param {string} root */
-function checkFixtures(root) {
+function checkFixtures(root: string) {
   const script = `const { checkWithFixtures } = await import(${JSON.stringify(CHECK_URL)});\nprocess.exit(await checkWithFixtures({ root: process.env.TEST_ROOT }));`;
   return spawnSync(process.execPath, ['--input-type=module', '-e', script], {
     cwd: ROOT,

@@ -5,14 +5,14 @@ import { join } from 'node:path';
 import { SCRIPT, mkrepo, put, snapshotTree, spawnBank, tmp } from '../../testkit.ts';
 import { spawnProc } from '../../testkit/proc.ts';
 
-function fixture(prefix) {
+function fixture(prefix: string) {
   const base = tmp(prefix);
   const home = join(base, 'home'), bank = join(base, 'bank'), repo = mkrepo(prefix + 'repo');
   mkdirSync(home, { recursive: true });
   put(bank, 'groups/cds/group.json', JSON.stringify({ repos: [repo], bots: [] }));
   return { base, home, bank, repo };
 }
-const envOf = (home, bank, extra = {}) => ({ ...process.env, HOME: home, MEMORY_BANK: bank, ...extra });
+const envOf = (home: string, bank: string, extra: Record<string, string> = {}): NodeJS.ProcessEnv => ({ ...process.env, HOME: home, MEMORY_BANK: bank, ...extra });
 
 test('parallel inbox appends lose no line', async t => {
   const { home, bank, repo } = fixture('grp-par-');
@@ -88,7 +88,7 @@ test('group inbox and drop store the text as given', () => {
     const r = spawnBank(['group', sub, text], { env, cwd: repo });
     assert.equal(r.status, 0, r.stderr);
   }
-  const row = f => JSON.parse(readFileSync(join(bank, 'groups/cds', f), 'utf8'));
+  const row = (f: string) => JSON.parse(readFileSync(join(bank, 'groups/cds', f), 'utf8'));
   assert.equal(row('inbox.jsonl').text, text);
   assert.equal(row('cases.jsonl').text, text);
   assert.equal(row('cases.jsonl').lesson, text);
@@ -125,7 +125,9 @@ test('drop removes the line from guide.md and howto and records a dropped case; 
   assert.equal(readFileSync(join(groupDir, 'guide.md'), 'utf8'), '# Guide\n\n- keep me\n');
   assert.equal(readFileSync(join(groupDir, 'howto/ops.md'), 'utf8'), '# Ops\n\n');
   const casesRaw = readFileSync(join(groupDir, 'cases.jsonl'), 'utf8').trim().split('\n');
-  const entry = JSON.parse(casesRaw.at(-1));
+  const lastCase = casesRaw.at(-1);
+  assert.ok(lastCase);
+  const entry = JSON.parse(lastCase);
   assert.equal(entry.status, 'dropped');
   assert.equal(entry.text, 'old lesson');
 
@@ -141,7 +143,7 @@ test('drop removes the line from guide.md and howto and records a dropped case; 
   assert.deepEqual(snapshotTree(badDir), before);
 });
 
-function assertInboxRejected(res, inbox, reason) {
+function assertInboxRejected(res: { status: number | null; stderr: string }, inbox: string, reason: RegExp) {
   assert.equal(res.status, 1, res.stderr);
   assert.match(res.stderr, /^bank: group inbox: /);
   assert.equal((res.stderr.match(/bank: group inbox/g) || []).length, 1, res.stderr);
@@ -163,7 +165,7 @@ test('group inbox rejects malformed or unreadable inbox and leaves it byte-ident
   for (const [label, badLine, reason] of [
     ['json', 'not json', /JSON/],
     ['shape', JSON.stringify({ at: '2026-12-23T19:00:00.000Z' }), /malformed line/],
-  ]) {
+  ] as Array<[string, string, RegExp]>) {
     const mixed = fixture(`grp-inbox-mixed-${label}-`);
     const mixedEnv = envOf(mixed.home, mixed.bank);
     const mixedInbox = join(mixed.bank, 'groups/cds/inbox.jsonl');
@@ -354,7 +356,7 @@ test('group drop refuses a target that is not a regular file and changes nothing
       const { base, home, bank, repo } = fixture('grp-drop-irregular-');
       const dir = join(bank, 'groups/cds');
       mkdirSync(join(dir, 'howto'), { recursive: true });
-      const raw = { 'guide.md': guideRaw, 'howto/ops.md': howtoRaw, 'cases.jsonl': caseRaw };
+      const raw: Record<string, string> = { 'guide.md': guideRaw, 'howto/ops.md': howtoRaw, 'cases.jsonl': caseRaw };
       for (const [f, text] of Object.entries(raw)) if (f !== rel) writeFileSync(join(dir, f), text);
       const path = join(dir, rel), linkTarget = join(base, 'link-target');
       if (kind === 'directory') mkdirSync(path);

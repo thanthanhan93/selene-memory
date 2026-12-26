@@ -17,11 +17,9 @@ const SYMBOL_SRC_DIRS = ['bin', 'plugin', 'adapters'];
 const SYMBOL_RE = /^(?:[a-z][a-z0-9]*(?:[A-Z][a-z0-9]*)+|[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+|[A-Z]{3,}[A-Z0-9]*)$/;
 const IDENT_RE = /\b[A-Za-z_][A-Za-z0-9_]*\b/g;
 
-/** @param {string} text */
-const slug = text => text.trim().toLowerCase().replace(/[^\p{L}\p{N}\s_-]/gu, '').replace(/\s+/g, '-');
+const slug = (text: string) => text.trim().toLowerCase().replace(/[^\p{L}\p{N}\s_-]/gu, '').replace(/\s+/g, '-');
 
-/** @param {string} dir @param {Set<string>} out */
-function collectBasenames(dir, out) {
+function collectBasenames(dir: string, out: Set<string>) {
   for (const e of readdirSync(dir, { withFileTypes: true })) {
     if (e.isDirectory()) {
       if (!SKIP_DIRS.has(e.name)) collectBasenames(join(dir, e.name), out);
@@ -32,16 +30,14 @@ function collectBasenames(dir, out) {
   return out;
 }
 
-/** @param {string} file */
-function headingSlugs(file) {
+function headingSlugs(file: string) {
   const text = readFileSync(file, 'utf8');
   return new Set([...text.matchAll(/^#{1,6}\s+(.+?)\s*$/gm)].map(m => slug(m[1])));
 }
 
-/** @param {string} markdown @param {string} root */
-export function missingRefs(markdown, root) {
+export function missingRefs(markdown: string, root: string): string[] {
   const missing = [];
-  const basenames = collectBasenames(root, new Set());
+  const basenames = collectBasenames(root, new Set<string>());
   for (const m of markdown.matchAll(LINK_RE)) {
     const [path, fragment] = m[1].split('#');
     if (!path || /^[a-z]+:/i.test(path)) continue;
@@ -64,7 +60,7 @@ export function missingRefs(markdown, root) {
   return missing;
 }
 
-function makeFixture(t, files: Record<string, string>) {
+function makeFixture(t: import('node:test').TestContext, files: Record<string, string>) {
   const dir = mkdtempSync(join(tmpdir(), 'selene-map-test-'));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   for (const [rel, content] of Object.entries(files)) {
@@ -75,8 +71,7 @@ function makeFixture(t, files: Record<string, string>) {
   return dir;
 }
 
-/** @param {string} markdown @param {Set<string>} names */
-function sectionText(markdown, names) {
+function sectionText(markdown: string, names: Set<string>) {
   const out = [];
   let active = false;
   for (const line of markdown.split(/\r?\n/)) {
@@ -90,8 +85,7 @@ function sectionText(markdown, names) {
   return out.join('\n');
 }
 
-/** @param {string} dir @param {Set<string>} out */
-function collectIdentifiers(dir, out) {
+function collectIdentifiers(dir: string, out: Set<string>) {
   if (!existsSync(dir)) return out;
   for (const e of readdirSync(dir, { withFileTypes: true })) {
     if (e.isDirectory()) {
@@ -104,11 +98,10 @@ function collectIdentifiers(dir, out) {
   return out;
 }
 
-/** @param {string} markdown @param {string} root */
-export function missingSymbols(markdown, root) {
+export function missingSymbols(markdown: string, root: string): string[] {
   const body = sectionText(markdown, SYMBOL_SECTIONS);
   if (!body) return [];
-  const identifiers = new Set();
+  const identifiers = new Set<string>();
   for (const rel of SYMBOL_SRC_DIRS) collectIdentifiers(join(root, rel), identifiers);
   const missing = [];
   for (const m of body.matchAll(CODE_RE)) {

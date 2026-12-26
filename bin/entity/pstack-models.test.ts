@@ -302,7 +302,7 @@ test('registryProblems: accepts opencode #level entries, reports unknown level, 
   const d = tmp();
   put(d, 'prompts/agents/a.md', 'x\n');
   put(d, 'prompts/protocol/dispatch.md', `## Roles\n| role | file |\n| --- | --- |\n| implementer | prompts/agents/a.md |\n${PRESETS_SEC}\n`);
-  const models = (...rows) => [
+  const models = (...rows: string[]) => [
     '## Models', '| pstack role | claude | opencode | agy |', '| --- | --- | --- | --- |',
     ...rows,
     EFFORT_SEC, '',

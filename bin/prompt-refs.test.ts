@@ -39,9 +39,9 @@ const BANK_SUBCOMMANDS = new Set([
   'agent-isolation', 'log-close', 'recent', 'context-check', 'guard', 'setup', 'uninstall',
 ]);
 
-const extractHits = (file, text) => {
+const extractHits = (file: string, text: string) => {
   const lines = text.split('\n');
-  const out = [];
+  const out: Array<{ file: string; line: number; ref: string; framework: boolean }> = [];
   for (let i = 0; i < lines.length; i += 1) {
     const line = lines[i];
     if (line.trim() === EXAMPLE_MARKER) {
@@ -67,17 +67,17 @@ const extractHits = (file, text) => {
   return out;
 };
 
-export const extractPromptPaths = (file, text) =>
+export const extractPromptPaths = (file: string, text: string) =>
   extractHits(file, text).map(({ file: f, line, ref }) => ({ file: f, line, ref }));
 
-export const extractFrameworkPaths = (file, text) =>
+export const extractFrameworkPaths = (file: string, text: string) =>
   extractHits(file, text).filter(h => h.framework).map(({ file: f, line, ref }) => ({ file: f, line, ref }));
 
-export const resolvePromptPath = (ref, repoRoot = root) =>
+export const resolvePromptPath = (ref: string, repoRoot: string = root) =>
   existsSync(resolve(repoRoot, ref)) ? null : `file missing: ${ref}`;
 
-export const retiredCommands = text => {
-  const hits = [];
+export const retiredCommands = (text: string) => {
+  const hits: Array<{ line: number; match: string }> = [];
   text.split('\n').forEach((line, i) => {
     for (const re of RETIRED_COMMANDS) {
       const m = re.exec(line);
@@ -87,8 +87,8 @@ export const retiredCommands = text => {
   return hits;
 };
 
-export const bankSubcommands = text => {
-  const hits = [];
+export const bankSubcommands = (text: string) => {
+  const hits: Array<{ line: number; sub: string }> = [];
   let fenceLen = 0;
   text.split('\n').forEach((line, i) => {
     const ticks = FENCE_RE.exec(line)?.[2].length ?? 0;
@@ -102,9 +102,9 @@ export const bankSubcommands = text => {
   return hits;
 };
 
-export const unknownBankSubcommands = text => bankSubcommands(text).filter(h => !BANK_SUBCOMMANDS.has(h.sub));
+export const unknownBankSubcommands = (text: string) => bankSubcommands(text).filter(h => !BANK_SUBCOMMANDS.has(h.sub));
 
-const walk = target => {
+const walk = (target: string): string[] => {
   const full = resolve(root, target);
   if (!existsSync(full)) return [];
   const st = statSync(full);

@@ -125,7 +125,7 @@ test('runReport reads bank stores, covers sources, and emits no raw owner words 
     groups: [{ group: 'alpha', status: 'empty', created: [], updated: [], previouslyCommitted: [], errors: [] }],
   }, bank);
 
-  const output = [];
+  const output: string[] = [];
   const code = runReport(['--group', 'alpha', '--now', '2026-12-25T12:00:00.000Z', '--json'], {
     bank,
     out: s => output.push(s),
@@ -146,7 +146,7 @@ test('runReport reads bank stores, covers sources, and emits no raw owner words 
     receiptsCount: 1,
   });
 
-  const textOut = [];
+  const textOut: string[] = [];
   assert.equal(runReport(['--group', 'alpha', '--now', '2026-12-25T12:00:00.000Z'], { bank, out: s => textOut.push(s) }), 0);
   assert.equal(textOut.join('\n').includes(canary), false);
   assert.match(textOut.join('\n'), /Error status: no_opportunities/);

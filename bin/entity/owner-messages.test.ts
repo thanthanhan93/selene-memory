@@ -10,7 +10,7 @@ const T0 = Date.parse('2026-12-23T10:00:00.000Z');
 const untilMs = T0 + 3600000;
 const repo = '/repo';
 
-function claudeRoot(base, records) {
+function claudeRoot(base: string, records: unknown[]): string {
   const root = join(base, 'projects');
   const dir = join(root, 'p');
   mkdirSync(dir, { recursive: true });
@@ -18,7 +18,7 @@ function claudeRoot(base, records) {
   return root;
 }
 
-function readClaudeRecords(base, records) {
+function readClaudeRecords(base: string, records: unknown[]): ReturnType<typeof readOwnerMessages> {
   return readOwnerMessages({
     inGroup: cwd => cwd === repo,
     sinceMs: 0,
@@ -29,7 +29,7 @@ function readClaudeRecords(base, records) {
   });
 }
 
-function opencodeDbWith(base, text, ms) {
+function opencodeDbWith(base: string, text: string, ms: number): string {
   const dbPath = join(base, 'opencode.db');
   const db = new DatabaseSync(dbPath);
   db.exec('create table session_v2 (id text primary key, directory text, parent_id text, time_updated integer)');
@@ -40,7 +40,7 @@ function opencodeDbWith(base, text, ms) {
   return dbPath;
 }
 
-function agyDirWith(base, text, ms) {
+function agyDirWith(base: string, text: string, ms: number): string {
   const agy = join(base, 'agy');
   mkdirSync(agy, { recursive: true });
   const db = new DatabaseSync(join(agy, 'conversation_summaries.db'));
@@ -55,7 +55,7 @@ function agyDirWith(base, text, ms) {
   return agy;
 }
 
-function messagesOnEveryCli(text, ms = T0 - 1000) {
+function messagesOnEveryCli(text: string, ms: number = T0 - 1000) {
   const base = tmp('owner-msg-cli-');
   const stamp = new Date(ms).toISOString();
   const claude = readClaudeRecords(base, [{ type: 'user', timestamp: stamp, cwd: repo, message: { content: text } }]).map(m => m.msg);
@@ -78,7 +78,7 @@ function messagesOnEveryCli(text, ms = T0 - 1000) {
   return { claude, opencode, agy };
 }
 
-function assertEveryCli(text, expected) {
+function assertEveryCli(text: string, expected: string[]) {
   assert.deepEqual(messagesOnEveryCli(text), { claude: expected, opencode: expected, agy: expected });
 }
 
@@ -125,8 +125,8 @@ test('Claude transcript returns owner words and pasted text, strips Orca notes, 
 
 test('Orca Claude profiles are read from ORCA_USER_DATA_PATH and from the Mac layout fallback', () => {
   const base = tmp('owner-msg-orca-');
-  const profile = name => join(name, 'home', 'projects', 'p');
-  const seed = dir => {
+  const profile = (name: string) => join(name, 'home', 'projects', 'p');
+  const seed = (dir: string) => {
     mkdirSync(dir, { recursive: true });
     writeFileSync(join(dir, 's.jsonl'), JSON.stringify({
       type: 'user', timestamp: new Date(T0 - 1000).toISOString(), cwd: repo, message: { content: 'owner orca words' },
@@ -142,7 +142,7 @@ test('Orca Claude profiles are read from ORCA_USER_DATA_PATH and from the Mac la
   try {
     process.env.ORCA_USER_DATA_PATH = data;
     const opts = {
-      inGroup: cwd => cwd === repo,
+      inGroup: (cwd: string) => cwd === repo,
       sinceMs: 0,
       untilMs,
       opencodeDb: join(base, 'none.db'),
@@ -494,7 +494,7 @@ test('parseAgyCwd ignores empty workspace_uris silently and warns on broken JSON
   ins.run('c_bad', '{bad', '');
   db.close();
 
-  const errors = [];
+  const errors: string[] = [];
   const orig = console.error;
   console.error = (...args) => errors.push(args.join(' '));
   try {
@@ -539,6 +539,8 @@ test('sourceEventId, session, cwd, before, and at (or null) are preserved across
   assert.equal(claude.length, 2);
   const cTimed = claude.find(m => m.sourceEventId === 'c-evt-1');
   const cUntimed = claude.find(m => m.sourceEventId === 'c-evt-2');
+  assert.ok(cTimed);
+  assert.ok(cUntimed);
   assert.equal(cTimed.session, 'c-ses');
   assert.equal(cTimed.at, stamp);
   assert.equal(cTimed.before, 'claude prior');

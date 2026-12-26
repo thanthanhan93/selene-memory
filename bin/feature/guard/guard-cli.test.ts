@@ -9,8 +9,7 @@ const KEPT = ['host-load-block', 'pull-main', 'tool-call-inject', 'tool-cap-bloc
 const cli = (args: string[], { event, input, env = {}, bank = tmp('guard-cli-bank-'), cwd = ROOT }: { event?: Record<string, unknown>; input?: string; env?: Record<string, string>; bank?: string; cwd?: string } = {}) =>
   spawnBank(args, { cwd, env: { ...process.env, MEMORY_BANK: bank, ...env }, input: input ?? (event === undefined ? '' : JSON.stringify(event)) });
 
-/** @param {ReturnType<typeof cli>} r */
-const denyReason = r => {
+const denyReason = (r: ReturnType<typeof cli>) => {
   assert.equal(r.status, 0, r.stderr);
   assert.equal(r.stderr, '');
   const reply = JSON.parse(r.stdout);
@@ -18,16 +17,14 @@ const denyReason = r => {
   return reply.hookSpecificOutput.permissionDecisionReason;
 };
 
-/** @param {ReturnType<typeof cli>} r */
-const additionalContext = r => {
+const additionalContext = (r: ReturnType<typeof cli>) => {
   assert.equal(r.status, 0, r.stderr);
   assert.equal(r.stderr, '');
   const reply = JSON.parse(r.stdout);
   return reply.hookSpecificOutput.additionalContext;
 };
 
-/** @param {ReturnType<typeof cli>} r */
-const silentPass = r => {
+const silentPass = (r: ReturnType<typeof cli>) => {
   assert.equal(r.status, 0, r.stderr);
   assert.equal(r.stdout, '');
   assert.equal(r.stderr, '');

@@ -417,8 +417,7 @@ T('dispatch: an effect outside every cell (fix) is an unknown-effect error and d
   assert.match(r.reply?.systemMessage ?? '', /old-fix/);
 });
 
-/** @param {string} bank @param {string} scope @param {string} id @param {Record<string, unknown>} fm */
-const scoped = (bank, scope, id, fm) => { const d = addGuard(bank, id, fm); const to = join(bank, 'guards', scope, id); mkdirSync(join(to, '..'), { recursive: true }); renameSync(d, to); };
+const scoped = (bank: string, scope: string, id: string, fm: Record<string, unknown>) => { const d = addGuard(bank, id, fm); const to = join(bank, 'guards', scope, id); mkdirSync(join(to, '..'), { recursive: true }); renameSync(d, to); };
 T('dispatch: a project guard runs only in its own project; global runs everywhere', async () => {
   const bank = mkbank(), repo = mkrepo('mine');
   scoped(bank, 'other', 'theirs', BLOCK);
@@ -481,7 +480,7 @@ T('dispatch: a block decided before the deadline still holds when another guard 
   const bank = mkbank();
   addGuard(bank, 'no-rm', BLOCK);
   addGuard(bank, 'slow', BLOCK);
-  const deps = { decide: /** @param {{ id: string }} g */ g => g.id === 'slow' ? new Promise(() => {}) : Promise.resolve({ fire: true }) };
+  const deps = { decide: (g: { id: string }) => g.id === 'slow' ? new Promise(() => {}) : Promise.resolve({ fire: true }) };
   const r = await go(bank, {}, deps);
   assert.ok(denied(r.reply));
   assert.ok(r.reply?.hookSpecificOutput?.permissionDecisionReason);
@@ -699,7 +698,7 @@ const stageCapTable = (bank: string) => {
 
 T('role map: main-role sessions are uncapped while their subagents and workers remain capped', async () => {
   const bank = mkbank();
-  const load = /** @param {string} name */ name => readFileSync(new URL(`../../../guards/global/${name}/check.ts`, import.meta.url), 'utf8');
+  const load = (name: string) => readFileSync(new URL(`../../../guards/global/${name}/check.ts`, import.meta.url), 'utf8');
   stageCapTable(bank);
   addGuard(bank, 'tool-cap-block', { event: 'before-tool', effect: 'block' }, 'read budget spent', load('tool-cap-block'));
   addGuard(bank, 'tool-cap-warn', { event: 'after-tool', effect: 'inject' }, 'read budget warning', load('tool-cap-warn'));
@@ -739,7 +738,7 @@ T('role map: main-role sessions are uncapped while their subagents and workers r
 
 T('role map: every worker role and prompt-defined agent gets its explicit default budget without env override', async () => {
   const bank = mkbank();
-  const load = /** @param {string} name */ name => readFileSync(new URL(`../../../guards/global/${name}/check.ts`, import.meta.url), 'utf8');
+  const load = (name: string) => readFileSync(new URL(`../../../guards/global/${name}/check.ts`, import.meta.url), 'utf8');
   stageCapTable(bank);
   addGuard(bank, 'tool-call-inject', { event: 'subagent-start', effect: 'inject' }, 'read budget', load('tool-call-inject'));
   const workerCaps = {

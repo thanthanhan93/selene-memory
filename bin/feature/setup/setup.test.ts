@@ -108,8 +108,8 @@ test('opencode setup writes a model sheet whose role lines carry effort levels, 
 
   const sheetPath = join(oc, 'pstack-models.md');
   const sheet = readFileSync(sheetPath, 'utf8');
-  const cell = role => (sheet.split('\n').find(line => line.startsWith(`${role}: `)) ?? '').slice(role.length + 2);
-  const short = value => value.split(',').map(entry => entry.trim().split('/').at(-1)).join(', ');
+  const cell = (role: string) => (sheet.split('\n').find(line => line.startsWith(`${role}: `)) ?? '').slice(role.length + 2);
+  const short = (value: string) => value.split(',').map(entry => entry.trim().split('/').at(-1)).join(', ');
   assert.equal(short(cell('feature, refactoring')), 'deepseek-v4p1-flash-1214#high');
   assert.equal(short(cell('reviewer')), 'gpt-6.1-terra#medium');
   assert.equal(short(cell('escalation')), 'claude-opus-5-6#low');
@@ -212,21 +212,18 @@ test('setup relinks an old ~/.local/bin/bank link to an old framework bin/bank.m
   assert.equal(h.status, 0, h.stdout + h.stderr + (h.error?.message ?? ''));
 });
 
-/** @param {Array<[string, string]>} links */
-const seedLinks = links => {
+const seedLinks = (links: Array<[string, string]>) => {
   for (const [p, target] of links) {
     mkdirSync(dirname(p), { recursive: true });
     symlinkSync(target, p);
   }
 };
 
-/** @param {string} home @param {Array<[string, string]>} links */
-const lostLinks = (home, links) => links.filter(([p, target]) => {
+const lostLinks = (home: string, links: Array<[string, string]>) => links.filter(([p, target]) => {
   try { return readlinkSync(p) !== target; } catch { return true; }
 }).map(([p]) => p.slice(home.length + 1));
 
-/** @param {string} home */
-const seedOldSystem = home => {
+const seedOldSystem = (home: string) => {
   const oc = join(home, '.config/opencode'), own = join(home, 'my-skills/mine');
   const claudeSkill = join(home, '.claude/skills/curate'), old = copiedFramework();
   mkdirSync(own, { recursive: true });

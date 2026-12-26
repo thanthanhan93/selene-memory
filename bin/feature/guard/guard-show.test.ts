@@ -8,11 +8,10 @@ import { readSignals } from '../../entity/guard-signal.ts';
 import { showLines, main } from './guard-show.ts';
 
 const NOW = new Date('2026-11-02T10:00:00Z');
-/** @param {string} guard @param {string} kind @param {Record<string, unknown>} [extra] */
-const sig = (guard, kind, extra = {}) => ({ guard, version: 'ffffffff', kind, ...extra });
+const sig = (guard: string, kind: string, extra: Record<string, unknown> = {}) => ({ guard, version: 'ffffffff', kind, ...extra });
 
 /** @param {() => Promise<number>} fn */
-async function capture(fn) {
+async function capture(fn: () => Promise<number>) {
   const out: string[] = [];
   const err: string[] = [];
   const log = console.log, error = console.error;
@@ -23,8 +22,7 @@ async function capture(fn) {
     return { code, out: out.join('\n'), err: err.join('\n') };
   } finally { console.log = log; console.error = error; }
 }
-/** @param {string} b @param {string} id @param {ReturnType<typeof readSignals>} [recs] */
-const show = (b, id, recs = []) => {
+const show = (b: string, id: string, recs: ReturnType<typeof readSignals> = []) => {
   const g = readGuards(b).find(x => x.id === id);
   assert.ok(g);
   return showLines(g, recs);
@@ -104,8 +102,7 @@ test('show: empty body prints (empty); CRLF body and a body with quotes and newl
   putGuard(b, 'global', 'empty', { body: '' });
   putGuard(b, 'global', 'crlf', { body: 'one\r\ntwo' });
   putGuard(b, 'global', 'quotes', { body: 'say "hi"\n\n`x` \'y\' é' });
-  /** @param {string} id */
-  const tail = async id => { const l = await show(b, id); return l.slice(l.indexOf('message:')); };
+  const tail = async (id: string) => { const l = await show(b, id); return l.slice(l.indexOf('message:')); };
   assert.deepEqual(await tail('empty'), ['message:', '  (empty)']);
   assert.deepEqual(await tail('crlf'), ['message:', '  one', '  two']);
   assert.deepEqual(await tail('quotes'), ['message:', '  say "hi"', '  ', '  `x` \'y\' é']);

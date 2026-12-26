@@ -10,11 +10,10 @@ import { main as showMain } from './guard-show.ts';
 
 const NOW = new Date('2026-11-02T10:00:00Z');
 const DAY = '2026-11-02';
-/** @param {string} guard @param {string} kind @param {Record<string, unknown>} [extra] */
-const sig = (guard, kind, extra = {}) => ({ guard, version: 'ffffffff', kind, ...extra });
+const sig = (guard: string, kind: string, extra: Record<string, unknown> = {}) => ({ guard, version: 'ffffffff', kind, ...extra });
 
 /** @param {() => Promise<number>} fn */
-async function capture(fn) {
+async function capture(fn: () => Promise<number>) {
   const out: string[] = [];
   const err: string[] = [];
   const log = console.log, error = console.error;
@@ -25,8 +24,7 @@ async function capture(fn) {
     return { code, out: out.join('\n'), err: err.join('\n') };
   } finally { console.log = log; console.error = error; }
 }
-/** @param {string} line */
-const cells = line => line.split(/ {2,}/);
+const cells = (line: string) => line.split(/ {2,}/);
 
 test('list: one row per guard with counts, last fire date and behaviour', async () => {
   const b = mkbank();

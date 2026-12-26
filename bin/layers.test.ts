@@ -70,21 +70,21 @@ export const EXPORT_ALLOWLIST = [
   { file: 'bin/infra/secrets.ts', name: 'SECRET_PATTERNS', reason: 'test looks up individual regex patterns by label' },
 ];
 
-const toPosix = p => p.split(sep).join('/');
+const toPosix = (p: string) => p.split(sep).join('/');
 
-const isTestHelper = rel =>
+const isTestHelper = (rel: string) =>
   rel.endsWith('.test.ts') ||
   rel.startsWith('bin/testkit/') ||
   rel === 'bin/testkit.ts' ||
   rel === 'bin/feature/setup/setup-helpers.ts' ||
   rel === 'adapters/opencode/harness.ts';
 
-const isExportCheckExcluded = rel =>
+const isExportCheckExcluded = (rel: string) =>
   rel === 'bin/bank.ts' ||
   rel === 'bin/registry.ts' ||
   rel.startsWith('bin/cmd/');
 
-function walk(dir, out = []) {
+function walk(dir: string, out: string[] = []): string[] {
   if (!existsSync(dir)) return out;
   for (const e of readdirSync(dir, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name))) {
     if (SKIP_DIRS.has(e.name)) continue;
@@ -95,7 +95,7 @@ function walk(dir, out = []) {
   return out;
 }
 
-function resolveImport(fromFile, spec) {
+function resolveImport(fromFile: string, spec: string): string | null {
   if (!spec.startsWith('.')) return null;
   const base = resolve(dirname(fromFile), spec);
   for (const cand of [base, `${base}.mjs`, `${base}.ts`, `${base}.js`, join(base, 'index.mjs'), join(base, 'index.ts'), join(base, 'index.js')]) {
@@ -104,44 +104,64 @@ function resolveImport(fromFile, spec) {
   return null;
 }
 
-function extractPatNames(node, out) {
-  if (!node) return;
-  switch (node.type) {
+interface AstNode {
+  type?: string;
+  name?: string;
+  properties?: AstNode[];
+  elements?: Array<AstNode | null>;
+  argument?: AstNode;
+  left?: AstNode;
+  source?: { value?: unknown };
+  specifiers?: AstNode[];
+  local?: { type?: string; name?: string; value?: unknown };
+  exported?: { type?: string; name?: string; value?: unknown };
+  declaration?: AstNode | null;
+  declarations?: AstNode[];
+  id?: { name?: string } | null;
+  loc?: { start: { line: number } };
+  [key: string]: unknown;
+}
+
+function extractPatNames(node: unknown, out: string[]): void {
+  if (!node || typeof node !== 'object') return;
+  const n = node as AstNode;
+  switch (n.type) {
     case 'Identifier':
-      out.push(node.name);
+      if (typeof n.name === 'string') out.push(n.name);
       break;
     case 'ObjectPattern':
-      for (const p of node.properties) extractPatNames(p.type === 'RestElement' ? p.argument : p.value, out);
+      for (const p of n.properties ?? []) extractPatNames(p.type === 'RestElement' ? p.argument : p.value, out);
       break;
     case 'ArrayPattern':
-      for (const e of node.elements) extractPatNames(e, out);
+      for (const e of n.elements ?? []) extractPatNames(e, out);
       break;
     case 'AssignmentPattern':
-      extractPatNames(node.left, out);
+      extractPatNames(n.left, out);
       break;
     case 'RestElement':
-      extractPatNames(node.argument, out);
+      extractPatNames(n.argument, out);
       break;
   }
 }
 
-function walkAst(node, fn) {
+function walkAst(node: unknown, fn: (node: AstNode) => void): void {
   if (!node || typeof node !== 'object') return;
-  fn(node);
-  for (const k of Object.keys(node)) {
+  const n = node as AstNode;
+  fn(n);
+  for (const k of Object.keys(n)) {
     if (k === 'parent' || k === 'loc' || k === 'range') continue;
-    const v = node[k];
+    const v = n[k];
     if (Array.isArray(v)) {
-      for (const c of v) {
-        if (c && typeof c.type === 'string') walkAst(c, fn);
+      for (const c of v as unknown[]) {
+        if (c && typeof c === 'object' && typeof (c as AstNode).type === 'string') walkAst(c, fn);
       }
-    } else if (v && typeof v.type === 'string') {
+    } else if (v && typeof v === 'object' && typeof (v as AstNode).type === 'string') {
       walkAst(v, fn);
     }
   }
 }
 
-function analyzeModule(file, rel) {
+function analyzeModule(file: string, rel: string): { imports: Array<{ spec: string; names: string[]; line: number }>; exports: string[] } {
   if (rel.startsWith('plugin/ui/')) return { imports: [], exports: [] };
   const code = readFileSync(file, 'utf8');
   const { ast } = parseForESLint(code, {
@@ -150,12 +170,12 @@ function analyzeModule(file, rel) {
     sourceType: 'module',
     loc: true,
   });
-  const imports = [];
-  const exports = [];
+  const imports: Array<{ spec: string; names: string[]; line: number }> = [];
+  const exports: string[] = [];
   for (const stmt of ast.body) {
     if (stmt.type === 'ImportDeclaration') {
       const spec = stmt.source.value;
-      const names = [];
+      const names: string[] = [];
       for (const s of stmt.specifiers) {
         if (s.type === 'ImportDefaultSpecifier') names.push('default');
         else if (s.type === 'ImportNamespaceSpecifier') names.push('*');
@@ -169,7 +189,7 @@ function analyzeModule(file, rel) {
     } else if (stmt.type === 'ExportNamedDeclaration') {
       if (stmt.source) {
         const spec = stmt.source.value;
-        const names = stmt.specifiers.map(s => s.local.type === 'Identifier' ? s.local.name : s.local.value);
+        const names = stmt.specifiers.map((s: AstNode) => s.local?.type === 'Identifier' ? String(s.local.name ?? '') : String(s.local?.value ?? ''));
         imports.push({ spec, names, line: stmt.loc.start.line });
       }
       if (stmt.declaration) {
@@ -187,14 +207,14 @@ function analyzeModule(file, rel) {
     }
   }
   walkAst(ast, node => {
-    if (node.type === 'ImportExpression' && node.source?.type === 'Literal' && typeof node.source.value === 'string') {
-      imports.push({ spec: node.source.value, names: ['*'], line: node.loc.start.line });
+    if (node.type === 'ImportExpression' && node.source?.value && typeof node.source === 'object' && typeof node.source.value === 'string') {
+      imports.push({ spec: node.source.value, names: ['*'], line: node.loc?.start.line ?? 0 });
     }
   });
   return { imports, exports };
 }
 
-function layerRank(rel) {
+function layerRank(rel: string): { rank: number; name: string } | null {
   if (rel === 'bin/bank.ts' || rel === 'bin/registry.ts' || rel.startsWith('bin/cmd/')) return { rank: 0, name: 'cmd' };
   if (rel.startsWith('bin/feature/')) return { rank: 1, name: 'feature' };
   if (rel.startsWith('bin/entity/')) return { rank: 2, name: 'entity' };
@@ -202,12 +222,12 @@ function layerRank(rel) {
   return null;
 }
 
-function featureDomain(rel) {
+function featureDomain(rel: string): string | null {
   const m = /^bin\/feature\/([^/]+)\//.exec(rel);
   return m ? m[1] : null;
 }
 
-function isAllowedCrossDomain(fromRel, toRel) {
+function isAllowedCrossDomain(fromRel: string, toRel: string): boolean {
   const fromDomain = featureDomain(fromRel);
   const toDomain = featureDomain(toRel);
   if (!fromDomain || !toDomain || fromDomain === toDomain) return true;
@@ -217,14 +237,14 @@ function isAllowedCrossDomain(fromRel, toRel) {
   return false;
 }
 
-function findCycles(graph) {
-  const cycles = [];
-  const seenKeys = new Set();
-  const state = new Map();
-  const stack = [];
-  const indexInStack = new Map();
+function findCycles(graph: Map<string, string[]>): string[][] {
+  const cycles: string[][] = [];
+  const seenKeys = new Set<string>();
+  const state = new Map<string, number>();
+  const stack: string[] = [];
+  const indexInStack = new Map<string, number>();
 
-  const dfs = node => {
+  const dfs = (node: string): void => {
     state.set(node, 1);
     indexInStack.set(node, stack.length);
     stack.push(node);
@@ -253,8 +273,8 @@ function findCycles(graph) {
   return cycles;
 }
 
-export function checkLayers(rootDir, { allowlist = EXPORT_ALLOWLIST } = {}) {
-  const violations = [];
+export function checkLayers(rootDir: string, { allowlist = EXPORT_ALLOWLIST }: { allowlist?: Array<{ file: string; name: string; reason: string }> } = {}) {
+  const violations: string[] = [];
   const binDir = join(rootDir, 'bin');
 
   if (existsSync(binDir)) {
@@ -267,7 +287,7 @@ export function checkLayers(rootDir, { allowlist = EXPORT_ALLOWLIST } = {}) {
     }
   }
 
-  const allowedExports = new Map();
+  const allowedExports = new Map<string, string>();
   for (const entry of allowlist) {
     if (!entry || typeof entry.file !== 'string' || typeof entry.name !== 'string' || typeof entry.reason !== 'string' || !entry.reason.trim()) {
       violations.push(`allowlist entry missing non-empty reason: ${entry?.file ?? '?'}::${entry?.name ?? '?'}`);
@@ -277,12 +297,13 @@ export function checkLayers(rootDir, { allowlist = EXPORT_ALLOWLIST } = {}) {
   }
 
   const allFiles = SCAN_DIRS.flatMap(d => walk(join(rootDir, d)));
-  const parsed = new Map();
-  const prodUsed = new Map();
-  const testUsed = new Map();
-  const addUse = (map, targetRel, name) => {
-    if (!map.has(targetRel)) map.set(targetRel, new Set());
-    map.get(targetRel).add(name);
+  const parsed = new Map<string, ReturnType<typeof analyzeModule>>();
+  const prodUsed = new Map<string, Set<string>>();
+  const testUsed = new Map<string, Set<string>>();
+  const addUse = (map: Map<string, Set<string>>, targetRel: string, name: string): void => {
+    const set = map.get(targetRel);
+    if (set) set.add(name);
+    else map.set(targetRel, new Set([name]));
   };
 
   for (const file of allFiles) {
@@ -300,13 +321,14 @@ export function checkLayers(rootDir, { allowlist = EXPORT_ALLOWLIST } = {}) {
   }
 
   const prodBin = [...parsed.keys()].filter(r => r.startsWith('bin/') && !isTestHelper(r)).sort();
-  const graph = new Map();
+  const graph = new Map<string, string[]>();
 
   for (const rel of prodBin) {
     const info = parsed.get(rel);
+    if (!info) continue;
     const full = join(rootDir, rel);
     const fromLayer = layerRank(rel);
-    const edges = [];
+    const edges: string[] = [];
     for (const imp of info.imports) {
       const resolved = resolveImport(full, imp.spec);
       if (!resolved) continue;
@@ -335,8 +357,9 @@ export function checkLayers(rootDir, { allowlist = EXPORT_ALLOWLIST } = {}) {
   for (const rel of prodBin) {
     if (isExportCheckExcluded(rel)) continue;
     const info = parsed.get(rel);
-    const pSet = prodUsed.get(rel) ?? new Set();
-    const tSet = testUsed.get(rel) ?? new Set();
+    if (!info) continue;
+    const pSet = prodUsed.get(rel) ?? new Set<string>();
+    const tSet = testUsed.get(rel) ?? new Set<string>();
     for (const name of info.exports) {
       if (pSet.has('*') || pSet.has(name)) continue;
       if (allowedExports.has(`${rel}::${name}`)) continue;
@@ -357,11 +380,11 @@ export function checkLayers(rootDir, { allowlist = EXPORT_ALLOWLIST } = {}) {
       continue;
     }
     const info = parsed.get(file);
-    if (!info.exports.includes(name)) {
+    if (!info || !info.exports.includes(name)) {
       violations.push(`stale allowlist entry (missing export): ${key}`);
       continue;
     }
-    const pSet = prodUsed.get(file) ?? new Set();
+    const pSet = prodUsed.get(file) ?? new Set<string>();
     if (pSet.has('*') || pSet.has(name)) {
       violations.push(`stale allowlist entry (used by production code): ${key}`);
     }
@@ -370,7 +393,7 @@ export function checkLayers(rootDir, { allowlist = EXPORT_ALLOWLIST } = {}) {
   return violations;
 }
 
-function makeFixture(t, files: Record<string, string>) {
+function makeFixture(t: import('node:test').TestContext, files: Record<string, string>) {
   const dir = mkdtempSync(join(tmpdir(), 'selene-layers-test-'));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   for (const [rel, content] of Object.entries(files)) {

@@ -82,14 +82,14 @@ test('dropLesson restores already replaced files when a later rename fails', t =
   const before = snapshotTree(dir);
   const guideBytes = readFileSync(join(dir, 'guide.md'));
   const realRename = fs.renameSync;
-  const replaced = [];
+  const replaced: string[] = [];
   t.after(() => { fs.renameSync = realRename; syncBuiltinESMExports(); });
   for (const failing of ['howto/ops.md', 'cases.jsonl']) {
     replaced.length = 0;
     fs.renameSync = (from, to) => {
       if (to === join(dir, failing)) throw new Error(`synthetic rename failure ${failing}`);
       realRename(from, to);
-      replaced.push(to);
+      replaced.push(String(to));
     };
     syncBuiltinESMExports();
     assert.throws(() => dropLesson('cds', 'old lesson', { bank }), new RegExp(`synthetic rename failure ${failing}`));

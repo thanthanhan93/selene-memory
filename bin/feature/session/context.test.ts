@@ -12,11 +12,11 @@ writeFileSync(join(STUB_BIN, 'gh'), `#!/bin/sh\nprintf 'gh %s\\n' "$*" >> "${STU
 writeFileSync(join(STUB_BIN, 'orca'), `#!/bin/sh\nprintf 'orca %s\\n' "$*" >> "${STUB_LOG}"\nexit 1\n`, { mode: 0o755 });
 process.env.PATH = `${STUB_BIN}:${process.env.PATH}`;
 
-const envOf = (home, bank, extra = {}) => ({ ...process.env, HOME: home, MEMORY_BANK: bank, BANK_ORCA_TIMEOUT_MS: '30000', ...extra });
-const markSpawning = bank => put(bank, '.cache/role-map-spawning', `${new Date().toISOString()}\n`);
-const section = (heading, marker, n, width) => `${heading}\n` + Array.from({ length: n }, (_, i) => `- ${marker} line ${i} ${'x'.repeat(width)}`).join('\n') + '\n';
+const envOf = (home: string, bank: string, extra: Record<string, string | undefined> = {}): NodeJS.ProcessEnv => ({ ...process.env, HOME: home, MEMORY_BANK: bank, BANK_ORCA_TIMEOUT_MS: '30000', ...extra });
+const markSpawning = (bank: string) => put(bank, '.cache/role-map-spawning', `${new Date().toISOString()}\n`);
+const section = (heading: string, marker: string, n: number, width: number) => `${heading}\n` + Array.from({ length: n }, (_, i) => `- ${marker} line ${i} ${'x'.repeat(width)}`).join('\n') + '\n';
 
-function fixture(prefix) {
+function fixture(prefix: string) {
   const base = tmp(prefix);
   const home = join(base, 'home');
   const bank = join(base, 'bank');
@@ -26,7 +26,7 @@ function fixture(prefix) {
   return { base, home, bank, repo };
 }
 
-function fakeOrca(dir, workers) {
+function fakeOrca(dir: string, workers: unknown) {
   mkdirSync(dir, { recursive: true });
   const bin = join(dir, 'orca'), log = join(dir, 'orca.log');
   writeFileSync(bin, `#!/bin/sh\nprintf '%s\\n' "$*" >> "${log}"\ncat <<'EOF'\n${JSON.stringify({ ok: true, result: { workers } })}\nEOF\n`);
@@ -75,7 +75,7 @@ test('context subagent --cli claude fits group blocks under 10000 and drops me.m
 
 test('context subagent --cli claude names cut pages on stderr when the compact blocks still exceed 10000', () => {
   const { home, bank, repo } = fixture('ctx-cut-');
-  const lines = (marker, n, width) => Array.from({ length: n }, (_, i) => `- ${marker} line ${i} ${'x'.repeat(width)}`).join('\n') + '\n';
+  const lines = (marker: string, n: number, width: number) => Array.from({ length: n }, (_, i) => `- ${marker} line ${i} ${'x'.repeat(width)}`).join('\n') + '\n';
   put(bank, 'me.md', '## Replies\n- replies go here\n\n## Evidence\n' + lines('BIG_ME', 120, 70));
   put(bank, 'groups/cds/guide.md', '## Guide\n' + lines('BIG_GUIDE', 95, 70));
   const r = spawnBank(['context', 'subagent', '--cli', 'claude'], { env: envOf(home, bank), cwd: repo });
@@ -104,7 +104,7 @@ test('Claude worker split: rules compact me, protocol part1 empty, part2 guide, 
   const env = envOf(home, bank);
   const workerEnv = envOf(home, bank, { ORCA_TERMINAL_HANDLE: 'term_w' });
   writeRoleEntry('term_w', 'implementer', { bank });
-  const hook = (args, e = env) => spawnBank(args, { env: e, cwd: repo });
+  const hook = (args: string[], e: NodeJS.ProcessEnv = env) => spawnBank(args, { env: e, cwd: repo });
 
   const rules = hook(['context', 'rules'], workerEnv);
   assert.equal(rules.status, 0, rules.stderr);
@@ -231,7 +231,7 @@ test('oversized pages cap at 10000 and name the cut source on stderr', () => {
   const env = envOf(home, bank);
   const workerEnv = envOf(home, bank, { ORCA_TERMINAL_HANDLE: 'term_w' });
   writeRoleEntry('term_w', 'implementer', { bank });
-  const hook = (args, e = env) => spawnBank(args, { env: e, cwd: repo });
+  const hook = (args: string[], e: NodeJS.ProcessEnv = env) => spawnBank(args, { env: e, cwd: repo });
 
   const mainGloss = hook(['context', 'glossary']);
   assert.ok(mainGloss.stdout.length <= 10000, `glossary ${mainGloss.stdout.length}`);
@@ -336,8 +336,8 @@ test('role resolution: lead and worker handles, fail-open miss logging, session-
   put(bank, 'me.md', '## Replies\n- ME_REPLY\n\n## Before acting\n- ME_WORK\n');
   put(bank, 'groups/cds/guide.md', '## Guide\n- GUIDE_LINE\n');
   const env = envOf(home, bank);
-  const runWith = (extraEnv = {}) => envOf(home, bank, extraEnv);
-  const json = (r) => JSON.parse(r.stdout);
+  const runWith = (extraEnv: Record<string, string | undefined> = {}) => envOf(home, bank, extraEnv);
+  const json = (r: { stdout: string }) => JSON.parse(r.stdout);
 
   writeRoleEntry('term_lead1', 'lead', { bank });
   const leadRole = spawnBank(['context', 'role'], { env: runWith({ ORCA_TERMINAL_HANDLE: 'term_lead1' }), cwd: repo });
@@ -429,7 +429,7 @@ test('Orca dispatched and pending workers default to worker context; unmatched p
   put(bank, 'groups/cds/guide.md', '## Guide\n- GUIDE_MARK\n');
   writeFileSync(join(bank, 'groups/cds/inbox.jsonl'), JSON.stringify({ at: '2026-12-23T00:00:00.000Z', text: 'INBOX_MARK' }) + '\n');
   const env = envOf(home, bank, { PATH: `${binDir}:${process.env.PATH}` });
-  const run = (args, extra, cwd = repo) => spawnBank(args, { env: { ...env, ...extra }, cwd });
+  const run = (args: string[], extra: Record<string, string | undefined>, cwd: string = repo) => spawnBank(args, { env: { ...env, ...extra }, cwd });
 
   const workerCases = [
     { ORCA_TERMINAL_HANDLE: 'term_no_role', ORCA_AGENT_LAUNCH: 'launch-no-role' },
@@ -498,7 +498,7 @@ test('bots: OneBot one group, Orcafy multi group, static Reviewer worker mode, a
   put(bank, 'groups/ops/guide.md', '## Guide\n- GUIDE_OPS\n');
   writeFileSync(join(bank, 'groups/cds/inbox.jsonl'), JSON.stringify({ at: '2026-12-23T00:00:00.000Z', text: 'INBOX_CDS' }) + '\n');
   const env = envOf(home, bank, { ORCA_TERMINAL_HANDLE: '', ORCA_AGENT_SESSION_ID: '' });
-  const runAt = (args, cwd) => spawnBank(args, { env, cwd });
+  const runAt = (args: string[], cwd: string) => spawnBank(args, { env, cwd });
 
   const oneRole = runAt(['context', 'role'], oneBot);
   assert.equal(oneRole.status, 0, oneRole.stderr);
@@ -555,7 +555,7 @@ test('bots: a bot.json-only Orca bot folder resolves to role bot and main mode l
   put(bank, 'groups/cds/group.json', JSON.stringify({ repos: [repo], bots: [managed, plain] }));
   put(bank, 'groups/cds/guide.md', '## Guide\n- GUIDE_BOTJSON\n');
   const env = envOf(home, bank, { ORCA_TERMINAL_HANDLE: '', ORCA_AGENT_SESSION_ID: '', ORCA_USER_DATA_PATH: '', BANK_ORCA_BOTS_DIR: '' });
-  const runAt = (args, cwd) => spawnBank(args, { env, cwd });
+  const runAt = (args: string[], cwd: string) => spawnBank(args, { env, cwd });
   for (const cwd of [managed, plain]) {
     const role = runAt(['context', 'role'], cwd);
     assert.equal(role.status, 0, role.stderr);

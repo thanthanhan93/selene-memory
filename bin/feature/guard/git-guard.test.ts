@@ -16,16 +16,13 @@ test('git-guard: blocks checkout/switch away from main in main checkout, allows 
   const repo = mkrepo('r', 'main');
   const wt = join(tmp(), 'wt');
   g(repo, 'worktree', 'add', '-q', wt, '-b', 'feat');
-  /** @param {string | Record<string, unknown>} input */
-  const gg = input => spawnSync('node', [SCRIPT, 'git-guard'], { input: typeof input === 'string' ? input : JSON.stringify(input), encoding: 'utf8' });
-  /** @param {string} command @param {string} [cwd] @param {string} [tool_name] */
-  const hook = (command, cwd = repo, tool_name = 'Bash') => {
+  const gg = (input: string | Record<string, unknown>) => spawnSync('node', [SCRIPT, 'git-guard'], { input: typeof input === 'string' ? input : JSON.stringify(input), encoding: 'utf8' });
+  const hook = (command: string, cwd: string = repo, tool_name: string = 'Bash') => {
     const r = gg({ hook_event_name: 'PreToolUse', tool_name, tool_input: { command }, cwd });
     assert.equal(r.status, 0);
     return r.stdout;
   };
-  /** @param {string} stdout @param {RegExp} [pat] */
-  const isDeny = (stdout, pat) => {
+  const isDeny = (stdout: string, pat?: RegExp) => {
     const o = JSON.parse(stdout);
     assert.equal(o.hookSpecificOutput?.hookEventName, 'PreToolUse');
     assert.equal(o.hookSpecificOutput?.permissionDecision, 'deny');
@@ -49,14 +46,12 @@ test('git-guard: blocks checkout/switch away from main in main checkout, allows 
 
 test('git-guard: main checkout left on another branch may switch back to main, every other switch or create stays denied', () => {
   const repo = mkrepo('r-left', 'main');
-  /** @param {string} command */
-  const hook = command => {
+  const hook = (command: string) => {
     const r = spawnSync('node', [SCRIPT, 'git-guard'], { input: JSON.stringify({ hook_event_name: 'PreToolUse', tool_name: 'Bash', tool_input: { command }, cwd: repo }), encoding: 'utf8' });
     assert.equal(r.status, 0);
     return r.stdout;
   };
-  /** @param {string} stdout @param {RegExp} pat */
-  const isDeny = (stdout, pat) => {
+  const isDeny = (stdout: string, pat: RegExp) => {
     const o = JSON.parse(stdout);
     assert.equal(o.hookSpecificOutput?.permissionDecision, 'deny');
     assert.match(o.hookSpecificOutput?.permissionDecisionReason, pat);
@@ -84,10 +79,8 @@ test('git-guard: push is denied only when gh lists a MERGED PR and no OPEN one; 
   g(dash, 'symbolic-ref', 'HEAD', 'refs/heads/-dash');
   const shim = tmp('ghshim-'), argsLog = join(shim, 'args.log');
   writeFileSync(join(shim, 'gh'), `#!/bin/sh\necho "$@" >> "${argsLog}"\nprintf '%s' "$GH_JSON"\n`, { mode: 0o755 });
-  /** @param {...string} states */
-  const pr = (...states) => JSON.stringify(states.map((state, i) => ({ number: i + 1, state, baseRefName: 'main', mergedAt: state === 'MERGED' ? '2026-11-01T00:00:00Z' : null })));
-  /** @param {string} json @param {string} cwd @param {string} [command] @param {Record<string, string>} [env] */
-  const push = (json, cwd, command = 'git push', env = {}) => {
+  const pr = (...states: string[]) => JSON.stringify(states.map((state, i) => ({ number: i + 1, state, baseRefName: 'main', mergedAt: state === 'MERGED' ? '2026-11-01T00:00:00Z' : null })));
+  const push = (json: string, cwd: string, command: string = 'git push', env: Record<string, string> = {}) => {
     const r = spawnSync(process.execPath, [SCRIPT, 'git-guard'], {
       input: JSON.stringify({ hook_event_name: 'PreToolUse', tool_name: 'Bash', tool_input: { command }, cwd }),
       env: { ...process.env, PATH: `${shim}:${process.env.PATH}`, GH_JSON: json, ...env },
@@ -107,7 +100,7 @@ test('git-guard: push is denied only when gh lists a MERGED PR and no OPEN one; 
   assert.notEqual(push(pr('MERGED', 'CLOSED'), wt), '', 'merged plus closed, no open: denies (changed from allow)');
   assert.equal(push('not json', wt), '', 'gh failure allows');
   assert.equal(push(pr('MERGED'), repo), '', 'main branch is never gh-checked');
-  const gitPath = process.env.PATH.split(':').map(d => join(d, 'git')).find(p => existsSync(p)) || '';
+  const gitPath = (process.env.PATH ?? '').split(':').map(d => join(d, 'git')).find(p => existsSync(p)) || '';
   assert.ok(gitPath, 'git resolved on the test PATH');
   const isolated = tmp('gg-path-');
   symlinkSync(gitPath, join(isolated, 'git'));
@@ -121,8 +114,7 @@ test('git-guard: git global options before the verb do not bypass the deny', () 
   const repo = mkrepo('r-gopt', 'main');
   const wt = join(tmp(), 'wt');
   g(repo, 'worktree', 'add', '-q', wt, '-b', 'feat');
-  /** @param {string} command @param {string} cwd */
-  const hook = (command, cwd) => {
+  const hook = (command: string, cwd: string) => {
     const r = spawnSync('node', [SCRIPT, 'git-guard'], { input: JSON.stringify({ hook_event_name: 'PreToolUse', tool_name: 'Bash', tool_input: { command }, cwd }), encoding: 'utf8' });
     assert.equal(r.status, 0);
     return r.stdout;
@@ -144,8 +136,7 @@ test('git-guard: git global options before the verb do not bypass the deny', () 
 
 test('git-guard: worktree add reminds on unclaimed branch, silent when a claim matches; deny paths untouched', () => {
   const bank = tmp(), repo = mkrepo('wt-proj'), bd = join(bank, 'work', 'wt-proj', 'backlog');
-  /** @param {string} command @param {string} [cwd] */
-  const gg = (command, cwd = repo) => { const r = spawnSync('node', [SCRIPT, 'git-guard'], { input: JSON.stringify({ hook_event_name: 'PreToolUse', tool_name: 'Bash', tool_input: { command }, cwd }), env: { ...process.env, MEMORY_BANK: bank }, encoding: 'utf8' }); assert.equal(r.status, 0); return r.stdout; };
+  const gg = (command: string, cwd: string = repo) => { const r = spawnSync('node', [SCRIPT, 'git-guard'], { input: JSON.stringify({ hook_event_name: 'PreToolUse', tool_name: 'Bash', tool_input: { command }, cwd }), env: { ...process.env, MEMORY_BANK: bank }, encoding: 'utf8' }); assert.equal(r.status, 0); return r.stdout; };
   const o = JSON.parse(gg('git worktree add .worktrees/feat-a -b feat-a'));
   assert.equal(o.hookSpecificOutput.hookEventName, 'PreToolUse');
   assert.ok(o.hookSpecificOutput.additionalContext.includes(`worktree feat-a has no linked item. If its PR will not merge in this session, run "bank backlog add \\"<title>\\" --kind <${KINDS.join('|')}> --intent \\"<finish line>\\"" then "bank backlog claim <id>" from inside it.`), o.hookSpecificOutput.additionalContext);
@@ -168,14 +159,12 @@ test('git-guard: resolves project name inside a git submodule', () => {
   mkdirSync(gitdir, { recursive: true });
   const worktree = join(root, 'subwork');
   mkdirSync(worktree);
-  /** @param {string} d @param {...string} a */
-  const gitRun = (d, ...a) => spawnSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', ...a], { cwd: d, encoding: 'utf8' });
+  const gitRun = (d: string, ...a: string[]) => spawnSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', ...a], { cwd: d, encoding: 'utf8' });
   gitRun(gitdir, 'init', '--bare', '-q');
   writeFileSync(join(gitdir, 'config'), '[core]\n\trepositoryformatversion = 0\n\tfilemode = true\n\tbare = false\n\tworktree = ' + worktree + '\n');
   writeFileSync(join(worktree, '.git'), 'gitdir: ' + gitdir + '\n');
 
-  /** @param {string} command */
-  const gg = command => {
+  const gg = (command: string) => {
     const r = spawnSync('node', [SCRIPT, 'git-guard'], {
       input: JSON.stringify({ hook_event_name: 'PreToolUse', tool_name: 'Bash', tool_input: { command }, cwd: worktree }),
       env: { ...process.env, MEMORY_BANK: bank },
@@ -193,8 +182,7 @@ test('git-guard: resolves project name inside a git submodule', () => {
 
 test('git-guard: denies the previous-branch dash form in the main checkout; heredoc body text is not a command', () => {
   const repo = mkrepo('r-dash', 'main');
-  /** @param {string} command */
-  const hook = command => {
+  const hook = (command: string) => {
     const r = spawnSync('node', [SCRIPT, 'git-guard'], { input: JSON.stringify({ hook_event_name: 'PreToolUse', tool_name: 'Bash', tool_input: { command }, cwd: repo }), encoding: 'utf8' });
     assert.equal(r.status, 0);
     return r.stdout;
@@ -211,8 +199,7 @@ test('git-guard: denies the previous-branch dash form in the main checkout; here
 
 test('git-guard: a heredoc fed to a shell is matched as commands; << inside quotes starts no heredoc', () => {
   const repo = mkrepo('r-heredoc', 'main');
-  /** @param {string} command */
-  const decision = command => {
+  const decision = (command: string) => {
     const r = spawnSync('node', [SCRIPT, 'git-guard'], { input: JSON.stringify({ hook_event_name: 'PreToolUse', tool_name: 'Bash', tool_input: { command }, cwd: repo }), encoding: 'utf8' });
     assert.equal(r.status, 0);
     return r.stdout ? JSON.parse(r.stdout).hookSpecificOutput?.permissionDecision : '';
@@ -249,8 +236,7 @@ test('git-guard: a heredoc fed to a shell is matched as commands; << inside quot
   ]) assert.equal(decision(c), '', c);
 });
 
-/** @param {string} command @param {string} cwd @param {string} [state] */
-function judge(command, cwd, state = 'MERGED') {
+function judge(command: string, cwd: string, state: string = 'MERGED') {
   const shim = tmp('ghshim-'), log = join(shim, 'calls.log');
   const prs = JSON.stringify([{ number: 1, state, baseRefName: 'main', mergedAt: state === 'MERGED' ? '2026-01-01T00:00:00Z' : null }]);
   writeFileSync(join(shim, 'gh'), `#!/bin/sh\necho "$@" >> "${log}"\nprintf '%s' '${prs}'\n`, { mode: 0o755 });
@@ -262,8 +248,7 @@ function judge(command, cwd, state = 'MERGED') {
   const out = r.stdout ? JSON.parse(r.stdout).hookSpecificOutput : {};
   return { denied: out.permissionDecision === 'deny', reason: out.permissionDecisionReason || '', context: out.additionalContext || '', ghCalls: existsSync(log) ? readFileSync(log, 'utf8') : '' };
 }
-/** @param {string} [branch] */
-function checkouts(branch = 'main') {
+function checkouts(branch: string = 'main') {
   const main = mkrepo('r-lines', branch), wt = join(tmp(), 'wt');
   g(main, 'worktree', 'add', '-q', wt, '-b', 'feat');
   return { main, wt };
@@ -310,7 +295,7 @@ test('git-guard: a line asks gh once per directory and branch it pushes from', (
   const { main, wt } = checkouts();
   const wt2 = join(tmp(), 'wt2');
   g(main, 'worktree', 'add', '-q', wt2, '-b', 'feat2');
-  const lookups = command => judge(command, wt, 'OPEN').ghCalls.split('\n').filter(Boolean).length;
+  const lookups = (command: string) => judge(command, wt, 'OPEN').ghCalls.split('\n').filter(Boolean).length;
   assert.equal(lookups('git push; git push; for i in 1 2; do git push; done; bash -c "git push"'), 1);
   assert.equal(lookups(`git push && git -C ${wt2} push && git push && cd ${wt2} && git push`), 2);
   assert.ok(judge(`git push origin --delete old; git -C ${main} push; git push`, wt).denied, 'a push that needs no lookup does not stand in for one that does');

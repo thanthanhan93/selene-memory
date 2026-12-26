@@ -3,8 +3,7 @@ import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { SCRIPT } from '../../testkit.ts';
 
-/** @param {string | Record<string, unknown>} input */
-const hook = input => {
+const hook = (input: string | Record<string, unknown>) => {
   const r = spawnSync('node', [SCRIPT, 'agent-isolation'], { input: typeof input === 'string' ? input : JSON.stringify(input), encoding: 'utf8' });
   assert.equal(r.status, 0);
   return r.stdout;

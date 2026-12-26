@@ -13,7 +13,7 @@ const WAIT_MS = cfg('timeouts.git_long_ms');
 const POLL_MS = cfg('timeouts.lock_poll_ms');
 
 /** @param {() => boolean} check */
-async function waitUntil(check) {
+async function waitUntil(check: () => boolean) {
   const end = Date.now() + WAIT_MS;
   let ok = check();
   while (!ok && Date.now() < end) {
@@ -23,8 +23,7 @@ async function waitUntil(check) {
   return ok;
 }
 
-/** @param {string} bank @param {Record<string, string>} [extra] */
-const envOf = (bank, extra = {}) => ({ ...process.env, MEMORY_BANK: bank, ...extra });
+const envOf = (bank: string, extra: Record<string, string> = {}) => ({ ...process.env, MEMORY_BANK: bank, ...extra });
 
 function mkSyncRepos() {
   const root = tmp();
@@ -52,12 +51,9 @@ function mkSyncRepos() {
   return { root, remote, bank, peer };
 }
 
-/** @param {string} cwd @param {string} [ref] */
-const snapshots = (cwd, ref = 'HEAD') => g(cwd, 'log', ref, '--format=%H', '--grep=^bank: ').split(/\r?\n/).filter(Boolean);
-/** @param {string} cwd @param {string} sha */
-const filesOf = (cwd, sha) => g(cwd, 'show', '--name-only', '--format=', sha).split(/\r?\n/).filter(Boolean).sort();
-/** @param {string} bank @param {number} n */
-function putBulkFiles(bank, n) {
+const snapshots = (cwd: string, ref: string = 'HEAD') => g(cwd, 'log', ref, '--format=%H', '--grep=^bank: ').split(/\r?\n/).filter(Boolean);
+const filesOf = (cwd: string, sha: string) => g(cwd, 'show', '--name-only', '--format=', sha).split(/\r?\n/).filter(Boolean).sort();
+function putBulkFiles(bank: string, n: number) {
   for (let i = 0; i < n; i++) put(bank, `work/bulk/note-${String(i).padStart(2, '0')}-${'x'.repeat(24)}.md`, `# Note ${i}\n`);
 }
 

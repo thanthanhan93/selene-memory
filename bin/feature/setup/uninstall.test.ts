@@ -35,8 +35,7 @@ function oldFramework() {
   return root;
 }
 
-/** @param {string} home @param {string} old @param {string} bank */
-function seedOldHome(home, old, bank) {
+function seedOldHome(home: string, old: string, bank: string) {
   mkdirSync(join(bank, 'rules/global'), { recursive: true });
   const links: Array<[string, string]> = [
     [join(home, '.config/luna-bank/framework'), old],
