@@ -5,11 +5,11 @@ import { mkdirSync, writeFileSync, readFileSync, existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { decide, runFixtures, checkTimeoutMs } from './guard-check.mjs';
 
-/** @param {Record<string, unknown>} fm @param {string} [check] @param {Record<string, unknown>} [fixtures] */
-const mk = (fm, check, fixtures = {}) => {
+/** @param {Record<string, unknown>} fm @param {string} [check] @param {Record<string, unknown>} [fixtures] @param {string} [checkName] */
+const mk = (fm, check, fixtures = {}, checkName = 'check.mjs') => {
   const dir = join(tmp(), 'g dé');
   mkdirSync(dir, { recursive: true });
-  if (typeof check === 'string') writeFileSync(join(dir, 'check.mjs'), check);
+  if (typeof check === 'string') writeFileSync(join(dir, checkName), check);
   for (const [name, value] of Object.entries(fixtures)) {
     mkdirSync(join(dir, 'fixtures'), { recursive: true });
     writeFileSync(join(dir, 'fixtures', name), typeof value === 'string' ? value : JSON.stringify(value));
@@ -76,6 +76,23 @@ test('decide: check.mjs returning true, false, and {fire, detail}', async () => 
   ];
   const results = await Promise.all(cases.map(([body]) => decide(mk({}, `export default () => ${body};`), BASH('ls'), T)));
   cases.forEach(([body, want], i) => assert.deepEqual(results[i], want, body));
+});
+
+test('decide: check.ts module loads under type stripping, imports a sibling, and fires or passes', async () => {
+  const g = mk({}, `import { limit } from './limit.mjs';
+interface Event { n: number }
+const over = (event: Event): boolean => event.n > limit;
+export default (event: Event) => ({ fire: over(event), detail: 'limit=' + limit });
+`, {}, 'check.ts');
+  writeFileSync(join(g.dir, 'limit.mjs'), 'export const limit = 2;\n');
+  assert.deepEqual(await decide(g, { n: 3 }, T), { fire: true, detail: 'limit=2' });
+  assert.deepEqual(await decide(g, { n: 1 }, T), { fire: false, detail: 'limit=2' });
+});
+
+test('decide: check.ts takes precedence over check.mjs when both exist', async () => {
+  const g = mk({}, 'export default () => true;', {}, 'check.ts');
+  writeFileSync(join(g.dir, 'check.mjs'), 'export default () => false;');
+  assert.deepEqual(await decide(g, BASH('x'), T), { fire: true });
 });
 
 test('decide: effect and rewrite in a check result are dropped, not an error', async () => {

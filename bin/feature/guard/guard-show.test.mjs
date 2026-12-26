@@ -90,6 +90,17 @@ test('show: check.mjs source is printed after the message, labelled trusted', as
   assert.deepEqual(lines.slice(at + 1), src.replace(/\n$/, '').split('\n').map(l => '  ' + l));
 });
 
+test('show: check.ts source is printed after the message, labelled check.ts', async () => {
+  const b = mkbank();
+  const src = 'export default (event: { n: number }): boolean => event.n > 2;\n';
+  const dir = putGuard(b, 'global', 'chkts', { body: 'm' });
+  writeFileSync(join(dir, 'check.ts'), src);
+  const lines = await show(b, 'chkts');
+  const at = lines.indexOf('check.ts (trusted code):');
+  assert.ok(at > lines.indexOf('message:'));
+  assert.deepEqual(lines.slice(at + 1), src.replace(/\n$/, '').split('\n').map(l => '  ' + l));
+});
+
 test('show: empty body prints (empty); CRLF body and a body with quotes and newlines print line by line', async () => {
   const b = mkbank();
   putGuard(b, 'global', 'empty', { body: '' });

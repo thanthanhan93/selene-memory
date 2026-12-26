@@ -111,6 +111,13 @@ test('readGuards: hasCheck is true only when check.mjs exists in the guard folde
   assert.equal(g2.hasCheck, false);
 });
 
+test('readGuards: hasCheck is true when check.ts exists', () => {
+  const b = tmp();
+  put(b, G, decl());
+  put(b, 'guards/global/g-one/check.ts', 'export default () => true;\n');
+  assert.equal(readGuards(b)[0].hasCheck, true);
+});
+
 test('readGuards: skips .removed at scope and id level, and skips .locks', () => {
   const b = tmp();
   put(b, G, decl());
