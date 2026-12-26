@@ -170,7 +170,7 @@ function analyzeModule(file, rel) {
       }
       if (stmt.declaration) {
         const d = stmt.declaration;
-        if ((d.type === 'FunctionDeclaration' || d.type === 'ClassDeclaration') && d.id) exports.push(d.id.name);
+        if ((d.type === 'FunctionDeclaration' || d.type === 'ClassDeclaration' || d.type === 'TSInterfaceDeclaration' || d.type === 'TSTypeAliasDeclaration') && d.id) exports.push(d.id.name);
         else if (d.type === 'VariableDeclaration') {
           for (const decl of d.declarations) extractPatNames(decl.id, exports);
         }
@@ -455,6 +455,19 @@ test('layers: .ts modules get export checks', t => {
   });
   const v = checkLayers(dir, { allowlist: [] });
   assert.deepEqual(v, ["bin/entity/m.ts: export 'dead' is not used by any file"]);
+});
+
+test('layers: .ts unused exported interfaces and type aliases are flagged while used ones are not', t => {
+  const dir = makeFixture(t, {
+    'bin/cmd/run.mjs': "import { r } from '../feature/app/main.ts';\nexport const run = () => r();\n",
+    'bin/feature/app/main.ts': "import type { UsedIface, UsedAlias } from '../../entity/m';\nexport const r = (): UsedIface => ({ a: 1 as UsedAlias });\n",
+    'bin/entity/m.ts': 'export interface UsedIface { a: number }\nexport type UsedAlias = number;\nexport interface DeadIface { b: number }\nexport type DeadAlias = string;\n',
+  });
+  const v = checkLayers(dir, { allowlist: [] });
+  assert.deepEqual(v, [
+    "bin/entity/m.ts: export 'DeadIface' is not used by any file",
+    "bin/entity/m.ts: export 'DeadAlias' is not used by any file",
+  ]);
 });
 
 test('layers: .test.ts files are test helpers, not production modules', t => {
