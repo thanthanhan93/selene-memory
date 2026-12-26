@@ -1,4 +1,4 @@
-import { readFileSync, readdirSync, existsSync, statSync, mkdirSync, writeFileSync, renameSync, unlinkSync, realpathSync } from 'node:fs';
+import { readFileSync, readdirSync, existsSync, statSync, mkdirSync, writeFileSync, chmodSync, renameSync, unlinkSync, realpathSync } from 'node:fs';
 import { randomUUID } from 'node:crypto';
 import { basename, dirname, join, resolve, isAbsolute, sep } from 'node:path';
 import { inRoot } from './roots.mjs';
@@ -40,14 +40,16 @@ export const cap = (s, max = cfg('context.slice_max_chars')) => {
   if (/[\ud800-\udbff]/.test(s[n - 1])) n--;
   return s.slice(0, n) + '\n[truncated to output cap]\n';
 };
-/** @param {string} file @param {string} content */
-export function writeAtomic(file, content) {
+/** @param {string} file @param {string} content @param {{ mode?: number }} [opts] */
+export function writeAtomic(file, content, { mode } = {}) {
   const dir = dirname(file);
   mkdirSync(dir, { recursive: true });
   const tmp = join(dir, `.tmp-${process.pid}-${randomUUID()}`);
-  writeFileSync(tmp, content);
-  try { renameSync(tmp, file); }
-  catch (e) { try { unlinkSync(tmp); } catch {} throw e; }
+  try {
+    writeFileSync(tmp, content, mode === undefined ? undefined : { mode });
+    if (mode !== undefined) chmodSync(tmp, mode);
+    renameSync(tmp, file);
+  } catch (e) { try { unlinkSync(tmp); } catch {} throw e; }
 }
 /** @param {string} p */
 export function realOrSelf(p) {

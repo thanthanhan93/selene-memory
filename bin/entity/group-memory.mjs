@@ -3,7 +3,7 @@ import { chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync,
 import { basename, dirname, join, resolve, sep } from 'node:path';
 import { BANK } from '../infra/roots.mjs';
 import { cfg } from '../infra/config.mjs';
-import { load2 } from '../infra/fs.mjs';
+import { load2, writeAtomic } from '../infra/fs.mjs';
 import { withLock } from '../infra/lock.mjs';
 import { repoRoot } from '../infra/git.mjs';
 import { readJson } from '../infra/util.mjs';
@@ -218,9 +218,7 @@ export function clearProcessedInbox(name, rawSnapshot, bank = BANK) {
       if (n > 0) counts.set(l, n - 1);
       else keep.push(l);
     }
-    const tmp = `${f}.tmp-${process.pid}`;
-    writeFileSync(tmp, keep.length ? keep.join('\n') + '\n' : '');
-    renameSync(tmp, f);
+    writeAtomic(f, keep.length ? keep.join('\n') + '\n' : '');
     return keep.length;
   });
 }

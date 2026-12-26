@@ -1,7 +1,8 @@
-import { readFileSync, writeFileSync, renameSync } from 'node:fs';
+import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { BANK } from '../../infra/roots.mjs';
 import { cfg } from '../../infra/config.mjs';
+import { writeAtomic } from '../../infra/fs.mjs';
 import { orcaJsonAsync } from '../../infra/orca.mjs';
 import { DATE_RE } from '../../infra/time.mjs';
 import { cacheRoot, initCacheDir } from '../../entity/cache.mjs';
@@ -32,10 +33,7 @@ function readShowDiskCache(bank) {
 /** @param {string} bank @param {Record<string, ShowInfo>} obj */
 function writeShowDiskCache(bank, obj) {
   initCacheDir(bank);
-  const f = join(cacheRoot(bank), SHOW_CACHE_FILE);
-  const tmp = `${f}.tmp-${process.pid}`;
-  writeFileSync(tmp, JSON.stringify(obj, null, 1) + '\n');
-  renameSync(tmp, f);
+  writeAtomic(join(cacheRoot(bank), SHOW_CACHE_FILE), JSON.stringify(obj, null, 1) + '\n');
 }
 
 /** @param {string} [workspace] */

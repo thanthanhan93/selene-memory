@@ -1,6 +1,5 @@
 import { createHash } from 'node:crypto';
-import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync } from 'node:fs';
-import { writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { writeAtomic } from '../infra/fs.mjs';
 import { cacheRoot, initCacheDir } from './cache.mjs';
@@ -101,11 +100,7 @@ export function storeEvidence(bank, sourceId, payload) {
     sourceEventId: typeof payload?.sourceEventId === 'string' && payload.sourceEventId ? payload.sourceEventId : null,
     meta: payload?.meta && typeof payload.meta === 'object' && !Array.isArray(payload.meta) ? payload.meta : {},
   };
-  const target = evidenceFile(bank, hash);
-  const tmp = `${target}.tmp-${process.pid}`;
-  writeFileSync(tmp, JSON.stringify(record) + '\n', { mode: 0o600 });
-  chmodSync(tmp, 0o600);
-  renameSync(tmp, target);
+  writeAtomic(evidenceFile(bank, hash), JSON.stringify(record) + '\n', { mode: 0o600 });
   return evidenceRef;
 }
 

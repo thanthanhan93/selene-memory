@@ -1,5 +1,5 @@
-import { readFileSync, writeFileSync, mkdirSync, renameSync, rmSync } from 'node:fs';
-import { join } from 'node:path';
+import { readFileSync } from 'node:fs';
+import { writeAtomic } from './fs.mjs';
 
 /** @param {unknown} s */
 export const one = s => String(s).replace(/\s+/g, ' ').trim();
@@ -15,11 +15,4 @@ export const tryJson = f => {
   }
 };
 /** @param {string} f @param {unknown} o */
-export const writeJson = (f, o) => {
-  mkdirSync(join(f, '..'), { recursive: true });
-  const tmp = `${f}.${process.pid}.tmp`;
-  try {
-    writeFileSync(tmp, JSON.stringify(o, null, 1) + '\n');
-    renameSync(tmp, f);
-  } catch (e) { rmSync(tmp, { force: true }); throw e; }
-};
+export const writeJson = (f, o) => writeAtomic(f, JSON.stringify(o, null, 1) + '\n');
