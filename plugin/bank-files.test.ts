@@ -2,8 +2,9 @@ import { test, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
-import { tmp } from '../bin/testkit.mjs';
-import { bank, fakeOrca, put, putGroup, resetBank } from './testkit.mjs';
+import { tmp } from '../bin/testkit.ts';
+import { bank, fakeOrca, put, putGroup, resetBank } from './testkit.ts';
+import type { BankFileRow, BankSearchHit } from './protocol.ts';
 
 const { default: activate, deactivate } = await import('./worker.ts');
 
@@ -28,7 +29,7 @@ test('files lists groups/, knowledge/ and me.md with kind, group, repo, summary,
   seed();
   const f = start();
   const out = await f.handlers.files({});
-  const by = Object.fromEntries(out.files.map(x => [x.path, x]));
+  const by = Object.fromEntries(out.files.map((x: BankFileRow) => [x.path, x]));
   assert.deepEqual(Object.keys(by).sort(), [
     'groups/team/group.json', 'groups/team/guide.md', 'groups/team/howto/planning.md', 'groups/team/howto/shipping.md', 'groups/team/inbox.jsonl',
     'knowledge/alpha/old-fact.md', 'knowledge/alpha/overview.md', 'knowledge/global/style.md', 'me.md',
@@ -55,7 +56,7 @@ test('files answers unchanged for its rev until a file changes', async () => {
   put('knowledge/alpha/new-note.md', '---\nsummary: New\n---\n# New\n');
   const next = await f.handlers.files({ rev: first.rev });
   assert.notEqual(next.rev, first.rev);
-  assert.equal(next.files.some(x => x.path === 'knowledge/alpha/new-note.md'), true);
+  assert.equal(next.files.some((x: BankFileRow) => x.path === 'knowledge/alpha/new-note.md'), true);
 });
 
 test('file serves a guide, a knowledge note and a data file, masked and without frontmatter', async () => {
@@ -114,8 +115,8 @@ test('file refuses .., absolute paths, other folders, odd names and links that l
   ];
   for (const path of bad) await assert.rejects(() => f.handlers.file({ path }), code, `path ${JSON.stringify(path)}`);
   await assert.rejects(() => f.handlers.file(), code);
-  const listed = (await f.handlers.files({})).files.map(x => x.path);
-  assert.deepEqual(listed.filter(p => /link-|linked-dir|groups\/learn/.test(p)), []);
+  const listed = (await f.handlers.files({})).files.map((x: BankFileRow) => x.path);
+  assert.deepEqual(listed.filter((p: string) => /link-|linked-dir|groups\/learn/.test(p)), []);
   assert.equal((await f.handlers.file({ path: 'knowledge/alpha/overview.md' })).kind, 'knowledge');
 });
 
@@ -125,16 +126,16 @@ test('groups/learn is hidden from files, file and bankSearch while me.md is sear
   put('knowledge/alpha/lesson.md', '---\nsummary: Lesson\n---\n# Lesson\n\nLesson xylophone.\n');
   put('knowledge/global/prefs.md', '---\nsummary: Prefs\n---\n# Prefs\n\nPrivate preferences shared.\n');
   const f = start();
-  const listed = (await f.handlers.files({})).files.map(x => x.path);
-  assert.equal(listed.some(p => p.startsWith('groups/learn/')), false);
+  const listed = (await f.handlers.files({})).files.map((x: BankFileRow) => x.path);
+  assert.equal(listed.some((p: string) => p.startsWith('groups/learn/')), false);
   assert.equal(listed.includes('me.md'), true);
   await assert.rejects(() => f.handlers.file({ path: 'groups/learn/2026-12-26.jsonl' }), code);
   const lesson = await f.handlers.bankSearch({ q: 'xylophone' });
-  assert.deepEqual(lesson.results.map(r => r.path), ['knowledge/alpha/lesson.md']);
+  assert.deepEqual(lesson.results.map((r: BankSearchHit) => r.path), ['knowledge/alpha/lesson.md']);
   const prefs = await f.handlers.bankSearch({ q: 'Private preferences' });
-  assert.equal(prefs.results.some(r => r.path === 'me.md'), true);
+  assert.equal(prefs.results.some((r: BankSearchHit) => r.path === 'me.md'), true);
   const glob = await f.handlers.bankSearch({ q: 'Private preferences', group: 'global' });
-  assert.deepEqual(glob.results.map(r => r.path), ['knowledge/global/prefs.md']);
+  assert.deepEqual(glob.results.map((r: BankSearchHit) => r.path), ['knowledge/global/prefs.md']);
 });
 
 test('bankSearch finds text in names and bodies, shows a masked snippet, and caps the results', async () => {
@@ -142,9 +143,9 @@ test('bankSearch finds text in names and bodies, shows a masked snippet, and cap
   for (let i = 0; i < 70; i++) put(`knowledge/beta/note-${i}.md`, `---\nsummary: Note ${i}\n---\n# Note ${i}\n\nAbout gadgets number ${i}.\n`);
   const f = start();
   const widgets = await f.handlers.bankSearch({ q: 'WIDGETS' });
-  assert.deepEqual(widgets.results.map(r => r.path).sort(), ['knowledge/alpha/overview.md', 'knowledge/global/style.md']);
+  assert.deepEqual(widgets.results.map((r: BankSearchHit) => r.path).sort(), ['knowledge/alpha/overview.md', 'knowledge/global/style.md']);
   assert.equal(widgets.total, 2);
-  const hit = widgets.results.find(r => r.path === 'knowledge/global/style.md');
+  const hit = widgets.results.find((r: BankSearchHit) => r.path === 'knowledge/global/style.md');
   assert.deepEqual([hit.before.endsWith('short sentences about '), hit.hit, hit.after], [true, 'widgets', '.']);
   const secret = await f.handlers.bankSearch({ q: 'password' });
   assert.equal(JSON.stringify(secret).includes('hunter2'), false);
@@ -171,15 +172,15 @@ test('bankSearch filters by group in the worker before capping results', async (
     const team = await f.handlers.bankSearch({ q: 'Shared keyword', group: 'team' });
     assert.equal(team.total, 3);
     assert.equal(team.results.length, 2);
-    assert.equal(team.results.every(r => r.group === 'team'), true);
+    assert.equal(team.results.every((r: BankSearchHit) => r.group === 'team'), true);
 
     const other = await f.handlers.bankSearch({ q: 'Shared keyword', group: 'other' });
     assert.equal(other.total, 1);
-    assert.deepEqual(other.results.map(r => r.path), ['knowledge/beta/b1.md']);
+    assert.deepEqual(other.results.map((r: BankSearchHit) => r.path), ['knowledge/beta/b1.md']);
 
     const glob = await f.handlers.bankSearch({ q: 'Shared keyword', group: 'global' });
     assert.equal(glob.total, 1);
-    assert.deepEqual(glob.results.map(r => r.path), ['knowledge/global/g1.md']);
+    assert.deepEqual(glob.results.map((r: BankSearchHit) => r.path), ['knowledge/global/g1.md']);
 
     await assert.rejects(() => f.handlers.bankSearch({ q: 'Shared', group: 'a/b' }), code);
   } finally {

@@ -12,19 +12,17 @@ import { usageError } from '../../infra/help.ts';
 const GROUP_PROTOCOL = new URL('../../../prompts/group-protocol.md', import.meta.url);
 const BANK_BIN = fileURLToPath(new URL('../../bank.ts', import.meta.url));
 const BANK_REF = fileURLToPath(new URL('../../../prompts/protocol', import.meta.url)).replace(/\/$/, '');
-/** @param {string} t */
-const resolve = t => t.trim().replaceAll('${MEMORY_BANK:-$HOME/bank}', BANK).replaceAll('${BANK_BIN}', BANK_BIN).replaceAll('${BANK_REF}', BANK_REF);
+const resolve = (t: string) => t.trim().replaceAll('${MEMORY_BANK:-$HOME/bank}', BANK).replaceAll('${BANK_BIN}', BANK_BIN).replaceAll('${BANK_REF}', BANK_REF);
 export const groupProtocol = () => resolve(load2(GROUP_PROTOCOL));
 const PROTOCOL_PART_LIMIT = 10000;
 
 const CLIS = ['claude', 'opencode', 'agy'];
 const WORKER_SUBS = ['rules', 'protocol'];
 
-const SUBAGENT_WRAP = text => JSON.stringify({ hookSpecificOutput: { hookEventName: 'SubagentStart', additionalContext: text } });
+const SUBAGENT_WRAP = (text: string) => JSON.stringify({ hookSpecificOutput: { hookEventName: 'SubagentStart', additionalContext: text } });
 const SUBAGENT_TRUNC = '\n[truncated to fit hook output limit]';
 
-/** @param {string} text @param {number} maxChars */
-function cutLines(text, maxChars) {
+function cutLines(text: string, maxChars: number) {
   if (text.length <= maxChars) return { text, kept: text.length };
   if (maxChars <= SUBAGENT_TRUNC.length) return { text: SUBAGENT_TRUNC.slice(0, Math.max(0, maxChars)), kept: 0 };
   const budget = maxChars - SUBAGENT_TRUNC.length;
@@ -42,16 +40,15 @@ function cutLines(text, maxChars) {
   return { text: out + SUBAGENT_TRUNC, kept: out.length };
 }
 
-/** @param {string[]} blocks @param {number} limit */
-function fitClaudeSubagent(blocks, limit) {
+function fitClaudeSubagent(blocks: string[], limit: number) {
   const full = blocks.join('\n\n');
   if (SUBAGENT_WRAP(full).length <= limit) return { text: full, truncated: false, cut: [] };
   const minKeep = blocks.map(b => Math.min(b.length, Math.min(b.split('\n')[0].length, 200) + SUBAGENT_TRUNC.length + 1));
-  const render = f => {
+  const render = (f: number) => {
     const cuts = blocks.map((b, i) => cutLines(b, Math.min(b.length, Math.max(minKeep[i], Math.floor(b.length * f)))));
     return { text: cuts.map(c => c.text).join('\n\n'), cuts };
   };
-  const cutOf = r => blocks.map((b, i) => ({ block: b, chars: b.length - r.cuts[i].kept })).filter(c => c.chars > 0);
+  const cutOf = (r: ReturnType<typeof render>) => blocks.map((b, i) => ({ block: b, chars: b.length - r.cuts[i].kept })).filter(c => c.chars > 0);
   let lo = 0, hi = 1, best = render(0);
   if (SUBAGENT_WRAP(best.text).length > limit) return { text: best.text, truncated: true, cut: cutOf(best) };
   for (let i = 0; i < 50; i++) {
@@ -62,8 +59,7 @@ function fitClaudeSubagent(blocks, limit) {
   return { text: best.text, truncated: true, cut: cutOf(best) };
 }
 
-/** @param {string} text @param {number} limit */
-function capGroupHook(text, limit) {
+function capGroupHook(text: string, limit: number) {
   if (text.length < limit) return { text, cut: 0 };
   const marker = '\n[truncated to output cap]\n';
   const out = cap(text, limit);
@@ -71,8 +67,7 @@ function capGroupHook(text, limit) {
   return { text: out, cut: Math.max(0, text.length - kept) };
 }
 
-/** @param {string} block */
-function blockLabel(block) {
+function blockLabel(block: string) {
   const head = block.split('\n')[0];
   if (head === '# How I work (me.md)') return 'me.md';
   const g = /^# Group (\S+) guide$/.exec(head);
@@ -81,8 +76,7 @@ function blockLabel(block) {
   return head.slice(0, 40);
 }
 
-/** @param {string[]} args */
-function subagentMain(args) {
+function subagentMain(args: string[]) {
   const cli = args[args.indexOf('--cli') + 1], worker = args.includes('--worker');
   if (!args.includes('--cli') || !CLIS.includes(cli)) { console.error(usageError('context', `usage: bank context subagent --cli <${CLIS.join('|')}> [--worker]`)); return 0; }
   if (!existsSync(BANK)) return 0;
@@ -101,12 +95,11 @@ function subagentMain(args) {
       }
     }
     process.stdout.write(claude ? JSON.stringify({ hookSpecificOutput: { hookEventName: 'SubagentStart', additionalContext: text } }) : text + '\n');
-  } catch (e) { (cli === 'claude' ? console.error : console.log)(`bank: context subagent failed: ${clip(/** @type {Error} */ (e).message)}`); }
+  } catch (e) { (cli === 'claude' ? console.error : console.log)(`bank: context subagent failed: ${clip((e as Error).message)}`); }
   return 0;
 }
 
-/** @param {string[]} rest */
-function groupNotebookMain(rest) {
+function groupNotebookMain(rest: string[]) {
   const name = rest[0];
   if (!name) { console.error(usageError('context', 'usage: bank context group <name>')); return 0; }
   if (!existsSync(BANK)) return 0;
@@ -116,7 +109,9 @@ function groupNotebookMain(rest) {
   return 0;
 }
 
-function defaultWorkerWhenOrca(roleInfo, handle, cwd, sessionId = '') {
+type RoleInfo = Awaited<ReturnType<typeof resolveSessionRole>>;
+
+function defaultWorkerWhenOrca(roleInfo: RoleInfo, handle: string, cwd: string, sessionId = ''): RoleInfo {
   if (roleInfo.hit && roleInfo.mode === 'main') return roleInfo;
   if (roleInfo.mode === 'worker') return roleInfo;
   if (botRoleFromCwd(cwd)) return roleInfo;
@@ -126,8 +121,7 @@ function defaultWorkerWhenOrca(roleInfo, handle, cwd, sessionId = '') {
   return isOrcaDispatched({ handle: h, sessionId: s }) ? { ...roleInfo, mode: 'worker' } : roleInfo;
 }
 
-/** @param {string[]} args */
-async function roleMain(args) {
+async function roleMain(args: string[]) {
   const si = args.indexOf('--session'), sid = si >= 0 ? (args[si + 1] || '') : '';
   if (!existsSync(BANK)) {
     process.stdout.write(JSON.stringify({ hit: false, role: null, mode: 'main' }) + '\n');
@@ -154,8 +148,7 @@ async function leadMain() {
   return 0;
 }
 
-/** @param {string[]} args */
-export async function contextMain([sub, ...rest]) {
+export async function contextMain([sub, ...rest]: string[]) {
   if (sub === 'lead') return leadMain();
   if (sub === 'role') return roleMain(rest);
   if (sub === 'subagent') return subagentMain(rest);
@@ -183,8 +176,7 @@ export async function contextMain([sub, ...rest]) {
   try {
     const limit = Math.min(PROTOCOL_PART_LIMIT, cfg('context.slice_max_chars'));
     const cmdName = sub === 'glossary' && rest.includes('--inbox') ? 'glossary --inbox' : sub;
-    /** @param {string} text @param {string} label @param {boolean} [newline] */
-    const writeGroup = (text, label, newline = true) => {
+    const writeGroup = (text: string, label: string, newline = true) => {
       const fitted = capGroupHook(text, limit);
       if (fitted.cut > 0) console.error(`bank: context ${cmdName} over ${limit} chars; cut ${fitted.cut} chars from ${label}`);
       process.stdout.write(newline ? fitted.text + '\n' : fitted.text);
@@ -215,6 +207,6 @@ export async function contextMain([sub, ...rest]) {
         if (me) writeGroup(me, 'me.md');
       }
     }
-  } catch (e) { console.log(`bank: context ${sub} failed: ${clip(/** @type {Error} */ (e).message)}`); }
+  } catch (e) { console.log(`bank: context ${sub} failed: ${clip((e as Error).message)}`); }
   return 0;
 }

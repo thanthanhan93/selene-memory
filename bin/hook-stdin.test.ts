@@ -3,9 +3,9 @@ import assert from 'node:assert/strict';
 import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
-import { SCRIPT, tmp, mkrepo, g } from './testkit.mjs';
-import { spawnProc } from './testkit/proc.mjs';
-import { TEST_ORCA_TIMEOUT_MS } from './testkit/env.mjs';
+import { SCRIPT, tmp, mkrepo, g } from './testkit.ts';
+import { spawnProc } from './testkit/proc.ts';
+import { TEST_ORCA_TIMEOUT_MS } from './testkit/env.ts';
 import { readActions } from './entity/action-ledger.ts';
 
 const LATE_MS = Number(process.env.BANK_TEST_LATE_MS ?? 300);
@@ -14,44 +14,38 @@ const LARGE_BYTES = 200 * 1024;
 const BUSY_LOOP = ['for', '(;;)', '{}'].join('');
 const PROJECT = 'demo-proj';
 
-/** @param {string} bank @param {Record<string, string>} [extra] @returns {NodeJS.ProcessEnv} */
-function childEnv(bank, extra = {}) {
+function childEnv(bank: string, extra: Record<string, string> = {}): NodeJS.ProcessEnv {
   const stubs = join(tmp('hook-stubs-'), 'bin');
   mkdirSync(stubs, { recursive: true });
   for (const name of ['orca', 'gh']) writeFileSync(join(stubs, name), '#!/bin/sh\nexit 1\n', { mode: 0o755 });
   return { PATH: `${stubs}:${process.env.PATH}`, HOME: tmp('hook-home-'), TMPDIR: tmp('hook-tmp-'), MEMORY_BANK: bank, BANK_ORCA_TIMEOUT_MS: TEST_ORCA_TIMEOUT_MS, ...extra };
 }
 
-/** @param {import('node:test').TestContext} t @param {string[]} args @param {{ env: NodeJS.ProcessEnv, cwd: string, input?: string, delayMs?: number }} o */
-const runBank = (t, args, { env, cwd, input, delayMs }) =>
+const runBank = (t: import('node:test').TestContext, args: string[], { env, cwd, input, delayMs }: { env: NodeJS.ProcessEnv; cwd: string; input?: string; delayMs?: number }) =>
   spawnProc(process.execPath, [SCRIPT, ...args], { env, cwd, t, input, inputDelayMs: delayMs, limitMs: LIMIT_MS }).done;
 
-/** @param {{ code: number | null, signal: NodeJS.Signals | null, out: string, err: string }} r */
-const exitedClean = r => assert.equal(r.code, 0, `exit ${r.code} signal ${r.signal} stderr: ${r.err.slice(0, 300)}`);
+const exitedClean = (r: { code: number | null; signal: NodeJS.Signals | null; out: string; err: string }) => assert.equal(r.code, 0, `exit ${r.code} signal ${r.signal} stderr: ${r.err.slice(0, 300)}`);
 
-/** @param {string} out */
-const decision = out => JSON.parse(out).hookSpecificOutput;
+const decision = (out: string) => JSON.parse(out).hookSpecificOutput;
 
-const SHAPES = /** @type {const} */ ({
+const SHAPES = ({
   small: { padBytes: 0, delayMs: 0 },
   large: { padBytes: LARGE_BYTES, delayMs: 0 },
   late: { padBytes: 0, delayMs: LATE_MS },
-});
+} as const);
 
 const agentEvent = { hook_event_name: 'PreToolUse', tool_name: 'Agent', tool_input: { subagent_type: 'general-purpose', isolation: 'worktree', description: 'Implement a probe', prompt: 'Work directly in /repo/.worktrees/fix-x-1110, no isolation. Implement the probe.' } };
 
-/** @typedef {{ bank: string, cwd: string, env: NodeJS.ProcessEnv }} Box */
-/** @typedef {{ args: string[], event: (box: Box) => Record<string, unknown>, check: (r: { out: string }, box: Box) => void }} Hook */
+type Box = { bank: string; cwd: string; env: NodeJS.ProcessEnv };
+type Hook = { args: string[]; event: (box: Box) => Record<string, unknown>; check: (r: { out: string }, box: Box) => void };
 
-/** @returns {Box} */
-function box() {
+function box(): Box {
   const bank = tmp('hook-bank-');
   const cwd = mkrepo(PROJECT, 'main');
   return { bank, cwd, env: childEnv(bank) };
 }
 
-/** @type {Record<string, Hook>} */
-const HOOKS = {
+const HOOKS: Record<string, Hook> = {
   'git-guard': {
     args: ['git-guard'],
     event: ({ cwd }) => ({ hook_event_name: 'PreToolUse', tool_name: 'Bash', tool_input: { command: 'git checkout -b probe' }, cwd }),
@@ -105,14 +99,12 @@ for (const [name, hook] of Object.entries(HOOKS)) {
   }
 }
 
-/** @param {string[]} argv */
-const ptyArgv = argv => (process.platform === 'darwin' ? ['-q', '/dev/null', ...argv] : ['-qec', argv.map(a => `'${a}'`).join(' '), '/dev/null']);
+const ptyArgv = (argv: string[]) => (process.platform === 'darwin' ? ['-q', '/dev/null', ...argv] : ['-qec', argv.map((a: string) => `'${a}'`).join(' '), '/dev/null']);
 
 const TTY_USAGE = ['git-guard', 'context-check', 'agent-isolation'];
 const TTY_SILENT = { 'guard run': ['guard', 'run', 'before-tool', '--cli', 'claude'], 'ledger-hook': ['ledger-hook', '--cli', 'claude'] };
 
-/** @type {[string, string[]][]} */
-const TTY_CASES = [...TTY_USAGE.map(n => /** @type {[string, string[]]} */ ([n, [n]])), ...Object.entries(TTY_SILENT)];
+const TTY_CASES: [string, string[]][] = [...TTY_USAGE.map((n): [string, string[]] => [n, [n]]), ...Object.entries(TTY_SILENT)];
 for (const [name, args] of TTY_CASES) {
   test(`${name}: on a terminal it ends at once with usage text or silently`, async t => {
     const probe = spawnSync('script', ['-q', '/dev/null', 'true'], { stdio: 'ignore' });
@@ -130,13 +122,11 @@ for (const [name, args] of TTY_CASES) {
   });
 }
 
-/** @param {Box & { absent: string }} b */
-function assertNoBankYet(b) {
+function assertNoBankYet(b: Box & { absent: string }) {
   assert.equal(existsSync(b.absent), false, `a hook created ${b.absent}`);
 }
 
-/** @param {{ absent: string, env: NodeJS.ProcessEnv }} b */
-function assertCloneWorks({ absent, env }) {
+function assertCloneWorks({ absent, env }: { absent: string; env: NodeJS.ProcessEnv }) {
   const check = spawnSync(process.execPath, [SCRIPT, 'check'], { env, encoding: 'utf8' });
   assert.notEqual(check.status, 0);
   assert.match(check.stderr, /no bank at/);
@@ -146,8 +136,7 @@ function assertCloneWorks({ absent, env }) {
   assert.equal(existsSync(join(absent, '.git')), true);
 }
 
-/** @param {Record<string, string>} [extra] */
-function absentBox(extra = {}) {
+function absentBox(extra: Record<string, string> = {}) {
   const absent = join(tmp('hook-absent-'), 'bank');
   const cwd = mkrepo(PROJECT, 'main');
   const wt = join(tmp('hook-wt-'), 'wt');
@@ -157,8 +146,7 @@ function absentBox(extra = {}) {
 
 test('guard run with no bank folder writes nothing, still denies, and leaves the path free to clone', async t => {
   const b = absentBox({ BANK_TOOL_CAP_TABLE: '{"probe":1}' });
-  /** @param {Record<string, unknown>} event */
-  const send = event => runBank(t, ['guard', 'run', 'before-tool', '--cli', 'claude'], { env: b.env, cwd: b.cwd, input: JSON.stringify(event) });
+  const send = (event: Record<string, unknown>) => runBank(t, ['guard', 'run', 'before-tool', '--cli', 'claude'], { env: b.env, cwd: b.cwd, input: JSON.stringify(event) });
   const busy = await send({ hook_event_name: 'PreToolUse', session_id: 'nb-busy', cwd: b.cwd, tool_name: 'Bash', tool_input: { command: `node -e "${BUSY_LOOP}"` } });
   exitedClean(busy);
   assert.equal(decision(busy.out).permissionDecision, 'deny');

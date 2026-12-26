@@ -1,11 +1,15 @@
 // Command descriptor for `bank search`: loads the search feature on first use.
-export default {
+import type { CommandEntry } from '../infra/help.ts';
+
+const command: CommandEntry = {
   needsBank: false,
   stdin: false,
-  async run(/** @type {string[]} */ args) {
+  async run(args) {
     try {
       const { searchMain } = await import('../feature/bank/search.ts');
       return await searchMain(args);
-    } catch (e) { console.error(`bank: search: ${/** @type {Error} */ (e).message}`); return 2; }
+    } catch (e) { console.error(`bank: search: ${(e as Error).message}`); return 2; }
   },
 };
+
+export default command;

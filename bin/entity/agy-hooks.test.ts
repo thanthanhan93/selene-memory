@@ -4,7 +4,7 @@ import { agyHookSpec } from './agy-hooks.ts';
 
 test('agy hook spec wires the agy adapter on session, prompt, stop and tool events', () => {
   const spec = agyHookSpec();
-  const cmd = 'node "${BANK_FRAMEWORK:-$HOME/.config/luna-bank/framework}/adapters/agy/bank.mjs"';
+  const cmd = 'node "${BANK_FRAMEWORK:-$HOME/.config/luna-bank/framework}/adapters/agy/bank.ts"';
   const handler = { type: 'command', command: cmd };
   assert.deepEqual(spec, {
     SessionStart: [handler],

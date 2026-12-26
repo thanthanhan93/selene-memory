@@ -2,8 +2,9 @@ import { test, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync, mkdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { g, tmp } from '../bin/testkit.mjs';
-import { fakeOrca, put, putDone, putGroup, putTicket, resetBank } from './testkit.mjs';
+import { g, tmp } from '../bin/testkit.ts';
+import { fakeOrca, put, putDone, putGroup, putTicket, resetBank } from './testkit.ts';
+import type { BoardCard, DoneItem, DoneSection } from './protocol.ts';
 
 const { default: activate, deactivate } = await import('./worker.ts');
 
@@ -19,9 +20,9 @@ test('board answers the status columns of a synthetic bank without any ticket bo
   const f = start();
   const view = await f.handlers.board({});
   assert.deepEqual(view.lanes, ['triage', 'todo', 'ready', 'running', 'review', 'blocked']);
-  const lanes = Object.fromEntries(view.cards.map(c => [c.id, c.lane]));
+  const lanes = Object.fromEntries(view.cards.map((c: BoardCard) => [c.id, c.lane]));
   assert.deepEqual(lanes, { 'al-1': 'running', 'al-2': 'review', 'be-1': 'triage' });
-  const al1 = view.cards.find(c => c.id === 'al-1');
+  const al1 = view.cards.find((c: BoardCard) => c.id === 'al-1');
   assert.deepEqual([al1.key, al1.title, al1.kind, al1.project, al1.group, al1.todoDone, al1.todoTotal], ['AL-1', 'Build the thing', 'feat', 'alpha', 'team', 1, 2]);
   assert.equal(JSON.stringify(view).includes('SECRET-BODY-MARKER'), false);
   assert.equal(typeof view.pollMs, 'number');
@@ -54,14 +55,14 @@ test('board sends the newest done tickets of each group with totals and the PR f
   for (let d = 1; d <= 7; d++) putDone('alpha', `old-${d}`, `2026-01-0${d}`, 100 + d);
   const f = start();
   const view = await f.handlers.board({});
-  const team = view.done.find(s => s.group === 'team');
+  const team = view.done.find((s: DoneSection) => s.group === 'team');
   assert.equal(team.total, 7);
-  assert.deepEqual(team.items.map(d => d.id), ['old-7', 'old-6', 'old-5', 'old-4', 'old-3']);
+  assert.deepEqual(team.items.map((d: DoneItem) => d.id), ['old-7', 'old-6', 'old-5', 'old-4', 'old-3']);
   assert.equal(team.items[0].pr, 107);
   const more = await f.handlers.board({ doneMore: 2 });
-  assert.equal(more.done.find(s => s.group === 'team').items.length, 7);
+  assert.equal(more.done.find((s: DoneSection) => s.group === 'team').items.length, 7);
   const found = await f.handlers.board({ q: 'old-2' });
-  assert.deepEqual(found.done.find(s => s.group === 'team').items.map(d => d.id), ['old-2']);
+  assert.deepEqual(found.done.find((s: DoneSection) => s.group === 'team').items.map((d: DoneItem) => d.id), ['old-2']);
 });
 
 test('board scope narrows cards to a group or a repo, and parent to a ticket and its children', async () => {
@@ -71,7 +72,7 @@ test('board scope narrows cards to a group or a repo, and parent to a ticket and
   putTicket('gamma', 'ga-1', {});
   putGroup('team', ['/x/alpha', '/x/beta']);
   const f = start();
-  const ids = async input => (await f.handlers.board(input)).cards.map(c => c.id).sort();
+  const ids = async (input: Record<string, unknown>) => (await f.handlers.board(input)).cards.map((c: BoardCard) => c.id).sort();
   assert.deepEqual(await ids({ scope: 'g:team' }), ['al-1', 'al-2', 'be-1']);
   assert.deepEqual(await ids({ scope: 'r:gamma' }), ['ga-1']);
   assert.deepEqual(await ids({ parent: 'al-1' }), ['al-1', 'al-2']);
@@ -100,8 +101,8 @@ test('status bar counts what waits on the owner, review and blocked, and updates
   putTicket('alpha', 'al-1', { status: 'running', title: 'Moved on, no longer waiting' });
   await f.waitFor('statusBar.update', 2);
   const last = f.callsOf('statusBar.update').at(-1);
-  assert.equal(last.params.text, '☾ Bank ◎1 ⊘1');
-  assert.equal(last.params.tone, 'neutral');
+  assert.equal(last?.params.text, '☾ Bank ◎1 ⊘1');
+  assert.equal(last?.params.tone, 'neutral');
 });
 
 test('status bar shows the bare label when nothing waits', async () => {

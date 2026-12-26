@@ -8,23 +8,135 @@ import { ROOT } from '../../infra/roots.ts';
 import { cfg } from '../../infra/config.ts';
 import { realOrSelf, underDir } from '../../infra/fs.ts';
 import { repoRoot } from '../../infra/git.ts';
-import { mePath } from '../../entity/group-memory.ts';
+import { mePath, type GroupConfig } from '../../entity/group-memory.ts';
 
 export const DEFAULT_PROMPTS_DIR = join(ROOT, 'prompts', 'learn');
 const AGY_MAX_MESSAGE_BYTES = 191580;
 
-const LESSON_PLACEHOLDERS = new Set();
-const SCAN_PLACEHOLDERS = new Set(['lesson']);
-const SORT_PLACEHOLDERS = new Set(['group', 'guide_max_chars', 'lesson']);
+const LESSON_PLACEHOLDERS = new Set<string>();
+const SCAN_PLACEHOLDERS = new Set<string>(['lesson']);
+const SORT_PLACEHOLDERS = new Set<string>(['group', 'guide_max_chars', 'lesson']);
 const PLACEHOLDER_RE = /\{([a-zA-Z0-9_]+)\}/g;
 
-const ALLOWED_CLIS = new Set(['claude', 'agy']);
 const HOWTO_TARGET_RE = /^howto:([a-z0-9]+(?:-[a-z0-9]+)*\.md)$/;
-const POINT_KINDS = new Set(['other_group', 'fact', 'drop', 'repeat', 'unclear', 'proposal']);
-const PROPOSAL_OPS = new Set(['add', 'edit', 'delete']);
-const REPEAT_SIGNALS = new Set(['correction', 'reminder', 'unknown']);
-const REPEAT_CAUSES = new Set(['violation', 'unknown', 'not_applicable']);
-const ANSWER_VALUES = new Set(['yes', 'no', 'unknown']);
+const POINT_KINDS = new Set<string>(['other_group', 'fact', 'drop', 'repeat', 'unclear', 'proposal']);
+const PROPOSAL_OPS = new Set<string>(['add', 'edit', 'delete']);
+const REPEAT_SIGNALS = new Set<string>(['correction', 'reminder', 'unknown']);
+const REPEAT_CAUSES = new Set<string>(['violation', 'unknown', 'not_applicable']);
+const ANSWER_VALUES = new Set<unknown>(['yes', 'no', 'unknown']);
+
+export type LearnCli = 'claude' | 'agy';
+export interface ModelSpec { cli: LearnCli; model: string }
+export interface Tokens { input: number; output: number; thinking: number; cacheRead: number; total: number }
+export interface AskInput { cli: string; model: string; system: string; input: string }
+export interface AskResult { text?: unknown; cost?: number; tokens?: Tokens | null }
+export type AskFn = (req: AskInput) => Promise<AskResult> | AskResult;
+export type MessageCli = 'claude' | 'opencode' | 'agy';
+export type MessageProvenance = 'owner' | 'machine' | 'unknown';
+export interface LearnMessage {
+  n: number;
+  ms?: number;
+  d?: string;
+  cli: MessageCli;
+  cwd?: string;
+  before?: string;
+  msg: string;
+  sid?: string;
+  sourceId?: string;
+  sourceEventId?: string;
+  session?: string | null;
+  provenance?: MessageProvenance;
+  provenanceReason?: string;
+  at?: string | null;
+  evidenceRef?: string;
+}
+export interface LearnInboxItem {
+  id: string;
+  at?: string;
+  text: string;
+  line?: string;
+  idx?: number;
+  source?: string;
+  sourceId?: string;
+  sourceEventId?: string | null;
+  session?: string | null;
+  repo?: string | null;
+  provenance?: string | null;
+  evidenceRef?: string;
+}
+export interface LearnFile { target: string; path: string; label: string; before: string; text: string }
+export interface EvidenceEntry { id: string; label: string; text: string }
+export interface ScanFlag { n: number; words: string; lesson: string }
+export interface ScanUnprocessed { n: number; code: string; words: string; reason: string }
+export interface SortEventInput {
+  id: string;
+  source: string;
+  sourceId?: string | null;
+  evidenceRef: string;
+  repo: string;
+  at: string;
+  ownerMessage: string;
+  precedingReply: string;
+  scanReason: string;
+  isInbox: boolean;
+  unresolvedPointIds?: string[];
+}
+export interface SortEvent { id: string; pointIds: string[] }
+export interface SortRequest { pointId: string; evidenceId: string; question: string }
+export interface SortPoint {
+  id: string;
+  kind: string;
+  reason: string;
+  evidenceIds?: unknown[];
+  notChecked?: string[];
+  op?: string;
+  target?: string;
+  before?: string;
+  text?: string;
+  guidePointer?: string;
+  answers?: unknown[];
+  title?: string;
+  situation?: string;
+  rule?: string;
+  recommendation?: string;
+  group?: string;
+  existingRuleId?: string | null;
+  signal?: string;
+  cause?: string;
+  eventIds?: string[];
+  [key: string]: unknown;
+}
+export interface SortCtx {
+  eventIds: string[];
+  evidenceIds: Set<string>;
+  eventRefByEventId?: Map<string, string>;
+  nonEventEvidenceIds?: Set<string>;
+  catalogIds?: Set<string>;
+  ruleIds: Set<string>;
+  targetIds: Set<string>;
+  group: string;
+  otherGroups: string[];
+  inboxEventIds: Set<string>;
+  allowFollowup: boolean;
+  unresolvedPointIds?: Set<string> | null;
+}
+export interface SortUnprocessed { id: string; code: string; words?: string; reason: string }
+export interface SortResult {
+  events: SortEvent[];
+  points: SortPoint[];
+  unprocessed: SortUnprocessed[];
+  cost: number;
+  tokens: Tokens | null;
+  hasCost: boolean;
+}
+export interface PriorDecision {
+  day?: unknown;
+  number?: unknown;
+  targets?: unknown;
+  decision?: { status?: unknown; at?: unknown };
+  op?: unknown;
+}
+export interface PriorDecisionTarget { group?: string; target?: string; text?: string; before?: string }
 
 const SORT_FOLLOWUP_PROMPT = [
   'Reassess only the supplied unresolved points with the additional evidence.',
@@ -38,20 +150,20 @@ const VALIDATION_RETRY_PROMPT = [
   'Return all required ids in the requested subset exactly once. Never invent ids, quotes or evidence.',
 ].join('\n');
 
-export function parseModelSpec(raw, key) {
+export function parseModelSpec(raw: unknown, key: string): ModelSpec {
   const value = String(raw ?? '').trim();
   const colon = value.indexOf(':');
   const cli = colon < 0 ? 'claude' : value.slice(0, colon).trim();
   const model = colon < 0 ? value : value.slice(colon + 1).trim();
-  if (!ALLOWED_CLIS.has(cli)) throw new Error(`${key}: unknown CLI "${cli}" (expected claude or agy)`);
+  if (cli !== 'claude' && cli !== 'agy') throw new Error(`${key}: unknown CLI "${cli}" (expected claude or agy)`);
   if (!model) throw new Error(`${key}: empty model`);
   return { cli, model };
 }
 
-export function addTokens(acc, add) {
+export function addTokens(acc: Partial<Tokens> | null | undefined, add: Partial<Tokens> | null | undefined): Tokens | null {
   if (!acc && !add) return null;
-  const a = acc || {};
-  const b = add || {};
+  const a: Partial<Tokens> = acc || {};
+  const b: Partial<Tokens> = add || {};
   return {
     input: (Number(a.input) || 0) + (Number(b.input) || 0),
     output: (Number(a.output) || 0) + (Number(b.output) || 0),
@@ -61,15 +173,14 @@ export function addTokens(acc, add) {
   };
 }
 
-export const clipText = (s, n = 300) => String(s ?? '').replace(/\s+/g, ' ').trim().slice(0, n);
-export const oneLine = s => String(s ?? '').replace(/\s+/g, ' ').trim();
-const absentCode = code => code === 'ENOENT' || code === 'ENOTDIR';
-const normKey = s => String(s ?? '').trim().replace(/^-\s+/, '').trim().replace(/\s+/g, ' ').toLowerCase();
+export const clipText = (s: unknown, n: number = 300) => String(s ?? '').replace(/\s+/g, ' ').trim().slice(0, n);
+export const oneLine = (s: unknown) => String(s ?? '').replace(/\s+/g, ' ').trim();
+const absentCode = (code: unknown) => code === 'ENOENT' || code === 'ENOTDIR';
+const normKey = (s: unknown) => String(s ?? '').trim().replace(/^-\s+/, '').trim().replace(/\s+/g, ' ').toLowerCase();
 
-/** @param {unknown} v @returns {v is Record<string, any>} */
-const isPlainObject = v => Boolean(v) && typeof v === 'object' && !Array.isArray(v);
+const isPlainObject = (v: unknown): v is Record<string, unknown> => Boolean(v) && typeof v === 'object' && !Array.isArray(v);
 
-export function measureRequestBytes(cli, system, input) {
+export function measureRequestBytes(cli: string, system: string, input: string): number {
   const content = `${system}\n\n${input}`;
   if (cli === 'agy') {
     return Buffer.byteLength(JSON.stringify({ event: 'user', message: { role: 'user', content } }) + '\n', 'utf8');
@@ -77,15 +188,15 @@ export function measureRequestBytes(cli, system, input) {
   return Buffer.byteLength(content, 'utf8');
 }
 
-export function requestByteLimit(cli) {
+export function requestByteLimit(cli: string): number {
   const configured = cfg('group_memory.learn_request_max_bytes');
   return cli === 'agy' ? Math.min(configured, AGY_MAX_MESSAGE_BYTES) : configured;
 }
 
-function readPromptFile(file, allowed) {
-  let raw;
+function readPromptFile(file: string, allowed: Set<string>): string {
+  let raw: string;
   try { raw = readFileSync(file, 'utf8'); }
-  catch (e) { throw new Error(`learn prompt ${file}: ${/** @type {Error} */ (e).message}`); }
+  catch (e) { throw new Error(`learn prompt ${file}: ${(e as Error).message}`); }
   const text = raw.replace(/\r?\n$/, '').trimEnd();
   if (!text.trim()) throw new Error(`learn prompt ${file}: empty prompt`);
   for (const m of text.matchAll(PLACEHOLDER_RE)) {
@@ -96,19 +207,19 @@ function readPromptFile(file, allowed) {
   return text;
 }
 
-export function loadLearnPrompts(promptsDir = DEFAULT_PROMPTS_DIR) {
+export function loadLearnPrompts(promptsDir: string = DEFAULT_PROMPTS_DIR): { scan: string; sort: string } {
   const lesson = readPromptFile(join(promptsDir, 'lesson.md'), LESSON_PLACEHOLDERS);
   const scan = readPromptFile(join(promptsDir, 'scan.md'), SCAN_PLACEHOLDERS).replaceAll('{lesson}', () => lesson);
   const sort = readPromptFile(join(promptsDir, 'sort.md'), SORT_PLACEHOLDERS).replaceAll('{lesson}', () => lesson);
   return { scan, sort };
 }
 
-function renderSortProse(sortProse, name, max) {
-  const vars = { group: name, guide_max_chars: String(max) };
-  return sortProse.replace(PLACEHOLDER_RE, (_, key) => vars[key]);
+function renderSortProse(sortProse: string, name: string, max: number): string {
+  const vars: Record<string, string> = { group: name, guide_max_chars: String(max) };
+  return sortProse.replace(PLACEHOLDER_RE, (_, key: string) => vars[key] ?? '');
 }
 
-function sortSystem(sortProse, name, max, otherGroups = []) {
+function sortSystem(sortProse: string, name: string, max: number, otherGroups: string[] = []): string {
   const lines = [renderSortProse(sortProse, name, max)];
   if (otherGroups.length) {
     lines.push(`Listed other groups for other_group: ${otherGroups.join(', ')}.`);
@@ -116,10 +227,10 @@ function sortSystem(sortProse, name, max, otherGroups = []) {
   return lines.join('\n');
 }
 
-function askClaude({ model, system, input }) {
+function askClaude({ model, system, input }: { model: string; system: string; input: string }): { text: string; cost: number } {
   const cwd = mkdtempSync(join(tmpdir(), 'bank-group-ask-'));
   try {
-    const env = {};
+    const env: Record<string, string | undefined> = {};
     for (const [k, v] of Object.entries(process.env)) {
       if (k === 'CLAUDE_CONFIG_DIR') { env[k] = v; continue; }
       if (/^(ORCA|BANK|CLAUDE)/.test(k)) continue;
@@ -128,18 +239,19 @@ function askClaude({ model, system, input }) {
     const r = spawnSync('claude', ['-p', '--model', model, '--setting-sources', '', '--tools', '', '--strict-mcp-config', '--no-session-persistence', '--output-format', 'json', '--system-prompt', system], { cwd, env, input, encoding: 'utf8', maxBuffer: 1 << 26, timeout: cfg('group_memory.learn_timeout_ms') });
     if (r.error) throw new Error(`claude -p failed: ${r.error.message}`);
     if (r.status !== 0) throw new Error(`claude -p exit ${r.status}: ${clipText(r.stderr || r.stdout)}`);
-    let j;
+    let j: unknown;
     try { j = JSON.parse(r.stdout); }
-    catch (e) { throw new Error(`claude -p invalid JSON: ${clipText(r.stdout)} (${/** @type {Error} */ (e).message})`); }
-    if (j?.is_error) throw new Error(`claude -p error: ${clipText(j.result ?? r.stdout)}`);
-    return { text: String(j?.result ?? ''), cost: Number(j?.total_cost_usd) || 0 };
+    catch (e) { throw new Error(`claude -p invalid JSON: ${clipText(r.stdout)} (${(e as Error).message})`); }
+    const rec = isPlainObject(j) ? j : {};
+    if (rec.is_error) throw new Error(`claude -p error: ${clipText(rec.result ?? r.stdout)}`);
+    return { text: String(rec.result ?? ''), cost: Number(rec.total_cost_usd) || 0 };
   } finally {
     try { rmSync(cwd, { recursive: true, force: true }); }
-    catch (e) { console.error(`bank: group learn: rm ${cwd}: ${/** @type {Error} */ (e).message}`); }
+    catch (e) { console.error(`bank: group learn: rm ${cwd}: ${(e as Error).message}`); }
   }
 }
 
-export function askAgy({ model, system, input }) {
+export function askAgy({ model, system, input }: { model: string; system: string; input: string }): { text: string; cost: number; tokens: Tokens } {
   const content = `${system}\n\n${input}`;
   const payload = JSON.stringify({ event: 'user', message: { role: 'user', content } }) + '\n';
   const bytes = Buffer.byteLength(payload, 'utf8');
@@ -148,7 +260,7 @@ export function askAgy({ model, system, input }) {
   }
   const cwd = mkdtempSync(join(tmpdir(), 'bank-group-ask-'));
   try {
-    const env = {};
+    const env: Record<string, string | undefined> = {};
     for (const [k, v] of Object.entries(process.env)) {
       if (/^(ORCA|BANK|CLAUDE)/.test(k)) continue;
       env[k] = v;
@@ -166,18 +278,18 @@ export function askAgy({ model, system, input }) {
     const r = spawnSync('agy', args, { cwd, env, input: payload, encoding: 'utf8', maxBuffer: 1 << 26, timeout: timeoutMs });
     if (r.error) throw new Error(`agy failed: ${r.error.message}`);
     if (r.status !== 0) throw new Error(`agy exit ${r.status}: ${clipText(r.stderr || r.stdout)}`);
-    let result = null;
+    let result: Record<string, unknown> | null = null;
     for (const rawLine of String(r.stdout ?? '').split('\n')) {
       const line = rawLine.trim();
       if (!line) continue;
-      let ev;
+      let ev: unknown;
       try { ev = JSON.parse(line); }
-      catch (e) { throw new Error(`agy invalid JSON: ${clipText(line)} (${/** @type {Error} */ (e).message})`); }
-      if (ev?.event === 'result') result = ev?.result && typeof ev.result === 'object' ? ev.result : null;
+      catch (e) { throw new Error(`agy invalid JSON: ${clipText(line)} (${(e as Error).message})`); }
+      if (isPlainObject(ev) && ev.event === 'result') result = isPlainObject(ev.result) ? ev.result : null;
     }
     if (!result) throw new Error(`agy missing result event: ${clipText(r.stdout)}`);
-    if (result.status !== 'SUCCESS') throw new Error(`agy error (${result.status}): ${clipText(result.error || result.response || r.stdout)}`);
-    const u = result.usage || {};
+    if (result.status !== 'SUCCESS') throw new Error(`agy error (${String(result.status)}): ${clipText(result.error || result.response || r.stdout)}`);
+    const u = isPlainObject(result.usage) ? result.usage : {};
     const tokens = {
       input: Number(u.input_tokens) || 0,
       output: Number(u.output_tokens) || 0,
@@ -188,18 +300,18 @@ export function askAgy({ model, system, input }) {
     return { text: String(result.response ?? ''), cost: 0, tokens };
   } finally {
     try { rmSync(cwd, { recursive: true, force: true }); }
-    catch (e) { console.error(`bank: group learn: rm ${cwd}: ${/** @type {Error} */ (e).message}`); }
+    catch (e) { console.error(`bank: group learn: rm ${cwd}: ${(e as Error).message}`); }
   }
 }
 
-const ASK_BY_CLI = { claude: askClaude, agy: askAgy };
+const ASK_BY_CLI: Record<LearnCli, (req: { model: string; system: string; input: string }) => AskResult> = { claude: askClaude, agy: askAgy };
 
-export function askModel({ cli, model, system, input }) {
-  if (!Object.hasOwn(ASK_BY_CLI, cli)) throw new Error(`unknown CLI "${cli}" (expected claude or agy)`);
+export function askModel({ cli, model, system, input }: AskInput): AskResult {
+  if (cli !== 'claude' && cli !== 'agy') throw new Error(`unknown CLI "${cli}" (expected claude or agy)`);
   return ASK_BY_CLI[cli]({ model, system, input });
 }
 
-export function buildInGroup(group) {
+export function buildInGroup(group: GroupConfig): (cwd?: string) => boolean {
   const repos = group.repos.map(r => realOrSelf(resolve(r)));
   const bots = group.bots.map(b => realOrSelf(resolve(b)));
   return cwd => {
@@ -212,7 +324,7 @@ export function buildInGroup(group) {
   };
 }
 
-function makeRepoLabel(group) {
+function makeRepoLabel(group: GroupConfig): (cwd?: string | null) => string {
   const bots = group.bots.map(b => realOrSelf(resolve(b)));
   return cwd => {
     const c = realOrSelf(String(cwd || ''));
@@ -221,23 +333,25 @@ function makeRepoLabel(group) {
   };
 }
 
-/** @param {string} text @param {string[]} expectedIds */
-export function parseScanNdjson(text, expectedIds) {
+export interface ScanParsed { id: string; result: 'keep' | 'skip'; reason: string }
+export type ScanParseResult = { ok: true; results: ScanParsed[] } | { ok: false; errors: string[] };
+
+export function parseScanNdjson(text: unknown, expectedIds: string[]): ScanParseResult {
   const raw = String(text ?? '').trim();
   if (!raw) return { ok: false, errors: ['scan returned empty output'] };
   if (raw.includes('```')) return { ok: false, errors: ['scan output must not contain Markdown fences'] };
   if (raw.startsWith('[')) return { ok: false, errors: ['scan output must be NDJSON, not a JSON array'] };
 
   const expected = new Set(expectedIds);
-  const seen = new Set();
-  const errors = [];
-  const results = [];
+  const seen = new Set<string>();
+  const errors: string[] = [];
+  const results: ScanParsed[] = [];
   const lines = raw.split('\n');
 
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i].trim();
     if (!line) continue;
-    let obj;
+    let obj: unknown;
     try { obj = JSON.parse(line); }
     catch { errors.push(`line ${i + 1}: invalid JSON`); continue; }
     if (!isPlainObject(obj)) { errors.push(`line ${i + 1}: expected JSON object`); continue; }
@@ -260,12 +374,12 @@ export function parseScanNdjson(text, expectedIds) {
   return { ok: true, results };
 }
 
-function splitScanChunks(messages, buildLine, cli, system) {
+function splitScanChunks<M>(messages: M[], buildLine: (m: M) => string, cli: string, system: string): { chunks: M[][]; oversized: Array<{ m: M; bytes: number; limit: number }> } {
   const maxItems = cfg('group_memory.learn_scan_batch_size');
   const limit = requestByteLimit(cli);
-  const chunks = [];
-  const oversized = [];
-  let current = [];
+  const chunks: M[][] = [];
+  const oversized: Array<{ m: M; bytes: number; limit: number }> = [];
+  let current: M[] = [];
 
   const flush = () => {
     if (!current.length) return;
@@ -291,17 +405,23 @@ function splitScanChunks(messages, buildLine, cli, system) {
   return { chunks, oversized };
 }
 
-export async function scanMessages({ messages, group, ask, scanProse, scanSpec = parseModelSpec(cfg('group_memory.learn_scan_model'), 'group_memory.learn_scan_model') }) {
+export async function scanMessages({ messages, group, ask, scanProse, scanSpec = parseModelSpec(cfg('group_memory.learn_scan_model'), 'group_memory.learn_scan_model') }: {
+  messages: LearnMessage[];
+  group: GroupConfig;
+  ask: AskFn;
+  scanProse: string;
+  scanSpec?: ModelSpec;
+}): Promise<{ flags: ScanFlag[]; unprocessed: ScanUnprocessed[]; cost: number; tokens: Tokens | null; hasCost: boolean }> {
   const repoLabel = makeRepoLabel(group);
   const maxRetries = cfg('group_memory.learn_validation_retries');
-  const flags = [];
-  const unprocessed = [];
+  const flags: ScanFlag[] = [];
+  const unprocessed: ScanUnprocessed[] = [];
   const system = scanProse;
   let cost = 0;
-  let tokens = null;
+  let tokens: Tokens | null = null;
   let hasCost = false;
 
-  const buildLine = m => JSON.stringify({
+  const buildLine = (m: LearnMessage) => JSON.stringify({
     id: String(m.n),
     source: m.cli,
     repo: repoLabel(m.cwd),
@@ -318,10 +438,10 @@ export async function scanMessages({ messages, group, ask, scanProse, scanSpec =
 
   for (const chunk of chunks) {
     const expectedIds = chunk.map(m => String(m.n));
-    const byId: Map<string, any> = new Map(chunk.map(m => [String(m.n), m]));
+    const byId = new Map<string, LearnMessage>(chunk.map(m => [String(m.n), m]));
     const baseInput = chunk.map(buildLine).join('\n');
-    let parsed = null;
-    let lastErrors = [];
+    let parsed: Extract<ScanParseResult, { ok: true }> | null = null;
+    let lastErrors: string[] = [];
 
     for (let attempt = 0; attempt <= maxRetries; attempt++) {
       const input = attempt === 0
@@ -337,11 +457,12 @@ export async function scanMessages({ messages, group, ask, scanProse, scanSpec =
       if (res?.tokens) tokens = addTokens(tokens, res.tokens);
       if (!res?.tokens || callCost > 0) hasCost = true;
       const attemptParsed = parseScanNdjson(res?.text, expectedIds);
-      if (attemptParsed.ok) {
-        parsed = attemptParsed;
-        break;
+      if ('errors' in attemptParsed) {
+        lastErrors = attemptParsed.errors;
+        continue;
       }
-      lastErrors = attemptParsed.errors;
+      parsed = attemptParsed;
+      break;
     }
 
     if (!parsed) {
@@ -356,14 +477,15 @@ export async function scanMessages({ messages, group, ask, scanProse, scanSpec =
     for (const r of parsed.results) {
       if (r.result !== 'keep') continue;
       const m = byId.get(r.id);
+      if (!m) continue;
       flags.push({ n: m.n, words: m.msg, lesson: r.reason });
     }
   }
   return { flags, unprocessed, cost, tokens, hasCost };
 }
 
-function validateProposalPoint(p, { targetIds, group, errors }) {
-  if (!PROPOSAL_OPS.has(p.op)) errors.push(`point ${p.id}: invalid op ${String(p.op)}`);
+function validateProposalPoint(p: SortPoint, { targetIds, group, errors }: { targetIds: Set<string>; group: string; errors: string[] }) {
+  if (typeof p.op !== 'string' || !PROPOSAL_OPS.has(p.op)) errors.push(`point ${p.id}: invalid op ${String(p.op)}`);
   if (typeof p.target !== 'string' || !p.target) {
     errors.push(`point ${p.id}: proposal target is required`);
   } else if (!targetIds.has(p.target)) {
@@ -389,8 +511,9 @@ function validateProposalPoint(p, { targetIds, group, errors }) {
   if (!Array.isArray(p.answers) || p.answers.length !== 4 || !p.answers.every(a => ANSWER_VALUES.has(a))) {
     errors.push(`point ${p.id}: answers must be a 4-element array of yes|no|unknown`);
   }
-  for (const field of ['title', 'situation', 'rule']) {
-    if (typeof p[field] !== 'string' || !p[field].trim()) {
+  for (const field of ['title', 'situation', 'rule'] as const) {
+    const value = p[field];
+    if (typeof value !== 'string' || !value.trim()) {
       errors.push(`point ${p.id}: ${field} must be a non-empty string`);
     }
   }
@@ -407,44 +530,31 @@ function validateProposalPoint(p, { targetIds, group, errors }) {
   }
 }
 
-/**
- * @param {string} text
- * @param {{
- *   eventIds: string[],
- *   evidenceIds: Set<string>,
- *   eventRefByEventId?: Map<string, string>,
- *   nonEventEvidenceIds?: Set<string>,
- *   catalogIds?: Set<string>,
- *   ruleIds: Set<string>,
- *   targetIds: Set<string>,
- *   group: string,
- *   otherGroups: string[],
- *   inboxEventIds: Set<string>,
- *   allowFollowup: boolean,
- *   unresolvedPointIds?: Set<string> | null,
- * }} ctx
- */
-export function parseSortResponse(text, ctx) {
+export type SortParseResult = { ok: true; events: SortEvent[]; points: SortPoint[]; requests: SortRequest[] } | { ok: false; errors: string[] };
+
+export function parseSortResponse(text: unknown, ctx: SortCtx): SortParseResult {
   const raw = String(text ?? '').trim();
   if (!raw) return { ok: false, errors: ['sort returned empty output'] };
   if (raw.includes('```')) return { ok: false, errors: ['sort output must not contain Markdown fences'] };
 
-  let obj;
-  try { obj = JSON.parse(raw); }
-  catch (e) { return { ok: false, errors: [`sort output is not valid JSON: ${/** @type {Error} */ (e).message}`] }; }
-  if (!isPlainObject(obj)) return { ok: false, errors: ['sort output must be a single JSON object'] };
-  if (!Array.isArray(obj.events) || !Array.isArray(obj.points) || !Array.isArray(obj.requests)) {
+  let parsed: unknown;
+  try { parsed = JSON.parse(raw); }
+  catch (e) { return { ok: false, errors: [`sort output is not valid JSON: ${(e as Error).message}`] }; }
+  if (!isPlainObject(parsed)) return { ok: false, errors: ['sort output must be a single JSON object'] };
+  const eventItems = parsed.events;
+  const pointItems = parsed.points;
+  const requestItems = parsed.requests;
+  if (!Array.isArray(eventItems) || !Array.isArray(pointItems) || !Array.isArray(requestItems)) {
     return { ok: false, errors: ['sort output must contain events, points, and requests arrays'] };
   }
 
-  const errors = [];
+  const errors: string[] = [];
   const otherGroupSet = new Set(ctx.otherGroups);
   const catalogIds = ctx.catalogIds ?? ctx.evidenceIds;
   const expectedEventSet = new Set(ctx.eventIds);
 
-  /** @type {Map<string, Set<string>>} */
-  const pointToEventIds = new Map();
-  for (const ev of obj.events) {
+  const pointToEventIds: Map<string, Set<string>> = new Map();
+  for (const ev of eventItems) {
     if (!isPlainObject(ev) || typeof ev.id !== 'string' || !expectedEventSet.has(ev.id) || !Array.isArray(ev.pointIds)) continue;
     for (const pid of ev.pointIds) {
       if (typeof pid !== 'string' || !pid) continue;
@@ -457,9 +567,9 @@ export function parseSortResponse(text, ctx) {
   const eventRefByEventId = ctx.eventRefByEventId;
   const nonEventEvidenceIds = ctx.nonEventEvidenceIds;
 
-  const pointsById = new Map();
-  for (let i = 0; i < obj.points.length; i++) {
-    const p = obj.points[i];
+  const pointsById = new Map<string, SortPoint>();
+  for (let i = 0; i < pointItems.length; i++) {
+    const p = pointItems[i];
     if (!isPlainObject(p)) { errors.push(`points[${i}]: must be an object`); continue; }
     if (typeof p.id !== 'string' || !p.id) { errors.push(`points[${i}]: missing string id`); continue; }
     if (pointsById.has(p.id)) { errors.push(`duplicate point id ${p.id}`); continue; }
@@ -467,19 +577,20 @@ export function parseSortResponse(text, ctx) {
       errors.push(`unexpected resolved point id ${p.id} in follow-up response`);
       continue;
     }
-    if (!POINT_KINDS.has(p.kind)) { errors.push(`point ${p.id}: invalid kind ${String(p.kind)}`); continue; }
-    if (!Array.isArray(p.evidenceIds) || !p.evidenceIds.every(id => typeof id === 'string')) {
+    if (typeof p.kind !== 'string' || !POINT_KINDS.has(p.kind)) { errors.push(`point ${p.id}: invalid kind ${String(p.kind)}`); continue; }
+    if (!Array.isArray(p.evidenceIds) || !p.evidenceIds.every((id: unknown) => typeof id === 'string')) {
       errors.push(`point ${p.id}: evidenceIds must be an array of strings`);
     } else {
-      const linkedEventIds = pointToEventIds.get(p.id) ?? new Set();
-      const linkedEventRefs = new Set();
+      const evidenceIds = p.evidenceIds as string[];
+      const linkedEventIds = pointToEventIds.get(p.id) ?? new Set<string>();
+      const linkedEventRefs = new Set<string>();
       if (eventRefByEventId) {
         for (const eid of linkedEventIds) {
           const ref = eventRefByEventId.get(eid);
           if (ref) linkedEventRefs.add(ref);
         }
       }
-      for (const evId of p.evidenceIds) {
+      for (const evId of evidenceIds) {
         if (!ctx.evidenceIds.has(evId)) {
           errors.push(`point ${p.id}: unknown evidenceId ${evId}`);
         } else if (eventRefByEventId && nonEventEvidenceIds && !nonEventEvidenceIds.has(evId) && !linkedEventRefs.has(evId)) {
@@ -495,19 +606,19 @@ export function parseSortResponse(text, ctx) {
         errors.push(`point ${p.id}: other_group must name a listed group`);
       }
     } else if (p.kind === 'repeat') {
-      if (!REPEAT_SIGNALS.has(p.signal)) {
+      if (typeof p.signal !== 'string' || !REPEAT_SIGNALS.has(p.signal)) {
         errors.push(`point ${p.id}: repeat signal must be correction|reminder|unknown`);
       }
-      if (p.cause !== undefined && p.cause !== null && !REPEAT_CAUSES.has(p.cause)) {
+      if (p.cause !== undefined && p.cause !== null && (typeof p.cause !== 'string' || !REPEAT_CAUSES.has(p.cause))) {
         errors.push(`point ${p.id}: repeat cause must be violation|unknown|not_applicable`);
       }
       if (p.existingRuleId !== null && (typeof p.existingRuleId !== 'string' || !ctx.ruleIds.has(p.existingRuleId))) {
         errors.push(`point ${p.id}: repeat existingRuleId must be a supplied rule id or null`);
       }
     } else if (p.kind === 'proposal') {
-      validateProposalPoint(p, { targetIds: ctx.targetIds, group: ctx.group, errors });
+      validateProposalPoint(p as SortPoint, { targetIds: ctx.targetIds, group: ctx.group, errors });
     }
-    pointsById.set(p.id, p);
+    pointsById.set(p.id, p as SortPoint);
   }
 
   if (ctx.unresolvedPointIds) {
@@ -516,21 +627,22 @@ export function parseSortResponse(text, ctx) {
     }
   }
 
-  const seenEventIds = new Set();
-  const referencedPointIds = new Set();
-  const normalizedEvents = [];
-  for (let i = 0; i < obj.events.length; i++) {
-    const ev = obj.events[i];
+  const seenEventIds = new Set<string>();
+  const referencedPointIds = new Set<string>();
+  const normalizedEvents: SortEvent[] = [];
+  for (let i = 0; i < eventItems.length; i++) {
+    const ev = eventItems[i];
     if (!isPlainObject(ev)) { errors.push(`events[${i}]: must be an object`); continue; }
     if (typeof ev.id !== 'string' || !ev.id) { errors.push(`events[${i}]: missing string id`); continue; }
     if (!expectedEventSet.has(ev.id)) { errors.push(`events[${i}]: unknown event id ${ev.id}`); continue; }
     if (seenEventIds.has(ev.id)) { errors.push(`duplicate event id ${ev.id}`); continue; }
-    if (!Array.isArray(ev.pointIds) || ev.pointIds.length === 0 || !ev.pointIds.every(pid => typeof pid === 'string' && pid)) {
+    if (!Array.isArray(ev.pointIds) || ev.pointIds.length === 0 || !ev.pointIds.every((pid: unknown) => typeof pid === 'string' && pid)) {
       errors.push(`event ${ev.id}: pointIds must be a non-empty array of strings`);
       continue;
     }
-    const localSeen = new Set();
-    for (const pid of ev.pointIds) {
+    const pointIds = ev.pointIds as string[];
+    const localSeen = new Set<string>();
+    for (const pid of pointIds) {
       if (localSeen.has(pid)) errors.push(`event ${ev.id}: duplicate pointId ${pid}`);
       localSeen.add(pid);
       const pt = pointsById.get(pid);
@@ -541,7 +653,7 @@ export function parseSortResponse(text, ctx) {
       referencedPointIds.add(pid);
     }
     seenEventIds.add(ev.id);
-    normalizedEvents.push({ id: ev.id, pointIds: [...ev.pointIds] });
+    normalizedEvents.push({ id: ev.id, pointIds: [...pointIds] });
   }
 
   for (const eid of ctx.eventIds) {
@@ -551,19 +663,19 @@ export function parseSortResponse(text, ctx) {
     if (!referencedPointIds.has(pid)) errors.push(`orphan point id ${pid}`);
   }
 
-  const normalizedRequests = [];
-  if (!ctx.allowFollowup && obj.requests.length > 0) {
+  const normalizedRequests: SortRequest[] = [];
+  if (!ctx.allowFollowup && requestItems.length > 0) {
     errors.push('requests must be empty when follow-up is not allowed');
   } else {
-    for (let i = 0; i < obj.requests.length; i++) {
-      const req = obj.requests[i];
+    for (let i = 0; i < requestItems.length; i++) {
+      const req = requestItems[i];
       if (!isPlainObject(req)) { errors.push(`requests[${i}]: must be an object`); continue; }
       const { pointId, evidenceId, question } = req;
       if (typeof pointId !== 'string' || !pointsById.has(pointId)) {
         errors.push(`requests[${i}]: unknown pointId ${String(pointId)}`);
         continue;
       }
-      if (pointsById.get(pointId).kind !== 'unclear') {
+      if (pointsById.get(pointId)?.kind !== 'unclear') {
         errors.push(`requests[${i}]: pointId ${pointId} must be a provisional unclear point`);
       }
       if (typeof evidenceId !== 'string' || !catalogIds.has(evidenceId)) {
@@ -572,7 +684,7 @@ export function parseSortResponse(text, ctx) {
       if (typeof question !== 'string' || !question.trim()) {
         errors.push(`requests[${i}]: question must be a non-empty string`);
       }
-      normalizedRequests.push({ pointId, evidenceId, question: String(question).trim() });
+      normalizedRequests.push({ pointId, evidenceId: String(evidenceId), question: String(question).trim() });
     }
   }
 
@@ -580,25 +692,25 @@ export function parseSortResponse(text, ctx) {
   return { ok: true, events: normalizedEvents, points: [...pointsById.values()], requests: normalizedRequests };
 }
 
-function readBotFiles(group) {
-  const out = [];
+function readBotFiles(group: GroupConfig): Array<{ path: string; file: string; text: string }> {
+  const out: Array<{ path: string; file: string; text: string }> = [];
   for (const bot of group.bots) {
     for (const file of ['SOUL.md', 'MEMORY.md']) {
       const path = join(resolve(bot), file);
       try { out.push({ path, file, text: readFileSync(path, 'utf8') }); }
       catch (e) {
-        if (absentCode(/** @type {NodeJS.ErrnoException} */ (e)?.code)) continue;
-        console.error(`bank: group learn: ${path}: ${/** @type {Error} */ (e).message}`);
+        if (absentCode((e as NodeJS.ErrnoException)?.code)) continue;
+        console.error(`bank: group learn: ${path}: ${(e as Error).message}`);
       }
     }
   }
   return out;
 }
 
-function buildRuleIds(files, meText) {
-  const ruleIds = new Set();
-  const rulesList = [];
-  const addLines = (prefix, content) => {
+function buildRuleIds(files: Map<string, LearnFile>, meText: string): { ruleIds: Set<string>; rulesList: Array<{ id: string; target: string; text: string }> } {
+  const ruleIds = new Set<string>();
+  const rulesList: Array<{ id: string; target: string; text: string }> = [];
+  const addLines = (prefix: string, content: string) => {
     const lines = String(content ?? '').split('\n');
     for (let i = 0; i < lines.length; i++) {
       const trimmed = lines[i].trim();
@@ -617,10 +729,10 @@ function buildRuleIds(files, meText) {
 
 const ALLOWED_REPO_DOCS = ['AGENTS.md', 'CLAUDE.md'];
 
-function readRepoDocFiles(group) {
-  const out = [];
-  const seenRepos = new Set();
-  const seenHashes = new Set();
+function readRepoDocFiles(group: GroupConfig): Array<{ repo: string; path: string; file: string; text: string }> {
+  const out: Array<{ repo: string; path: string; file: string; text: string }> = [];
+  const seenRepos = new Set<string>();
+  const seenHashes = new Set<string>();
   for (const rawRepo of group.repos ?? []) {
     if (typeof rawRepo !== 'string' || !rawRepo.trim()) continue;
     let repoReal;
@@ -639,7 +751,7 @@ function readRepoDocFiles(group) {
       let text;
       try { text = readFileSync(real, 'utf8'); }
       catch (e) {
-        console.error(`bank: group learn: ${candidate}: ${/** @type {Error} */ (e).message}`);
+        console.error(`bank: group learn: ${candidate}: ${(e as Error).message}`);
         continue;
       }
       const trimmed = text.trim();
@@ -653,9 +765,13 @@ function readRepoDocFiles(group) {
   return out;
 }
 
-function buildEvidenceCatalog({ meText, files, botFiles, repoDocs = [] }) {
-  /** @type {Map<string, { id: string, label: string, text: string }>} */
-  const catalog = new Map();
+function buildEvidenceCatalog({ meText, files, botFiles, repoDocs = [] }: {
+  meText: string;
+  files: Map<string, LearnFile>;
+  botFiles: Array<{ path: string; file: string; text: string }>;
+  repoDocs?: Array<{ repo: string; path: string; file: string; text: string }>;
+}): Map<string, EvidenceEntry> {
+  const catalog = new Map<string, EvidenceEntry>();
   catalog.set('cat:me', { id: 'cat:me', label: 'me.md', text: meText });
   for (const [target, entry] of files.entries()) {
     const id = `cat:${target}`;
@@ -674,7 +790,7 @@ function buildEvidenceCatalog({ meText, files, botFiles, repoDocs = [] }) {
   return catalog;
 }
 
-function buildSortEventRecord(m, flag, repoLabel) {
+function buildSortEventRecord(m: LearnMessage, flag: { lesson: string }, repoLabel: (cwd?: string | null) => string): SortEventInput {
   const id = String(m.n);
   return {
     id,
@@ -690,7 +806,7 @@ function buildSortEventRecord(m, flag, repoLabel) {
   };
 }
 
-function buildInboxEventRecord(it, name) {
+function buildInboxEventRecord(it: LearnInboxItem, name: string): SortEventInput {
   return {
     id: it.id,
     source: 'inbox',
@@ -705,7 +821,13 @@ function buildInboxEventRecord(it, name) {
   };
 }
 
-function buildSortInput({ fixedSections, eventsChunk, catalogEntries, extraEvidence = [], followupNote = '' }) {
+function buildSortInput({ fixedSections, eventsChunk, catalogEntries, extraEvidence = [], followupNote = '' }: {
+  fixedSections: string[];
+  eventsChunk: SortEventInput[];
+  catalogEntries: Array<{ id: string; label: string }>;
+  extraEvidence?: EvidenceEntry[];
+  followupNote?: string;
+}): string {
   const sections = [...fixedSections];
   if (catalogEntries.length) {
     sections.push(`# evidence catalog (request by id if needed)\n${catalogEntries.map(c => `- ${c.id}: ${c.label}`).join('\n')}`);
@@ -727,12 +849,12 @@ function buildSortInput({ fixedSections, eventsChunk, catalogEntries, extraEvide
   return sections.join('\n\n');
 }
 
-function splitSortChunks(allEvents, makeInput, cli, system) {
+function splitSortChunks(allEvents: SortEventInput[], makeInput: (chunk: SortEventInput[]) => string, cli: string, system: string): { chunks: SortEventInput[][]; oversized: Array<{ ev: SortEventInput; bytes: number; limit: number }> } {
   const maxItems = cfg('group_memory.learn_sort_max_items');
   const limit = requestByteLimit(cli);
-  const chunks = [];
-  const oversized = [];
-  let current = [];
+  const chunks: SortEventInput[][] = [];
+  const oversized: Array<{ ev: SortEventInput; bytes: number; limit: number }> = [];
+  let current: SortEventInput[] = [];
 
   const flush = () => {
     if (!current.length) return;
@@ -756,9 +878,9 @@ function splitSortChunks(allEvents, makeInput, cli, system) {
   return { chunks, oversized };
 }
 
-function mergeProposalPointsAcrossChunks(points, eventLinksByPoint) {
-  const out = [];
-  const proposalByKey = new Map();
+function mergeProposalPointsAcrossChunks(points: SortPoint[], eventLinksByPoint: Map<string, Set<string>>): SortPoint[] {
+  const out: SortPoint[] = [];
+  const proposalByKey = new Map<string, SortPoint>();
   for (const p of points) {
     if (p.kind !== 'proposal') {
       out.push({ ...p, eventIds: [...(eventLinksByPoint.get(p.id) ?? [])] });
@@ -783,10 +905,10 @@ function mergeProposalPointsAcrossChunks(points, eventLinksByPoint) {
       out.push(merged);
       continue;
     }
-    existing.evidenceIds = [...new Set([...existing.evidenceIds, ...(p.evidenceIds ?? [])])];
-    existing.notChecked = [...new Set([...existing.notChecked, ...(p.notChecked ?? [])])];
-    existing.eventIds = [...new Set([...existing.eventIds, ...(eventLinksByPoint.get(p.id) ?? [])])];
-    if (existing.notChecked.length > 0 || p.recommendation === 'reject') {
+    existing.evidenceIds = [...new Set([...(existing.evidenceIds ?? []), ...(p.evidenceIds ?? [])])];
+    existing.notChecked = [...new Set([...(existing.notChecked ?? []), ...(p.notChecked ?? [])])];
+    existing.eventIds = [...new Set([...(existing.eventIds ?? []), ...(eventLinksByPoint.get(p.id) ?? [])])];
+    if ((existing.notChecked ?? []).length > 0 || p.recommendation === 'reject') {
       existing.recommendation = 'reject';
     }
   }
@@ -807,8 +929,22 @@ export async function sortDirectives({
   priorDecisions = [],
   sortProse,
   sortSpec = parseModelSpec(cfg('group_memory.learn_sort_model'), 'group_memory.learn_sort_model'),
-}) {
-  const byN = new Map(messages.map(m => [m.n, m]));
+}: {
+  name: string;
+  bank: string;
+  group: GroupConfig;
+  messages: LearnMessage[];
+  flags: ScanFlag[];
+  inboxItems: LearnInboxItem[];
+  files: Map<string, LearnFile>;
+  cases: Array<Record<string, unknown>>;
+  ask: AskFn;
+  otherGroups?: string[];
+  priorDecisions?: PriorDecision[];
+  sortProse: string;
+  sortSpec?: ModelSpec;
+}): Promise<SortResult> {
+  const byN = new Map<number, LearnMessage>(messages.map(m => [m.n, m]));
   const repoLabel = makeRepoLabel(group);
   const mp = mePath(bank);
   const meText = existsSync(mp) ? readFileSync(mp, 'utf8').trim() : '';
@@ -821,22 +957,26 @@ export async function sortDirectives({
   const targetIds = new Set(['me', ...files.keys()]);
 
   const groupPrefix = `groups/${name}/`;
-  const decisionIds = new Set();
-  const decisionLines = [];
+  const decisionIds = new Set<string>();
+  const decisionLines: string[] = [];
   for (const d of priorDecisions) {
-    if (!d || typeof d.day !== 'string' || !Number.isInteger(d.number)) continue;
-    const targets = Array.isArray(d.targets) ? d.targets : [];
-    const relevant = targets.some(t => t?.group === name || t?.target === 'me.md' || String(t?.target ?? '').startsWith(groupPrefix));
+    if (!d || typeof d.day !== 'string' || typeof d.number !== 'number' || !Number.isInteger(d.number)) continue;
+    const targets: unknown[] = Array.isArray(d.targets) ? d.targets : [];
+    const relevant = targets.some((t: unknown) => {
+      const target = isPlainObject(t) ? t : {};
+      return target.group === name || target.target === 'me.md' || String(target.target ?? '').startsWith(groupPrefix);
+    });
     if (!relevant) continue;
     const id = `dec:${d.day}#${d.number}`;
     decisionIds.add(id);
-    const first = targets[0] ?? {};
-    const atSuffix = typeof d.decision?.at === 'string' && d.decision.at ? ` at=${d.decision.at}` : '';
-    decisionLines.push(`- ${id} [${d.decision?.status ?? 'waiting'}${atSuffix}] ${d.op} ${first.target ?? ''}: ${oneLine(first.text || first.before)}`);
+    const first = isPlainObject(targets[0]) ? targets[0] : {};
+    const decision = isPlainObject(d.decision) ? d.decision : {};
+    const atSuffix = typeof decision.at === 'string' && decision.at ? ` at=${decision.at}` : '';
+    decisionLines.push(`- ${id} [${String(decision.status ?? 'waiting')}${atSuffix}] ${String(d.op)} ${String(first.target ?? '')}: ${oneLine(first.text || first.before)}`);
   }
 
-  const droppedLines = [];
-  const droppedSeen = new Set();
+  const droppedLines: string[] = [];
+  const droppedSeen = new Set<string>();
   for (const c of cases) {
     if (!c || c.status !== 'dropped') continue;
     for (const field of [c.lesson, c.text]) {
@@ -848,7 +988,7 @@ export async function sortDirectives({
     }
   }
 
-  const fixedSections = [
+  const fixedSections: string[] = [
     `# me.md\n${meText || '(empty)'}`,
     `# guide.md\n${files.get('guide')?.text.trim() || '(empty)'}`,
   ];
@@ -871,8 +1011,8 @@ export async function sortDirectives({
     }
   }
 
-  const allEvents = [
-    ...flags.map(f => buildSortEventRecord(byN.get(f.n) || { n: f.n, msg: f.words, cli: 'claude', cwd: '', before: '' }, f, repoLabel)),
+  const allEvents: SortEventInput[] = [
+    ...flags.map(f => buildSortEventRecord(byN.get(f.n) ?? { n: f.n, msg: f.words, cli: 'claude', cwd: '', before: '' }, f, repoLabel)),
     ...inboxItems.map(it => buildInboxEventRecord(it, name)),
   ];
 
@@ -883,21 +1023,21 @@ export async function sortDirectives({
   const limit = requestByteLimit(sortSpec.cli);
 
   let cost = 0;
-  let tokens = null;
+  let tokens: Tokens | null = null;
   let hasCost = false;
-  const unprocessed = [];
-  const allChunkEvents = [];
-  const allChunkPoints = [];
-  const eventLinksByPoint = new Map();
+  const unprocessed: SortUnprocessed[] = [];
+  const allChunkEvents: SortEvent[] = [];
+  const allChunkPoints: SortPoint[] = [];
+  const eventLinksByPoint = new Map<string, Set<string>>();
 
-  const recordUsage = res => {
+  const recordUsage = (res: AskResult) => {
     const callCost = Number(res?.cost) || 0;
     cost += callCost;
     if (res?.tokens) tokens = addTokens(tokens, res.tokens);
     if (!res?.tokens || callCost > 0) hasCost = true;
   };
 
-  const makeChunkInput = chunk => buildSortInput({ fixedSections, eventsChunk: chunk, catalogEntries });
+  const makeChunkInput = (chunk: SortEventInput[]) => buildSortInput({ fixedSections, eventsChunk: chunk, catalogEntries });
   const { chunks, oversized } = splitSortChunks(allEvents, makeChunkInput, sortSpec.cli, system);
   for (const o of oversized) {
     const reason = `oversized sort request (${o.bytes} bytes > limit ${o.limit})`;
@@ -905,8 +1045,10 @@ export async function sortDirectives({
     unprocessed.push({ id: o.ev.id, code: 'oversized_singleton', words: o.ev.ownerMessage, reason });
   }
 
-  const runValidatedCall = async (baseInput, parseCtx) => {
-    let lastErrors = [];
+  type ValidatedCall = { ok: true; parsed: Extract<SortParseResult, { ok: true }> } | { ok: false; errors: string[] };
+
+  const runValidatedCall = async (baseInput: string, parseCtx: SortCtx): Promise<ValidatedCall> => {
+    let lastErrors: string[] = [];
     for (let attempt = 0; attempt <= maxRetries; attempt++) {
       const input = attempt === 0
         ? baseInput
@@ -918,8 +1060,11 @@ export async function sortDirectives({
       const res = await ask({ cli: sortSpec.cli, model: sortSpec.model, system, input });
       recordUsage(res);
       const parsed = parseSortResponse(res?.text, parseCtx);
-      if (parsed.ok) return { ok: true, parsed };
-      lastErrors = parsed.errors;
+      if ('errors' in parsed) {
+        lastErrors = parsed.errors;
+        continue;
+      }
+      return { ok: true, parsed };
     }
     return { ok: false, errors: lastErrors };
   };
@@ -927,10 +1072,10 @@ export async function sortDirectives({
   for (let cIdx = 0; cIdx < chunks.length; cIdx++) {
     const chunk = chunks[cIdx];
     const eventIds = chunk.map(ev => ev.id);
-    const inboxEventIds = new Set(chunk.filter(ev => ev.isInbox).map(ev => ev.id));
-    const nonEventEvidenceIds = new Set([...catalogIds, ...decisionIds]);
-    const eventRefByEventId = new Map(chunk.map(ev => [ev.id, ev.evidenceRef]));
-    const evidenceIds = new Set(nonEventEvidenceIds);
+    const inboxEventIds = new Set<string>(chunk.filter(ev => ev.isInbox).map(ev => ev.id));
+    const nonEventEvidenceIds = new Set<string>([...catalogIds, ...decisionIds]);
+    const eventRefByEventId = new Map<string, string>(chunk.map(ev => [ev.id, ev.evidenceRef]));
+    const evidenceIds = new Set<string>(nonEventEvidenceIds);
     for (const ev of chunk) evidenceIds.add(ev.evidenceRef);
 
     const baseInput = makeChunkInput(chunk);
@@ -948,7 +1093,7 @@ export async function sortDirectives({
       allowFollowup: maxFollowupRounds > 0,
     });
 
-    if (!first.ok) {
+    if ('errors' in first) {
       const reason = `sort validation failed: ${first.errors.join('; ')}`;
       console.error(`bank: group learn: ${reason}`);
       for (const ev of chunk) {
@@ -957,14 +1102,13 @@ export async function sortDirectives({
       continue;
     }
 
-    /** @type {Map<string, string[]>} */
-    const notCheckedByPoint = new Map();
-    const eventsById = new Map(first.parsed.events.map(e => [e.id, { id: e.id, pointIds: [...e.pointIds] }]));
-    const pointsById = new Map(first.parsed.points.map(p => [p.id, { ...p }]));
+    const notCheckedByPoint: Map<string, string[]> = new Map();
+    const eventsById = new Map<string, SortEvent>(first.parsed.events.map(e => [e.id, { id: e.id, pointIds: [...e.pointIds] }]));
+    const pointsById = new Map<string, SortPoint>(first.parsed.points.map(p => [p.id, { ...p }]));
 
     if (first.parsed.requests.length > 0 && maxFollowupRounds > 0) {
-      const selectedEvidence = [];
-      const includedEvidenceIds = new Set();
+      const selectedEvidence: EvidenceEntry[] = [];
+      const includedEvidenceIds = new Set<string>();
       let usedEvidenceBytes = 0;
 
       const requestedUniqueIds = [...new Set(first.parsed.requests.map(r => r.evidenceId))];
@@ -976,7 +1120,7 @@ export async function sortDirectives({
 
       const makeFollowupEvents = () => linkedChunkEvents.map(ev => {
         const mapped = eventsById.get(ev.id);
-        const onlyUnresolved = mapped.pointIds.filter(pid => unresolvedPointIds.has(pid));
+        const onlyUnresolved = mapped ? mapped.pointIds.filter((pid: string) => unresolvedPointIds.has(pid)) : [];
         return { ...ev, unresolvedPointIds: onlyUnresolved };
       });
       const followupEventsMeta = makeFollowupEvents();
@@ -990,7 +1134,7 @@ export async function sortDirectives({
         if (!cat) continue;
         const entryText = cat.text || '(empty)';
         const entryBytes = Buffer.byteLength(`## ${cat.id} (${cat.label})\n${entryText}`, 'utf8');
-        const nextList = [...selectedEvidence, { id: cat.id, label: cat.label, text: entryText }];
+        const nextList: EvidenceEntry[] = [...selectedEvidence, { id: cat.id, label: cat.label, text: entryText }];
         const probeInput = buildSortInput({
           fixedSections,
           eventsChunk: followupEventsMeta,
@@ -1021,7 +1165,7 @@ export async function sortDirectives({
           extraEvidence: selectedEvidence,
           followupNote,
         });
-        const followup = await runValidatedCall(followupInput, {
+        const followup: ValidatedCall = await runValidatedCall(followupInput, {
           eventIds: followupEventIds,
           evidenceIds,
           eventRefByEventId,
@@ -1035,26 +1179,26 @@ export async function sortDirectives({
           allowFollowup: false,
           unresolvedPointIds,
         });
-        if (followup.ok) {
-          for (const fp of followup.parsed.points) {
-            pointsById.set(fp.id, { ...fp });
-          }
-        } else {
+        if ('errors' in followup) {
           for (const pid of unresolvedPointIds) {
             const list = notCheckedByPoint.get(pid) ?? [];
             list.push(`follow-up validation failed: ${followup.errors.join('; ')}`);
             notCheckedByPoint.set(pid, list);
+          }
+        } else {
+          for (const fp of followup.parsed.points) {
+            pointsById.set(fp.id, { ...fp });
           }
         }
       }
     }
 
     const prefix = chunks.length > 1 ? `c${cIdx}:` : '';
-    const remapId = pid => `${prefix}${pid}`;
+    const remapId = (pid: string) => `${prefix}${pid}`;
     for (const [origPid, pt] of pointsById.entries()) {
       const globalPid = remapId(origPid);
       const notChecked = [...new Set([...(pt.notChecked ?? []), ...(notCheckedByPoint.get(origPid) ?? [])])];
-      const nextPt = { ...pt, id: globalPid, ...(notChecked.length ? { notChecked } : {}) };
+      const nextPt: SortPoint = { ...pt, id: globalPid, ...(notChecked.length ? { notChecked } : {}) };
       if (nextPt.kind === 'proposal' && notChecked.length > 0) {
         nextPt.recommendation = 'reject';
       }
@@ -1065,7 +1209,7 @@ export async function sortDirectives({
       allChunkEvents.push({ id: ev.id, pointIds: mappedPointIds });
       for (const pid of mappedPointIds) {
         let set = eventLinksByPoint.get(pid);
-        if (!set) { set = new Set(); eventLinksByPoint.set(pid, set); }
+        if (!set) { set = new Set<string>(); eventLinksByPoint.set(pid, set); }
         set.add(ev.id);
       }
     }

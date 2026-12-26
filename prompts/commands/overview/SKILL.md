@@ -8,7 +8,7 @@ disable-model-invocation: true
 Target `<project>` = first argument (bank project name, the checkout folder name), defaulting to the current repo's project.
 `/overview` writes the bank note about what lies outside the repo; `/map` writes `docs/map.md` in the repo about its code.
 Legacy overviews are converted one at a time, by `/overview`, when the user works in that project; never in batch.
-`bank` below means `node "${BANK_FRAMEWORK:-$HOME/.config/luna-bank/framework}/bin/bank.mjs"`.
+`bank` below means `node "${BANK_FRAMEWORK:-$HOME/.config/luna-bank/framework}/bin/bank.ts"`.
 
 First Read the `repo.md` path the Memory bank protocol names; its Overview note section holds the template and all overview rules.
 

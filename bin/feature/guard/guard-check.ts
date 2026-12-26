@@ -1,13 +1,15 @@
-// Guard check decision: match prefilter, then isolated check.ts or check.mjs, plus the fixtures runner.
+// Guard check decision: match prefilter, then isolated check.ts, plus the fixtures runner.
 import { existsSync, mkdtempSync, readdirSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { CHECK_FILES, FIXTURE_NAME_RE, checkFile } from '../../entity/guard.ts';
+import { CHECK_FILE, FIXTURE_NAME_RE, checkFile, legacyCheckFile } from '../../entity/guard.ts';
 import { hasMatch, matchError, matchGuard } from '../../entity/guard-match.ts';
 import { cfg } from '../../infra/config.ts';
 import { redact } from '../../infra/secrets.ts';
 import { one, readJson } from '../../infra/util.ts';
 import { spawnDetached } from '../../infra/detach.ts';
+import type { ChildProcess } from 'node:child_process';
+import type { Readable } from 'node:stream';
 
 export const checkTimeoutMs = () => cfg('timeouts.guard_check_ms');
 
@@ -30,34 +32,33 @@ process.exit(0);
 type GuardLike = { id?: string; scope?: string; dir: string; fm?: Record<string, unknown> | null };
 type ChildResult = { spawnError?: true; timedOut?: true; code?: number | null; out?: string };
 
-/** @param {unknown} s */
-const clean = s => one(redact(String(s))).slice(0, 200);
-/** @param {string} where @param {unknown} detail */
-const dlog = (where, detail) => { try { console.error(`bank guard: ${where}: ${detail}`); } catch {} };
+const clean = (s: unknown) => one(redact(String(s))).slice(0, 200);
+const dlog = (where: string, detail: unknown) => { try { console.error(`bank guard: ${where}: ${detail}`); } catch {} };
 
 function runChild(path: string, dir: string, event: unknown, timeoutMs: number, extraEnv: Record<string, string | undefined> = {}): Promise<ChildResult> {
   return new Promise(resolve => {
     let done = false;
-    /** @type {ReturnType<typeof setTimeout> | undefined} */
-    let timer;
-    /** @type {import('node:child_process').ChildProcess} */
-    let child;
-    /** @param {ChildResult} r */
-    const settle = r => { if (done) return; done = true; clearTimeout(timer); resolve(r); };
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let child: ChildProcess;
+    const settle = (r: ChildResult) => { if (done) return; done = true; clearTimeout(timer); resolve(r); };
     try {
       child = spawnDetached(process.execPath, ['--input-type=module', '-e', RUNNER, path], { cwd: dir, extraEnv, stdio: ['pipe', 'ignore', 'ignore', 'pipe'] });
     } catch { return settle({ spawnError: true }); }
-    /** @type {Buffer[]} */
-    const chunks = [];
+    const chunks: Buffer[] = [];
     child.on('error', () => settle({ spawnError: true }));
-    /** @type {import('node:stream').Writable} */ (child.stdin).on('error', () => {});
-    /** @type {import('node:stream').Readable} */ (child.stdio[3]).on('data', c => chunks.push(c));
+    child.stdin?.on('error', () => {});
+    const resultPipe = child.stdio[3] as Readable | null | undefined;
+    resultPipe?.on('data', (c: Buffer) => chunks.push(c));
     child.on('close', code => settle({ code, out: Buffer.concat(chunks).toString('utf8') }));
     timer = setTimeout(() => {
-      try { process.kill(-(/** @type {number} */ (child.pid)), 'SIGKILL'); } catch { try { child.kill('SIGKILL'); } catch {} }
+      const pid = child.pid;
+      try {
+        if (pid === undefined) child.kill('SIGKILL');
+        else process.kill(-pid, 'SIGKILL');
+      } catch { try { child.kill('SIGKILL'); } catch {} }
       settle({ timedOut: true });
     }, timeoutMs);
-    /** @type {import('node:stream').Writable} */ (child.stdin).end(JSON.stringify(event));
+    child.stdin?.end(JSON.stringify(event));
   });
 }
 
@@ -72,9 +73,8 @@ function normalise(v: unknown): { fire: boolean; detail?: string; error?: string
   return r;
 }
 
-/** @param {string | undefined} out */
-const parseLine = out => {
-  try { const o = JSON.parse(/** @type {string} */ (String(out).trim().split('\n').pop())); return isObj(o) ? o : null; } catch { return null; }
+const parseLine = (out: string | undefined): Record<string, unknown> | null => {
+  try { const o: unknown = JSON.parse(String(out).trim().split('\n').pop() ?? ''); return isObj(o) ? o : null; } catch { return null; }
 };
 
 export async function decide(guard: GuardLike, event: Record<string, unknown>, { timeoutMs = checkTimeoutMs(), env = {} }: { timeoutMs?: number; env?: Record<string, string | undefined> } = {}): Promise<{ fire: boolean; detail?: string; error?: string }> {
@@ -84,8 +84,9 @@ export async function decide(guard: GuardLike, event: Record<string, unknown>, {
     if (bad) return { fire: false, error: bad };
     if (!matchGuard(fm, event)) return { fire: false };
     const path = checkFile(guard.dir);
+    if (!path && legacyCheckFile(guard.dir)) return { fire: false, error: 'legacy-check' };
     if (!path && existsSync(guard.dir)) return hasMatch(fm) ? { fire: true } : { fire: false, error: 'no-fact-reading' };
-    const r = await runChild(path ?? join(guard.dir, CHECK_FILES[0]), guard.dir, event, timeoutMs, env);
+    const r = await runChild(path ?? join(guard.dir, CHECK_FILE), guard.dir, event, timeoutMs, env);
     if (r.spawnError) { dlog(guard?.id || 'check', 'spawn'); return { fire: false, error: 'spawn' }; }
     if (r.timedOut) return { fire: false, error: 'timeout' };
     const o = parseLine(r.out);
@@ -97,35 +98,35 @@ export async function decide(guard: GuardLike, event: Record<string, unknown>, {
     if (o?.ok === true) return normalise(o.value);
     return { fire: false, error: r.code ? `exit:${r.code}` : 'no-result' };
   } catch (e) {
-    const err = /** @type {Error} */ (e);
+    const err = e as Error;
     const error = clean('throw: ' + (err?.message ?? e));
     dlog(guard?.id || 'check', error);
     return { fire: false, error };
   }
 }
 
-/** @param {GuardLike} guard */
-export async function runFixtures(guard) {
+export async function runFixtures(guard: GuardLike) {
   try {
-    /** @type {string[]} */
-    let names = [];
+    let names: string[] = [];
     try { names = readdirSync(join(guard.dir, 'fixtures')).filter(n => n.endsWith('.json')).sort(); } catch {}
     if (!names.length) return { pass: false, failed: ['no-fixtures'] };
     const stage = mkdtempSync(join(tmpdir(), 'bank-guard-fixture-'));
     try {
-      /** @type {string[]} */
-      const failed = [];
+      const failed: string[] = [];
       let fires = 0, passes = 0;
       for (const n of names) {
         const name = n.slice(0, -'.json'.length);
         if (!FIXTURE_NAME_RE.test(name)) { failed.push(name); continue; }
-        /** @type {unknown} */
-        let f;
+        let f: unknown;
         try { f = readJson(join(guard.dir, 'fixtures', n)); } catch { failed.push(name); continue; }
-        if (!isObj(f) || !['fire', 'pass'].includes(f.expect as string) || !isObj(f.event)) { failed.push(name); continue; }
-        if (f.env !== undefined && (!isObj(f.env) || !Object.values(f.env).every(v => typeof v === 'string'))) { failed.push(name); continue; }
+        if (!isObj(f) || !isObj(f.event) || (f.expect !== 'fire' && f.expect !== 'pass')) { failed.push(name); continue; }
+        const fixtureEnv: Record<string, string> = {};
+        if (f.env !== undefined) {
+          if (!isObj(f.env) || !Object.values(f.env).every(v => typeof v === 'string')) { failed.push(name); continue; }
+          for (const [k, v] of Object.entries(f.env)) if (typeof v === 'string') fixtureEnv[k] = v;
+        }
         if (f.expect === 'fire') fires++; else passes++;
-        const env = { BANK_GUARD_STATE_DIR: stage, ...(isObj(f.env) ? /** @type {Record<string, string>} */ (f.env) : {}) };
+        const env = { BANK_GUARD_STATE_DIR: stage, ...fixtureEnv };
         const r = await decide(guard, f.event, { env });
         if (r.error || r.fire !== (f.expect === 'fire')) failed.push(name);
       }

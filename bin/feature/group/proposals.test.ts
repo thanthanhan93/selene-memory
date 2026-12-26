@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { tmp, spawnBank } from '../../testkit.mjs';
+import { tmp, spawnBank } from '../../testkit.ts';
 import { recordProposalsWithRefs, readDayProposals } from '../../entity/learn-proposals.ts';
 import { today } from '../../infra/time.ts';
 

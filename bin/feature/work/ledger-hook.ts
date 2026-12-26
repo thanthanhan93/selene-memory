@@ -11,8 +11,18 @@ import { handleOrcaAgentLaunch, handleOrcaWorkerDone, handleOrcaWorkerStart, han
 const AGENT_TOOLS = new Set(['Agent', 'invoke_subagent']);
 const SHELL_CLAUSE_PREFIXES = new Set(['do', 'then', 'else']);
 
-/** @param {string} cmd */
-function normalizeBashSegments(cmd) {
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
+}
+
+function bashCommand(event: Record<string, unknown>): string {
+  const input = event.tool_input;
+  if (!input || typeof input !== 'object' || Array.isArray(input)) return '';
+  const command = (input as { command?: unknown }).command;
+  return typeof command === 'string' ? command : String(command ?? '');
+}
+
+function normalizeBashSegments(cmd: string) {
   const { segments, heredocs, assignments } = splitCommandSegments(cmd);
   const normalized = segments.map(seg => {
     let tokens = seg.tokens;
@@ -23,15 +33,15 @@ function normalizeBashSegments(cmd) {
   return { normalized, heredocs, assignments };
 }
 
-function processLedgerHook(event: Record<string, unknown>, { cli: cliArg, bank = BANK, env = process.env }: { cli?: string; bank?: string; env?: NodeJS.ProcessEnv } = {}) {
-  if (!event || typeof event !== 'object' || Array.isArray(event) || !existsSync(bank)) return;
-  const cli = (cliArg || event.cli || '?') as string;
-  const cwd = (event.cwd || process.cwd()) as string;
+function processLedgerHook(event: unknown, { cli: cliArg, bank = BANK, env = process.env }: { cli?: string; bank?: string; env?: NodeJS.ProcessEnv } = {}) {
+  if (!isRecord(event) || !existsSync(bank)) return;
+  const cli = cliArg || (event.cli ? String(event.cli) : '') || '?';
+  const cwd = typeof event.cwd === 'string' && event.cwd ? event.cwd : process.cwd();
   const hook = event.hook_event_name;
   if (hook === 'UserPromptSubmit') return handleLeadPrompt(event, { bank, cwd, env, cli });
   if (hook === 'PreToolUse') {
     if (event.tool_name !== 'Bash') return;
-    const cmd = String((event.tool_input as { command?: unknown } | undefined)?.command ?? '');
+    const cmd = bashCommand(event);
     const { normalized, assignments } = normalizeBashSegments(cmd);
     const isWorkerStart = normalized.some(seg => (
       isOrcaCli(seg, assignments)
@@ -42,17 +52,16 @@ function processLedgerHook(event: Record<string, unknown>, { cli: cliArg, bank =
     ));
     if (isWorkerStart) {
       try { writeSpawningMarker({ bank }); } catch (e) {
-        const err = /** @type {Error} */ (e);
-        console.error(`bank: ledger-hook: writeSpawningMarker: ${err.message}`);
+        console.error(`bank: ledger-hook: writeSpawningMarker: ${(e as Error).message}`);
       }
     }
     return;
   }
   if (hook === 'PostToolUse') {
-    const tool = event.tool_name as string;
+    const tool = typeof event.tool_name === 'string' ? event.tool_name : '';
     if (AGENT_TOOLS.has(tool)) return handleSubagentDispatch(event, { bank, cwd, env, cli });
     if (tool === 'Bash') {
-      const cmd = String((event.tool_input as { command?: unknown } | undefined)?.command ?? '');
+      const cmd = bashCommand(event);
       const { normalized, heredocs, assignments } = normalizeBashSegments(cmd);
       const workerStartCount = normalized.filter(s => isOrcaCli(s, assignments) && s.tokens[1] === 'orchestration' && s.tokens[2] === 'worker-start').length;
       const startOutputs = workerStartCount > 0 ? parseOrcaWorkerStartOutputs(event.tool_response) : [];
@@ -80,7 +89,7 @@ function processLedgerHook(event: Record<string, unknown>, { cli: cliArg, bank =
   }
   if (hook === 'PostToolUseFailure') {
     if (event.tool_name !== 'Bash') return;
-    const cmd = String((event.tool_input as { command?: unknown } | undefined)?.command ?? '');
+    const cmd = bashCommand(event);
     const { normalized, heredocs, assignments } = normalizeBashSegments(cmd);
     const starts = normalized.filter(s => isOrcaCli(s, assignments) && s.tokens[1] === 'orchestration' && s.tokens[2] === 'worker-start');
     if (starts.length !== 1) return;
@@ -98,8 +107,7 @@ function processLedgerHook(event: Record<string, unknown>, { cli: cliArg, bank =
   }
 }
 
-/** @param {string[]} args @returns {{ ok: true, cli: string } | { ok: false, error: string }} */
-function parseHookArgs(args) {
+function parseHookArgs(args: string[]): { ok: true; cli: string } | { ok: false; error: string } {
   let cli = '';
   for (let i = 0; i < args.length; i++) {
     const a = args[i];
@@ -119,14 +127,13 @@ function parseHookArgs(args) {
   return { ok: true, cli };
 }
 
-/** @param {string[]} [args] @param {{ bank?: string, env?: NodeJS.ProcessEnv, readInput?: () => string }} [opts] */
-export function ledgerHookMain(args = [], { bank = BANK, env = process.env, readInput = readStdin } = {}) {
+export function ledgerHookMain(args: string[] = [], { bank = BANK, env = process.env, readInput = readStdin }: { bank?: string; env?: NodeJS.ProcessEnv; readInput?: () => string } = {}) {
   const parsed = parseHookArgs(args);
-  if (!parsed.ok) { console.error(usageError('ledger-hook', `bank: ledger-hook: ${/** @type {{ ok: false, error: string }} */ (parsed).error}`)); return 2; }
+  if (parsed.ok === false) { console.error(usageError('ledger-hook', `bank: ledger-hook: ${parsed.error}`)); return 2; }
   try {
     const raw = readInput();
     if (!raw || !raw.trim()) return 0;
-    const event = JSON.parse(raw);
+    const event: unknown = JSON.parse(raw);
     processLedgerHook(event, { cli: parsed.cli, bank, env });
   } catch {}
   return 0;

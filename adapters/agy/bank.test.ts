@@ -5,16 +5,28 @@ import { chmodSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { fileURLToPath } from 'node:url';
-import { mkrepo, put, tmp } from '../../bin/testkit.mjs';
+import { mkrepo, put, tmp } from '../../bin/testkit.ts';
 import { readRoleEntry, writeRoleEntry } from '../../bin/entity/role-map.ts';
 import { ledgerSandbox, readLedger } from '../test-helpers.ts';
 
 // adapters/agy/fixtures has no recorded PreInvocation, PostToolUse invoke_subagent, or child Stop transcripts; the events and transcripts here follow the agy hook input and transcript shapes.
 
-const ADAPTER = fileURLToPath(new URL('./bank.mjs', import.meta.url));
-const fixture = name => JSON.parse(readFileSync(new URL(`./fixtures/${name}.json`, import.meta.url), 'utf8'));
+const ADAPTER = fileURLToPath(new URL('./bank.ts', import.meta.url));
+const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
+const fixture = (name: string): Record<string, unknown> => {
+  const parsed: unknown = JSON.parse(readFileSync(new URL(`./fixtures/${name}.json`, import.meta.url), 'utf8'));
+  return isRecord(parsed) ? parsed : {};
+};
+const injectText = (out: string): string => {
+  const parsed: unknown = JSON.parse(out);
+  const steps = isRecord(parsed) && Array.isArray(parsed.injectSteps) ? parsed.injectSteps : [];
+  return steps.map(s => {
+    const msg = isRecord(s) ? s.systemMessage : undefined;
+    return isRecord(msg) && typeof msg.systemMessage === 'string' ? msg.systemMessage : '';
+  }).join('\n');
+};
 
-const invoke = (bank, event, env, cwd): Promise<string> => new Promise((ok, no) => {
+const invoke = (bank: string, event: unknown, env: NodeJS.ProcessEnv, cwd: string): Promise<string> => new Promise((ok, no) => {
   const c = execFile(process.execPath, [ADAPTER], {
     cwd,
     env: { ...env, MEMORY_BANK: bank },
@@ -24,8 +36,8 @@ const invoke = (bank, event, env, cwd): Promise<string> => new Promise((ok, no) 
     if (e) return no(new Error(`exit ${e.code}: ${stderr || e.message}`));
     ok(stdout);
   });
-  c.stdin.on('error', () => {});
-  c.stdin.end(JSON.stringify(event));
+  c.stdin?.on('error', () => {});
+  c.stdin?.end(JSON.stringify(event));
 });
 
 const fakeBin = () => {
@@ -61,11 +73,11 @@ test('top-level Stop: a reviewer session records one review with meta.via sessio
   assert.equal(rows[0].cli, 'agy');
   assert.equal(rows[0].session, 'conv-agy-rev-1');
   assert.equal(rows[0].role, 'reviewer');
-  assert.equal(rows[0].meta.via, 'session');
-  assert.equal(rows[0].meta.child_session, null);
-  assert.equal(rows[0].meta.dispatch_id, null);
-  assert.equal(rows[0].meta.verdict, 'APPROVE');
-  assert.equal(rows[0].meta.range, '1111111..2222222');
+  assert.equal(rows[0].meta?.via, 'session');
+  assert.equal(rows[0].meta?.child_session, null);
+  assert.equal(rows[0].meta?.dispatch_id, null);
+  assert.equal(rows[0].meta?.verdict, 'APPROVE');
+  assert.equal(rows[0].meta?.range, '1111111..2222222');
 });
 
 test('SessionStart: a main session injects glossary, inbox, protocol and guide as injectSteps', async () => {
@@ -77,8 +89,7 @@ test('SessionStart: a main session injects glossary, inbox, protocol and guide a
   put(bank, 'groups/cds/inbox.jsonl', JSON.stringify({ at: '2026-12-23T00:00:00.000Z', text: 'INBOX_WORD' }) + '\n');
   const bin = fakeBin();
   const env = { ...process.env, HOME: join(tmp('agy-start-home-'), 'home'), PATH: `${bin}:${process.env.PATH}`, ORCA_TERMINAL_HANDLE: '', ORCA_AGENT_LAUNCH: '', ORCA_AGENT_SESSION_ID: '' };
-  const out = JSON.parse(await invoke(bank, { ...fixture('SessionStart'), cwd: repo }, env, repo));
-  const text = out.injectSteps.map(s => s.systemMessage.systemMessage).join('\n');
+  const text = injectText(await invoke(bank, { ...fixture('SessionStart'), cwd: repo }, env, repo));
   assert.match(text, /REPLIES_WORD/);
   assert.match(text, /INBOX_WORD/);
   assert.match(text, /# Group memory protocol/);
@@ -112,8 +123,7 @@ test('SessionStart: a child session runs subagent-start guards and injects the r
     cwd: repo,
     lastUserInput: '',
   };
-  const out = JSON.parse(await invoke(bank, event, env, repo));
-  const text = out.injectSteps.map(s => s.systemMessage.systemMessage).join('\n');
+  const text = injectText(await invoke(bank, event, env, repo));
   assert.match(text, /CHILD_GUIDE_WORD/);
   assert.match(text, /read-call budget/i);
   assert.match(text, /Budget: 50 read calls .*subagent type research/);
@@ -235,7 +245,7 @@ test('PostToolUse invoke_subagent without a model records inherit', async () => 
   const dispatches = readLedger(bank, proj).filter(r => r.action === 'dispatch');
   assert.equal(dispatches.length, 1);
   assert.equal(dispatches[0].role, 'reviewer');
-  assert.equal(dispatches[0].meta.model, 'inherit');
+  assert.equal(dispatches[0].meta?.model, 'inherit');
   assert.match(dispatches[0].detail, /model=inherit/);
 });
 
@@ -277,7 +287,7 @@ async function runConcurrentAgySubagents(order: 'researcher-first' | 'reviewer-f
       toolCall: { name: 'invoke_subagent', args: { TypeName: 'self', Prompt: prompt } },
     }, runEnv, wt);
   }
-  const stop = ({ file, dir }, childId) => invoke(bank, {
+  const stop = ({ file, dir }: { file: string; dir: string }, childId: string) => invoke(bank, {
     hookEventName: 'Stop',
     conversationId: childId,
     cwd: wt,
@@ -301,15 +311,15 @@ test('agy concurrent researcher and reviewer subagents ending in either order ke
     const rows = await runConcurrentAgySubagents(order);
     const dispatches = rows.filter(r => r.action === 'dispatch');
     assert.deepEqual(dispatches.map(r => r.role).sort(), ['researcher', 'reviewer'], order);
-    assert.ok(dispatches.every(r => r.meta.model === 'inherit'), order);
+    assert.ok(dispatches.every(r => r.meta?.model === 'inherit'), order);
     const done = rows.filter(r => r.action === 'unit:done');
     assert.equal(done.length, 2, order);
-    const roleByChild = Object.fromEntries(done.map(r => [r.meta.child_session, r.role]));
+    const roleByChild = Object.fromEntries(done.map(r => [r.meta?.child_session, r.role]));
     assert.deepEqual(roleByChild, { 'child-res-1': 'researcher', 'child-rev-1': 'reviewer' }, order);
     const reviews = rows.filter(r => r.action === 'review');
     assert.equal(reviews.length, 1, order);
     assert.equal(reviews[0].role, 'reviewer', order);
-    assert.equal(reviews[0].meta.child_session, 'child-rev-1', order);
-    assert.equal(reviews[0].meta.verdict, 'APPROVE', order);
+    assert.equal(reviews[0].meta?.child_session, 'child-rev-1', order);
+    assert.equal(reviews[0].meta?.verdict, 'APPROVE', order);
   }
 });

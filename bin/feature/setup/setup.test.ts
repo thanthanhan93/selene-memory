@@ -4,7 +4,7 @@ import { cpSync, existsSync, lstatSync, mkdirSync, readFileSync, readlinkSync, r
 import { dirname, join } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { pathToFileURL } from 'node:url';
-import { g, mkrepo, note, put, snapshotTree, tmp } from '../../testkit.mjs';
+import { g, mkrepo, note, put, snapshotTree, tmp } from '../../testkit.ts';
 import { HOME } from '../../infra/roots.ts';
 import { orcaClaudeProfilesDir } from './setup-pstack.ts';
 import { ROOT_DIR, callerConfig, claudeEnv, run, seedAgyPstack, seedPinnedPstack, tmp as setupTmp } from './setup-helpers.ts';
@@ -108,8 +108,8 @@ test('opencode setup writes a model sheet whose role lines carry effort levels, 
 
   const sheetPath = join(oc, 'pstack-models.md');
   const sheet = readFileSync(sheetPath, 'utf8');
-  const cell = role => (sheet.split('\n').find(line => line.startsWith(`${role}: `)) ?? '').slice(role.length + 2);
-  const short = value => value.split(',').map(entry => entry.trim().split('/').at(-1)).join(', ');
+  const cell = (role: string) => (sheet.split('\n').find(line => line.startsWith(`${role}: `)) ?? '').slice(role.length + 2);
+  const short = (value: string) => value.split(',').map(entry => entry.trim().split('/').at(-1)).join(', ');
   assert.equal(short(cell('feature, refactoring')), 'deepseek-v4p1-flash-1214#high');
   assert.equal(short(cell('reviewer')), 'gpt-6.1-terra#medium');
   assert.equal(short(cell('escalation')), 'claude-opus-5-6#low');
@@ -138,7 +138,7 @@ test('agy wiring: GEMINI instructions, hooks entry preserving other hooks, skill
   assert.equal(realpathSync(join(gemini, 'GEMINI.md')), realpathSync(join(ROOT_DIR, 'prompts/global/CLAUDE.md')));
   const hooks = JSON.parse(readFileSync(hooksFile, 'utf8'));
   assert.deepEqual(hooks['orca-status'], other);
-  assert.equal(hooks['luna-bank'].SessionStart[0].command, 'node "${BANK_FRAMEWORK:-$HOME/.config/luna-bank/framework}/adapters/agy/bank.mjs"');
+  assert.equal(hooks['luna-bank'].SessionStart[0].command, 'node "${BANK_FRAMEWORK:-$HOME/.config/luna-bank/framework}/adapters/agy/bank.ts"');
   assert.equal(hooks['luna-bank'].PreToolUse[0].matcher, '*');
   for (const event of ['SessionStart', 'PreInvocation', 'Stop', 'PreToolUse', 'PostToolUse']) assert.ok(hooks['luna-bank'][event], event);
   assert.equal(realpathSync(join(gemini, 'config/skills/handoff')), realpathSync(join(ROOT_DIR, 'prompts/commands/handoff')));
@@ -192,28 +192,17 @@ test('setup installs a bank command that runs from the shell', () => {
   assert.match(h.stdout, /^\s+setup\s+install into Claude, opencode and agy$/m);
 });
 
-test('legacy bin/bank.mjs entry runs the CLI directly and through node', () => {
-  const home = setupTmp();
-  const env = claudeEnv(home);
-  const legacyEntry = join(ROOT_DIR, 'bin/bank.mjs');
-  const legacyLink = join(home, 'legacy-bank');
-  symlinkSync(legacyEntry, legacyLink);
-  assert.match(readFileSync(legacyEntry, 'utf8'), /^#!\/usr\/bin\/env node\n/);
-  for (const [label, r] of [
-    ['symlink direct', spawnSync(legacyLink, ['--help'], { env, encoding: 'utf8' })],
-    ['node', spawnSync(process.execPath, [legacyEntry, '--help'], { env, encoding: 'utf8' })],
-  ] as const) {
-    assert.equal(r.status, 0, `${label}: ${r.stdout}${r.stderr}${r.error?.message ?? ''}`);
-    assert.match(r.stdout, /^bank - memory and kanban for agents$/m);
-  }
-});
-
-test('setup relinks an old ~/.local/bin/bank link to this checkout bin/bank.mjs onto bin/bank.ts', () => {
+test('setup relinks an old ~/.local/bin/bank link to an old framework bin/bank.mjs onto bin/bank.ts', () => {
   const home = setupTmp();
   seedPinnedPstack(home);
+  const old = tmp('old-framework-');
+  mkdirSync(join(old, 'bin'), { recursive: true });
+  writeFileSync(join(old, 'bin/bank.mjs'), 'old\n');
+  mkdirSync(join(old, 'prompts/pstack'), { recursive: true });
+  writeFileSync(join(old, 'prompts/pstack/version'), '0.0.0\n');
   const linkPath = join(home, '.local/bin/bank');
   mkdirSync(dirname(linkPath), { recursive: true });
-  symlinkSync(join(ROOT_DIR, 'bin/bank.mjs'), linkPath);
+  symlinkSync(join(old, 'bin/bank.mjs'), linkPath);
   const env = claudeEnv(home);
   const r = run(env, 'setup');
   assert.equal(r.status, 0, r.stdout + r.stderr);
@@ -223,34 +212,29 @@ test('setup relinks an old ~/.local/bin/bank link to this checkout bin/bank.mjs 
   assert.equal(h.status, 0, h.stdout + h.stderr + (h.error?.message ?? ''));
 });
 
-/** @param {Array<[string, string]>} links */
-const seedLinks = links => {
+const seedLinks = (links: Array<[string, string]>) => {
   for (const [p, target] of links) {
     mkdirSync(dirname(p), { recursive: true });
     symlinkSync(target, p);
   }
 };
 
-/** @param {string} home @param {Array<[string, string]>} links */
-const lostLinks = (home, links) => links.filter(([p, target]) => {
+const lostLinks = (home: string, links: Array<[string, string]>) => links.filter(([p, target]) => {
   try { return readlinkSync(p) !== target; } catch { return true; }
 }).map(([p]) => p.slice(home.length + 1));
 
-/** @param {string} home */
-const seedOldSystem = home => {
+const seedOldSystem = (home: string) => {
   const oc = join(home, '.config/opencode'), own = join(home, 'my-skills/mine');
   const claudeSkill = join(home, '.claude/skills/curate'), old = copiedFramework();
   mkdirSync(own, { recursive: true });
   writeFileSync(join(own, 'SKILL.md'), '# my skill\n');
-  /** @type {Array<[string, string]>} */
-  const staleLinks = [
+  const staleLinks: Array<[string, string]> = [
     [claudeSkill, join(old, 'prompts/commands/curate')],
     [join(oc, 'commands/curate.md'), claudeSkill],
     [join(oc, 'skills/curate'), claudeSkill],
     [join(oc, 'commands/curate-doc.md'), join(claudeSkill, 'SKILL.md')],
   ];
-  /** @type {Array<[string, string]>} */
-  const userLinks = [
+  const userLinks: Array<[string, string]> = [
     [join(oc, 'skills/mine'), own],
     [join(oc, 'commands/mine.md'), join(own, 'SKILL.md')],
     [join(oc, 'skills/dead'), join(home, 'my-skills/gone')],
@@ -268,8 +252,7 @@ test('setup rerun keeps user-created symlinks into this repo and still removes s
   const first = run(env, 'setup');
   assert.equal(first.status, 0, first.stdout + first.stderr);
 
-  /** @type {Array<[string, string]>} */
-  const userLinks = [
+  const userLinks: Array<[string, string]> = [
     [join(home, '.claude/skills/my-handoff-copy'), join(ROOT_DIR, 'prompts/commands/handoff')],
     [join(home, '.claude/skills/utility'), join(home, '.config/luna-bank/framework/prompts/skills/utility')],
     [join(home, '.claude/skills/my-curate'), join(old, 'prompts/commands/curate')],
@@ -280,8 +263,7 @@ test('setup rerun keeps user-created symlinks into this repo and still removes s
     [join(oc, 'commands/my-handoff.md'), join(ROOT_DIR, 'prompts/commands/handoff/SKILL.md')],
     [join(home, '.agents/playbooks/orca.md'), join(ROOT_DIR, 'prompts/pstack/bank.md')],
   ];
-  /** @type {Array<[string, string]>} */
-  const stale = [
+  const stale: Array<[string, string]> = [
     [join(home, '.claude/skills/curate'), join(old, 'prompts/commands/curate')],
     [join(home, '.claude/agents/curate-extractor.md'), join(old, 'prompts/commands/curate/agents/curate-extractor.md')],
     [join(home, '.gemini/config/skills/curate'), join(old, 'prompts/commands/curate')],
@@ -340,8 +322,7 @@ test('setup second run with old-system links present changes nothing and reports
 test('setup reports a conflict for a user symlink into this repo under a name setup provides, and keeps it', () => {
   const home = setupTmp();
   seedPinnedPstack(home);
-  /** @type {Array<[string, string]>} */
-  const userLinks = [
+  const userLinks: Array<[string, string]> = [
     [join(home, '.claude/skills/handoff'), join(ROOT_DIR, 'prompts/commands/log')],
     [join(home, '.claude/CLAUDE.md'), join(ROOT_DIR, 'prompts/global/references/final-report.md')],
   ];
@@ -360,7 +341,7 @@ test('setup removes learned-skill links from the global and repo skills folders,
   seedPinnedPstack(home);
   mkdirSync(bank);
   g(bank, 'init', '-q');
-  const skill = (/** @type {string} */ name) => note('s').replace('---\n', `---\nname: ${name}\ndescription: "Use when testing."\n`);
+  const skill = (name: string) => note('s').replace('---\n', `---\nname: ${name}\ndescription: "Use when testing."\n`);
   put(bank, 'skills/global/learned/SKILL.md', skill('learned'));
   put(bank, 'skills/proj/learned-repo/SKILL.md', skill('learned-repo'));
   put(bank, 'groups/team/group.json', JSON.stringify({ repos: [repo, join(home, 'missing-repo')], bots: [] }));
@@ -368,16 +349,14 @@ test('setup removes learned-skill links from the global and repo skills folders,
   symlinkSync(join(bank, 'skills/global/learned'), join(elsewhere, 'my-alias'));
   put(repo, '.claude/skills/real/SKILL.md', '# real\n');
   const skills = join(home, '.claude/skills'), repoSkills = join(repo, '.claude/skills'), wtSkills = join(worktree, '.claude/skills');
-  /** @type {Array<[string, string]>} */
-  const learned = [
+  const learned: Array<[string, string]> = [
     [join(skills, 'learned'), join(bank, 'skills/global/learned')],
     [join(skills, 'gone'), join(bank, 'skills/global/gone')],
     [join(skills, 'via-config'), join(home, '.config/luna-bank/bank/skills/global/learned')],
     [join(repoSkills, 'learned-repo'), join(bank, 'skills/proj/learned-repo')],
     [join(wtSkills, 'learned-repo'), join(bank, 'skills/proj/learned-repo')],
   ];
-  /** @type {Array<[string, string]>} */
-  const userLinks = [
+  const userLinks: Array<[string, string]> = [
     [join(skills, 'mine'), elsewhere],
     [join(skills, 'my-alias'), join(elsewhere, 'my-alias')],
     [join(repoSkills, 'mine'), elsewhere],

@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { mkbank, tmp, putGuard, putSignals, run } from '../../testkit.mjs';
+import { mkbank, tmp, putGuard, putSignals, run } from '../../testkit.ts';
 import { readGuards } from '../../entity/guard.ts';
 import { readSignals, signalDir } from '../../entity/guard-signal.ts';
 import { listLines, main, rowsOf } from './guard-list.ts';
@@ -10,15 +10,12 @@ import { main as showMain } from './guard-show.ts';
 
 const NOW = new Date('2026-11-02T10:00:00Z');
 const DAY = '2026-11-02';
-/** @param {string} guard @param {string} kind @param {Record<string, unknown>} [extra] */
-const sig = (guard, kind, extra = {}) => ({ guard, version: 'ffffffff', kind, ...extra });
+const sig = (guard: string, kind: string, extra: Record<string, unknown> = {}) => ({ guard, version: 'ffffffff', kind, ...extra });
 
 /** @param {() => Promise<number>} fn */
-async function capture(fn) {
-  /** @type {string[]} */
-  const out = [];
-  /** @type {string[]} */
-  const err = [];
+async function capture(fn: () => Promise<number>) {
+  const out: string[] = [];
+  const err: string[] = [];
   const log = console.log, error = console.error;
   console.log = (...a) => out.push(a.join(' '));
   console.error = (...a) => err.push(a.join(' '));
@@ -27,8 +24,7 @@ async function capture(fn) {
     return { code, out: out.join('\n'), err: err.join('\n') };
   } finally { console.log = log; console.error = error; }
 }
-/** @param {string} line */
-const cells = line => line.split(/ {2,}/);
+const cells = (line: string) => line.split(/ {2,}/);
 
 test('list: one row per guard with counts, last fire date and behaviour', async () => {
   const b = mkbank();
@@ -101,8 +97,7 @@ test('list: --scope filters, --json prints one JSON line, unknown flag exits 2 w
   assert.deepEqual(scoped.out.split('\n').map(l => cells(l)[0]), ['id', 'p1']);
   const json = await capture(() => main(['--json'], { bank: b, root: b }));
   assert.equal(json.out.split('\n').length, 1);
-  /** @type {{ id: string, runs: number, last: string }[]} */
-  const arr = JSON.parse(json.out);
+  const arr: { id: string, runs: number, last: string }[] = JSON.parse(json.out);
   assert.deepEqual(arr.map(x => x.id), ['g1', 'p1']);
   assert.deepEqual(Object.keys(arr[0]), ['id', 'scope', 'effect', 'runs', 'fires', 'errors', 'last', 'behaviour']);
   assert.equal(arr[0].runs, 1);
@@ -207,7 +202,7 @@ test('rowsOf: counts each guard from its own records, ignoring records without a
     { ts: '2026-11-02T10:00:03Z', guard: '-', version: '1', kind: 'latency' },
     { ts: '2026-11-02T10:00:04Z', version: '1', kind: 'run' },
   ];
-  const rows = rowsOf(/** @type {any} */ (guards), /** @type {any} */ (recs));
+  const rows = rowsOf((guards as any), (recs as any));
   assert.deepEqual(rows.map(r => [r.id, r.runs, r.fires, r.errors, r.last]), [
     ['g-a', 1, 1, 0, '2026-11-02'],
     ['g-b', 0, 0, 1, '-'],

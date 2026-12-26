@@ -3,8 +3,8 @@ import assert from 'node:assert/strict';
 import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { spawnBank, tmp } from '../../testkit.mjs';
-import { TEST_ORCA_TIMEOUT_MS } from '../../testkit/env.mjs';
+import { spawnBank, tmp } from '../../testkit.ts';
+import { TEST_ORCA_TIMEOUT_MS } from '../../testkit/env.ts';
 
 const ROOT = fileURLToPath(new URL('../../..', import.meta.url));
 const CRON_PROMPT = join(ROOT, 'prompts', 'learn', 'cron.md');
@@ -141,7 +141,7 @@ process.exit(1);
   const readOrcaLog = () => readFileSync(logFile, 'utf8').trim().split('\n').filter(Boolean).map(l => JSON.parse(l));
   const resetOrcaLog = () => writeFileSync(logFile, '');
   const readGroupState = () => JSON.parse(readFileSync(groupStateFile, 'utf8'));
-  const run = (args) => spawnBank(['group', 'schedule', ...args], { cwd: ROOT, env });
+  const run = (args: string[]) => spawnBank(['group', 'schedule', ...args], { cwd: ROOT, env });
 
   return { home, bank, env, groupStateFile, readOrcaState, readOrcaLog, resetOrcaLog, readGroupState, run };
 }
@@ -305,7 +305,7 @@ test('--remove removes only this schedule, clears state entry, and second remove
   const r1 = s.run(['--bot', 'demo-bot', '--remove']);
   assert.equal(r1.status, 0, r1.stderr);
   assert.match(r1.stdout, /schedule: removed auto-1 for demo-bot/);
-  assert.deepEqual(s.readOrcaState().automations.map(a => a.id), ['other-1']);
+  assert.deepEqual(s.readOrcaState().automations.map((a: { id: string }) => a.id), ['other-1']);
   assert.deepEqual(s.readGroupState().schedules, {});
 
   const r2 = s.run(['--bot', 'demo-bot', '--remove']);

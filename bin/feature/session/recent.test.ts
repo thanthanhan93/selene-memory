@@ -1,12 +1,11 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { join } from 'node:path';
-import { tmp, mkput, g, run, mkrepo, mkbank } from '../../testkit.mjs';
+import { tmp, mkput, g, run, mkrepo, mkbank } from '../../testkit.ts';
 
 const put = mkput(0);
-const pad = (/** @type {number} */ n) => String(n).padStart(2, '0');
-/** @param {Date} dt */
-const tag = dt => `${dt.getFullYear()}-${pad(dt.getMonth() + 1)}-${pad(dt.getDate())}-${pad(dt.getHours())}${pad(dt.getMinutes())}`;
+const pad = (n: number) => String(n).padStart(2, '0');
+const tag = (dt: Date) => `${dt.getFullYear()}-${pad(dt.getMonth() + 1)}-${pad(dt.getDate())}-${pad(dt.getHours())}${pad(dt.getMinutes())}`;
 
 test('recent: window, open vs closed, archived, current project first, read-only', () => {
   const bank = mkbank(), repo = mkrepo('cur');

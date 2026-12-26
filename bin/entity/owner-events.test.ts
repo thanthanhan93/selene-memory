@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { tmp } from '../testkit.mjs';
+import { tmp } from '../testkit.ts';
 import {
   OWNER_EVENT_VERSION,
   buildOwnerEvent,
@@ -80,6 +80,7 @@ test('storeEvidence writes gitignored mode 0600 payload under .cache/owner-evide
   assert.equal(existsSync(file), true);
   assert.equal(statSync(file).mode & 0o777, 0o600);
   const loaded = readEvidence(bank, ref);
+  assert.ok(loaded);
   assert.equal(loaded.version, OWNER_EVENT_VERSION);
   assert.equal(loaded.sourceId, sourceId);
   assert.equal(loaded.evidenceRef, ref);
@@ -120,7 +121,7 @@ test('readEvidence and readEventsState log corrupt JSON errors without throwing'
   writeFileSync(join(evDir, `${ref.slice(3)}.json`), '{corrupt');
   writeFileSync(join(stateDir, 'events-state.json'), '{corrupt');
 
-  const errors = [];
+  const errors: string[] = [];
   const orig = console.error;
   console.error = (...args) => errors.push(args.join(' '));
   try {

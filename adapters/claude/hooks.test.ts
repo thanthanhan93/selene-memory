@@ -10,9 +10,11 @@ import { ledgerSandbox, readLedger } from '../test-helpers.ts';
 
 // adapters/claude/fixtures/Stop.json and the UserPromptSubmit and PostToolUse Agent events in this file were not recorded from the Claude CLI; they follow the Claude Code hook input shape.
 
+interface HookEntry { command: string; timeout?: number }
+interface HookGroup { hooks: HookEntry[] }
 const ROOT = fileURLToPath(new URL('../../', import.meta.url));
-const hooks = JSON.parse(readFileSync(new URL('../../hooks/hooks.json', import.meta.url), 'utf8')).hooks;
-const hookGroups: any[] = Object.values(hooks);
+const hooks: Record<string, HookGroup[]> = JSON.parse(readFileSync(new URL('../../hooks/hooks.json', import.meta.url), 'utf8')).hooks;
+const hookGroups: HookGroup[][] = Object.values(hooks);
 const commands = hookGroups.flatMap(groups => groups.flatMap(g => g.hooks.map(h => h.command)));
 const bankArgs = commands.map(command => {
   const m = command.match(/bin\/bank\.ts"\s+(.+)$/);
@@ -59,11 +61,11 @@ test('Stop: the hooks.json ledger-hook command records a top-level reviewer sess
   assert.equal(rows[0].cli, 'claude');
   assert.equal(rows[0].session, 'ses_demo_claude_stop_1');
   assert.equal(rows[0].role, 'reviewer');
-  assert.equal(rows[0].meta.via, 'session');
-  assert.equal(rows[0].meta.child_session, null);
-  assert.equal(rows[0].meta.dispatch_id, null);
-  assert.equal(rows[0].meta.verdict, 'APPROVE');
-  assert.equal(rows[0].meta.range, '1111111..2222222');
+  assert.equal(rows[0].meta?.via, 'session');
+  assert.equal(rows[0].meta?.child_session, null);
+  assert.equal(rows[0].meta?.dispatch_id, null);
+  assert.equal(rows[0].meta?.verdict, 'APPROVE');
+  assert.equal(rows[0].meta?.range, '1111111..2222222');
 });
 
 test('bot worker-start in script, loop and background forms plus /lead prompt records exactly one lead row', () => {
@@ -143,8 +145,8 @@ test('PostToolUse Agent: a Claude subagent call with a model records one subagen
   const dispatches = readLedger(bank, proj).filter(row => row.action === 'dispatch' && row.meta?.child_session === 'child_claude_model_1');
   assert.equal(dispatches.length, 1);
   assert.equal(dispatches[0].role, 'implementer');
-  assert.equal(dispatches[0].meta.model, 'haiku');
-  assert.equal(dispatches[0].meta.resolved_model, 'role-fast');
+  assert.equal(dispatches[0].meta?.model, 'haiku');
+  assert.equal(dispatches[0].meta?.resolved_model, 'role-fast');
   assert.match(dispatches[0].detail, /model=haiku/);
   assert.doesNotMatch(dispatches[0].detail, /model=inherit/);
 });

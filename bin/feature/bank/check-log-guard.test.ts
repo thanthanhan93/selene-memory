@@ -3,20 +3,18 @@ import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { tmp, put, putGuard, spawnBank } from '../../testkit.mjs';
+import { tmp, put, putGuard, spawnBank } from '../../testkit.ts';
 import { checkData } from './check.ts';
 
 const ROOT = fileURLToPath(new URL('../../../', import.meta.url));
 const CHECK_URL = pathToFileURL(join(ROOT, 'bin', 'feature', 'bank', 'check.ts')).href;
 
-/** @param {string} bank @param {Record<string, string>} [env] */
-const checkRun = (bank, env = {}) => spawnBank(['check'], {
+const checkRun = (bank: string, env: Record<string, string> = {}) => spawnBank(['check'], {
   cwd: ROOT,
   env: { ...process.env, MEMORY_BANK: bank, ...env },
 });
 
-/** @param {string} root */
-function checkFixtures(root) {
+function checkFixtures(root: string) {
   const script = `const { checkWithFixtures } = await import(${JSON.stringify(CHECK_URL)});\nprocess.exit(await checkWithFixtures({ root: process.env.TEST_ROOT }));`;
   return spawnSync(process.execPath, ['--input-type=module', '-e', script], {
     cwd: ROOT,
@@ -95,6 +93,14 @@ test('check: a broken guard declaration is an error in checkData and checkWithFi
   const r = checkFixtures(root);
   assert.equal(r.status, 1, r.stdout + r.stderr);
   assert.match(r.stdout, /guards\/global\/bad: unknown effect 'explode'/);
+});
+
+test('checkData: a match-key guard folder with only check.mjs is an error naming check.mjs', () => {
+  const root = repoRoot();
+  putGuard(root, 'global', 'legacy', { fm: { fact: 'push command', 'match-command': '^git push' } });
+  put(root, 'guards/global/legacy/check.mjs', 'export default () => true;\n');
+  const d = checkData({ root });
+  assert.deepEqual(d.bad, ['guards/global/legacy: check.mjs is not supported; migrate it to check.ts']);
 });
 
 test('checkWithFixtures: a guard whose fixture fails reports fixtures failed and exits 1', () => {

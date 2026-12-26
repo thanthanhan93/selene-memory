@@ -1,8 +1,8 @@
 // Command descriptor for `bank context-check`: reads a hook event on stdin.
 import { contextCheck } from '../feature/session/context-check.ts';
-import { usageError } from '../infra/help.ts';
+import { usageError, type CommandEntry } from '../infra/help.ts';
 
-export default {
+const command: CommandEntry = {
   needsBank: false,
   stdin: true,
   run(args, { rawStdin }) {
@@ -10,8 +10,10 @@ export default {
     try {
       contextCheck(rawStdin ?? '');
     } catch (e) {
-      console.error(`bank: context-check: ${/** @type {Error} */ (e).message}`);
+      console.error(`bank: context-check: ${(e as Error).message}`);
     }
     return 0;
   },
 };
+
+export default command;

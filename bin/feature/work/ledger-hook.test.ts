@@ -3,8 +3,8 @@ import assert from 'node:assert/strict';
 import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import { join } from 'node:path';
-import { SCRIPT, tmp, mkrepo, g } from '../../testkit.mjs';
-import { spawnProc } from '../../testkit/proc.mjs';
+import { SCRIPT, tmp, mkrepo, g } from '../../testkit.ts';
+import { spawnProc } from '../../testkit/proc.ts';
 import { readActions, withLedgerLock } from '../../entity/action-ledger.ts';
 import { writeRoleEntry, readRoleEntry, readSessionRoles, sessionHandleDir, sessionHandlePath } from '../../entity/role-map.ts';
 import { linkText } from '../../entity/backlog.ts';
@@ -24,8 +24,7 @@ function makeSandbox() {
   writeFileSync(join(bin, 'orca'), '#!/bin/sh\nexit 1\n', { mode: 0o755 });
   writeFileSync(join(bin, 'gh'), '#!/bin/sh\nexit 1\n', { mode: 0o755 });
   chmodSync(join(bin, 'gh'), 0o755);
-  /** @type {NodeJS.ProcessEnv} */
-  const env = {
+  const env: NodeJS.ProcessEnv = {
     ...process.env,
     MEMORY_BANK: bank,
     PATH: `${bin}:${process.env.PATH}`,
@@ -44,8 +43,7 @@ function makeSandbox() {
   return { root, bank, repo, wt, proj, env };
 }
 
-/** @param {string} cli @param {string | Record<string, unknown>} payload @param {{ cwd: string, env: NodeJS.ProcessEnv }} opts */
-function runHook(cli, payload, { cwd, env }) {
+function runHook(cli: string, payload: string | Record<string, unknown>, { cwd, env }: { cwd: string; env: NodeJS.ProcessEnv }) {
   return spawnSync(process.execPath, [SCRIPT, 'ledger-hook', '--cli', cli], {
     cwd,
     env,
@@ -54,8 +52,7 @@ function runHook(cli, payload, { cwd, env }) {
   });
 }
 
-/** @param {string} cli @param {Record<string, unknown>[]} payloads @param {{ root: string, cwd: string, env: NodeJS.ProcessEnv, t: import('node:test').TestContext }} opts */
-function runHooksAtOnce(cli, payloads, { root, cwd, env, t }) {
+function runHooksAtOnce(cli: string, payloads: Record<string, unknown>[], { root, cwd, env, t }: { root: string; cwd: string; env: NodeJS.ProcessEnv; t: import('node:test').TestContext }) {
   return Promise.all(payloads.map((payload, i) => {
     const input = join(root, `event-${i}.json`);
     writeFileSync(input, JSON.stringify(payload));
@@ -67,14 +64,12 @@ function runHooksAtOnce(cli, payloads, { root, cwd, env, t }) {
   }));
 }
 
-/** @param {string} cli @param {Record<string, unknown>} payload @param {{ root: string, cwd: string, env: NodeJS.ProcessEnv, t: import('node:test').TestContext }} opts */
-async function runDuplicateHooksAtOnce(cli, payload, { root, cwd, env, t }) {
+async function runDuplicateHooksAtOnce(cli: string, payload: Record<string, unknown>, { root, cwd, env, t }: { root: string; cwd: string; env: NodeJS.ProcessEnv; t: import('node:test').TestContext }) {
   const results = await runHooksAtOnce(cli, Array.from({ length: 12 }, () => payload), { root, cwd, env: { ...env, BANK_GIT_TIMEOUT_MS: '60000' }, t });
   for (const r of results) assert.deepEqual([r.code, r.out, r.err], [0, '', '']);
 }
 
-/** @param {string} bank @param {string} proj */
-const rowsOf = (bank, proj) => readActions({ project: proj, bank });
+const rowsOf = (bank: string, proj: string) => readActions({ project: proj, bank });
 
 test('claude subagent: PostToolUse Agent writes dispatch; matching SubagentStop writes one unit:done and a review', () => {
   const { bank, wt, proj, env } = makeSandbox();
@@ -156,16 +151,16 @@ test('claude subagent: PostToolUse Agent writes dispatch; matching SubagentStop 
   ]);
   assert.equal(rows[0].role, 'implementer');
   assert.equal(rows[0].item, 'feat-ledger');
-  assert.equal(rows[0].meta.model, 'haiku');
-  assert.equal(rows[0].meta.resolved_model, 'role-fast');
-  assert.equal(rows[0].meta.effort, 'low');
-  assert.equal(rows[1].meta.commit, 'abc1234');
-  assert.equal(rows[1].meta.tests, 'pass');
+  assert.equal(rows[0].meta?.model, 'haiku');
+  assert.equal(rows[0].meta?.resolved_model, 'role-fast');
+  assert.equal(rows[0].meta?.effort, 'low');
+  assert.equal(rows[1].meta?.commit, 'abc1234');
+  assert.equal(rows[1].meta?.tests, 'pass');
   assert.equal(rows[4].role, 'reviewer');
-  assert.equal(rows[4].meta.verdict, 'APPROVE');
-  assert.equal(rows[4].meta.range, '1234567..abcdef0');
-  assert.deepEqual(rows[4].meta.findings, { high: 1, low: 1 });
-  assert.equal(rows[5].meta.range, '1234567..9999999');
+  assert.equal(rows[4].meta?.verdict, 'APPROVE');
+  assert.equal(rows[4].meta?.range, '1234567..abcdef0');
+  assert.deepEqual(rows[4].meta?.findings, { high: 1, low: 1 });
+  assert.equal(rows[5].meta?.range, '1234567..9999999');
 });
 
 test('unit:done needs a matching dispatch row: fork with no type writes nothing; repeat stop keeps first role and adds no unit:done', () => {
@@ -207,7 +202,7 @@ test('unit:done needs a matching dispatch row: fork with no type writes nothing;
   const rows = rowsOf(bank, proj).filter(r => r.action === 'unit:done');
   assert.equal(rows.length, 1);
   assert.equal(rows[0].role, 'subagent');
-  assert.equal(rows[0].meta.child_session, 'abuilt1');
+  assert.equal(rows[0].meta?.child_session, 'abuilt1');
 });
 
 test('legacy matchSubagentDispatch fallback matches a null child_session dispatch by parent session', () => {
@@ -246,7 +241,7 @@ test('legacy matchSubagentDispatch fallback matches a null child_session dispatc
 
 test('reviewer subagent without a dispatch row records each distinct review once and no unit:done', () => {
   const { bank, wt, proj, env } = makeSandbox();
-  const stop = (/** @type {string} */ message) => runHook('claude', {
+  const stop = (message: string) => runHook('claude', {
     hook_event_name: 'SubagentStop',
     session_id: 'parent-orphan',
     cwd: wt,
@@ -261,7 +256,7 @@ test('reviewer subagent without a dispatch row records each distinct review once
   assert.equal(stop('VERDICT: APPROVE\nREVIEWED: 1111111..2222222').status, 0);
   assert.equal(stop('VERDICT: blocked on access').status, 0);
 
-  assert.deepEqual(rowsOf(bank, proj).map(r => [r.action, r.role, r.item, r.meta.child_session, r.meta.verdict, r.meta.verdict_raw ?? null]), [
+  assert.deepEqual(rowsOf(bank, proj).map(r => [r.action, r.role, r.item, r.meta?.child_session, r.meta?.verdict, r.meta?.verdict_raw ?? null]), [
     ['review', 'reviewer', 'feat-ledger', 'child-orphan', 'CHANGES', null],
     ['review', 'reviewer', 'feat-ledger', 'child-orphan', 'APPROVE', null],
     ['review', 'reviewer', 'feat-ledger', 'child-orphan', null, 'blocked on access'],
@@ -288,7 +283,7 @@ test('reviewer subagent with a dispatch row: a second, different verdict after u
       last_assistant_message: `VERDICT: ${verdict}\nREVIEWED: 1111111..2222222`,
     }, { cwd: wt, env }).status, 0);
   }
-  assert.deepEqual(rowsOf(bank, proj).map(r => [r.action, r.meta.verdict ?? null]), [
+  assert.deepEqual(rowsOf(bank, proj).map(r => [r.action, r.meta?.verdict ?? null]), [
     ['dispatch', null],
     ['unit:done', null],
     ['review', 'CHANGES'],
@@ -445,7 +440,7 @@ test('orca worker-start writes dispatch and role-map; worker_done writes one uni
   assert.equal(noDispatchId.status, 0);
 
   const rows = rowsOf(bank, proj);
-  assert.deepEqual(rows.map(r => [r.action, r.meta.dispatch_id]), [
+  assert.deepEqual(rows.map(r => [r.action, r.meta?.dispatch_id]), [
     ['dispatch', 'ctx_abc123'],
     ['unit:done', 'ctx_abc123'],
     ['review', 'ctx_abc123'],
@@ -455,16 +450,15 @@ test('orca worker-start writes dispatch and role-map; worker_done writes one uni
   assert.equal(rows[0].actor, 'term_rev_99');
   assert.equal(rows[0].role, 'reviewer');
   assert.equal(rows[0].item, 'feat-ledger');
-  assert.equal(rows[0].meta.dispatch_id, 'ctx_abc123');
-  assert.equal(rows[1].meta.dispatch_id, 'ctx_abc123');
-  assert.equal(rows[1].meta.status, 'succeeded');
-  assert.equal(rows[2].meta.verdict, 'APPROVE');
-  assert.equal(rows[2].meta.range, '1234567..abcdef0');
+  assert.equal(rows[0].meta?.dispatch_id, 'ctx_abc123');
+  assert.equal(rows[1].meta?.dispatch_id, 'ctx_abc123');
+  assert.equal(rows[1].meta?.status, 'succeeded');
+  assert.equal(rows[2].meta?.verdict, 'APPROVE');
+  assert.equal(rows[2].meta?.range, '1234567..abcdef0');
   assert.equal(readRoleEntry('term_rev_99', bank)?.role, 'reviewer');
 });
 
-/** @param {string} body @param {{ dispatchId: string, session?: string, from?: string }} opts */
-const workerDone = (body, { dispatchId, session = 'worker-ses', from = '' }) => ({
+const workerDone = (body: string, { dispatchId, session = 'worker-ses', from = '' }: { dispatchId: string; session?: string; from?: string }) => ({
   hook_event_name: 'PostToolUse',
   session_id: session,
   tool_name: 'Bash',
@@ -476,7 +470,7 @@ test('orca reviewer worker_done without a dispatch row records each distinct rev
   const { bank, wt, proj, env } = makeSandbox();
   writeRoleEntry('term_rev_orphan', 'reviewer', { bank });
   writeRoleEntry('term_impl_orphan', 'implementer', { bank });
-  const done = (/** @type {string} */ body, from = 'term_rev_orphan') => {
+  const done = (body: string, from = 'term_rev_orphan') => {
     const r = runHook('agy', { ...workerDone(body, { dispatchId: 'ctx_0a1', from }), cwd: wt }, { cwd: wt, env });
     assert.equal(r.status, 0, r.stderr);
   };
@@ -487,7 +481,7 @@ test('orca reviewer worker_done without a dispatch row records each distinct rev
   done('VERDICT: CHANGES\\nREVIEWED: 1111111..2222222');
   done('VERDICT: APPROVE\\nREVIEWED: 1111111..2222222');
 
-  assert.deepEqual(rowsOf(bank, proj).map(r => [r.action, r.role, r.item, r.meta.dispatch_id, r.meta.verdict]), [
+  assert.deepEqual(rowsOf(bank, proj).map(r => [r.action, r.role, r.item, r.meta?.dispatch_id, r.meta?.verdict]), [
     ['review', 'reviewer', 'feat-ledger', 'ctx_0a1', 'CHANGES'],
     ['review', 'reviewer', 'feat-ledger', 'ctx_0a1', 'APPROVE'],
   ]);
@@ -498,7 +492,7 @@ test('orca worker_done without a dispatch row or role-map entry takes the review
   writeFileSync(join(root, 'bin', 'orca'), `#!/bin/sh\necho '${JSON.stringify({ result: { spec: 'Read prompts/agents/reviewer.md and act as that role.' } })}'\n`, { mode: 0o755 });
   const r = runHook('agy', { ...workerDone('VERDICT: APPROVE', { dispatchId: 'ctx_0a2' }), cwd: wt }, { cwd: wt, env });
   assert.equal(r.status, 0, r.stderr);
-  assert.deepEqual(rowsOf(bank, proj).map(row => [row.action, row.role, row.meta.verdict]), [['review', 'reviewer', 'APPROVE']]);
+  assert.deepEqual(rowsOf(bank, proj).map(row => [row.action, row.role, row.meta?.verdict]), [['review', 'reviewer', 'APPROVE']]);
 });
 
 test('orca reviewer worker_done with a dispatch row: no verdict writes only unit:done, each later distinct verdict is recorded, a repeat from another session is not', () => {
@@ -515,7 +509,7 @@ test('orca reviewer worker_done with a dispatch row: no verdict writes only unit
     const r = runHook('agy', { ...workerDone(body, { dispatchId: 'ctx_0a3', session, from: 'term_rounds' }), cwd: wt }, { cwd: wt, env });
     assert.equal(r.status, 0, r.stderr);
   }
-  assert.deepEqual(rowsOf(bank, proj).map(r => [r.action, r.meta.verdict ?? null]), [
+  assert.deepEqual(rowsOf(bank, proj).map(r => [r.action, r.meta?.verdict ?? null]), [
     ['dispatch', null],
     ['unit:done', null],
     ['review', 'CHANGES'],
@@ -559,8 +553,8 @@ test('orca worker_done followed by a matching session Stop records one review', 
 
   const rows = rowsOf(bank, proj);
   assert.deepEqual(rows.map(r => r.action), ['dispatch', 'unit:done', 'review']);
-  assert.equal(rows[2].meta.verdict, 'APPROVE');
-  assert.equal(rows[2].meta.range, '1234567..abcdef0');
+  assert.equal(rows[2].meta?.verdict, 'APPROVE');
+  assert.equal(rows[2].meta?.range, '1234567..abcdef0');
 });
 
 test('pr:open is recorded from gh pr create and dry-run writes nothing', () => {
@@ -584,8 +578,8 @@ test('pr:open is recorded from gh pr create and dry-run writes nothing', () => {
   const rows = rowsOf(bank, proj);
   assert.equal(rows.length, 1);
   assert.equal(rows[0].action, 'pr:open');
-  assert.equal(rows[0].meta.pr, 777);
-  assert.equal(rows[0].meta.url, 'https://github.com/org/repo/pull/777');
+  assert.equal(rows[0].meta?.pr, 777);
+  assert.equal(rows[0].meta?.url, 'https://github.com/org/repo/pull/777');
   assert.equal(rows[0].item, 'feat-ledger');
 });
 
@@ -604,8 +598,8 @@ test('pr:open from outside a git repo records under the PR URL repo project', ()
   const rows = rowsOf(bank, 'url-repo');
   assert.equal(rows.length, 1);
   assert.equal(rows[0].action, 'pr:open');
-  assert.equal(rows[0].meta.pr, 888);
-  assert.equal(rows[0].meta.url, 'https://github.com/org/url-repo.git/pull/888');
+  assert.equal(rows[0].meta?.pr, 888);
+  assert.equal(rows[0].meta?.url, 'https://github.com/org/url-repo.git/pull/888');
 });
 
 test('separate reviewer session: Claude Stop with role-map, opencode Stop with agent, agy Stop with conversationId/session_id', () => {
@@ -649,21 +643,21 @@ test('separate reviewer session: Claude Stop with role-map, opencode Stop with a
 
   const rows = rowsOf(bank, proj);
   assert.deepEqual(rows.map(r => r.action), ['review', 'review', 'review', 'review']);
-  assert.ok(rows.every(r => r.meta?.via === 'session' && r.meta.child_session === null && r.meta.dispatch_id === null));
+  assert.ok(rows.every(r => r.meta?.via === 'session' && r.meta?.child_session === null && r.meta?.dispatch_id === null));
   assert.ok(rows.every(r => r.item === 'feat-ledger'));
 
   assert.equal(rows[0].cli, 'claude');
   assert.equal(rows[0].session, 'ses-cl-rev');
   assert.equal(rows[0].actor, 'term_rev_claude');
   assert.equal(rows[0].role, 'reviewer');
-  assert.equal(rows[0].meta.verdict, 'APPROVE');
-  assert.equal(rows[0].meta.range, '1111111..2222222');
+  assert.equal(rows[0].meta?.verdict, 'APPROVE');
+  assert.equal(rows[0].meta?.range, '1111111..2222222');
   assert.equal(rows[0].detail, 'session=ses-cl-rev verdict=APPROVE range=1111111..2222222');
 
   assert.equal(rows[1].cli, 'opencode');
   assert.equal(rows[1].session, 'ses_oc_rev');
   assert.equal(rows[1].role, 'reviewer');
-  assert.equal(rows[1].meta.verdict, 'CHANGES');
+  assert.equal(rows[1].meta?.verdict, 'CHANGES');
 
   assert.equal(rows[2].cli, 'agy');
   assert.equal(rows[2].session, 'conv-agy-9');
@@ -672,12 +666,12 @@ test('separate reviewer session: Claude Stop with role-map, opencode Stop with a
   assert.equal(rows[3].cli, 'agy');
   assert.equal(rows[3].session, 'ses-agy-9');
   assert.equal(rows[3].role, 'reviewer');
-  assert.equal(rows[3].meta.range, '7777777..8888888');
+  assert.equal(rows[3].meta?.range, '7777777..8888888');
 });
 
 test('separate reviewer session: no VERDICT writes nothing, repeated verdict/range is skipped, a new range adds a row, non-reviewer and session-role fallback', () => {
   const { bank, wt, proj, env } = makeSandbox();
-  const stopEvent = (/** @type {Record<string, unknown>} */ extra) => ({
+  const stopEvent = (extra: Record<string, unknown>) => ({
     hook_event_name: 'Stop',
     session_id: 'ses-oc-dedupe',
     cwd: wt,
@@ -702,13 +696,13 @@ test('separate reviewer session: no VERDICT writes nothing, repeated verdict/ran
   }, { cwd: wt, env }).status, 0);
 
   const rows = rowsOf(bank, proj).filter(r => r.action === 'review');
-  assert.deepEqual(rows.map(r => [r.cli, r.session, r.meta.verdict, r.meta.range]), [
+  assert.deepEqual(rows.map(r => [r.cli, r.session, r.meta?.verdict, r.meta?.range]), [
     ['opencode', 'ses-oc-dedupe', 'APPROVE', '1111111..2222222'],
     ['opencode', 'ses-oc-dedupe', 'APPROVE', '2222222..3333333'],
     ['claude', 'ses-ws-rev', 'APPROVE', '9999999..aaaaaaaa'],
   ]);
   assert.ok(!rows.some(r => r.session === 'ses-impl'));
-  assert.ok(rows.every(r => r.meta.via === 'session'));
+  assert.ok(rows.every(r => r.meta?.via === 'session'));
 });
 
 test('session Stop with a non-bank agent falls back to role-map and session role', () => {
@@ -735,7 +729,7 @@ test('session Stop with a non-bank agent falls back to role-map and session role
   assert.equal(bySession.status, 0, bySession.stderr);
 
   const rows = rowsOf(bank, proj).filter(r => r.action === 'review');
-  assert.deepEqual(rows.map(r => [r.session, r.role, r.meta.verdict, r.meta.range]), [
+  assert.deepEqual(rows.map(r => [r.session, r.role, r.meta?.verdict, r.meta?.range]), [
     ['ses-build-map', 'reviewer', 'APPROVE', '1111111..2222222'],
     ['ses-build-role', 'reviewer', 'CHANGES', '3333333..4444444'],
   ]);
@@ -755,7 +749,7 @@ test('session Stop with a non-bank agent finds the reviewer role through the ses
   }, { cwd: wt, env });
   assert.equal(stop.status, 0, stop.stderr);
 
-  assert.deepEqual(rowsOf(bank, proj).map(r => [r.action, r.session, r.actor, r.role, r.meta.verdict]), [
+  assert.deepEqual(rowsOf(bank, proj).map(r => [r.action, r.session, r.actor, r.role, r.meta?.verdict]), [
     ['review', 'ses-mapped', 'term_mapped_rev', 'reviewer', 'APPROVE'],
   ]);
 });
@@ -851,7 +845,7 @@ test('dropped kinds are never written: git commit/merge and log-close Bash event
   for (const command of [
     'git commit -m "x"',
     'git merge feat-ledger',
-    'node bin/bank.mjs log-close work/demo-proj/log/2026-01-01-0100-a.md',
+    'node bin/bank.ts log-close work/demo-proj/log/2026-01-01-0100-a.md',
     'orca orchestration send --type status --subject hi --body ok',
   ]) {
     const r = runHook('claude', {
@@ -867,8 +861,7 @@ test('dropped kinds are never written: git commit/merge and log-close Bash event
   assert.equal(rowsOf(bank, proj).length, 0);
 
   writeFileSync(join(bank, 'work', proj, 'backlog', 'plain-item.md'), '---\nkind: feat\nstatus: ready\n---\n# Plain item\nIntent: works\nTodo:\n');
-  /** @param {string[]} args */
-  const bankRun = args => spawnSync(process.execPath, [SCRIPT, ...args], { cwd: repo, env, encoding: 'utf8' });
+  const bankRun = (args: string[]) => spawnSync(process.execPath, [SCRIPT, ...args], { cwd: repo, env, encoding: 'utf8' });
   assert.equal(bankRun(['role-register', '--terminal', 'term_quiet', '--role', 'implementer']).status, 0);
   assert.equal(bankRun(['backlog', 'comment', 'plain-item', 'quiet comment']).status, 0);
   assert.equal(bankRun(['backlog', 'todo', 'plain-item', '--add', 'quiet todo']).status, 0);
@@ -923,7 +916,7 @@ test('lead prompt: one lead row and role-map entry survive repeated kickoff, fol
   assert.equal(rowsOf(bank, proj).filter(r => r.action === 'lead').length, 0, 'worker-start writes no lead row');
 
   const leadEnv = { ...env, ORCA_TERMINAL_HANDLE: 'term_lead_spec' };
-  const kickoff = (/** @type {string} */ session) => runHook('claude', {
+  const kickoff = (session: string) => runHook('claude', {
     hook_event_name: 'UserPromptSubmit',
     session_id: session,
     cwd: wt,
@@ -1035,15 +1028,15 @@ test('subagent model: absent model records inherit; a Claude subagent with a mod
 
   const rows = rowsOf(bank, proj).filter(r => r.action === 'dispatch');
   const agyRow = rows.find(r => r.cli === 'agy');
-  assert.equal(agyRow?.meta.model, 'inherit');
+  assert.equal(agyRow?.meta?.model, 'inherit');
   assert.match(agyRow?.detail || '', /model=inherit/);
   const startRow = rows.find(r => r.session === 'model-start');
-  assert.equal(startRow?.meta.model, 'inherit');
+  assert.equal(startRow?.meta?.model, 'inherit');
   assert.match(startRow?.detail || '', /model=inherit/);
   const claudeRows = rows.filter(r => r.meta?.child_session === 'child-model-claude');
   assert.equal(claudeRows.length, 1);
   assert.equal(claudeRows[0].role, 'implementer');
-  assert.equal(claudeRows[0].meta.model, 'sonnet');
-  assert.equal(claudeRows[0].meta.resolved_model, 'role-strong');
+  assert.equal(claudeRows[0].meta?.model, 'sonnet');
+  assert.equal(claudeRows[0].meta?.resolved_model, 'role-strong');
   assert.match(claudeRows[0].detail, /model=sonnet/);
 });

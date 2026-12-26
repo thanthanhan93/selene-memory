@@ -6,8 +6,7 @@ import { usageError } from '../../infra/help.ts';
 
 const ROLE_REGISTER_USAGE = `usage: bank role-register --terminal <handle> --role <${ROLES.join('|')}> [--item <id>]`;
 
-/** @param {string[]} args */
-function parseArgs(args) {
+function parseArgs(args: string[]): { ok: true; terminal: string; role: string; item: string } | { ok: false } {
   let terminal = '', role = '', item = '', hasItem = false;
   for (let i = 0; i < args.length; i++) {
     const a = args[i];
@@ -17,25 +16,22 @@ function parseArgs(args) {
     else return { ok: false };
   }
   const itemOk = !hasItem || okId(item);
-  return { ok: isValidHandle(terminal) && Boolean(roleMode(role)) && itemOk, terminal, role, item };
+  if (!isValidHandle(terminal) || !roleMode(role) || !itemOk) return { ok: false };
+  return { ok: true, terminal, role, item };
 }
 
-/**
- * @param {string[]} [args]
- * @param {{ bank?: string }} [opts]
- */
-export function roleRegisterMain(args = [], { bank = BANK } = {}) {
+export function roleRegisterMain(args: string[] = [], { bank = BANK }: { bank?: string } = {}) {
   const parsed = parseArgs(args);
   if (!parsed.ok) {
     console.error(usageError('role-register', ROLE_REGISTER_USAGE));
     return 2;
   }
   try {
-    const entry = writeRoleEntry(/** @type {string} */ (parsed.terminal), /** @type {string} */ (parsed.role), { bank, ...(parsed.item ? { item: parsed.item } : {}) });
+    const entry = writeRoleEntry(parsed.terminal, parsed.role, { bank, ...(parsed.item ? { item: parsed.item } : {}) });
     console.log(`registered ${entry.handle} as ${entry.role} (${entry.mode})`);
     return 0;
   } catch (e) {
-    console.error(`bank: role-register: ${/** @type {Error} */ (e).message}`);
+    console.error(`bank: role-register: ${(e as Error).message}`);
     return 1;
   }
 }

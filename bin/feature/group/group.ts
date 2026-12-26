@@ -10,27 +10,27 @@ import { usageError } from '../../infra/help.ts';
 
 const USAGE = 'usage: bank group <inbox <text...>|drop <text...>|learn|explain|decide|proposals|report|schedule>';
 
-function parseGroupFlag(args) {
+function parseGroupFlag(args: string[]): { error?: string; group: string; text: string } {
   let group = '';
-  const parts = [];
+  const parts: string[] = [];
   for (let i = 0; i < args.length; i++) {
     if (args[i] === '--group') {
-      if (i + 1 >= args.length) return { error: 'bank: group: --group needs a name' };
+      if (i + 1 >= args.length) return { error: 'bank: group: --group needs a name', group: '', text: '' };
       group = args[++i];
     } else parts.push(args[i]);
   }
   return { group, text: parts.join(' ').trim() };
 }
 
-function pickGroup(explicit) {
+function pickGroup(explicit: string): { error?: string; name: string } {
   if (explicit) return { name: explicit };
   const r = resolveGroup(process.cwd(), BANK);
   if (r.kind === 'group') return { name: r.group.name };
-  if (r.kind === 'multi') return { error: `bank: this directory belongs to several groups (${r.groups.join(', ')}); pass --group <name>` };
-  return { error: 'bank: no group for this directory; pass --group <name>' };
+  if (r.kind === 'multi') return { error: `bank: this directory belongs to several groups (${r.groups.join(', ')}); pass --group <name>`, name: '' };
+  return { error: 'bank: no group for this directory; pass --group <name>', name: '' };
 }
 
-export async function groupMain(args = []) {
+export async function groupMain(args: string[] = []): Promise<number> {
   const [sub, ...rest] = args;
   if (sub === 'inbox' || sub === 'drop') {
     const parsed = parseGroupFlag(rest);
@@ -60,7 +60,7 @@ export async function groupMain(args = []) {
         console.log(`dropped: removed ${r.removed} line(s) from ${picked.name}`);
       }
     } catch (e) {
-      console.error(`bank: group ${sub}: ${/** @type {Error} */ (e).message}`);
+      console.error(`bank: group ${sub}: ${(e as Error).message}`);
       return 1;
     }
     return 0;

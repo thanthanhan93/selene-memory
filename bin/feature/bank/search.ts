@@ -11,6 +11,7 @@ import { cacheRoot, dbPath, initCacheDir } from '../../entity/cache.ts';
 import { BANK, NO_BANK } from '../../infra/roots.ts';
 import { cfg } from '../../infra/config.ts';
 import { usageError } from '../../infra/help.ts';
+import { isRecord } from '../../infra/util.ts';
 
 const embedModel = () => cfg('external.embed_model');
 
@@ -20,27 +21,30 @@ type SearchHit = { path: string; via: 'fts' | 'sem' | 'fts+sem'; score: number; 
 type SearchResult = { mode: string; status: string; hits: SearchHit[] };
 type SearchOpts = { k?: number; mode?: 'hybrid' | 'fts' | 'sem'; embed?: EmbedFn; model?: string; warn?: WarnFn; budgetMs?: number };
 
-async function ollamaEmbed(texts: string[], { timeoutMs, model = embedModel() }: { timeoutMs?: number; model?: string } = {}) {
+async function ollamaEmbed(texts: string[], { timeoutMs = cfg('timeouts.embed_budget_ms'), model = embedModel() }: { timeoutMs?: number; model?: string } = {}) {
   const host = cfg('external.ollama_host').replace(/\/$/, '');
   const base = /^https?:\/\//.test(host) ? host : `http://${host}`;
   const h = (() => { try { return new URL(base).hostname; } catch { return ''; } })();
   if (!(h === 'localhost' || h === '[::1]' || /^127(\.\d{1,3}){3}$/.test(h))) throw Object.assign(new Error('OLLAMA_HOST not loopback'), { code: 'NOT_LOOPBACK' });
   const batch = cfg('search.embed_batch_count');
-  const end = Date.now() + /** @type {number} */ (timeoutMs), out = [];
+  const end = Date.now() + timeoutMs, out: number[][] = [];
   for (let i = 0; i < texts.length; i += batch) {
     const part = texts.slice(i, i + batch), left = end - Date.now();
     if (left <= 0) throw new Error('embed: timeout');
     const r = await fetch(`${base}/api/embed`, { method: 'POST', signal: AbortSignal.timeout(left), body: JSON.stringify({ model, input: part }) });
     if (!r.ok) throw new Error(`ollama ${r.status}`);
-    const e = (await r.json()).embeddings;
-    if (e?.length !== part.length) throw new Error('ollama: bad embeddings reply');
-    out.push(...e);
+    const body: unknown = await r.json();
+    const embeddings = isRecord(body) && Array.isArray(body.embeddings) ? body.embeddings : null;
+    if (!embeddings || embeddings.length !== part.length) throw new Error('ollama: bad embeddings reply');
+    for (const vec of embeddings) {
+      if (!Array.isArray(vec) || !vec.every(x => typeof x === 'number')) throw new Error('ollama: bad embeddings reply');
+      out.push(vec);
+    }
   }
   return out;
 }
 
-/** @param {ArrayLike<number>} a @param {ArrayLike<number>} b */
-function cosine(a, b) {
+function cosine(a: ArrayLike<number>, b: ArrayLike<number>): number {
   let d = 0, x = 0, y = 0;
   for (let i = 0; i < a.length; i++) { d += a[i] * b[i]; x += a[i] * a[i]; y += b[i] * b[i]; }
   return x && y ? d / Math.sqrt(x * y) : 0;
@@ -50,71 +54,66 @@ export const VI_ONLY = 'vi-only';
 const SYLLABLE = /^(ngh|ng|nh|ch|gh|gi|kh|ph|qu|th|tr|[bcdghklmnprstvx])?(uye|uya|ieu|uoi|uou|oai|oay|oeo|uay|ia|ie|ua|uo|ai|ao|au|ay|eo|eu|iu|oa|oe|oi|ui|uy|ue|[aeiouy])(ch|ng|nh|c|m|n|p|t)?$/;
 const TECH = new Set('git ui map api tag log app bot cli bin top pin hit chat sem'.split(' '));
 // eslint-disable-next-line no-control-regex -- detects non-ASCII characters for language classification
-const wordsOf = (/** @type {string} */ q) => String(q).match(/[\p{L}\p{N}]+/gu) || [], nonAscii = (/** @type {string} */ w) => /[^\x00-\x7f]/.test(w);
-const orAll = (/** @type {string[]} */ ws) => ws.map(w => `"${w}"`).join(' OR ');
-export const ftsQuery = (/** @type {string} */ q) => {
+const wordsOf = (q: string) => String(q).match(/[\p{L}\p{N}]+/gu) || [], nonAscii = (w: string) => /[^\x00-\x7f]/.test(w);
+const orAll = (ws: string[]) => ws.map(w => `"${w}"`).join(' OR ');
+export const ftsQuery = (q: string): string => {
   const ws = wordsOf(q), vi = ws.some(nonAscii);
   const en = ws.filter(w => !nonAscii(w) && !(vi && w === w.toLowerCase() && !TECH.has(w) && SYLLABLE.test(w)));
   if (en.length) return orAll(en.length < ws.length ? en : ws);
   return vi ? VI_ONLY : orAll(ws);
 };
 
-export const hasTerms = (/** @type {string} */ q) => (String(q).match(/[\p{L}\p{N}]+/gu) || []).some(w => !/^(AND|OR|NOT|NEAR)$/.test(w));
+export const hasTerms = (q: string) => (String(q).match(/[\p{L}\p{N}]+/gu) || []).some(w => !/^(AND|OR|NOT|NEAR)$/.test(w));
 
-/** @param {string[][]} lists */
-export function rrf(lists) {
-  const s = new Map(), rrfK = cfg('search.rrf_k_count');
+export function rrf(lists: string[][]): Array<{ path: string; score: number }> {
+  const s = new Map<string, number>(), rrfK = cfg('search.rrf_k_count');
   for (const l of lists) l.forEach((p, i) => s.set(p, (s.get(p) || 0) + 1 / (rrfK + i + 1)));
   return [...s].sort((a, b) => b[1] - a[1]).map(([path, score]) => ({ path, score }));
 }
 
-const summaryOf = (/** @type {string} */ t) => { const m = t.match(FM_RE); const s = m && m[1].match(/^summary:\s*(.*)$/m); return s ? s[1].trim().replace(/^["']|["']$/g, '') : ''; };
-const oneLine = (/** @type {unknown} */ s, n = 140) => String(s ?? '').replace(/\s+/g, ' ').trim().slice(0, n);
-const headOf = (/** @type {string} */ c) => oneLine(bodyOf(c).split('\n').find(l => l.trim()) || '');
-/** @param {string} bank @param {string} path @param {string} query */
-function snippetOf(bank, path, query) {
-  let body; try { body = bodyOf(stripInvalidFacts(readFileSync(join(bank, path), 'utf8'))); } catch { return ''; }
+const summaryOf = (t: string) => { const m = t.match(FM_RE); const s = m && m[1].match(/^summary:\s*(.*)$/m); return s ? s[1].trim().replace(/^["']|["']$/g, '') : ''; };
+const oneLine = (s: unknown, n = 140) => String(s ?? '').replace(/\s+/g, ' ').trim().slice(0, n);
+const headOf = (c: string) => oneLine(bodyOf(c).split('\n').find(l => l.trim()) || '');
+function snippetOf(bank: string, path: string, query: string): string {
+  let body: string; try { body = bodyOf(stripInvalidFacts(readFileSync(join(bank, path), 'utf8'))); } catch { return ''; }
   const low = body.toLowerCase();
   const at = Math.min(...(String(query).toLowerCase().match(/[\p{L}\p{N}]+/gu) || []).map(w => low.indexOf(w)).filter(i => i >= 0), Infinity);
   return at === Infinity ? headOf(body) : oneLine(body.slice(Math.max(0, at - 50)));
 }
-const vecBlob = (/** @type {number[]} */ v) => new Uint8Array(Float32Array.from(v).buffer);
-const blobVec = (/** @type {Uint8Array} */ b) => new Float32Array(b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength));
+const vecBlob = (v: number[]) => new Uint8Array(Float32Array.from(v).buffer);
+const blobVec = (b: Uint8Array) => new Float32Array(b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength));
 
-/** @param {string} text */
-export function chunkNote(text) {
+export function chunkNote(text: string): string[] {
   const minChunk = cfg('search.chunk_min_chars'), window = cfg('search.chunk_window_chars');
-  const secs = [];
+  const secs: string[] = [];
   for (const line of text.split('\n')) {
     if (/^#{1,6}\s/.test(line) && secs.length) secs.push(line); else if (secs.length) secs[secs.length - 1] += '\n' + line; else secs.push(line);
   }
-  const merged = [];
+  const merged: string[] = [];
   for (const sec of secs) { if (merged.length && merged[merged.length - 1].length < minChunk) merged[merged.length - 1] += '\n' + sec; else merged.push(sec); }
-  const out = [];
+  const out: string[] = [];
   for (const m of merged) { if (m.length <= window) out.push(m); else for (let i = 0; i < m.length; i += window) out.push(m.slice(i, i + window)); }
   return out.filter(c => c.trim());
 }
 
-const isBusy = (/** @type {Error} */ e) => /locked|busy/i.test(e.message);
-const isCorrupt = (/** @type {Error} */ e) => /not a database|malformed|corrupt|no such (column|table)|no column named/i.test(e.message);
+const isBusy = (e: Error) => /locked|busy/i.test(e.message);
+const isCorrupt = (e: Error) => /not a database|malformed|corrupt|no such (column|table)|no column named/i.test(e.message);
 const NO_WRITE = /unable to open|readonly|read-only|EACCES|EPERM|EROFS|permission|disk I\/O/i;
 
-const schema = (/** @type {DatabaseSync} */ db) => db.exec(`CREATE TABLE IF NOT EXISTS notes(path TEXT PRIMARY KEY, hash TEXT, summary TEXT);
+const schema = (db: DatabaseSync) => db.exec(`CREATE TABLE IF NOT EXISTS notes(path TEXT PRIMARY KEY, hash TEXT, summary TEXT);
   CREATE VIRTUAL TABLE IF NOT EXISTS fts USING fts5(path UNINDEXED, summary, body, tokenize="porter unicode61 remove_diacritics 2");
   CREATE TABLE IF NOT EXISTS vecs(path TEXT, chunk INTEGER, model TEXT, dim INTEGER, vec BLOB, head TEXT, PRIMARY KEY(path, chunk))`);
 
 // First-open races (WAL switch, schema create on a fresh file) can return "locked" without honouring busy_timeout, so busy errors are retried for up to ~5 s.
-/** @param {string} bank @param {WarnFn} warn */
-function open(bank, warn) {
+function open(bank: string, warn: WarnFn): DatabaseSync {
   const maxRetries = cfg('search.busy_retry_count');
   for (let i = 0; ; i++) {
     try { return open1(bank, warn); }
-    catch (e) { const err = /** @type {Error} */ (e); if (!isBusy(err) || i >= maxRetries) throw e; Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, cfg('timeouts.search_busy_retry_ms')); }
+    catch (e) { const err = (e as Error); if (!isBusy(err) || i >= maxRetries) throw e; Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, cfg('timeouts.search_busy_retry_ms')); }
   }
 }
-/** @param {string} bank @param {WarnFn} warn */
-function open1(bank, warn) {
-  let db;
+function open1(bank: string, warn: WarnFn): DatabaseSync {
+  let db: DatabaseSync | undefined;
   try {
     initCacheDir(bank, { ignoreGitignoreError: true });
     db = new DatabaseSync(dbPath(bank));
@@ -122,22 +121,22 @@ function open1(bank, warn) {
     db.exec('BEGIN IMMEDIATE'); db.exec('COMMIT');
   } catch (e) {
     try { db?.close(); } catch { }
-    const err = /** @type {Error} */ (e);
+    const err = (e as Error);
     if (isCorrupt(err) || isBusy(err) || !NO_WRITE.test(err.message)) throw e;
     warn(`bank: search: cache not writable (${err.message}); using an in-memory index for this call`);
     db = new DatabaseSync(':memory:'); schema(db);
   }
+  if (!db) throw new Error('search: database open failed');
   return db;
 }
 
-const tx = (/** @type {DatabaseSync} */ db, /** @type {() => void} */ fn) => { db.exec('BEGIN IMMEDIATE'); try { fn(); db.exec('COMMIT'); } catch (e) { db.exec('ROLLBACK'); throw e; } };
+const tx = (db: DatabaseSync, fn: () => void) => { db.exec('BEGIN IMMEDIATE'); try { fn(); db.exec('COMMIT'); } catch (e) { db.exec('ROLLBACK'); throw e; } };
 
-/** @param {DatabaseSync} db @param {string} bank */
-function syncNotes(db, bank) {
-  const have = new Map(/** @type {{ path: string, hash: string }[]} */ (db.prepare('SELECT path, hash FROM notes').all()).map(r => [r.path, r.hash]));
-  const seen = new Set();
+function syncNotes(db: DatabaseSync, bank: string) {
+  const have = new Map((db.prepare('SELECT path, hash FROM notes').all() as { path: string, hash: string }[]).map(r => [r.path, r.hash]));
+  const seen = new Set<string>();
   for (const path of searchSources(bank)) {
-    let text; try { text = readFileSync(join(bank, path), 'utf8'); } catch { continue; }
+    let text: string; try { text = readFileSync(join(bank, path), 'utf8'); } catch { continue; }
     if (isInvalid(parse(text).fm)) continue;
     const rawBody = bodyOf(text).trim();
     const indexedText = stripInvalidFacts(text);
@@ -156,12 +155,11 @@ function syncNotes(db, bank) {
   for (const p of have.keys()) if (!seen.has(p)) tx(db, () => { for (const t of ['fts', 'notes', 'vecs']) db.prepare(`DELETE FROM ${t} WHERE path=?`).run(p); });
 }
 
-/** @param {DatabaseSync} db @param {string} bank @param {(texts: string[]) => Promise<number[][]>} embed @param {string} model @param {Set<string>} [empty] */
-async function syncVecs(db, bank, embed, model, empty = new Set()) {
-  const stored = /** @type {{ dim: number } | undefined} */ (db.prepare('SELECT dim FROM vecs WHERE model=? LIMIT 1').get(model))?.dim;
+async function syncVecs(db: DatabaseSync, bank: string, embed: (texts: string[]) => Promise<number[][]>, model: string, empty: Set<string> = new Set()) {
+  const stored = (db.prepare('SELECT dim FROM vecs WHERE model=? LIMIT 1').get(model) as { dim: number } | undefined)?.dim;
   tx(db, () => db.prepare('DELETE FROM vecs WHERE model<>?').run(model));
-  const todo = /** @type {{ path: string }[]} */ (db.prepare('SELECT path FROM notes WHERE path NOT IN (SELECT path FROM vecs)').all()).map(r => r.path);
-  /** @type {{ path: string, chunks: string[] }[]} */ let group = []; let size = 0;
+  const todo = (db.prepare('SELECT path FROM notes WHERE path NOT IN (SELECT path FROM vecs)').all() as { path: string }[]).map(r => r.path);
+  let group: { path: string, chunks: string[] }[] = []; let size = 0;
   const flush = async () => {
     if (!group.length) return;
     const vs = await embed(group.flatMap(g => g.chunks));
@@ -205,29 +203,29 @@ const budgeted = (embed: EmbedFn, model: string, ms: number): (texts: string[]) 
 async function runQuery(bank: string, query: string, { k, mode, embed, model, warn, budgetMs }: Required<SearchOpts>): Promise<SearchResult> {
   const db = open(bank, warn);
   try {
-    try { syncNotes(db, bank); } catch (e) { const err = /** @type {Error} */ (e); if (!isBusy(err)) throw e; warn(`bank: search: index busy (${err.message}); using existing index`); }
+    try { syncNotes(db, bank); } catch (e) { const err = (e as Error); if (!isBusy(err)) throw e; warn(`bank: search: index busy (${err.message}); using existing index`); }
     const fq = ftsQuery(query); if (!fq || !hasTerms(query)) return { mode, status: '', hits: [] };
     const q = fq === VI_ONLY ? orAll(wordsOf(query)) : fq;
-    const summaries = new Map(/** @type {{ path: string, summary: string }[]} */ (db.prepare('SELECT path, summary FROM notes').all()).map(r => [r.path, r.summary]));
+    const summaries = new Map((db.prepare('SELECT path, summary FROM notes').all() as { path: string, summary: string }[]).map(r => [r.path, r.summary]));
     let sem: Map<string, { cos: number; head: string }> | null = null; let status = '';
     const empty: Set<string> = new Set();
     if (mode !== 'fts') {
       const emb = budgeted(checked(embed), model, budgetMs);
       try {
         const [qv] = await emb([String(query)]);
-        const storedDim = /** @type {{ dim: number } | undefined} */ (db.prepare('SELECT dim FROM vecs WHERE model=? LIMIT 1').get(model))?.dim;
+        const storedDim = (db.prepare('SELECT dim FROM vecs WHERE model=? LIMIT 1').get(model) as { dim: number } | undefined)?.dim;
         if (storedDim !== undefined && qv.length !== storedDim) throw new Error('embed: dimension mismatch');
         try { await syncVecs(db, bank, emb, model, empty); }
-        catch (e) { const err = /** @type {Error} */ (e); if (isCorrupt(err) || /dimension mismatch/.test(err.message)) throw e; warn(`bank: search: embedding stopped (${err.message}); notes not yet embedded are retried next call`); }
+        catch (e) { const err = (e as Error); if (isCorrupt(err) || /dimension mismatch/.test(err.message)) throw e; warn(`bank: search: embedding stopped (${err.message}); notes not yet embedded are retried next call`); }
         sem = new Map();
-        for (const r of /** @type {{ path: string, dim: number, vec: Uint8Array, head: string }[]} */ (db.prepare('SELECT path, dim, vec, head FROM vecs WHERE model=?').all(model))) {
+        for (const r of (db.prepare('SELECT path, dim, vec, head FROM vecs WHERE model=?').all(model) as { path: string, dim: number, vec: Uint8Array, head: string }[])) {
           if (r.dim !== qv.length) throw new Error('embed: dimension mismatch');
           const cos = cosine(qv, blobVec(r.vec)); if (cos > (sem.get(r.path)?.cos ?? -2)) sem.set(r.path, { cos, head: r.head });
         }
-        const missing = /** @type {{ path: string }[]} */ (db.prepare('SELECT path FROM notes WHERE path NOT IN (SELECT path FROM vecs WHERE model=?)').all(model)).filter(r => !empty.has(r.path)).length;
+        const missing = (db.prepare('SELECT path FROM notes WHERE path NOT IN (SELECT path FROM vecs WHERE model=?)').all(model) as { path: string }[]).filter(r => !empty.has(r.path)).length;
         if (missing) status = `${mode} (partial index: ${missing} notes not embedded)`;
       } catch (e) {
-        const err = /** @type {Error & { code?: string }} */ (e);
+        const err = (e as Error & { code?: string });
         if (isCorrupt(err)) throw e;
         warn(`bank: search: embeddings unavailable (${err.message}); keyword only`); mode = 'fts'; sem = null; status = `fts-only (${err.code === 'NOT_LOOPBACK' ? err.message : `embeddings unavailable: ${err.message}`})`;
       }
@@ -237,7 +235,7 @@ async function runQuery(bank: string, query: string, { k, mode, embed, model, wa
     const fmap: Map<string, { bm25: number; snippet: string }> = new Map(mode === 'sem' || skipFts ? [] : (db.prepare("SELECT path, bm25(fts, 0, 5, 1) r, 0 s FROM fts WHERE fts MATCH ? ORDER BY r LIMIT ?").all(q, topN) as { path: string; r: number; s: number }[]).map(r => [r.path, { bm25: -r.r, snippet: '' }]));
     const semList = sem ? [...sem].filter(([, v]) => v.cos >= minCos).sort((a, b) => b[1].cos - a[1].cos).slice(0, topN).map(x => x[0]) : [];
     const inSem = new Set(semList);
-    const ranked = mode === 'sem' ? semList.map(path => ({ path, score: /** @type {{ cos: number }} */ (/** @type {Map<string, { cos: number, head: string }>} */ (sem).get(path)).cos }))
+    const ranked = mode === 'sem' ? semList.map(path => ({ path, score: ((sem as Map<string, { cos: number, head: string }>).get(path) as { cos: number }).cos }))
       : mode === 'fts' ? [...fmap].map(([path, v]) => ({ path, score: v.bm25 }))
       : rrf([[...fmap.keys()], semList]);
     const hits = ranked.slice(0, k).map(h => {
@@ -252,11 +250,10 @@ async function runQuery(bank: string, query: string, { k, mode, embed, model, wa
   } finally { db.close(); }
 }
 
-/** @template T @param {string} bank @param {WarnFn} warn @param {() => Promise<T>} fn @returns {Promise<T>} */
-async function withRebuild(bank, warn, fn) {
+async function withRebuild<T>(bank: string, warn: WarnFn, fn: () => Promise<T>): Promise<T> {
   try { return await fn(); }
   catch (e) {
-    const err = /** @type {Error} */ (e);
+    const err = (e as Error);
     if (!isCorrupt(err)) throw e;
     warn('bank: search: cache corrupt or outdated; rebuilding');
     for (const f of ['bank.db', 'bank.db-wal', 'bank.db-shm']) rmSync(join(cacheRoot(bank), f), { force: true });
@@ -268,34 +265,31 @@ export async function searchFull(bank: string, query: string, { k = cfg('search.
   const o: Required<SearchOpts> = { k, mode, embed, model, warn, budgetMs };
   return withRebuild(bank, warn, () => runQuery(bank, query, o));
 }
-/** @param {string} bank @param {string} query @param {SearchOpts} [opts] */
-export const search = async (bank, query, opts) => (await searchFull(bank, query, opts)).hits;
+export const search = async (bank: string, query: string, opts?: SearchOpts) => (await searchFull(bank, query, opts)).hits;
 
-/** @param {string} bank @param {{ embed?: EmbedFn, model?: string, warn?: WarnFn }} [opts] */
-export async function indexAll(bank, { embed = ollamaEmbed, model = embedModel(), warn = m => console.error(m) } = {}) {
+export async function indexAll(bank: string, { embed = ollamaEmbed, model = embedModel(), warn = (m: string) => console.error(m) }: { embed?: EmbedFn; model?: string; warn?: WarnFn } = {}) {
   return withRebuild(bank, warn, async () => {
     const db = open(bank, warn);
     try {
       syncNotes(db, bank);
       const emb = checked(embed);
-      try { await syncVecs(db, bank, t => emb(t, { timeoutMs: cfg('timeouts.embed_index_ms'), model }), model); }
-      catch (e) { const err = /** @type {Error} */ (e); if (isCorrupt(err)) throw e; warn(`bank: search: embedding stopped (${err.message}); rerun --index to retry`); }
-      return { notes: /** @type {{ n: number }} */ (db.prepare('SELECT count(*) n FROM notes').get()).n, chunks: /** @type {{ n: number }} */ (db.prepare('SELECT count(*) n FROM vecs WHERE model=?').get(model)).n };
+      try { await syncVecs(db, bank, (t: string[]) => emb(t, { timeoutMs: cfg('timeouts.embed_index_ms'), model }), model); }
+      catch (e) { const err = (e as Error); if (isCorrupt(err)) throw e; warn(`bank: search: embedding stopped (${err.message}); rerun --index to retry`); }
+      return { notes: (db.prepare('SELECT count(*) n FROM notes').get() as { n: number }).n, chunks: (db.prepare('SELECT count(*) n FROM vecs WHERE model=?').get(model) as { n: number }).n };
     } finally { db.close(); }
   });
 }
 
-const strength = (/** @type {SearchHit} */ h) => h.via.includes('sem') && h.cos !== undefined ? `cos=${h.cos.toFixed(3)}` : `bm25=${Math.abs(/** @type {number} */ (h.bm25)).toFixed(2)}`;
-/** @param {{ status: string, hits: SearchHit[] }} res */
-export const formatPlain = ({ status, hits }) => [
+const strength = (h: SearchHit) => h.via.includes('sem') && h.cos !== undefined ? `cos=${h.cos.toFixed(3)}` : `bm25=${Math.abs(h.bm25 ?? 0).toFixed(2)}`;
+
+export const formatPlain = ({ status, hits }: { status: string; hits: SearchHit[] }): string => [
   ...(status ? [`# mode: ${status}`] : []),
   ...(hits.length ? hits.flatMap(h => [`${h.path}\t${h.via}\t${strength(h)}\t${h.summary}`, `  > ${h.snippet}`]) : ['# no matches']),
 ].join('\n');
 
 const FLAGS = new Set(['--k', '--fts-only', '--sem-only', '--json', '--index']);
 
-/** @param {string[]} args */
-export async function searchMain([sub, ...rest]) {
+export async function searchMain([sub, ...rest]: string[]): Promise<number> {
   const a = [sub, ...rest].filter(x => x !== undefined), ki = a.indexOf('--k');
   const unknown = a.find(x => x.startsWith('--') && !FLAGS.has(x));
   if (unknown) { console.error(usageError('search', `bank: search: unknown flag ${unknown}`)); return 2; }
@@ -311,6 +305,6 @@ export async function searchMain([sub, ...rest]) {
     const r = await searchFull(BANK, q, { k, mode });
     if (a.includes('--json')) console.log(JSON.stringify({ mode: r.mode, status: r.status, results: r.hits }));
     else console.log(formatPlain(r));
-  } catch (e) { const err = /** @type {Error} */ (e); console.error(`bank: search: ${err.message}`); return 2; }
+  } catch (e) { const err = e as Error; console.error(`bank: search: ${err.message}`); return 2; }
   return 0;
 }

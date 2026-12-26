@@ -3,43 +3,36 @@ import { createHash } from 'node:crypto';
 import { lstatSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { CFG } from '../../infra/roots.ts';
-import { tryJson } from '../../infra/util.ts';
+import { isRecord, tryJson } from '../../infra/util.ts';
 import { discoverManagedBots, orcaBotsDir, renderBotSoul } from '../../entity/bot.ts';
 
-/**
- * @typedef {{
- *   dry: boolean,
- *   say: (st: string, p: string, t?: string) => void,
- *   section: (title: string) => void,
- *   addConflict: () => void,
- * }} BotSetupCtx
- */
+type BotSetupCtx = {
+  dry: boolean;
+  say: (st: string, p: string, t?: string) => void;
+  section: (title: string) => void;
+  addConflict: () => void;
+};
 
 export const soulStateFile = () => join(CFG, 'bot-souls.json');
 
-/** @param {string} text */
-const sha256 = text => createHash('sha256').update(text, 'utf8').digest('hex');
+const sha256 = (text: string) => createHash('sha256').update(text, 'utf8').digest('hex');
 
-/** @returns {Record<string, string>} */
-function readSoulHashes() {
+function readSoulHashes(): Record<string, string> {
   const data = tryJson(soulStateFile());
-  if (!data || typeof data !== 'object' || Array.isArray(data)) return {};
-  /** @type {Record<string, string>} */
-  const out = {};
+  if (!isRecord(data)) return {};
+  const out: Record<string, string> = {};
   for (const [k, v] of Object.entries(data)) {
     if (typeof v === 'string') out[k] = v;
   }
   return out;
 }
 
-/** @param {Record<string, string>} hashes */
-function writeSoulHashes(hashes) {
+function writeSoulHashes(hashes: Record<string, string>) {
   mkdirSync(CFG, { recursive: true });
   writeFileSync(soulStateFile(), JSON.stringify(hashes, null, 2) + '\n');
 }
 
-/** @param {string} soulPath @param {string} content @param {string} legacyContent @param {Record<string, string>} hashes @param {BotSetupCtx} ctx @returns {boolean} */
-function syncSoul(soulPath, content, legacyContent, hashes, ctx) {
+function syncSoul(soulPath: string, content: string, legacyContent: string, hashes: Record<string, string>, ctx: BotSetupCtx): boolean {
   const key = resolve(soulPath);
   const newHash = sha256(content);
   const st = lstatSync(soulPath, { throwIfNoEntry: false });
@@ -67,8 +60,7 @@ function syncSoul(soulPath, content, legacyContent, hashes, ctx) {
   return true;
 }
 
-/** @param {BotSetupCtx} ctx */
-export function botsStep(ctx) {
+export function botsStep(ctx: BotSetupCtx) {
   const bots = discoverManagedBots(orcaBotsDir());
   if (!bots.length) return;
   ctx.section('Orca bots');

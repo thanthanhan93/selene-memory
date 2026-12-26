@@ -4,15 +4,15 @@ import { prsByHead } from '../../infra/gh.ts';
 import { git, project } from '../../infra/git.ts';
 import { say } from '../../infra/hook.ts';
 import { claimedBy, KINDS } from '../../entity/backlog.ts';
+import { isRecord } from '../../infra/util.ts';
 
-/** @typedef {{ verb: string, args: string[], dir: string, source?: string }} GitCall one git command and the directory it runs in; `source`: its arguments as written, when it was found by matching text */
+interface GitCall { verb: string; args: string[]; dir: string; source?: string }
 
 const ARG = String.raw`(?:"[^"]*"|'[^']*'|\S+)`;
 const GIT_TEXT = new RegExp(String.raw`\bgit(?:\s+(?:-[Cc]\s+${ARG}|--(?:git-dir|work-tree|namespace|config-env)(?:=\S+|\s+${ARG})|--?[A-Za-z][\w-]*(?:=\S+)?))*\s+(checkout|switch|push|worktree(?=\s+add\b))\b(?=([^;&\n\r|]*))`, 'g');
 const SHELLS = new Set(['bash', 'sh', 'zsh', 'dash', 'ksh']);
 
-/** @param {string} line @param {string[]} open contexts open at line start (`'`, `"`, `$(`, `(`, backtick) */
-function maskQuotes(line, open) {
+function maskQuotes(line: string, open: string[]) {
   const stack = [...open];
   let masked = '';
   for (let i = 0; i < line.length; i++) {
@@ -41,8 +41,7 @@ function maskQuotes(line, open) {
   return { masked: masked.slice(0, line.length), open: stack };
 }
 
-/** @param {string} masked @param {number} at index of `<<` */
-function feedsShell(masked, at) {
+function feedsShell(masked: string, at: number) {
   const head = masked.slice(0, at).split(/;|&&|\|\||&/).pop() || '';
   const tail = masked.slice(at).split(/;|&&|\|\||&/)[0];
   return (head + tail).split('|').some(stage => {
@@ -51,9 +50,8 @@ function feedsShell(masked, at) {
   });
 }
 
-/** @param {string} cmd */
-function stripHeredocs(cmd) {
-  const out = []; let end = '', dash = false, open = /** @type {string[]} */ ([]);
+function stripHeredocs(cmd: string) {
+  const out: string[] = []; let end = '', dash = false, open: string[] = [];
   for (const line of cmd.split('\n')) {
     if (end) {
       if ((dash ? line.replace(/^\t+/, '') : line).trimEnd() === end) end = '';
@@ -70,25 +68,21 @@ function stripHeredocs(cmd) {
   return out.join('\n');
 }
 
-/** @param {string} line @param {string} cwd @returns {GitCall[]} */
-const gitCalls = (line, cwd) => commandsIn(line, cwd).flatMap(({ words, text, dir, inert }) => {
+const gitCalls = (line: string, cwd: string): GitCall[] => commandsIn(line, cwd).flatMap(({ words, text, dir, inert }) => {
   if (words[0] === 'git' && /^(?:checkout|switch|push|worktree)$/.test(words[1])) return [{ verb: words[1], args: words.slice(2), dir }];
   if (inert) return [];
-  const switches = m => /checkout|switch/.test(m[1]);
+  const switches = (m: RegExpExecArray) => /checkout|switch/.test(m[1]);
   return [...stripHeredocs(text).matchAll(GIT_TEXT)].filter((m, _, all) => !switches(m) || m === all.find(switches)).map(m => ({ source: m[2], verb: m[1], args: m[2].trim().split(/\s+/).filter(Boolean).map(a => a.replace(/^["']|["']$/g, '')), dir: cwd }));
 });
 
-/** @param {string} cwd */
-function defaultBranch(cwd) {
-  /** @param {string} ref */
-  const exists = ref => git('rev-parse', '--verify', '-q', ref, { cwd });
+function defaultBranch(cwd: string) {
+  const exists = (ref: string) => git('rev-parse', '--verify', '-q', ref, { cwd });
   const named = git('symbolic-ref', '--short', 'refs/remotes/origin/HEAD', { cwd }).replace(/^origin\//, '');
   if (named && exists(`refs/remotes/origin/${named}`)) return named;
   return ['main', 'master'].find(b => exists(`refs/heads/${b}`)) || named || 'main';
 }
 
-/** @param {GitCall} call @returns {string} why the switch is denied, '' when it is allowed */
-function switchDenial({ verb, args, dir }) {
+function switchDenial({ verb, args, dir }: GitCall): string {
   const [gitDir, commonDir] = git('rev-parse', '--path-format=absolute', '--git-dir', '--git-common-dir', { cwd: dir }).split(/\r?\n/);
   if (!gitDir || gitDir !== commonDir || args.includes('--')) return '';
   const cur = git('rev-parse', '--abbrev-ref', 'HEAD', { cwd: dir });
@@ -105,14 +99,12 @@ function switchDenial({ verb, args, dir }) {
     : `git-guard: main checkout is on ${cur}; switch back to ${def} first (git switch ${def}). ${worktree}`;
 }
 
-/** @param {string[]} args */
-function deletesOnly(args) {
+function deletesOnly(args: string[]): boolean {
   const refspecs = args.filter(a => !a.startsWith('-')).slice(1);
   return args.includes('--delete') || args.includes('-d') || (refspecs.length > 0 && refspecs.every(r => /^:./.test(r)));
 }
 
-/** @param {GitCall} call @param {Set<string>} allowed directory and branch pairs already allowed in this line @returns {string} why the push is denied, '' when it is allowed */
-function pushDenial({ args, dir, source = '' }, allowed) {
+function pushDenial({ args, dir, source = '' }: GitCall, allowed: Set<string>): string {
   if (!/["'`#(\\]/.test(source) && deletesOnly(args)) return '';
   const branch = git('rev-parse', '--abbrev-ref', 'HEAD', { cwd: dir });
   if (!branch || ['main', 'master', 'HEAD'].includes(branch)) return '';
@@ -125,8 +117,7 @@ function pushDenial({ args, dir, source = '' }, allowed) {
   return `git-guard: PR for ${branch} is merged; branch a new one from updated ${def} (git fetch && git worktree add .worktrees/<new> -b <new> origin/${def}).`;
 }
 
-/** @param {GitCall} call @returns {string} the reminder for a new worktree whose branch no item claims, else '' */
-function worktreeReminder({ args, dir }) {
+function worktreeReminder({ args, dir }: GitCall): string {
   const flag = args[0] === 'add' ? args.findIndex(a => /^-[bB]$/.test(a)) : -1;
   const branch = flag >= 0 ? args[flag + 1] : '';
   const proj = branch && project(dir);
@@ -134,13 +125,15 @@ function worktreeReminder({ args, dir }) {
   return `bank: worktree ${branch} has no linked item. If its PR will not merge in this session, run "bank backlog add \\"<title>\\" --kind <${KINDS.join('|')}> --intent \\"<finish line>\\"" then "bank backlog claim <id>" from inside it.`;
 }
 
-/** @param {string} input */
-function gitGuard(input) {
-  let h; try { h = JSON.parse(input); } catch { return; }
-  if (!h || h.tool_name !== 'Bash' || !h.tool_input?.command) return;
-  const line = String(h.tool_input.command);
-  const calls = gitCalls(line, h.cwd || process.cwd());
-  const allowed = new Set();
+function gitGuard(input: string | undefined) {
+  let parsed: unknown;
+  try { parsed = JSON.parse(input ?? ''); } catch { return; }
+  if (!isRecord(parsed) || parsed.tool_name !== 'Bash') return;
+  const toolInput = parsed.tool_input;
+  if (!isRecord(toolInput) || !toolInput.command) return;
+  const line = String(toolInput.command);
+  const calls = gitCalls(line, typeof parsed.cwd === 'string' && parsed.cwd ? parsed.cwd : process.cwd());
+  const allowed = new Set<string>();
   for (const call of calls) {
     const reason = ['checkout', 'switch'].includes(call.verb) ? switchDenial(call) : call.verb === 'push' ? pushDenial(call, allowed) : '';
     if (!reason) continue;

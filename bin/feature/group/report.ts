@@ -8,8 +8,7 @@ import { countReceipts } from '../../entity/learn-receipt.ts';
 
 const REPORT_USAGE = 'usage: bank group report [--group <name>] [--since <iso|Nd|Nh>] [--now <iso>] [--json]';
 
-/** @param {string} value @param {number} nowMs */
-function parseSince(value, nowMs) {
+function parseSince(value: string, nowMs: number): number | null {
   let m = /^(\d+)d$/.exec(value);
   if (m) return nowMs - Number(m[1]) * 86400000;
   m = /^(\d+)h$/.exec(value);
@@ -18,53 +17,51 @@ function parseSince(value, nowMs) {
   return Number.isFinite(t) ? t : null;
 }
 
-/** @param {string[]} args */
-function parseReportArgs(args) {
+type ReportArgs = { error?: string; group: string; since?: string; nowMs?: number; json: boolean };
+
+function parseReportArgs(args: string[]): ReportArgs {
   let group = '';
-  let since;
-  let nowMs;
+  let since: string | undefined;
+  let nowMs: number | undefined;
   let json = false;
   for (let i = 0; i < args.length; i++) {
     const a = args[i];
     if (a === '--group') {
-      if (i + 1 >= args.length) return { error: 'bank: group report: --group needs a name' };
+      if (i + 1 >= args.length) return { error: 'bank: group report: --group needs a name', group, json };
       group = args[++i];
     } else if (a === '--since') {
-      if (i + 1 >= args.length) return { error: 'bank: group report: --since needs a value' };
+      if (i + 1 >= args.length) return { error: 'bank: group report: --since needs a value', group, json };
       since = args[++i];
     } else if (a === '--now') {
-      if (i + 1 >= args.length) return { error: 'bank: group report: --now needs an ISO time' };
+      if (i + 1 >= args.length) return { error: 'bank: group report: --now needs an ISO time', group, json };
       const t = Date.parse(args[++i]);
-      if (!Number.isFinite(t)) return { error: 'bank: group report: invalid --now' };
+      if (!Number.isFinite(t)) return { error: 'bank: group report: invalid --now', group, json };
       nowMs = t;
     } else if (a === '--json') {
       json = true;
     } else {
-      return { error: `bank: group report: unknown argument ${a}` };
+      return { error: `bank: group report: unknown argument ${a}`, group, json };
     }
   }
   return { group, since, nowMs, json };
 }
 
-/** @param {Record<string, any>} p @param {string} group */
-function proposalMatchesGroup(p, group) {
+function proposalMatchesGroup(p: Record<string, any>, group: string): boolean {
   if (!group) return true;
   const prefix = `groups/${group}/`;
-  return Array.isArray(p?.targets) && p.targets.some(t => (
+  return Array.isArray(p?.targets) && p.targets.some((t: Record<string, any>) => (
     t?.group === group || String(t?.target ?? '').startsWith(prefix)
   ));
 }
 
-/** @param {Record<string, any>} p */
-function proposalCreatedMs(p) {
+function proposalCreatedMs(p: Record<string, any>): number | null {
   const at = typeof p?.createdAt === 'string' ? Date.parse(p.createdAt) : NaN;
   if (Number.isFinite(at)) return at;
   const dayMs = typeof p?.day === 'string' ? Date.parse(`${p.day}T00:00:00.000Z`) : NaN;
   return Number.isFinite(dayMs) ? dayMs : null;
 }
 
-/** @param {Record<string, any>} p @param {number | null} createdMs */
-function proposalDecidedMs(p, createdMs) {
+function proposalDecidedMs(p: Record<string, any>, createdMs: number | null): number | null {
   const at = typeof p?.decision?.at === 'string' ? Date.parse(p.decision.at) : NaN;
   return Number.isFinite(at) ? at : createdMs;
 }
@@ -101,8 +98,8 @@ export function buildLearnReport({
   let acceptedCount = 0;
   let rejectedCount = 0;
   let failedCount = 0;
-  let oldestPendingMs = null;
-  let oldestPendingAt = null;
+  let oldestPendingMs: number | null = null;
+  let oldestPendingAt: string | null = null;
 
   for (const p of groupProposals) {
     const status = p?.decision?.status ?? 'waiting';
@@ -152,10 +149,10 @@ export function buildLearnReport({
       : 'errors_observed';
   }
 
-  const baseOpps = Number.isFinite(baseline?.opportunities) && /** @type {number} */ (baseline?.opportunities) > 0
-    ? /** @type {number} */ (baseline?.opportunities)
+  const baseOpps = Number.isFinite(baseline?.opportunities) && (baseline?.opportunities as number) > 0
+    ? (baseline?.opportunities as number)
     : 0;
-  let improvement = { comparable: false, status: 'insufficient_denominator', delta: null };
+  let improvement: { comparable: boolean; status: string; delta: number | null } = { comparable: false, status: 'insufficient_denominator', delta: null };
   if (safeOpps > 0 && baseOpps > 0) {
     const useConfirmed = baseline?.confirmedViolations !== undefined;
     const baseErrors = Number(useConfirmed ? baseline.confirmedViolations : (baseline?.corrections ?? 0));
@@ -223,8 +220,7 @@ export function buildLearnReport({
   };
 }
 
-/** @param {ReturnType<typeof buildLearnReport>} report */
-function formatLearnReport(report) {
+function formatLearnReport(report: ReturnType<typeof buildLearnReport>): string {
   const p = report.proposals;
   const i = report.incidents;
   const s = report.sourceCoverage;
@@ -240,12 +236,11 @@ function formatLearnReport(report) {
   return lines.join('\n');
 }
 
-/** @param {string[]} [args] @param {{ bank?: string, out?: (s: string) => void }} [opts] */
-export function runReport(args = [], { bank = BANK, out = s => console.log(s) } = {}) {
+export function runReport(args: string[] = [], { bank = BANK, out = (s: string) => console.log(s) }: { bank?: string; out?: (s: string) => void } = {}) {
   const parsed = parseReportArgs(args);
   if (parsed.error) { console.error(usageError('group', `${parsed.error}\n${REPORT_USAGE}`)); return 2; }
   const nowMs = parsed.nowMs ?? Date.now();
-  let sinceMs;
+  let sinceMs: number | undefined;
   if (parsed.since !== undefined) {
     const t = parseSince(parsed.since, nowMs);
     if (t === null) { console.error(usageError('group', `bank: group report: invalid --since ${parsed.since}\n${REPORT_USAGE}`)); return 2; }
@@ -264,7 +259,7 @@ export function runReport(args = [], { bank = BANK, out = s => console.log(s) } 
     out(parsed.json ? JSON.stringify(report) : formatLearnReport(report));
     return 0;
   } catch (e) {
-    console.error(`bank: group report: ${/** @type {Error} */ (e).message}`);
+    console.error(`bank: group report: ${(e as Error).message}`);
     return 1;
   }
 }

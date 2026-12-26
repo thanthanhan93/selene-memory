@@ -7,6 +7,7 @@ import { usageError } from '../../infra/help.ts';
 import { orcaCall } from '../../infra/orca.ts';
 import { CFG, HOME } from '../../infra/roots.ts';
 import { orcaBotsDir } from '../../entity/bot.ts';
+import { isRecord } from '../../infra/util.ts';
 
 const SCHEDULE_USAGE = 'usage: bank group schedule --bot <name> [--time <HH:MM>] [--timezone <tz>] [--model <id>] [--agent <id>] [--report-dir <path>] [--dry] [--remove]';
 const TIME_RE = /^(?:[01]\d|2[0-3]):[0-5]\d$/;
@@ -14,8 +15,11 @@ const DEFAULT_SCHEDULE_NAME = 'Morning learn (group memory)';
 const PROMPT_MARKERS = ['prompts/learn/cron.md', 'bank group learn'];
 const STATE_FILE = join(CFG, 'group-schedules.json');
 
-/** @param {string[]} args */
-function parseArgs(args) {
+type ScheduleArgs =
+  | { ok: true; bot: string; time: string; timezone: string; model: string; agent: string; reportDir: string; dry: boolean; remove: boolean }
+  | { ok: false; error: string };
+
+function parseArgs(args: string[]): ScheduleArgs {
   let bot = '';
   let time = '';
   let timezone = '';
@@ -26,12 +30,12 @@ function parseArgs(args) {
   let remove = false;
 
   const valueFlags = new Map([
-    ['--bot', (/** @type {string} */ v) => { bot = v; }],
-    ['--time', (/** @type {string} */ v) => { time = v; }],
-    ['--timezone', (/** @type {string} */ v) => { timezone = v; }],
-    ['--model', (/** @type {string} */ v) => { model = v; }],
-    ['--agent', (/** @type {string} */ v) => { agent = v; }],
-    ['--report-dir', (/** @type {string} */ v) => { reportDir = v; }],
+    ['--bot', (v: string) => { bot = v; }],
+    ['--time', (v: string) => { time = v; }],
+    ['--timezone', (v: string) => { timezone = v; }],
+    ['--model', (v: string) => { model = v; }],
+    ['--agent', (v: string) => { agent = v; }],
+    ['--report-dir', (v: string) => { reportDir = v; }],
   ]);
 
   for (let i = 0; i < args.length; i++) {
@@ -39,24 +43,27 @@ function parseArgs(args) {
     if (a === '--dry') { dry = true; continue; }
     if (a === '--remove') { remove = true; continue; }
     const setter = valueFlags.get(a);
-    if (!setter) return { error: `bank: group schedule: unknown argument ${a}` };
-    if (i + 1 >= args.length) return { error: `bank: group schedule: ${a} needs a value` };
+    if (!setter) return { ok: false, error: `bank: group schedule: unknown argument ${a}` };
+    if (i + 1 >= args.length) return { ok: false, error: `bank: group schedule: ${a} needs a value` };
     setter(args[++i]);
   }
 
-  if (!bot) return { error: SCHEDULE_USAGE };
+  if (!bot) return { ok: false, error: SCHEDULE_USAGE };
   if (!remove) {
-    if (!time) return { error: 'bank: group schedule: --time <HH:MM> is required' };
-    if (!TIME_RE.test(time)) return { error: `bank: group schedule: invalid --time ${time} (expected HH:MM)` };
+    if (!time) return { ok: false, error: 'bank: group schedule: --time <HH:MM> is required' };
+    if (!TIME_RE.test(time)) return { ok: false, error: `bank: group schedule: invalid --time ${time} (expected HH:MM)` };
   } else if (time && !TIME_RE.test(time)) {
-    return { error: `bank: group schedule: invalid --time ${time} (expected HH:MM)` };
+    return { ok: false, error: `bank: group schedule: invalid --time ${time} (expected HH:MM)` };
   }
 
-  return { bot, time, timezone, model, agent, reportDir, dry, remove };
+  return { ok: true, bot, time, timezone, model, agent, reportDir, dry, remove };
 }
 
-/** @returns {{ ok: true, state: { version: number, schedules: Record<string, { id: string, bot: string, botId: string }> } } | { ok: false, error: string }} */
-function readState() {
+type ScheduleEntry = { id: string; bot: string; botId: string };
+type ScheduleState = { version: number; schedules: Record<string, ScheduleEntry> };
+type StateResult = { ok: true; state: ScheduleState } | { ok: false; error: string };
+
+function readState(): StateResult {
   if (!existsSync(STATE_FILE)) return { ok: true, state: { version: 1, schedules: {} } };
   let raw;
   try {
@@ -64,26 +71,31 @@ function readState() {
   } catch (e) {
     return { ok: false, error: `bank: group schedule: cannot read state file ${STATE_FILE}: ${e instanceof Error ? e.message : String(e)}` };
   }
-  let parsed;
+  let parsed: unknown;
   try {
     parsed = JSON.parse(raw);
   } catch (e) {
     return { ok: false, error: `bank: group schedule: invalid JSON in state file ${STATE_FILE}: ${e instanceof Error ? e.message : String(e)}` };
   }
-  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed) || !parsed.schedules || typeof parsed.schedules !== 'object' || Array.isArray(parsed.schedules)) {
+  if (!isRecord(parsed) || !isRecord(parsed.schedules)) {
     return { ok: false, error: `bank: group schedule: invalid state file ${STATE_FILE}` };
   }
-  return { ok: true, state: { version: 1, schedules: { ...parsed.schedules } } };
+  const schedules: Record<string, ScheduleEntry> = {};
+  for (const [key, value] of Object.entries(parsed.schedules)) {
+    if (!isRecord(value) || typeof value.id !== 'string' || typeof value.bot !== 'string' || typeof value.botId !== 'string') {
+      return { ok: false, error: `bank: group schedule: invalid state file ${STATE_FILE}` };
+    }
+    schedules[key] = { id: value.id, bot: value.bot, botId: value.botId };
+  }
+  return { ok: true, state: { version: 1, schedules } };
 }
 
-/** @param {{ id?: string, name: string }} bot @returns {{ ok: true, reportDir: string } | { ok: false, error: string }} */
-function resolveReportDir(bot) {
+function resolveReportDir(bot: { id?: string; name: string }): { ok: true; reportDir: string } | { ok: false; error: string } {
   if (!bot.id) {
     return { ok: false, error: `bank: group schedule: bot ${bot.name} has no id; pass --report-dir` };
   }
   const botsRoot = orcaBotsDir(HOME);
-  /** @type {string[]} */
-  const matches = [];
+  const matches: string[] = [];
   if (existsSync(botsRoot)) {
     for (const entry of readdirSync(botsRoot, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name))) {
       const dir = join(botsRoot, entry.name);
@@ -92,13 +104,13 @@ function resolveReportDir(bot) {
         try { isDir = statSync(dir).isDirectory(); } catch {}
       }
       if (!isDir) continue;
-      let parsed;
+      let parsed: unknown;
       try {
         parsed = JSON.parse(readFileSync(join(dir, 'bot.json'), 'utf8'));
       } catch {
         continue;
       }
-      if (parsed && typeof parsed === 'object' && parsed.id === bot.id) matches.push(dir);
+      if (isRecord(parsed) && parsed.id === bot.id) matches.push(dir);
     }
   }
   if (matches.length === 1) return { ok: true, reportDir: join(matches[0], 'memory', 'hoc-moi-sang') };
@@ -108,82 +120,76 @@ function resolveReportDir(bot) {
   return { ok: false, error: `bank: group schedule: multiple bot folders match ${bot.name} (id ${bot.id}): ${matches.join(', ')}` };
 }
 
-/** @param {{ version: number, schedules: Record<string, { id: string, bot: string, botId: string }> }} state */
-function writeState(state) {
+function writeState(state: ScheduleState) {
   writeAtomic(STATE_FILE, `${JSON.stringify(state, null, 2)}\n`);
 }
 
-/** @param {string} s */
-function escapeDoubleQuoted(s) {
+function escapeDoubleQuoted(s: string): string {
   return s.replaceAll('\\', '\\\\').replaceAll('"', '\\"').replaceAll('`', '\\`');
 }
 
-/** @param {string} reportDir */
-function buildPrecheck(reportDir) {
+function buildPrecheck(reportDir: string): string {
   const pathPart = reportDir.startsWith(`${HOME}/`)
     ? `$HOME/${escapeDoubleQuoted(reportDir.slice(HOME.length + 1))}`
     : escapeDoubleQuoted(reportDir);
   return `test ! -e "${pathPart}/$(date +%F).md"`;
 }
 
-/** @param {any} automation @param {{ id?: string, name: string }} bot */
-function matchesBot(automation, bot) {
+type OrcaBot = { id?: string; name: string; server?: boolean };
+type OrcaAutomation = { id: string; name?: string; bot?: { botId?: string; name?: string }; prompt?: unknown; rrule?: unknown; timezone?: string };
+
+function matchesBot(automation: OrcaAutomation, bot: { id?: string; name: string }): boolean {
   if (bot.id) return automation.bot?.botId === bot.id;
   return automation.bot?.name === bot.name;
 }
 
-/** @param {any} automation */
-function isMorningLearnPrompt(automation) {
+function isMorningLearnPrompt(automation: OrcaAutomation): boolean {
   const prompt = typeof automation.prompt === 'string' ? automation.prompt : '';
   return PROMPT_MARKERS.some(m => prompt.includes(m));
 }
 
-/** @param {string} msg */
-function failUsage(msg) {
+function failUsage(msg: string): number {
   console.error(usageError('group', msg));
   return 2;
 }
 
-/** @param {ReturnType<typeof orcaCall>} res */
-const errMsg = res => res.ok ? '' : /** @type {{ ok: false, missing: boolean, message: string }} */ (res).message;
+const errMsg = (res: ReturnType<typeof orcaCall>): string => 'message' in res ? res.message : '';
 
-/** @param {string[]} args */
-export function runSchedule(args = []) {
+export function runSchedule(args: string[] = []): number {
   const parsed = parseArgs(args);
-  if (parsed.error) return failUsage(parsed.error);
+  if ('error' in parsed) return failUsage(parsed.error);
 
   const botsRes = orcaCall(['bot', 'list']);
   if (!botsRes.ok) return failUsage(`bank: group schedule: ${errMsg(botsRes)}`);
-  const bots = Array.isArray(botsRes.result?.bots) ? botsRes.result.bots : [];
-  const localBots = bots.filter((/** @type {any} */ b) => b && !b.server);
-  const matchingBots = localBots.filter((/** @type {any} */ b) => b.name === parsed.bot || b.id === parsed.bot);
+  const bots: OrcaBot[] = Array.isArray(botsRes.result?.bots) ? botsRes.result.bots : [];
+  const localBots = bots.filter(b => b && !b.server);
+  const matchingBots = localBots.filter(b => b.name === parsed.bot || b.id === parsed.bot);
   if (matchingBots.length === 0) return failUsage(`bank: group schedule: unknown bot ${parsed.bot}`);
   if (matchingBots.length > 1) {
-    const ids = matchingBots.map((/** @type {any} */ b) => b.id || '(no-id)').join(', ');
+    const ids = matchingBots.map(b => b.id || '(no-id)').join(', ');
     return failUsage(`bank: group schedule: ambiguous bot ${parsed.bot}: ${ids}`);
   }
   const bot = matchingBots[0];
 
   const autosRes = orcaCall(['automations', 'list']);
   if (!autosRes.ok) return failUsage(`bank: group schedule: ${errMsg(autosRes)}`);
-  const automations = Array.isArray(autosRes.result?.automations) ? autosRes.result.automations : [];
+  const automations: OrcaAutomation[] = Array.isArray(autosRes.result?.automations) ? autosRes.result.automations : [];
 
   const stateKey = String(bot.id || bot.name);
   const stateRes = readState();
-  if (!stateRes.ok) return failUsage(/** @type {{ ok: false, error: string }} */ (stateRes).error);
-  const state = /** @type {{ ok: true, state: { version: number, schedules: Record<string, { id: string, bot: string, botId: string }> } }} */ (stateRes).state;
+  if ('error' in stateRes) return failUsage(stateRes.error);
+  const state = stateRes.state;
   const stored = state.schedules[stateKey];
 
-  /** @type {{ automation: any, source: 'state' | 'match' } | null} */
-  let existing = null;
+  let existing: { automation: OrcaAutomation; source: 'state' | 'match' } | null = null;
   if (stored?.id) {
-    const byId = automations.find((/** @type {any} */ a) => a?.id === stored.id);
+    const byId = automations.find(a => a?.id === stored.id);
     if (byId) existing = { automation: byId, source: 'state' };
   }
   if (!existing) {
-    const matched = automations.filter((/** @type {any} */ a) => matchesBot(a, bot) && Boolean(a?.rrule) && isMorningLearnPrompt(a));
+    const matched = automations.filter(a => matchesBot(a, bot) && Boolean(a?.rrule) && isMorningLearnPrompt(a));
     if (matched.length > 1) {
-      const ids = matched.map((/** @type {any} */ a) => a.id).join(', ');
+      const ids = matched.map(a => a.id).join(', ');
       return failUsage(`bank: group schedule: multiple morning learn schedules match ${bot.name}: ${ids}`);
     }
     if (matched.length === 1) existing = { automation: matched[0], source: 'match' };
@@ -216,8 +222,8 @@ export function runSchedule(args = []) {
   let reportDir = parsed.reportDir || cfg('group_memory.learn_schedule_report_dir');
   if (!reportDir) {
     const resolved = resolveReportDir(bot);
-    if (!resolved.ok) return failUsage(/** @type {{ ok: false, error: string }} */ (resolved).error);
-    reportDir = /** @type {{ ok: true, reportDir: string }} */ (resolved).reportDir;
+    if ('error' in resolved) return failUsage(resolved.error);
+    reportDir = resolved.reportDir;
   }
   const precheck = buildPrecheck(reportDir);
   const prompt = `Read ~/.config/luna-bank/framework/prompts/learn/cron.md and follow every step. Report folder: ${reportDir}.`;

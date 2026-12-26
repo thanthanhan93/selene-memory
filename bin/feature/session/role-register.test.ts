@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { join } from 'node:path';
-import { tmp, mkbank, mkrepo, run, spawnBank } from '../../testkit.mjs';
+import { tmp, mkbank, mkrepo, run, spawnBank } from '../../testkit.ts';
 import { ROLES, readRoleEntry, roleMode } from '../../entity/role-map.ts';
 
 test('role-register: registers every valid role and overwrites existing handle', () => {

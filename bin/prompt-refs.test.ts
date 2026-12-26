@@ -39,9 +39,9 @@ const BANK_SUBCOMMANDS = new Set([
   'agent-isolation', 'log-close', 'recent', 'context-check', 'guard', 'setup', 'uninstall',
 ]);
 
-const extractHits = (file, text) => {
+const extractHits = (file: string, text: string) => {
   const lines = text.split('\n');
-  const out = [];
+  const out: Array<{ file: string; line: number; ref: string; framework: boolean }> = [];
   for (let i = 0; i < lines.length; i += 1) {
     const line = lines[i];
     if (line.trim() === EXAMPLE_MARKER) {
@@ -67,17 +67,17 @@ const extractHits = (file, text) => {
   return out;
 };
 
-export const extractPromptPaths = (file, text) =>
+export const extractPromptPaths = (file: string, text: string) =>
   extractHits(file, text).map(({ file: f, line, ref }) => ({ file: f, line, ref }));
 
-export const extractFrameworkPaths = (file, text) =>
+export const extractFrameworkPaths = (file: string, text: string) =>
   extractHits(file, text).filter(h => h.framework).map(({ file: f, line, ref }) => ({ file: f, line, ref }));
 
-export const resolvePromptPath = (ref, repoRoot = root) =>
+export const resolvePromptPath = (ref: string, repoRoot: string = root) =>
   existsSync(resolve(repoRoot, ref)) ? null : `file missing: ${ref}`;
 
-export const retiredCommands = text => {
-  const hits = [];
+export const retiredCommands = (text: string) => {
+  const hits: Array<{ line: number; match: string }> = [];
   text.split('\n').forEach((line, i) => {
     for (const re of RETIRED_COMMANDS) {
       const m = re.exec(line);
@@ -87,8 +87,8 @@ export const retiredCommands = text => {
   return hits;
 };
 
-export const bankSubcommands = text => {
-  const hits = [];
+export const bankSubcommands = (text: string) => {
+  const hits: Array<{ line: number; sub: string }> = [];
   let fenceLen = 0;
   text.split('\n').forEach((line, i) => {
     const ticks = FENCE_RE.exec(line)?.[2].length ?? 0;
@@ -102,9 +102,9 @@ export const bankSubcommands = text => {
   return hits;
 };
 
-export const unknownBankSubcommands = text => bankSubcommands(text).filter(h => !BANK_SUBCOMMANDS.has(h.sub));
+export const unknownBankSubcommands = (text: string) => bankSubcommands(text).filter(h => !BANK_SUBCOMMANDS.has(h.sub));
 
-const walk = target => {
+const walk = (target: string): string[] => {
   const full = resolve(root, target);
   if (!existsSync(full)) return [];
   const st = statSync(full);
@@ -126,23 +126,23 @@ export const collectFrameworkPaths = (targets = SCAN_TARGETS) =>
 
 test('prompt-refs: extracts repo paths and framework-install paths, skips foreign prefixes, placeholders, generic map paths, and example markers', () => {
   const sample = [
-    'See `bin/bank.mjs` and `prompts/agents/implementer.md`.',
+    'See `bin/bank.ts` and `prompts/agents/implementer.md`.',
     'Framework: `~/.config/luna-bank/framework/prompts/pstack/models.md`.',
-    'Home: `$HOME/.config/luna-bank/framework/bin/bank.mjs` and `$BANK_FRAMEWORK/bin/entity/pstack-models.mjs`.',
-    'Default: `node "${BANK_FRAMEWORK:-$HOME/.config/luna-bank/framework}/bin/bank.mjs"`.',
-    'Ignore `audit/guards/ledger.json` and `a/bin/x.mjs`.',
+    'Home: `$HOME/.config/luna-bank/framework/bin/bank.ts` and `$BANK_FRAMEWORK/bin/entity/pstack-models.ts`.',
+    'Default: `node "${BANK_FRAMEWORK:-$HOME/.config/luna-bank/framework}/bin/bank.ts"`.',
+    'Ignore `audit/guards/ledger.json` and `a/bin/x.ts`.',
     'Ignore `bank:config/CLAUDE.md` but check `docs/policies/prompt-standards.md` and `docs/missing-thing.md`.',
     'Example: `prompts/protocol/protocol.md` <!-- example-path -->',
-    'Dynamic: `prompts/agents/<role>.md`, `~/.config/luna-bank/framework/prompts/agents/<role>.md` and `bin/feature/${dir}/x.mjs`.',
+    'Dynamic: `prompts/agents/<role>.md`, `~/.config/luna-bank/framework/prompts/agents/<role>.md` and `bin/feature/${dir}/x.ts`.',
     'Generic map paths: `docs/map.md` and `docs/map/area.md`.',
   ].join('\n');
   assert.deepEqual(extractPromptPaths('docs/policies/x.md', sample), [
-    { file: 'docs/policies/x.md', line: 1, ref: 'bin/bank.mjs' },
+    { file: 'docs/policies/x.md', line: 1, ref: 'bin/bank.ts' },
     { file: 'docs/policies/x.md', line: 1, ref: 'prompts/agents/implementer.md' },
     { file: 'docs/policies/x.md', line: 2, ref: 'prompts/pstack/models.md' },
-    { file: 'docs/policies/x.md', line: 3, ref: 'bin/bank.mjs' },
-    { file: 'docs/policies/x.md', line: 3, ref: 'bin/entity/pstack-models.mjs' },
-    { file: 'docs/policies/x.md', line: 4, ref: 'bin/bank.mjs' },
+    { file: 'docs/policies/x.md', line: 3, ref: 'bin/bank.ts' },
+    { file: 'docs/policies/x.md', line: 3, ref: 'bin/entity/pstack-models.ts' },
+    { file: 'docs/policies/x.md', line: 4, ref: 'bin/bank.ts' },
     { file: 'docs/policies/x.md', line: 6, ref: 'docs/policies/prompt-standards.md' },
     { file: 'docs/policies/x.md', line: 6, ref: 'docs/missing-thing.md' },
   ]);
@@ -172,30 +172,30 @@ test('prompt-refs: extracts extensionless files and directories, skips placehold
 test('prompt-refs: standalone example-path marker skips next line or fenced block only', () => {
   const sample = [
     '<!-- example-path -->',
-    '=== "2. Descriptor (`bin/cmd/scan.mjs`)"',
-    'Real after tab: `bin/bank.mjs`.',
+    '=== "2. Descriptor (`bin/cmd/scan.ts`)"',
+    'Real after tab: `bin/bank.ts`.',
     '    <!-- example-path -->',
     '    ```text',
-    '    bin/entity/a.mjs:1: entity imports feature (bin/feature/b.mjs)',
+    '    bin/entity/a.ts:1: entity imports feature (bin/feature/b.ts)',
     '    ```',
     '    Real after fence: `prompts/agents/reviewer.md`.',
   ].join('\n');
   assert.deepEqual(extractPromptPaths('docs/policies/x.md', sample), [
-    { file: 'docs/policies/x.md', line: 3, ref: 'bin/bank.mjs' },
+    { file: 'docs/policies/x.md', line: 3, ref: 'bin/bank.ts' },
     { file: 'docs/policies/x.md', line: 8, ref: 'prompts/agents/reviewer.md' },
   ]);
 });
 
 test('prompt-refs: extracts only framework-install paths when asked', () => {
-  const sample = 'Repo `bin/bank.mjs`; install `~/.config/luna-bank/framework/prompts/pstack/models.md` and `${BANK_FRAMEWORK:-$HOME/.config/luna-bank/framework}/bin/entity/pstack-models.mjs`.';
+  const sample = 'Repo `bin/bank.ts`; install `~/.config/luna-bank/framework/prompts/pstack/models.md` and `${BANK_FRAMEWORK:-$HOME/.config/luna-bank/framework}/bin/entity/pstack-models.ts`.';
   assert.deepEqual(extractFrameworkPaths('docs/policies/x.md', sample), [
     { file: 'docs/policies/x.md', line: 1, ref: 'prompts/pstack/models.md' },
-    { file: 'docs/policies/x.md', line: 1, ref: 'bin/entity/pstack-models.mjs' },
+    { file: 'docs/policies/x.md', line: 1, ref: 'bin/entity/pstack-models.ts' },
   ]);
 });
 
 test('prompt-refs: missing static path fails resolution', () => {
-  assert.equal(resolvePromptPath('bin/bank.mjs', root), null);
+  assert.equal(resolvePromptPath('bin/bank.ts', root), null);
   assert.equal(resolvePromptPath('prompts/protocol/protocol.md', root), 'file missing: prompts/protocol/protocol.md');
   assert.equal(resolvePromptPath('docs/missing-thing.md', root), 'file missing: docs/missing-thing.md');
   assert.equal(resolvePromptPath('prompts/pstack/version', root), null);

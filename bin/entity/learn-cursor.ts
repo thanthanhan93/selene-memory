@@ -3,6 +3,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { join } from 'node:path';
 import { writeAtomic } from '../infra/fs.ts';
+import { isRecord } from '../infra/util.ts';
 import { cacheRoot, initCacheDir } from './cache.ts';
 
 const MAX_SEEN = 5000;
@@ -65,27 +66,30 @@ export function readCursor(name: string, bank: string) {
   const f = cursorPath(name, bank);
   if (!existsSync(f)) return null;
   try {
-    const j = JSON.parse(readFileSync(f, 'utf8'));
-    const t = Date.parse(j?.lastRunAt);
+    const parsed: unknown = JSON.parse(readFileSync(f, 'utf8'));
+    const j = isRecord(parsed) ? parsed : {};
+    const t = Date.parse(String(j.lastRunAt ?? ''));
     if (!Number.isFinite(t)) {
       console.error(`bank: group learn: cursor ${f}: invalid lastRunAt`);
       return null;
     }
     const iso = new Date(t).toISOString();
-    const tokens = j?.tokens && typeof j.tokens === 'object' ? {
-      input: Number(j.tokens.input) || 0,
-      output: Number(j.tokens.output) || 0,
-      thinking: Number(j.tokens.thinking) || 0,
-      cacheRead: Number(j.tokens.cacheRead) || 0,
-      total: Number(j.tokens.total) || 0,
+    const rawTokens = isRecord(j.tokens) ? j.tokens : null;
+    const tokens = rawTokens ? {
+      input: Number(rawTokens.input) || 0,
+      output: Number(rawTokens.output) || 0,
+      thinking: Number(rawTokens.thinking) || 0,
+      cacheRead: Number(rawTokens.cacheRead) || 0,
+      total: Number(rawTokens.total) || 0,
     } : null;
+    const runs = j.runs;
     return {
       lastRunAtMs: t,
       cost: Number(j.cost) || 0,
       tokens,
-      runs: Number.isInteger(j.runs) && j.runs >= 0 ? j.runs : 0,
-      pending: dedupeIssues(j?.pending, iso),
-      seen: Array.isArray(j?.seen) ? j.seen.filter(h => typeof h === 'string' && h) : [],
+      runs: typeof runs === 'number' && Number.isInteger(runs) && runs >= 0 ? runs : 0,
+      pending: dedupeIssues(j.pending, iso),
+      seen: Array.isArray(j.seen) ? j.seen.filter((h: unknown): h is string => typeof h === 'string' && h !== '') : [],
     };
   } catch (e) {
     console.error(`bank: group learn: cursor ${f}: ${(e as Error).message}`);

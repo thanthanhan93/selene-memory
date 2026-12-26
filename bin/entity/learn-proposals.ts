@@ -502,7 +502,7 @@ export function recordProposalsWithRefs(day: string, items: Array<Record<string,
         if (match && matchDay) {
           let recordChanged = false;
           for (const entry of targetEntries) {
-            const dup = match.targets.some(t => t.group === entry.group && t.target === entry.target && t.before === entry.before && t.text === entry.text);
+            const dup = match.targets.some((t: Record<string, any>) => t.group === entry.group && t.target === entry.target && t.before === entry.before && t.text === entry.text);
             if (!dup) {
               match.targets.push(entry);
               recordChanged = true;
@@ -673,7 +673,7 @@ export function orderDayProposals(day: string, { bank = BANK }: { bank?: string 
   });
 }
 
-export function explainProposals(day: string, entries: Array<Record<string, any>>, { bank = BANK }: { bank?: string } = {}) {
+export function explainProposals(day: string, entries: unknown[], { bank = BANK }: { bank?: string } = {}) {
   assertDay(day);
   if (!Array.isArray(entries)) throw new Error('explain entries must be an array');
   return withProposalsLock(bank, () => {
@@ -693,7 +693,9 @@ export function explainProposals(day: string, entries: Array<Record<string, any>
       }
     }
     for (const entry of entries) {
+      if (!isPlainObject(entry)) throw new Error('explain entry must be an object');
       const target = byNumber.get(entry.number);
+      if (!target) throw new Error(`unknown proposal number ${String(entry.number)} for day ${day}`);
       for (const field of EXPLAIN_FIELDS) target[field] = entry[field];
     }
     writeDayFile(file, proposals);

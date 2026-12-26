@@ -4,14 +4,55 @@ import { join } from 'node:path';
 import { guidePath, howtoDir, findDroppedCase, mePath } from '../../entity/group-memory.ts';
 import { INCIDENT_CAUSES, compareEventToRejection } from '../../entity/learn-incidents.ts';
 import { appendLine, findLineIndex, hasLine, replaceLine, stripDash } from '../../entity/rule-text.ts';
-import { clipText } from './learn-model.ts';
+import { clipText, type LearnFile, type LearnMessage, type LearnInboxItem, type SortPoint } from './learn-model.ts';
+
+interface TargetInfo { target: string; isNew: boolean; targetPath: string; label: string; before: string }
+interface ApplySource { eventId: string; sourceId: string | null; evidenceRef: string | null; ownerWords: string; agentReply: string; at: string | null; repo: string | null; session: string | null }
+interface ApplyEvent { id: string; pointIds?: string[] }
+interface ApplyPriorDecision { day?: unknown; number?: unknown; decision?: { status?: unknown; at?: unknown; reason?: unknown }; [key: string]: unknown }
+interface PriorDecisionInfo { day?: unknown; number?: unknown; status: string; at: unknown; reason?: unknown; source?: string; [key: string]: unknown }
+interface ProposalTarget { group: string; target: string; before: string; after?: string; text: string; ownerWords: string; agentReply: string }
+interface ChangeItem { id: string; file: string; before: string; after: string; words: string; reply: string; guidePointer?: string }
+interface MeProposal { line: string; words: string; reply: string }
+interface UnsureItem { text: string; words: string; reply: string }
+interface PlannedIncident { lessonKey: string; group: string; target: string; text: string; sourceId: string | null; evidenceRef: string | null; eventAt: string | null; kind: string; cause: string }
+interface ProposalItem {
+  op: unknown;
+  targets: ProposalTarget[];
+  title: unknown;
+  situation: unknown;
+  rule: unknown;
+  reason: unknown;
+  recommendation: 'accept' | 'reject';
+  answers: unknown;
+  evidenceIds: string[];
+  sources: Array<Record<string, string>>;
+  notChecked?: unknown;
+  priorDecision?: PriorDecisionInfo;
+  reconsideration?: boolean;
+  guidePointer?: unknown;
+  status: 'waiting';
+}
+export interface ApplyResult {
+  changes: ChangeItem[];
+  meProposals: MeProposal[];
+  proposalItems: ProposalItem[];
+  facts: Array<{ text: unknown; words: string; reply: string }>;
+  unsure: UnsureItem[];
+  unsureBy: Map<string, string>;
+  plannedIncidents: PlannedIncident[];
+  processedIds: Set<string>;
+  handoffs: Array<{ id: string; toGroup: unknown; reason: unknown; words: string; reply: string }>;
+}
+
+const EMPTY_SOURCE: ApplySource = { eventId: '', sourceId: null, evidenceRef: null, ownerWords: '', agentReply: '', at: null, repo: null, session: null };
 
 const HOWTO_RE = /^[a-z0-9]+(-[a-z0-9]+)*\.md$/;
 const DEC_ID_RE = /^dec:(\d{4}-\d{2}-\d{2})#(\d+)$/;
 const RULE_ID_RE = /^(.+)#L(\d+)$/;
 
-export function loadFiles(name, bank) {
-  const files = new Map();
+export function loadFiles(name: string, bank: string): Map<string, LearnFile> {
+  const files = new Map<string, LearnFile>();
   const gp = guidePath(name, bank);
   const gText = existsSync(gp) ? readFileSync(gp, 'utf8') : '';
   files.set('guide', { target: 'guide', path: gp, label: 'guide.md', before: gText, text: gText });
@@ -26,14 +67,14 @@ export function loadFiles(name, bank) {
   return files;
 }
 
-function loadTargetInfo(files, name, bank, target) {
+function loadTargetInfo(files: Map<string, LearnFile>, name: string, bank: string, target: string): TargetInfo | null {
   if (target === 'me') {
     const mp = mePath(bank);
     const before = existsSync(mp) ? readFileSync(mp, 'utf8') : '';
     return { target: 'me', isNew: false, targetPath: 'me.md', label: 'me.md', before };
   }
-  if (files.has(target)) {
-    const entry = files.get(target);
+  const entry = files.get(target);
+  if (entry) {
     return { target, isNew: false, targetPath: `groups/${name}/${entry.label}`, label: entry.label, before: entry.before };
   }
   if (target.startsWith('howto:')) {
@@ -47,10 +88,12 @@ function loadTargetInfo(files, name, bank, target) {
   return null;
 }
 
-function resolveSourcesForPoint(eventIds, byN, byI) {
-  const sources = [];
-  const seen = new Set();
-  for (const id of eventIds ?? []) {
+function resolveSourcesForPoint(eventIds: unknown, byN: Map<number, LearnMessage>, byI: Map<string, LearnInboxItem>): ApplySource[] {
+  const sources: ApplySource[] = [];
+  const seen = new Set<string>();
+  for (const rawId of Array.isArray(eventIds) ? eventIds : []) {
+    if (typeof rawId !== 'string') continue;
+    const id = rawId;
     if (seen.has(id)) continue;
     seen.add(id);
     if (/^i\d+$/.test(id)) {
@@ -84,15 +127,15 @@ function resolveSourcesForPoint(eventIds, byN, byI) {
   return sources;
 }
 
-function findPriorDecision(evidenceIds, priorDecisionsById) {
-  for (const evId of evidenceIds ?? []) {
-    if (!DEC_ID_RE.test(evId)) continue;
-    const found = priorDecisionsById.get(evId);
+function findPriorDecision(evidenceIds: unknown, priorDecisionsById: Map<string, ApplyPriorDecision>): PriorDecisionInfo | null {
+  for (const rawId of Array.isArray(evidenceIds) ? evidenceIds : []) {
+    if (typeof rawId !== 'string' || !DEC_ID_RE.test(rawId)) continue;
+    const found = priorDecisionsById.get(rawId);
     if (found) {
       return {
         day: found.day,
         number: found.number,
-        status: found.decision?.status ?? 'waiting',
+        status: typeof found.decision?.status === 'string' ? found.decision.status : 'waiting',
         at: found.decision?.at ?? null,
         ...(typeof found.decision?.reason === 'string' && found.decision.reason ? { reason: found.decision.reason } : {}),
       };
@@ -101,7 +144,7 @@ function findPriorDecision(evidenceIds, priorDecisionsById) {
   return null;
 }
 
-function enforceRecommendation(answers, notChecked, modelRec) {
+function enforceRecommendation(answers: unknown, notChecked: unknown, modelRec: unknown): 'accept' | 'reject' {
   const allYes = Array.isArray(answers) && answers.length === 4 && answers.every(a => a === 'yes');
   if (allYes && (!Array.isArray(notChecked) || notChecked.length === 0) && modelRec === 'accept') {
     return 'accept';
@@ -109,7 +152,14 @@ function enforceRecommendation(answers, notChecked, modelRec) {
   return 'reject';
 }
 
-function buildProposalTargets({ name, op, info, beforeLine, afterLine, guidePointer }) {
+function buildProposalTargets({ name, op, info, beforeLine, afterLine, guidePointer }: {
+  name: string;
+  op: unknown;
+  info: TargetInfo;
+  beforeLine: string;
+  afterLine: string;
+  guidePointer: unknown;
+}): ProposalTarget[] {
   const primary = {
     group: name,
     target: info.targetPath,
@@ -145,45 +195,57 @@ export function applyPoints({
   bank,
   otherGroups = [],
   priorDecisions = [],
-  clipReply = s => s,
-}) {
-  const byN = new Map(messages.map(m => [m.n, m]));
-  const byI = new Map(inboxItems.map(it => [it.id, it]));
-  const priorDecisionsById = new Map();
+  clipReply = (s: string) => s,
+}: {
+  points: SortPoint[];
+  events?: ApplyEvent[];
+  messages: LearnMessage[];
+  inboxItems: LearnInboxItem[];
+  files: Map<string, LearnFile>;
+  cases: Array<Record<string, unknown>>;
+  name: string;
+  bank: string;
+  otherGroups?: string[];
+  priorDecisions?: ApplyPriorDecision[];
+  clipReply?: (reply: string) => string;
+}): ApplyResult {
+  const byN = new Map<number, LearnMessage>(messages.map(m => [m.n, m]));
+  const byI = new Map<string, LearnInboxItem>(inboxItems.map(it => [it.id, it]));
+  const priorDecisionsById = new Map<string, ApplyPriorDecision>();
   for (const d of priorDecisions) {
-    if (d && typeof d.day === 'string' && Number.isInteger(d.number)) {
+    if (d && typeof d.day === 'string' && typeof d.number === 'number' && Number.isInteger(d.number)) {
       priorDecisionsById.set(`dec:${d.day}#${d.number}`, d);
     }
   }
 
-  const changes = [];
-  const meProposals = [];
-  const proposalItems = [];
-  const facts = [];
-  const unsure = [];
-  const unsureBy = new Map();
-  const plannedIncidents = [];
-  const processedIds = new Set();
-  const failedEventIds = new Set();
-  const handoffs = [];
-  const pendingProposals = [];
+  const changes: ChangeItem[] = [];
+  const meProposals: MeProposal[] = [];
+  const proposalItems: ProposalItem[] = [];
+  const facts: Array<{ text: unknown; words: string; reply: string }> = [];
+  const unsure: UnsureItem[] = [];
+  const unsureBy = new Map<string, string>();
+  const plannedIncidents: PlannedIncident[] = [];
+  const processedIds = new Set<string>();
+  const failedEventIds = new Set<string>();
+  const handoffs: Array<{ id: string; toGroup: unknown; reason: unknown; words: string; reply: string }> = [];
+  const pendingProposals: Array<{ p: SortPoint; info: TargetInfo; sources: ApplySource[]; beforeLine: string; afterLine: string; priorDecision: PriorDecisionInfo | null; reconsideration: boolean }> = [];
 
-  const failPoint = (p, reason, sources) => {
+  const failPoint = (p: SortPoint, reason: string, sources: ApplySource[]) => {
     console.error(`bank: group learn: ${reason}`);
-    const first = sources[0] ?? { ownerWords: '', agentReply: '' };
+    const first = sources[0] ?? EMPTY_SOURCE;
     unsure.push({ text: `not applied: ${reason}`, words: first.ownerWords, reply: first.agentReply });
     for (const eid of p.eventIds ?? []) failedEventIds.add(eid);
   };
 
   for (const p of points ?? []) {
     const sources = resolveSourcesForPoint(p.eventIds, byN, byI);
-    const primarySource = sources[0] ?? { ownerWords: '', agentReply: '' };
+    const primarySource = sources[0] ?? EMPTY_SOURCE;
 
     if (p.kind === 'drop') {
       continue;
     }
     if (p.kind === 'other_group') {
-      if (!otherGroups.includes(p.group)) {
+      if (typeof p.group !== 'string' || !otherGroups.includes(p.group)) {
         failPoint(p, `unknown other group for ${p.id}: ${clipText(p.group, 80)}`, sources);
         continue;
       }
@@ -221,7 +283,7 @@ export function applyPoints({
       const repeatText = stripDash(lines[lineNumber - 1]);
       if (!repeatText) continue;
       const repeatKind = p.signal === 'correction' || p.signal === 'reminder' ? p.signal : 'other';
-      const repeatCause = INCIDENT_CAUSES.includes(p.cause) ? p.cause : 'unknown';
+      const repeatCause = typeof p.cause === 'string' && INCIDENT_CAUSES.includes(p.cause) ? p.cause : 'unknown';
       plannedIncidents.push({
         lessonKey: `${info.targetPath}\0${repeatText.toLowerCase()}`,
         group: name,
@@ -236,6 +298,7 @@ export function applyPoints({
       continue;
     }
     if (p.kind === 'proposal') {
+      if (typeof p.target !== 'string') continue;
       const info = loadTargetInfo(files, name, bank, p.target);
       if (!info) {
         failPoint(p, `unknown or invalid target for ${p.id}: ${clipText(p.target, 80)}`, sources);
@@ -243,7 +306,7 @@ export function applyPoints({
       }
 
       const priorDecision = findPriorDecision(p.evidenceIds, priorDecisionsById);
-      let effectivePriorDecision: Record<string, any> | null = priorDecision;
+      let effectivePriorDecision: PriorDecisionInfo | null = priorDecision;
       let effectiveSources = sources;
       let reconsideration = false;
       let beforeLine = '';
@@ -337,7 +400,7 @@ export function applyPoints({
     const survivingSources = cand.sources.filter(s => !failedEventIds.has(s.eventId));
     if (rawEventIds.length > 0 && survivingSources.length === 0) continue;
 
-    const primarySource = survivingSources[0] ?? cand.sources[0] ?? { ownerWords: '', agentReply: '' };
+    const primarySource = survivingSources[0] ?? cand.sources[0] ?? EMPTY_SOURCE;
     const notChecked = Array.isArray(p.notChecked) ? p.notChecked : [];
     const recommendation = enforceRecommendation(p.answers, notChecked, p.recommendation);
     const ownerWordsClip = primarySource.ownerWords;
@@ -359,7 +422,7 @@ export function applyPoints({
       ...(s.session ? { session: s.session } : {}),
     }));
 
-    const item = {
+    const item: ProposalItem = {
       op: p.op,
       targets,
       title: p.title,
@@ -368,7 +431,7 @@ export function applyPoints({
       reason: p.reason,
       recommendation,
       answers: p.answers,
-      evidenceIds: [...new Set(p.evidenceIds ?? [])],
+      evidenceIds: [...new Set((p.evidenceIds ?? []).filter((x): x is string => typeof x === 'string'))],
       sources: formattedSources,
       ...(notChecked.length ? { notChecked } : {}),
       ...(priorDecision ? { priorDecision } : {}),

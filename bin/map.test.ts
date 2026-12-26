@@ -17,11 +17,9 @@ const SYMBOL_SRC_DIRS = ['bin', 'plugin', 'adapters'];
 const SYMBOL_RE = /^(?:[a-z][a-z0-9]*(?:[A-Z][a-z0-9]*)+|[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+|[A-Z]{3,}[A-Z0-9]*)$/;
 const IDENT_RE = /\b[A-Za-z_][A-Za-z0-9_]*\b/g;
 
-/** @param {string} text */
-const slug = text => text.trim().toLowerCase().replace(/[^\p{L}\p{N}\s_-]/gu, '').replace(/\s+/g, '-');
+const slug = (text: string) => text.trim().toLowerCase().replace(/[^\p{L}\p{N}\s_-]/gu, '').replace(/\s+/g, '-');
 
-/** @param {string} dir @param {Set<string>} out */
-function collectBasenames(dir, out) {
+function collectBasenames(dir: string, out: Set<string>) {
   for (const e of readdirSync(dir, { withFileTypes: true })) {
     if (e.isDirectory()) {
       if (!SKIP_DIRS.has(e.name)) collectBasenames(join(dir, e.name), out);
@@ -32,16 +30,14 @@ function collectBasenames(dir, out) {
   return out;
 }
 
-/** @param {string} file */
-function headingSlugs(file) {
+function headingSlugs(file: string) {
   const text = readFileSync(file, 'utf8');
   return new Set([...text.matchAll(/^#{1,6}\s+(.+?)\s*$/gm)].map(m => slug(m[1])));
 }
 
-/** @param {string} markdown @param {string} root */
-export function missingRefs(markdown, root) {
+export function missingRefs(markdown: string, root: string): string[] {
   const missing = [];
-  const basenames = collectBasenames(root, new Set());
+  const basenames = collectBasenames(root, new Set<string>());
   for (const m of markdown.matchAll(LINK_RE)) {
     const [path, fragment] = m[1].split('#');
     if (!path || /^[a-z]+:/i.test(path)) continue;
@@ -64,7 +60,7 @@ export function missingRefs(markdown, root) {
   return missing;
 }
 
-function makeFixture(t, files) {
+function makeFixture(t: import('node:test').TestContext, files: Record<string, string>) {
   const dir = mkdtempSync(join(tmpdir(), 'selene-map-test-'));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   for (const [rel, content] of Object.entries(files)) {
@@ -75,8 +71,7 @@ function makeFixture(t, files) {
   return dir;
 }
 
-/** @param {string} markdown @param {Set<string>} names */
-function sectionText(markdown, names) {
+function sectionText(markdown: string, names: Set<string>) {
   const out = [];
   let active = false;
   for (const line of markdown.split(/\r?\n/)) {
@@ -90,13 +85,12 @@ function sectionText(markdown, names) {
   return out.join('\n');
 }
 
-/** @param {string} dir @param {Set<string>} out */
-function collectIdentifiers(dir, out) {
+function collectIdentifiers(dir: string, out: Set<string>) {
   if (!existsSync(dir)) return out;
   for (const e of readdirSync(dir, { withFileTypes: true })) {
     if (e.isDirectory()) {
       if (!SKIP_DIRS.has(e.name)) collectIdentifiers(join(dir, e.name), out);
-    } else if ((e.name.endsWith('.mjs') || e.name.endsWith('.ts') || e.name.endsWith('.js')) && e.name !== 'map.test.mjs') {
+    } else if ((e.name.endsWith('.ts') || e.name.endsWith('.ts') || e.name.endsWith('.js')) && e.name !== 'map.test.ts') {
       const text = readFileSync(join(dir, e.name), 'utf8');
       for (const m of text.matchAll(IDENT_RE)) out.add(m[0]);
     }
@@ -104,11 +98,10 @@ function collectIdentifiers(dir, out) {
   return out;
 }
 
-/** @param {string} markdown @param {string} root */
-export function missingSymbols(markdown, root) {
+export function missingSymbols(markdown: string, root: string): string[] {
   const body = sectionText(markdown, SYMBOL_SECTIONS);
   if (!body) return [];
-  const identifiers = new Set();
+  const identifiers = new Set<string>();
   for (const rel of SYMBOL_SRC_DIRS) collectIdentifiers(join(root, rel), identifiers);
   const missing = [];
   for (const m of body.matchAll(CODE_RE)) {
@@ -122,15 +115,15 @@ export function missingSymbols(markdown, root) {
 test('map: accepts existing paths, bare names and anchored links, and ignores placeholders, globs, data names and URLs', t => {
   const dir = makeFixture(t, {
     'docs/policies/a.md': '# Policies\n\n## Start here\n',
-    'bin/feature/x.mjs': '',
-    'bin/entity/helper.mjs': '',
+    'bin/feature/x.ts': '',
+    'bin/entity/helper.ts': '',
     'plugin/README.md': '',
     'CLAUDE.md': '',
   });
   const md = [
     'See [a](policies/a.md#start-here) and [p](https://example.com/x).',
-    'Paths: `bin/feature/x.mjs`, `bin/feature/`, `plugin/README.md`, `helper.mjs`, `CLAUDE.md`.',
-    'Dynamic: `bin/cmd/<name>.mjs`, `bin/feature/*.test.mjs`, `prompts/agents/<role>.md`.',
+    'Paths: `bin/feature/x.ts`, `bin/feature/`, `plugin/README.md`, `helper.ts`, `CLAUDE.md`.',
+    'Dynamic: `bin/cmd/<name>.ts`, `bin/feature/*.test.ts`, `prompts/agents/<role>.md`.',
     'Data names: `guide.md`, `group.json`, `SOUL.md`.',
   ].join('\n');
   assert.deepEqual(missingRefs(md, dir), []);
@@ -140,9 +133,9 @@ test('map: reports a missing path, missing bare file, missing link target and mi
   const dir = makeFixture(t, { 'docs/policies/a.md': '# Policies\n\n## Start here\n' });
   const md = [
     'See [gone](policies/gone.md), [bad anchor](policies/a.md#nowhere) and [ok](policies/a.md#policies).',
-    'Paths: `bin/missing.mjs`, `lost.mjs`, `docs/missing-dir/`.',
+    'Paths: `bin/missing.ts`, `lost.ts`, `docs/missing-dir/`.',
   ].join('\n');
-  assert.deepEqual(missingRefs(md, dir), ['policies/gone.md', 'policies/a.md#nowhere', 'bin/missing.mjs', 'lost.mjs', 'docs/missing-dir/']);
+  assert.deepEqual(missingRefs(md, dir), ['policies/gone.md', 'policies/a.md#nowhere', 'bin/missing.ts', 'lost.ts', 'docs/missing-dir/']);
 });
 
 test('map: docs/map.md cites only paths that exist', () => {
@@ -152,8 +145,8 @@ test('map: docs/map.md cites only paths that exist', () => {
 
 test('map: missingSymbols accepts present symbols and reports missing ones in scoped sections', t => {
   const dir = makeFixture(t, {
-    'bin/a.mjs': 'export const ROLE_MODES = {};\nexport function runLearn() {}\n',
-    'plugin/b.mjs': 'export const HANDLERS = {};\n',
+    'bin/a.ts': 'export const ROLE_MODES = {};\nexport function runLearn() {}\n',
+    'plugin/b.ts': 'export const HANDLERS = {};\n',
   });
   const md = [
     '## Start here by task',

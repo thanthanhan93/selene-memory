@@ -245,7 +245,7 @@ function parseTodoBlock(ls: string[]) {
   }
   return { ti, end, sec, open, closed };
 }
-function parseTodoIndex(raw: unknown, openCount: number): { ok: boolean; index?: number; error?: string } {
+function parseTodoIndex(raw: unknown, openCount: number): { ok: true; index: number } | { ok: false; error: string } {
   const n = typeof raw === 'number' ? raw : (/^\d+$/.test(String(raw ?? '').trim()) ? Number(raw) : NaN);
   if (!Number.isInteger(n) || n < 1 || n > openCount) {
     return { ok: false, error: openCount ? `todo index ${raw} out of range (1..${openCount})` : 'no open todo lines' };

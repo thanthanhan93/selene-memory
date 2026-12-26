@@ -3,44 +3,79 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
 
-function makeDom() {
-  const els = new Map();
-  const el = id => {
-    if (!els.has(id)) els.set(id, { id, innerHTML: '', value: '', textContent: '', hidden: false, scrollTop: 0, scrollLeft: 0, dataset: {}, classList: { add() {}, remove() {}, toggle() {} }, setAttribute() {}, addEventListener() {}, focus() {}, querySelector: () => null });
-    return els.get(id);
+type JsonObject = Record<string, unknown>;
+const isRecord = (v: unknown): v is JsonObject => typeof v === 'object' && v !== null && !Array.isArray(v);
+type RequestImpl = (name: string, input: JsonObject) => unknown;
+type PluginListener = (payload: JsonObject) => void;
+
+interface FakeEvent {
+  target: {
+    id?: string;
+    value?: string;
+    closest?: (selector?: string) => { dataset?: Record<string, string>; matches?: () => boolean } | null;
   };
-  const listeners = new Map();
+}
+type FakeListener = (event: FakeEvent) => void;
+
+interface UiEl {
+  id?: string;
+  innerHTML: string;
+  value: string;
+  textContent: string;
+  hidden: boolean;
+  scrollTop: number;
+  scrollLeft: number;
+  dataset: Record<string, string>;
+  classList: { add(c: string): void; remove(c: string): void; toggle(c: string, f?: boolean): void };
+  setAttribute(k: string, v: unknown): void;
+  addEventListener(): void;
+  focus(): void;
+  querySelector: (s: string) => unknown;
+  [key: string]: unknown;
+}
+
+function makeDom() {
+  const els = new Map<string, UiEl>();
+  const el = (id: string): UiEl => {
+    if (!els.has(id)) els.set(id, { id, innerHTML: '', value: '', textContent: '', hidden: false, scrollTop: 0, scrollLeft: 0, dataset: {}, classList: { add() {}, remove() {}, toggle() {} }, setAttribute() {}, addEventListener() {}, focus() {}, querySelector: () => null });
+    return els.get(id)!;
+  };
+  const listenerMap = new Map<string, FakeListener[]>();
+  const listeners = {
+    get: (type: string): FakeListener[] => listenerMap.get(type) ?? [],
+    add: (type: string, fn: FakeListener) => {
+      if (!listenerMap.has(type)) listenerMap.set(type, []);
+      listenerMap.get(type)?.push(fn);
+    },
+  };
   const document = {
     title: '',
     activeElement: null,
     documentElement: { dataset: {} as Record<string, string>, toggleAttribute() {} },
-    querySelector: s => (s.startsWith('#') ? el(s) : null),
+    querySelector: (s: string) => (s.startsWith('#') ? el(s) : null),
     querySelectorAll: () => [],
-    addEventListener: (type, fn) => {
-      if (!listeners.has(type)) listeners.set(type, []);
-      listeners.get(type).push(fn);
-    },
+    addEventListener: (type: string, fn: FakeListener) => { listeners.add(type, fn); },
   };
   return { document, el, listeners };
 }
 
-function loadSidebar(files = [], requestImpl?: any, storage = {}) {
+function loadSidebar(files: Array<Record<string, unknown>> = [], requestImpl?: RequestImpl, storage: Record<string, unknown> = {}) {
   const { document, el, listeners } = makeDom();
-  const pluginListeners = new Map();
-  const storageData = new Map<string, any>(Object.entries(storage).map(([k, v]) => [k, structuredClone(v)]));
-  let storageListener = null;
+  const pluginListeners = new Map<string, PluginListener>();
+  const storageData = new Map<string, unknown>(Object.entries(storage).map(([k, v]): [string, unknown] => [k, structuredClone(v)]));
+  let storageListener: ((e: { key: string }) => void) | null = null;
   const orca = {
     plugin: {
-      request: requestImpl || (async name => (name === 'files' ? { rev: '1', pollMs: 60000, files } : { results: [], total: 0 })),
-      on: (ev, fn) => pluginListeners.set(ev, fn),
+      request: requestImpl || (async (name: string) => (name === 'files' ? { rev: '1', pollMs: 60000, files } : { results: [], total: 0 })),
+      on: (ev: string, fn: PluginListener) => pluginListeners.set(ev, fn),
     },
     storage: {
-      get: async k => (storageData.has(k) ? structuredClone(storageData.get(k)) : null),
-      set: async (k, v) => {
+      get: async (k: string) => (storageData.has(k) ? structuredClone(storageData.get(k)) : null),
+      set: async (k: string, v: unknown) => {
         storageData.set(k, structuredClone(v));
         if (storageListener) storageListener({ key: k });
       },
-      onDidChange: fn => { storageListener = fn; },
+      onDidChange: (fn: (e: { key: string }) => void) => { storageListener = fn; },
     },
   };
   const window = { orca, setTimeout: () => 0, clearTimeout: () => {} };
@@ -48,10 +83,10 @@ function loadSidebar(files = [], requestImpl?: any, storage = {}) {
   for (const name of ['base.js', 'state.js', 'theme.js', 'sidebar.js']) {
     vm.runInContext(readFileSync(new URL(`./ui/${name}`, import.meta.url), 'utf8'), context, { filename: name });
   }
-  return { B: (window as any).Bank, document, el, listeners, pluginListeners, storageData, triggerStorage: key => storageListener?.({ key }) };
+  return { B: (window as any).Bank, document, el, listeners, pluginListeners, storageData, triggerStorage: (key: string) => storageListener?.({ key }) };
 }
 
-const rowOf = (html, path) => {
+const rowOf = (html: string, path: string) => {
   const at = html.indexOf(`data-f="${path}"`);
   assert.notEqual(at, -1, `row ${path}`);
   const start = html.lastIndexOf('<button', at);
@@ -165,7 +200,7 @@ test('sidebar renders system files with exact filenames, labels, highlight class
   assert.ok(html.includes('<span class="el">overview.md</span><span class="tag">Tổng quan</span>'));
   assert.ok(html.includes('class="nv fr" data-f="groups/alpha/notes.md"'));
   assert.ok(html.includes('<span class="el">notes</span><span class="num">'));
-  const at = s => html.indexOf(s);
+  const at = (s: string) => html.indexOf(s);
   assert.ok(at('data-f="groups/alpha/guide.md"') < at('data-f="groups/alpha/group.json"'));
   assert.ok(at('data-f="groups/alpha/group.json"') < at('data-f="groups/alpha/cases.jsonl"'));
   assert.ok(at('data-f="groups/alpha/cases.jsonl"') < at('data-f="groups/alpha/inbox.jsonl"'));
@@ -255,7 +290,8 @@ test('sidebar hides dead notes by default, shows visible counts and a scoped tog
   click({ target: { closest: () => ({ dataset: { deadToggle: '1' } }) } });
   html = B.sidebarHtml();
   assert.equal(B.getState().showDead, true);
-  assert.equal(storageData.get('state:sidebar').showDead, true);
+  const savedState = storageData.get('state:sidebar');
+  assert.equal(isRecord(savedState) ? savedState.showDead : undefined, true);
   assert.ok(html.includes('aria-pressed="true"'));
   assert.ok(html.includes('Ẩn note đã bỏ (3)'));
   assert.ok(html.includes('data-f="knowledge/api/old.md"'));
@@ -352,7 +388,7 @@ test('sidebar shows knowledge decisions.md directly under overview.md with its l
   const html = B.sidebarHtml();
   assert.ok(html.includes('class="nv fr sys k-decisions" data-f="knowledge/api/decisions.md"'));
   assert.ok(html.includes('<span class="el">decisions.md</span><span class="tag">Quyết định</span>'));
-  const at = s => html.indexOf(s);
+  const at = (s: string) => html.indexOf(s);
   assert.ok(at('data-f="knowledge/api/overview.md"') < at('data-f="knowledge/api/decisions.md"'));
   assert.ok(at('data-f="knowledge/api/decisions.md"') < at('data-f="knowledge/api/aaa.md"'));
   assert.ok(at('data-f="knowledge/api/aaa.md"') < at('data-f="knowledge/api/zeta.md"'));
@@ -372,7 +408,7 @@ test('sidebar shows knowledge decisions.md first when the repo has no overview.m
   const html = B.sidebarHtml();
   assert.ok(html.includes('class="nv fr sys k-decisions" data-f="knowledge/api/decisions.md"'));
   assert.ok(html.includes('<span class="el">decisions.md</span><span class="tag">Quyết định</span>'));
-  const at = s => html.indexOf(s);
+  const at = (s: string) => html.indexOf(s);
   assert.ok(at('data-f="knowledge/api/decisions.md"') < at('data-f="knowledge/api/aaa.md"'));
   assert.ok(at('data-f="knowledge/api/aaa.md"') < at('data-f="knowledge/api/zeta.md"'));
 });
@@ -410,7 +446,7 @@ test('nested notes named like default files render and sort as ordinary notes', 
   assert.equal(groupRow.includes('<svg'), false);
   assert.equal(groupRow.includes('<span class="tag">'), false);
   assert.ok(groupRow.includes('<span class="num">'));
-  const at = s => html.indexOf(s);
+  const at = (s: string) => html.indexOf(s);
   assert.ok(at('data-f="groups/alpha/guide.md"') < at('data-f="groups/alpha/sub/group.json"'));
   assert.ok(at('>File khác<') < at('data-f="groups/alpha/sub/group.json"'));
   assert.ok(at('data-f="knowledge/api/overview.md"') < at('data-f="knowledge/api/decisions.md"'));

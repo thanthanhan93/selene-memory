@@ -2,7 +2,7 @@
 Scope: `bin/`, `tools/`, `plugin/`. Reviewers and implementers check code against this file.
 
 ## Global
-- Stack: Node.js ≥24 (`node:path` `matchesGlob`), ESM `.mjs`/`.ts`.
+- Stack: Node.js ≥24 (`node:path` `matchesGlob`), ESM `.ts`.
 - When code breaks a rule, fix the code or change the rule by decision; never rewrite a rule to describe the code.
 
 ## Structure
@@ -17,18 +17,18 @@ Scope: `bin/`, `tools/`, `plugin/`. Reviewers and implementers check code agains
 - A function does one step of its flow: a body made of several independent steps (a list of checks, several phases) splits into named functions, one per step, so a change to one step cannot touch another. Review item: a machine cannot judge a step.
 
 ### Imports & layering
-- Imports go one way, no cycles, never upward: `bin/bank.mjs`/`bin/cmd/` (entry) -> `feature/` -> `entity/` -> `infra/`.
+- Imports go one way, no cycles, never upward: `bin/bank.ts`/`bin/cmd/` (entry) -> `feature/` -> `entity/` -> `infra/`.
 - A `bin/cmd/` file is a thin descriptor that imports only `feature/`; `bin/registry.ts` owns command names, help lines and the descriptor shape; a new command is one descriptor + one domain module.
 - `bin/feature/` is one folder per domain; a domain imports lower layers, never the `bin/feature/` root. The only cross-domain edges are `bank/check` -> `guard`, `bank/check` -> `session` and `setup` -> `bank/check`. Code two domains share moves down to `entity/`.
 - `bin/` never imports `plugin/`.
 - `plugin/` (`plugin/lib/`, `plugin/ui/`): its worker reads files only under `groups/`, `knowledge/` and bank-root `me.md` (read-only) for the Bank view, hides `groups/learn/`, changes tickets only through `bank backlog status`, and imports `bin/entity/` and `bin/infra/` with no second parser.
-- `bin/layers.test.mjs` enforces the layer direction, the cross-domain edges, the allowed `bin/` folders and the unused and test-only export checks.
+- `bin/layers.test.ts` enforces the layer direction, the cross-domain edges, the allowed `bin/` folders and the unused and test-only export checks.
 
 ### Tools
 A tool is a script a developer, CI or an agent runs from the checkout; the bank never loads it.
 - `tools/` is a dev-only leaf: `bin/` never imports it.
-- A tool imports only node builtins, packages and `bin/`, or spawns `bin/bank.mjs`.
-- One folder or file per tool: `tools/<name>.mjs` or `tools/<name>/<name>.mjs`, plus its helpers, tests and fixtures.
+- A tool imports only node builtins, packages and `bin/`, or spawns `bin/bank.ts`.
+- One folder or file per tool: `tools/<name>.ts` or `tools/<name>/<name>.ts`, plus its helpers, tests and fixtures.
 - No tool imports another tool; shared code lives in `bin/`.
 - A one-off script is not a tool: delete it after use.
 - First line: `// Tool: <what>. Run: <command>. Used by: <CI | owner>.`
@@ -57,7 +57,7 @@ A tool is a script a developer, CI or an agent runs from the checkout; the bank 
 - No literal dependency versions or dates, and no network.
 - Dynamic dates: compare dates using `today()` from `bin/infra/time.ts`, never a UTC `toISOString()` slice (production writes local dates, so UTC-sliced expectations fail between UTC and local midnight).
 - Timeouts: no bare sleeps or wall-clock asserts; give timeout, sleep and poll values an env override and use it in tests (`BANK_GIT_TIMEOUT_MS`, `BANK_LOCK_STALE_MS`, ...).
-- Real processes: a `*.test.mjs` starts a child with `spawn`/`fork` only through `spawnProc` (`bin/testkit/proc.mjs`: temp HOME and MEMORY_BANK, group kill at test end, `done` instead of a deadline); `spawnSync`, `execFileSync`, `execFile`, `run` and `spawnBank` from `bin/testkit.mjs` stay allowed.
+- Real processes: a `*.test.ts` starts a child with `spawn`/`fork` only through `spawnProc` (`bin/testkit/proc.ts`: temp HOME and MEMORY_BANK, group kill at test end, `done` instead of a deadline); `spawnSync`, `execFileSync`, `execFile`, `run` and `spawnBank` from `bin/testkit.ts` stay allowed.
 - Every test run uses a temp HOME and a temp MEMORY_BANK, never the real `~/bank`.
 - Fixtures: synthetic text only, no text from the real bank; when a fixture cites evidence, stage the evidence in the fixture.
 

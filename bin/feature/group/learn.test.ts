@@ -2,20 +2,20 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { tmp, SCRIPT, snapshotTree } from '../../testkit.mjs';
-import { spawnProc } from '../../testkit/proc.mjs';
+import { tmp, SCRIPT, snapshotTree } from '../../testkit.ts';
+import { spawnProc } from '../../testkit/proc.ts';
 import { cfg } from '../../infra/config.ts';
 import { readGroups, dropLesson } from '../../entity/group-memory.ts';
 import { messageFingerprint } from '../../entity/learn-cursor.ts';
 import { readOwnerMessages } from '../../entity/owner-messages.ts';
 import { hydrateProposal, proposalDayPath, readDayProposals, recordProposalsWithRefs } from '../../entity/learn-proposals.ts';
-import { learnDay } from '../../../plugin/lib/learn.mjs';
+import { learnDay } from '../../../plugin/lib/learn.ts';
 import { readReceipt } from '../../entity/learn-receipt.ts';
 import { readEventsState, evRefFor, readEvidence } from '../../entity/owner-events.ts';
 import { today } from '../../infra/time.ts';
 import { checkData } from '../bank/check.ts';
 import { learnGroup, runLearn } from './learn.ts';
-import { parseModelSpec } from './learn-model.ts';
+import { parseModelSpec, type AskInput, type LearnMessage } from './learn-model.ts';
 
 const scanModel = parseModelSpec(cfg('group_memory.learn_scan_model'), 'group_memory.learn_scan_model').model;
 const NOW = Date.parse('2026-12-23T20:00:00.000Z');
@@ -37,17 +37,17 @@ function setup({ autoApply }: { autoApply?: unknown } = {}) {
   return { base, bank, repo, dir };
 }
 
-const msg = (repo, text, overrides = {}) => ({
+const msg = (repo: string, text: string, overrides: Partial<LearnMessage> = {}): LearnMessage => ({
   n: 1, ms: 1000, d: '2026-12-23T00:00', cli: 'claude', cwd: repo, before: '', msg: text, ...overrides,
 });
 
-const seedCursor = (bank, name = 'cds', { lastRunAt = '2026-12-23T00:00:00.000Z', runs = 3, cost = 0, pending = [] } = {}) => {
+const seedCursor = (bank: string, name: string = 'cds', { lastRunAt = '2026-12-23T00:00:00.000Z', runs = 3, cost = 0, pending = [] }: { lastRunAt?: string; runs?: number; cost?: number; pending?: unknown[] } = {}) => {
   const dir = join(bank, '.cache', 'group-learn');
   mkdirSync(dir, { recursive: true });
   writeFileSync(join(dir, `${name}.json`), JSON.stringify({ lastRunAt, cost, runs, pending }) + '\n');
 };
 
-const mkProposal = (id, target, text, overrides = {}) => ({
+const mkProposal = (id: string, target: string, text: string, overrides: Record<string, unknown> = {}) => ({
   id,
   kind: 'proposal',
   evidenceIds: [],
@@ -64,7 +64,7 @@ const mkProposal = (id, target, text, overrides = {}) => ({
   ...overrides,
 });
 
-const askAll = async req => {
+const askAll = async (req: AskInput) => {
   if (req.model === scanModel) {
     return { text: JSON.stringify({ id: '1', result: 'keep', reason: 'Run smoke test first.' }), cost: 0.25 };
   }
@@ -124,6 +124,7 @@ test('learn persists explained waiting proposals even when autoApply is true, cl
   assert.equal(proposals[0].sources[0].evidenceRef, ref);
   assert.equal(hydrateProposal(proposals[0], bank).targets[0].ownerWords, 'always run the smoke test');
   const evData = readEvidence(bank, ref);
+  assert.ok(evData);
   assert.equal(evData.msg, 'always run the smoke test');
 
   const cursor = JSON.parse(readFileSync(join(bank, '.cache', 'group-learn', 'cds.json'), 'utf8'));
@@ -135,7 +136,7 @@ test('learn --dry writes no proposal file, cursor, or receipt', async () => {
   const { bank, repo, dir } = setup();
   writeFileSync(join(dir, 'inbox.jsonl'), twoLineInbox());
   const before = snapshotTree(bank);
-  const out = [];
+  const out: string[] = [];
   const code = await runLearn(['--dry', '--now', new Date(NOW).toISOString(), '--since', '0'], {
     bank,
     out: s => out.push(s),
@@ -166,7 +167,7 @@ test('runLearn writes durable receipt for empty and non-empty runs and orders pr
   writeFileSync(join(bank, 'me.md'), '# Me\n');
   const day = today(new Date(NOW));
 
-  const emptyOut = [];
+  const emptyOut: string[] = [];
   const emptyCode = await runLearn(['--now', new Date(NOW).toISOString(), '--since', '0'], {
     bank, out: s => emptyOut.push(s), reader: () => [], ask: async () => { throw new Error('should not call'); },
   });
@@ -176,10 +177,10 @@ test('runLearn writes durable receipt for empty and non-empty runs and orders pr
   const emptyRunId = emptyMatch[1].replace(/^.*-([a-zA-Z0-9]+)\.json$/, '$1');
   const emptyReceipt = readReceipt(day, emptyRunId, bank);
   assert.equal(emptyReceipt.ok, true);
-  assert.deepEqual(emptyReceipt.groups.map(g => g.created), [[], []]);
+  assert.deepEqual(emptyReceipt.groups.map((g: { created: unknown }) => g.created), [[], []]);
   assert.equal(readReceipt(day, 'nonexistent', bank), null);
 
-  const out = [];
+  const out: string[] = [];
   const code = await runLearn(['--now', new Date(NOW).toISOString(), '--since', '0'], {
     bank,
     out: s => out.push(s),
@@ -232,7 +233,7 @@ test('runLearn writes durable receipt for empty and non-empty runs and orders pr
     process.env.MEMORY_BANK = origBank;
   }
 
-  const resumeOut = [];
+  const resumeOut: string[] = [];
   const resumeCode = await runLearn(['--now', new Date(NOW + 60000).toISOString(), '--since', new Date(NOW).toISOString()], {
     bank, out: s => resumeOut.push(s), reader: () => [], ask: async () => { throw new Error('should not call'); },
   });
@@ -241,7 +242,9 @@ test('runLearn writes durable receipt for empty and non-empty runs and orders pr
   assert.ok(resumeMatch);
   const resumeRunId = resumeMatch[1].replace(/^.*-([a-zA-Z0-9]+)\.json$/, '$1');
   const resumeReceipt = readReceipt(day, resumeRunId, bank);
-  assert.equal(resumeReceipt.groups.find(g => g.group === 'alpha').previouslyCommitted.length, 3);
+  const alphaReceipt = resumeReceipt.groups.find((g: { group: string }) => g.group === 'alpha');
+  assert.ok(alphaReceipt);
+  assert.equal(alphaReceipt.previouslyCommitted.length, 3);
 });
 
 test('partial group failure keeps successful group committed and retries failed group', async () => {
@@ -388,7 +391,7 @@ test('learnGroup preserves previouslyCommitted on catch and runLearn records res
   assert.equal(res.error, 'boom specific error');
   assert.deepEqual(res.previouslyCommitted, [{ day, number: 1 }]);
 
-  const out = [];
+  const out: string[] = [];
   console.error = () => {};
   let code;
   try {
@@ -591,7 +594,7 @@ test('broken transcript over three runs retries via pending[].since without repl
   const file = join(claudeDir, 's.jsonl');
   const readerOpts = { claudeRoots: [join(base, 'projects')], opencodeDb: join(base, 'none.db'), agyDirPath: join(base, 'none-agy') };
 
-  const writeState = phase => {
+  const writeState = (phase: number) => {
     const lines = [
       JSON.stringify({ type: 'user', timestamp: new Date(oldMs).toISOString(), cwd: repo, message: { content: 'old message' } }),
       JSON.stringify({ type: 'user', timestamp: new Date(msg1Ms).toISOString(), cwd: repo, message: { content: 'first message' } }),
@@ -602,9 +605,9 @@ test('broken transcript over three runs retries via pending[].since without repl
     writeFileSync(file, lines.join('\n') + '\n');
   };
 
-  const runPhase = async (phase, now) => {
+  const runPhase = async (phase: number, now: number) => {
     writeState(phase);
-    const seenTexts = [];
+    const seenTexts: string[] = [];
     const res = await learnGroup({
       name: 'cds', bank, nowMs: now,
       ask: async req => {
@@ -735,7 +738,7 @@ test('incomplete scan/sort through runLearn exits 1 with partial receipt, preser
 
   const origErr = console.error;
   console.error = () => {};
-  const scanOut = [];
+  const scanOut: string[] = [];
   let scanCode;
   try {
     scanCode = await runLearn(['--group', 'cds', '--now', new Date(NOW).toISOString(), '--since', '0'], {
@@ -777,7 +780,7 @@ test('incomplete scan/sort through runLearn exits 1 with partial receipt, preser
     title: 'Other', situation: 'S', rule: 'R', reason: 'Because.', recommendation: 'accept', answers: ['yes', 'yes', 'yes', 'yes'],
   }], { bank, now: new Date(NOW).toISOString() });
 
-  const emptyOut = [];
+  const emptyOut: string[] = [];
   const emptyCode = await runLearn(['--group', 'cds', '--now', new Date(NOW + 1000).toISOString(), '--since', new Date(NOW).toISOString()], {
     bank, out: s => emptyOut.push(s), reader: () => [], ask: async () => { throw new Error('should not call'); },
   });
@@ -874,7 +877,7 @@ test('privacy canary stays out of raw day JSONL, cases.jsonl, and receipt while 
     before: `reply ${replyCanary}`, session: 'ses-priv', sourceEventId: 'ev-priv', sourceId: 'claude:ses-priv:ev-priv', ms: NOW - 1000,
   });
 
-  const out = [];
+  const out: string[] = [];
   const code = await runLearn(['--group', 'cds', '--now', new Date(NOW).toISOString(), '--since', '0'], {
     bank,
     out: s => out.push(s),

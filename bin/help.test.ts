@@ -5,18 +5,17 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { COMMANDS } from './registry.ts';
 import { formatCommandHelp } from './infra/help.ts';
-import { spawnBank, tmp, mkbank, mkrepo, snapshotTree } from './testkit.mjs';
+import { spawnBank, tmp, mkbank, mkrepo, snapshotTree } from './testkit.ts';
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
 const AGENT_HOOK_COMMANDS = ['context', 'group', 'guard', 'ledger', 'role-register', 'log-close', 'ledger-hook', 'context-check', 'git-guard', 'agent-isolation'];
 const DEFAULT_COMMANDS = ['search', 'backlog', 'recent', 'check', 'sync', 'setup', 'uninstall'];
 
-/** @param {string} home @param {string} bank @param {Record<string, string>} [extra] */
-const envFor = (home, bank, extra = {}) => ({ ...process.env, HOME: home, MEMORY_BANK: bank, ...extra });
+const envFor = (home: string, bank: string, extra: Record<string, string> = {}): NodeJS.ProcessEnv => ({ ...process.env, HOME: home, MEMORY_BANK: bank, ...extra });
 const missingBankEnv = () => envFor(tmp('help-home-'), join(tmp('help-nobank-'), 'bank'));
-const flagName = /** @param {string} form */ form => form.split(/\s|=/)[0];
+const flagName = (form: string): string => form.split(/\s|=/)[0];
 
-const ACCEPTED_FLAGS = {
+const ACCEPTED_FLAGS: Record<string, string[]> = {
   search: ['--k', '--fts-only', '--sem-only', '--json', '--index'],
   backlog: ['--project', '--kind', '--parent', '--id', '--source', '--intent', '--assignee', '--waits-on', '--cause', '--catchable', '--evidence', '--dispatch', '--comment', '--reason', '--by', '--add', '--done', '--replace', '--branch', '--checkout', '--force', '--bg'],
   recent: ['--days'],
@@ -124,7 +123,7 @@ test('command help aligns subcommand descriptions and wraps a long usage', () =>
       { usage: 'mid <id>', description: 'middle description' },
     ],
     examples: ['bank demo'],
-    load: async () => ({}),
+    load: async () => ({ default: { needsBank: false, stdin: false, run: () => 0 } }),
   });
   const lines = out.split('\n');
   const shortLine = lines.find(l => l.trimStart().startsWith('short '));
@@ -138,8 +137,8 @@ test('command help aligns subcommand descriptions and wraps a long usage', () =>
   assert.equal(lines[lines.indexOf(longLine) + 1].indexOf('long description'), column, out);
   for (const cmd of COMMANDS.filter(c => c.subcommands?.length)) {
     const help = formatCommandHelp(cmd).split('\n');
-    const cols = new Set();
-    for (const s of cmd.subcommands) {
+    const cols = new Set<number>();
+    for (const s of cmd.subcommands ?? []) {
       const at = help.findIndex(l => l === `  ${s.usage}` || l.startsWith(`  ${s.usage} `));
       assert.ok(at >= 0, `${cmd.name}: ${s.usage}`);
       const inline = help[at].indexOf(s.description);
@@ -225,9 +224,11 @@ test('every command has a description, 1-2 examples and only accepted flags', ()
     for (const s of cmd.subcommands ?? []) assert.ok(s.description.trim().length > 0, `${cmd.name} ${s.usage}`);
   }
   const backlog = COMMANDS.find(c => c.name === 'backlog');
-  assert.ok(backlog.subcommands?.length);
+  assert.ok(backlog);
+  const backlogSubcommands = backlog.subcommands ?? [];
+  assert.ok(backlogSubcommands.length);
   for (const verb of ['list', 'show', 'add', 'tag', 'status', 'assign', 'comment', 'todo', 'claim', 'start', 'done', 'release', 'drop', 'sync']) {
-    assert.ok(backlog.subcommands.some(s => s.usage === verb || s.usage.startsWith(`${verb} `)), verb);
+    assert.ok(backlogSubcommands.some(s => s.usage === verb || s.usage.startsWith(`${verb} `)), verb);
   }
 });
 
@@ -287,7 +288,7 @@ test('state and duplicate errors from backlog name the command help and exit 2',
   const bank = mkbank();
   const repo = mkrepo('help-state-proj', 'main');
   const env = envFor(tmp('help-home-'), bank);
-  const run = (...args) => spawnBank(['backlog', ...args], { cwd: repo, env });
+  const run = (...args: string[]) => spawnBank(['backlog', ...args], { cwd: repo, env });
   assert.equal(run('add', 'State item', '--kind', 'feat', '--id', 'state-item', '--intent', 'state checks pass').status, 0);
   assert.equal(run('todo', 'state-item', '--add', 'one step').status, 0);
   const cases = [
@@ -328,7 +329,7 @@ test('hook exit codes stay 0 and context usage errors stay exit 0', () => {
   const bank = mkbank();
   const repo = mkrepo('help-hook-exit-proj', 'main');
   const env = envFor(home, bank);
-  const silentZero = (args, input) => {
+  const silentZero = (args: string[], input?: string) => {
     const r = spawnBank(args, { cwd: repo, env, input });
     assert.equal(r.status, 0, `${args.join(' ')}: ${r.stderr}`);
     assert.equal(r.stdout, '', args.join(' '));

@@ -7,24 +7,22 @@ import { isDeepStrictEqual } from 'node:util';
 import { HOME, ROOT } from '../../infra/roots.ts';
 import { gitLongMs } from '../../infra/git.ts';
 import { cfg } from '../../infra/config.ts';
+import { isRecord } from '../../infra/util.ts';
 import { orcaClaudeProfilesDir } from '../../entity/bot.ts';
 import { parseModels, renderSheet, readPstackVersion, versionProblems, DISPATCH_REL, PSTACK_MODELS_REL, PSTACK_VERSION_REL, GENERATED_LINE } from '../../entity/pstack-models.ts';
 
-/**
- * @typedef {{
- *   dry: boolean,
- *   link: (dest: string, target: string) => void,
- *   unlinkStale: (dest: string, target: string) => void,
- *   say: (st: string, p: string, t?: string) => void,
- *   section: (title: string) => void,
- *   addConflict: () => void,
- *   shortPath: (p: string) => string,
- *   runClaude: (cmds: string[][], verb?: string) => boolean,
- * }} SetupCtx
- */
+export type SetupCtx = {
+  dry: boolean;
+  link: (dest: string, target: string, isDir?: boolean) => void;
+  unlinkStale: (dest: string, target: string) => void;
+  say: (st: string, p: string, t?: string) => void;
+  section: (title: string) => void;
+  addConflict: () => void;
+  shortPath: (p: string) => string;
+  runClaude: (cmds: string[][], verb?: string) => boolean;
+};
 
-/** @param {SetupCtx} ctx */
-export function pstackStep(ctx) {
+export function pstackStep(ctx: SetupCtx) {
   ctx.link(join(HOME, '.agents', 'playbooks', 'bank.md'), join(ROOT, 'prompts', 'pstack', 'bank.md'));
   ctx.unlinkStale(join(HOME, '.agents', 'playbooks', 'orca.md'), join(ROOT, 'prompts', 'pstack', 'orca.md'));
 }
@@ -33,59 +31,60 @@ const claudeConfigDir = () => cfg('paths.claude_config_dir') || join(HOME, '.cla
 const PSTACK_REPO = 'michael-denyer/pstack-claude';
 const PSTACK_MKT = 'pstack-claude';
 const PSTACK_CLAUDE_URL = `https://github.com/${PSTACK_REPO}.git`;
-/** @param {unknown} x */
-const isPstackOcPlugin = x => typeof x === 'string' && /^github:michael-denyer\/pstack-claude(?:$|#)/.test(x);
-/** @param {any} mkt @param {string} ver */
-const isPinnedMarketplace = (mkt, ver) =>
-  mkt?.source?.source === 'git' && mkt?.source?.url === PSTACK_CLAUDE_URL && mkt?.source?.ref === `v${ver}`;
+const isPstackOcPlugin = (x: unknown) => typeof x === 'string' && /^github:michael-denyer\/pstack-claude(?:$|#)/.test(x);
+const isPinnedMarketplace = (mkt: unknown, ver: string) => {
+  if (!isRecord(mkt) || !isRecord(mkt.source)) return false;
+  return mkt.source.source === 'git' && mkt.source.url === PSTACK_CLAUDE_URL && mkt.source.ref === `v${ver}`;
+};
 
-/** @param {string} p */
-function readJsonSafe(p) {
+function readJsonSafe(p: string): unknown {
   try { return JSON.parse(readFileSync(p, 'utf8')); } catch { return null; }
 }
 
-/** @param {string} claudeDir */
-function claudePstackEntry(claudeDir) {
+function claudePstackEntry(claudeDir: string): Record<string, unknown> | null {
   const j = readJsonSafe(join(claudeDir, 'plugins', 'installed_plugins.json'));
-  const list = j?.plugins?.['pstack@pstack-claude'];
-  return Array.isArray(list) ? list.find(x => x?.scope === 'user') || null : null;
+  const plugins = isRecord(j) && isRecord(j.plugins) ? j.plugins : null;
+  const list = plugins ? plugins['pstack@pstack-claude'] : null;
+  if (!Array.isArray(list)) return null;
+  const found = list.find((x: unknown) => isRecord(x) && x.scope === 'user');
+  return isRecord(found) ? found : null;
 }
 
-/** @param {string} claudeDir */
-function claudePstackMarketplace(claudeDir) {
+function claudePstackMarketplace(claudeDir: string): Record<string, unknown> | null {
   const j = readJsonSafe(join(claudeDir, 'plugins', 'known_marketplaces.json'));
-  return j?.[PSTACK_MKT] || null;
+  if (!isRecord(j)) return null;
+  const mkt = j[PSTACK_MKT];
+  return isRecord(mkt) ? mkt : null;
 }
 
-/** @param {string} geminiDir */
-function agyPstackVersion(geminiDir) {
+function agyPstackVersion(geminiDir: string): string {
   for (const rel of ['.antigravity-plugin/plugin.json', 'plugin.json']) {
-    const v = readJsonSafe(join(geminiDir, 'config', 'plugins', 'pstack', rel))?.version;
+    const j = readJsonSafe(join(geminiDir, 'config', 'plugins', 'pstack', rel));
+    const v = isRecord(j) ? j.version : undefined;
     if (v) return String(v).trim();
   }
   return '';
 }
 
-/** @param {string} dir */
-const checkScriptOf = dir => join(dir, 'skills', 'poteto-mode', 'scripts', 'check-playbooks.mjs');
-/** @param {string} dir */
-const hasCheckPlaybooks = dir => Boolean(dir) && existsSync(checkScriptOf(dir));
+const checkScriptOf = (dir: string) => join(dir, 'skills', 'poteto-mode', 'scripts', 'check-playbooks.mjs');
+const hasCheckPlaybooks = (dir: string) => Boolean(dir) && existsSync(checkScriptOf(dir));
 const EXCLUDED_PLUGIN_STATE = new Set(['.in_use', '.git']);
 
-/** @param {string} mktRoot @param {string} mktPlugin @param {string} ver */
-function mktMatchesVer(mktRoot, mktPlugin, ver) {
+function mktMatchesVer(mktRoot: string, mktPlugin: string, ver: string): boolean {
   try { if (readFileSync(join(mktRoot, 'VERSION'), 'utf8').trim() === ver) return true; } catch {}
   for (const rel of ['.antigravity-plugin/plugin.json', '.claude-plugin/plugin.json', 'plugin.json']) {
-    if (String(readJsonSafe(join(mktPlugin, rel))?.version || '').trim() === ver) return true;
+    const j = readJsonSafe(join(mktPlugin, rel));
+    const version = isRecord(j) ? j.version : undefined;
+    if (String(version || '').trim() === ver) return true;
   }
   return false;
 }
 
-/** @param {string} claudeDir @param {string} geminiDir @param {string} ver */
-function findCheckPlaybooks(claudeDir, geminiDir, ver) {
+function findCheckPlaybooks(claudeDir: string, geminiDir: string, ver: string): string {
   const inst = claudePstackEntry(claudeDir);
-  if (inst?.version === ver && inst.installPath && hasCheckPlaybooks(inst.installPath)) {
-    return checkScriptOf(inst.installPath);
+  const installPath = typeof inst?.installPath === 'string' ? inst.installPath : '';
+  if (inst?.version === ver && installPath && hasCheckPlaybooks(installPath)) {
+    return checkScriptOf(installPath);
   }
   const cached = join(claudeDir, 'plugins', 'cache', 'pstack-claude', 'pstack', ver);
   if (hasCheckPlaybooks(cached)) return checkScriptOf(cached);
@@ -94,23 +93,22 @@ function findCheckPlaybooks(claudeDir, geminiDir, ver) {
   return '';
 }
 
-/** @param {string} claudeDir @param {string} ver */
-function localPinnedPstackDir(claudeDir, ver) {
+function localPinnedPstackDir(claudeDir: string, ver: string): string {
   const inst = claudePstackEntry(claudeDir);
   const mkt = claudePstackMarketplace(claudeDir);
-  if (!inst || inst.version !== ver || !inst.installPath || !existsSync(inst.installPath)) return '';
+  const installPath = typeof inst?.installPath === 'string' ? inst.installPath : '';
+  if (!inst || inst.version !== ver || !installPath || !existsSync(installPath)) return '';
   if (mkt && !isPinnedMarketplace(mkt, ver)) return '';
   const mktRoot = join(claudeDir, 'plugins', 'marketplaces', 'pstack-claude');
   const mktPlugin = join(mktRoot, 'plugins', 'pstack');
   if (hasCheckPlaybooks(mktPlugin) && mktMatchesVer(mktRoot, mktPlugin, ver)) return mktPlugin;
-  if (hasCheckPlaybooks(inst.installPath)) return inst.installPath;
+  if (hasCheckPlaybooks(installPath)) return installPath;
   const cached = join(claudeDir, 'plugins', 'cache', 'pstack-claude', 'pstack', ver);
   if (hasCheckPlaybooks(cached)) return cached;
   return '';
 }
 
-/** @param {string} claudeDir @param {string} ver @param {SetupCtx} ctx */
-function preflightPstackSource(claudeDir, ver, ctx) {
+function preflightPstackSource(claudeDir: string, ver: string, ctx: SetupCtx): { pluginDir: string; tmpClone: string; clean: boolean } | null {
   const local = localPinnedPstackDir(claudeDir, ver);
   if (local) return { pluginDir: local, tmpClone: '', clean: false };
   const tmpClone = mkdtempSync(join(tmpdir(), 'pstack-'));
@@ -126,8 +124,7 @@ function preflightPstackSource(claudeDir, ver, ctx) {
   return { pluginDir, tmpClone, clean: true };
 }
 
-/** @param {string} scriptPath @param {SetupCtx} ctx */
-function runCheckPlaybooks(scriptPath, ctx) {
+function runCheckPlaybooks(scriptPath: string, ctx: SetupCtx): boolean {
   const pstackDir = join(ROOT, 'prompts', 'pstack');
   if (ctx.dry) { ctx.say('would run', `node ${ctx.shortPath(scriptPath || 'check-playbooks.mjs')} ${ctx.shortPath(pstackDir)}`); return true; }
   if (!scriptPath || !existsSync(scriptPath)) {
@@ -167,11 +164,11 @@ function runCheckPlaybooks(scriptPath, ctx) {
   }
 }
 
-/** @param {string} claudeDir @param {string} ver @param {SetupCtx} ctx */
-function pstackClaudeStep(claudeDir, ver, ctx) {
+function pstackClaudeStep(claudeDir: string, ver: string, ctx: SetupCtx): boolean {
   const inst = claudePstackEntry(claudeDir);
   const mkt = claudePstackMarketplace(claudeDir);
-  if (inst?.version === ver && inst.installPath && existsSync(inst.installPath) && (!mkt || isPinnedMarketplace(mkt, ver))) {
+  const installPath = typeof inst?.installPath === 'string' ? inst.installPath : '';
+  if (inst?.version === ver && installPath && existsSync(installPath) && (!mkt || isPinnedMarketplace(mkt, ver))) {
     ctx.say('ok', `plugin pstack@${ver}`);
     return true;
   }
@@ -190,7 +187,7 @@ function pstackClaudeStep(claudeDir, ver, ctx) {
     return false;
   }
   const hasMkt = !!mkt || /\bpstack-claude\b/.test(mktList.stdout || '');
-  const cmds = [];
+  const cmds: string[][] = [];
   if (mkt && isPinnedMarketplace(mkt, ver)) {
     if (inst) cmds.push(['plugin', 'marketplace', 'update', PSTACK_MKT], ['plugin', 'update', 'pstack@pstack-claude', '-s', 'user']);
     else cmds.push(['plugin', 'install', 'pstack@pstack-claude', '-s', 'user']);
@@ -201,8 +198,7 @@ function pstackClaudeStep(claudeDir, ver, ctx) {
   return ctx.runClaude(cmds, inst ? 'updated' : 'installed');
 }
 
-/** @param {string} claudeDir @param {string} ver */
-function findAgyPstackSource(claudeDir, ver) {
+function findAgyPstackSource(claudeDir: string, ver: string): string {
   const mktRoot = join(claudeDir, 'plugins', 'marketplaces', 'pstack-claude');
   const mktPlugin = join(mktRoot, 'plugins', 'pstack');
   if (existsSync(mktPlugin) && mktMatchesVer(mktRoot, mktPlugin, ver)) return mktPlugin;
@@ -211,8 +207,7 @@ function findAgyPstackSource(claudeDir, ver) {
   return '';
 }
 
-/** @param {string} srcDir */
-function stageCleanPluginDir(srcDir) {
+function stageCleanPluginDir(srcDir: string): { stageRoot: string; dest: string } {
   const stageRoot = mkdtempSync(join(tmpdir(), 'pstack-agy-'));
   const dest = join(stageRoot, 'pstack');
   cpSync(srcDir, dest, {
@@ -222,15 +217,7 @@ function stageCleanPluginDir(srcDir) {
   return { stageRoot, dest };
 }
 
-/**
- * @param {string} claudeDir
- * @param {string} geminiDir
- * @param {string} ver
- * @param {string} srcDir
- * @param {boolean} isCleanClone
- * @param {SetupCtx} ctx
- */
-function pstackAgyStep(claudeDir, geminiDir, ver, srcDir, isCleanClone, ctx) {
+function pstackAgyStep(claudeDir: string, geminiDir: string, ver: string, srcDir: string, isCleanClone: boolean, ctx: SetupCtx): boolean {
   if (!existsSync(geminiDir)) return true;
   if (agyPstackVersion(geminiDir) === ver) { ctx.say('ok', `agy plugin pstack@${ver}`); return true; }
   const list = spawnSync('agy', ['plugin', 'list', '--json'], { encoding: 'utf8' });
@@ -240,9 +227,9 @@ function pstackAgyStep(claudeDir, geminiDir, ver, srcDir, isCleanClone, ctx) {
     ctx.addConflict();
     return false;
   }
-  let listed = null;
+  let listed: unknown[] | null = null;
   try {
-    const j = JSON.parse(list.stdout || '');
+    const j: unknown = JSON.parse(list.stdout || '');
     if (Array.isArray(j)) listed = j;
   } catch {}
   if (!listed) {
@@ -250,8 +237,8 @@ function pstackAgyStep(claudeDir, geminiDir, ver, srcDir, isCleanClone, ctx) {
     ctx.addConflict();
     return false;
   }
-  const existing = listed.find(p => p?.name === 'pstack' || p?.id === 'pstack');
-  if (existing?.version === ver) { ctx.say('ok', `agy plugin pstack@${ver}`); return true; }
+  const existing = listed.find((p: unknown) => isRecord(p) && (p.name === 'pstack' || p.id === 'pstack'));
+  if (isRecord(existing) && existing.version === ver) { ctx.say('ok', `agy plugin pstack@${ver}`); return true; }
 
   const rawSrc = srcDir || findAgyPstackSource(claudeDir, ver);
   if (ctx.dry) {
@@ -300,8 +287,7 @@ function pstackAgyStep(claudeDir, geminiDir, ver, srcDir, isCleanClone, ctx) {
   }
 }
 
-/** @param {SetupCtx} ctx */
-export function pstackPinStep(ctx) {
+export function pstackPinStep(ctx: SetupCtx): string {
   ctx.section('pstack');
   const probs = versionProblems(ROOT);
   const ver = probs.length ? '' : readPstackVersion(ROOT);
@@ -330,8 +316,7 @@ export function pstackPinStep(ctx) {
   }
 }
 
-/** @param {string} dest @param {string} content @param {SetupCtx} ctx */
-function syncSheet(dest, content, ctx) {
+function syncSheet(dest: string, content: string, ctx: SetupCtx) {
   let st = null;
   try { st = lstatSync(dest); } catch {}
   if (st) {
@@ -349,31 +334,31 @@ function syncSheet(dest, content, ctx) {
   ctx.say('created', dest);
 }
 
-/** @param {string} ocJson @param {string} sheetPath @param {string} pstackRef @param {SetupCtx} ctx */
-function syncOpencodeJson(ocJson, sheetPath, pstackRef, ctx) {
+function syncOpencodeJson(ocJson: string, sheetPath: string, pstackRef: string, ctx: SetupCtx) {
   let st = null;
   try { st = lstatSync(ocJson); } catch {}
   if (!st) return;
   if (st.isSymbolicLink() || !st.isFile()) { ctx.addConflict(); return ctx.say('conflict', ocJson); }
-  let obj;
-  try { obj = JSON.parse(readFileSync(ocJson, 'utf8')); } catch { ctx.addConflict(); return ctx.say('conflict', ocJson); }
-  if (!obj || typeof obj !== 'object' || Array.isArray(obj) ||
-      ('instructions' in obj && !Array.isArray(obj.instructions)) ||
-      ('plugins' in obj && !Array.isArray(obj.plugins))) {
+  let parsed: unknown;
+  try { parsed = JSON.parse(readFileSync(ocJson, 'utf8')); } catch { ctx.addConflict(); return ctx.say('conflict', ocJson); }
+  if (!isRecord(parsed) ||
+      ('instructions' in parsed && !Array.isArray(parsed.instructions)) ||
+      ('plugins' in parsed && !Array.isArray(parsed.plugins))) {
     ctx.addConflict();
     return ctx.say('conflict', ocJson);
   }
+  const obj = parsed;
   let changed = false;
-  const list = obj.instructions || [];
+  const list: unknown[] = Array.isArray(obj.instructions) ? obj.instructions : [];
   if (!list.includes(sheetPath)) {
     obj.instructions = [...list, sheetPath];
     changed = true;
   }
   if (pstackRef) {
-    const plugins = obj.plugins || [];
+    const plugins: unknown[] = Array.isArray(obj.plugins) ? obj.plugins : [];
     if (!plugins.includes(pstackRef)) {
       const replaced = plugins.some(isPstackOcPlugin);
-      const next = [];
+      const next: unknown[] = [];
       let put = false;
       for (const entry of plugins) {
         if (isPstackOcPlugin(entry)) {
@@ -399,24 +384,21 @@ export const claudeRulesSheet = () => join(claudeConfigDir(), 'rules', 'pstack-m
 export const ORCA_PROFILE_SHEET_TARGET = join(HOME, '.claude', 'pstack-models.md');
 export { orcaClaudeProfilesDir };
 
-/** @returns {string[]} */
-export function orcaClaudeProfileHomes() {
+export function orcaClaudeProfileHomes(): string[] {
   const root = orcaClaudeProfilesDir();
   if (!existsSync(root)) return [];
   return readdirSync(root, { withFileTypes: true }).filter(e => e.isDirectory() && statSync(join(root, e.name, 'home'), { throwIfNoEntry: false })?.isDirectory())
     .map(e => join(root, e.name, 'home')).sort();
 }
 
-/** @returns {string[]} */
-function claudeSheetPaths() {
+function claudeSheetPaths(): string[] {
   const configDir = claudeConfigDir();
   const rel = relative(resolve(orcaClaudeProfilesDir()), resolve(configDir));
   const inProfile = !rel.startsWith('..') && rel.split(sep).length === 2 && rel.endsWith(`${sep}home`);
   return inProfile ? [ORCA_PROFILE_SHEET_TARGET] : [join(configDir, 'pstack-models.md')];
 }
 
-/** @returns {Array<{ path: string, content: string }>} the model sheets setup writes on this machine */
-export function pstackSheets() {
+export function pstackSheets(): Array<{ path: string; content: string }> {
   const parsed = parseModels(readFileSync(join(ROOT, PSTACK_MODELS_REL), 'utf8'), readFileSync(join(ROOT, DISPATCH_REL), 'utf8'));
   const sheets = claudeSheetPaths().map(path => ({ path, content: renderSheet(parsed, 'claude') }));
   if (existsSync(opencodeDir())) sheets.push({ path: opencodeSheet(), content: renderSheet(parsed, 'opencode') });
@@ -425,8 +407,7 @@ export function pstackSheets() {
   return sheets;
 }
 
-/** @param {SetupCtx} ctx */
-function syncClaudeRulesLink(ctx) {
+function syncClaudeRulesLink(ctx: SetupCtx) {
   const dest = claudeRulesSheet(), target = PSTACK_RULES_LINK_TARGET;
   let st = null;
   try { st = lstatSync(dest); } catch {}
@@ -443,8 +424,7 @@ function syncClaudeRulesLink(ctx) {
   ctx.say('created', dest, target);
 }
 
-/** @param {string} home @param {SetupCtx} ctx */
-function syncOrcaProfileSheet(home, ctx) {
+function syncOrcaProfileSheet(home: string, ctx: SetupCtx) {
   const dest = join(home, 'pstack-models.md'), target = ORCA_PROFILE_SHEET_TARGET;
   if (!existsSync(target) && !claudeSheetPaths().some(p => resolve(p) === resolve(target))) {
     return ctx.say('skipped', dest, target);
@@ -472,38 +452,32 @@ function syncOrcaProfileSheet(home, ctx) {
   ctx.say('conflict', dest, target);
 }
 
-/** @param {unknown} x @returns {boolean} */
-const isPlainObj = x => !!x && typeof x === 'object' && !Array.isArray(x);
-
 const PSTACK_REF_RE = /("pstack-claude"\s*:\s*\{[\s\S]*?"source"\s*:\s*\{[\s\S]*?"ref"\s*:\s*")((?:[^"\\]|\\.)*)(")/g;
 
-/**
- * @param {string} text
- * @param {string} desired
- * @returns {{ state: 'missing' } | { state: 'conflict' } | { state: 'same' } | { state: 'patched', text: string }}
- */
-function patchPstackRef(text, desired) {
-  let obj;
-  try { obj = JSON.parse(text); } catch { return { state: 'conflict' }; }
-  const extra = isPlainObj(obj) ? obj.extraKnownMarketplaces : null;
+function patchPstackRef(text: string, desired: string): { state: 'missing' } | { state: 'conflict' } | { state: 'same' } | { state: 'patched'; text: string } {
+  let parsed: unknown;
+  try { parsed = JSON.parse(text); } catch { return { state: 'conflict' }; }
+  if (!isRecord(parsed)) return { state: 'conflict' };
+  const extra = parsed.extraKnownMarketplaces;
   if (extra === undefined) return { state: 'missing' };
-  const entry = isPlainObj(extra) ? extra['pstack-claude'] : null;
+  if (!isRecord(extra)) return { state: 'missing' };
+  const entry = extra['pstack-claude'];
   if (entry === undefined) return { state: 'missing' };
-  const source = isPlainObj(entry) ? entry.source : null;
-  if (!isPlainObj(source) || typeof source.ref !== 'string') return { state: 'conflict' };
+  const source = isRecord(entry) ? entry.source : null;
+  if (!isRecord(source) || typeof source.ref !== 'string') return { state: 'conflict' };
   if (source.ref === desired) return { state: 'same' };
   const [m, ...rest] = text.matchAll(PSTACK_REF_RE);
-  if (!m || rest.length) return { state: 'conflict' };
+  if (!m || rest.length || m.index === undefined) return { state: 'conflict' };
   const next = text.slice(0, m.index) + m[1] + desired + m[3] + text.slice(m.index + m[0].length);
-  let nextObj;
+  let nextObj: unknown;
   try { nextObj = JSON.parse(next); } catch { return { state: 'conflict' }; }
-  const expected = { ...obj, extraKnownMarketplaces: { ...extra, 'pstack-claude': { ...entry, source: { ...source, ref: desired } } } };
+  const entryObj = isRecord(entry) ? entry : {};
+  const expected = { ...parsed, extraKnownMarketplaces: { ...extra, 'pstack-claude': { ...entryObj, source: { ...source, ref: desired } } } };
   if (!isDeepStrictEqual(expected, nextObj)) return { state: 'conflict' };
   return { state: 'patched', text: next };
 }
 
-/** @param {string} filePath @param {string} ver @param {SetupCtx} ctx */
-function syncOrcaProfileSettings(filePath, ver, ctx) {
+function syncOrcaProfileSettings(filePath: string, ver: string, ctx: SetupCtx) {
   let st = null;
   try { st = lstatSync(filePath); } catch {}
   if (!st) return;
@@ -519,8 +493,7 @@ function syncOrcaProfileSettings(filePath, ver, ctx) {
   ctx.say('updated', filePath);
 }
 
-/** @param {string} pinnedVer @param {SetupCtx} ctx */
-export function pstackSheetsStep(pinnedVer, ctx) {
+export function pstackSheetsStep(pinnedVer: string, ctx: SetupCtx) {
   for (const { path, content } of pstackSheets()) syncSheet(path, content, ctx);
   syncClaudeRulesLink(ctx);
   for (const home of orcaClaudeProfileHomes()) {

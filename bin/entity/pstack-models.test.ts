@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { ROOT } from '../infra/roots.ts';
-import { tmp, put } from '../testkit.mjs';
+import { tmp, put } from '../testkit.ts';
 import { parseModels, renderSheet, modelNames, registryProblems, readPstackVersion, versionProblems, DISPATCH_REL, PSTACK_MODELS_REL, PSTACK_VERSION_REL } from './pstack-models.ts';
 
 const realText = () => readFileSync(join(ROOT, PSTACK_MODELS_REL), 'utf8');
@@ -302,7 +302,7 @@ test('registryProblems: accepts opencode #level entries, reports unknown level, 
   const d = tmp();
   put(d, 'prompts/agents/a.md', 'x\n');
   put(d, 'prompts/protocol/dispatch.md', `## Roles\n| role | file |\n| --- | --- |\n| implementer | prompts/agents/a.md |\n${PRESETS_SEC}\n`);
-  const models = (...rows) => [
+  const models = (...rows: string[]) => [
     '## Models', '| pstack role | claude | opencode | agy |', '| --- | --- | --- | --- |',
     ...rows,
     EFFORT_SEC, '',

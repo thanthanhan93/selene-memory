@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { tmp, put, mkrepo, g, mkbank, spawnBank } from '../../testkit.mjs';
+import { tmp, put, mkrepo, g, mkbank, spawnBank } from '../../testkit.ts';
 import { today as localToday } from '../../infra/time.ts';
 import { readActions } from '../../entity/action-ledger.ts';
 import { linkText } from '../../entity/backlog.ts';
@@ -23,12 +23,10 @@ function mkBin() {
   return bin;
 }
 
-/** @param {string} bank @param {string} cwd @param {string} bin @param {string[]} args @param {Record<string, string>} [extra] */
-const runB = (bank, cwd, bin, args, extra = {}) =>
+const runB = (bank: string, cwd: string, bin: string, args: string[], extra: Record<string, string> = {}) =>
   spawnBank(args, { cwd, env: { ...process.env, MEMORY_BANK: bank, PATH: `${bin}:${process.env.PATH}`, ...extra } });
 
-/** @param {string} repo */
-function addOrigin(repo) {
+function addOrigin(repo: string) {
   const remote = join(tmp(), 'remote.git');
   mkdirSync(remote);
   g(remote, 'init', '-q', '--bare', '-b', 'main');
@@ -44,7 +42,7 @@ test('end to end: add, start, verbs, open PR sync, merged PR sync to done with l
   const bin = mkBin();
   const ghLog = join(tmp(), 'gh.log');
   const base = { GH_LOG: ghLog };
-  const run = (...args) => runB(bank, repo, bin, ['backlog', ...args], base);
+  const run = (...args: string[]) => runB(bank, repo, bin, ['backlog', ...args], base);
 
   const add = run('add', 'Ship ledger', '--kind', 'feat', '--id', 'ticket-one', '--intent', 'ticket goes end to end');
   assert.equal(add.status, 0, add.stderr);
@@ -138,6 +136,7 @@ test('end to end: add, start, verbs, open PR sync, merged PR sync to done with l
     ['merge', 'ticket-one'],
   ]);
   const mergeRow = rows.at(-1);
+  assert.ok(mergeRow);
   assert.equal(mergeRow.branch, 'ticket-one');
   assert.equal(mergeRow.detail, `PR 7 merged ${mergedDate}`);
 });
@@ -146,7 +145,7 @@ test('claim: refused in main checkout, succeeds from a linked worktree, warns on
   const bank = mkbank();
   const repo = mkrepo('claim-proj', 'main');
   const bin = mkBin();
-  const run = (cwd, ...args) => runB(bank, cwd, bin, ['backlog', ...args]);
+  const run = (cwd: string, ...args: string[]) => runB(bank, cwd, bin, ['backlog', ...args]);
   assert.equal(run(repo, 'add', 'Claim one', '--kind', 'feat', '--id', 'claim-one', '--intent', 'claim works').status, 0);
   assert.equal(run(repo, 'add', 'Claim two', '--kind', 'feat', '--id', 'claim-two', '--intent', 'claim works').status, 0);
 
@@ -184,7 +183,7 @@ test('release and drop: own branch succeeds, another branch refused unless --for
   const bank = mkbank();
   const repo = mkrepo('drop-proj', 'main');
   const bin = mkBin();
-  const run = (cwd, ...args) => runB(bank, cwd, bin, ['backlog', ...args]);
+  const run = (cwd: string, ...args: string[]) => runB(bank, cwd, bin, ['backlog', ...args]);
   assert.equal(run(repo, 'add', 'Drop one', '--kind', 'chore', '--id', 'drop-one', '--intent', 'releases').status, 0);
   const wt = join(repo, '.worktrees', 'drop-one');
   g(repo, 'worktree', 'add', '-q', wt, '-b', 'drop-one');
@@ -218,7 +217,7 @@ test('done by hand: evidence required, taken link and open children refused, chi
   const bank = mkbank();
   const repo = mkrepo('done-proj', 'main');
   const bin = mkBin();
-  const run = (...args) => runB(bank, repo, bin, ['backlog', ...args]);
+  const run = (...args: string[]) => runB(bank, repo, bin, ['backlog', ...args]);
   assert.equal(run('add', 'Parent item', '--kind', 'feat', '--id', 'parent-item', '--intent', 'parent goal').status, 0);
   assert.equal(run('add', 'Child item', '--kind', 'fix', '--id', 'child-item', '--parent', 'parent-item', '--intent', 'child goal').status, 0);
   const parentTxt = readFileSync(join(bank, 'work/done-proj/backlog/parent-item.md'), 'utf8');
@@ -258,7 +257,7 @@ test('todo: add, replace and done on open lines; bad index exits 2; tags add and
   const bank = mkbank();
   const repo = mkrepo('todo-proj', 'main');
   const bin = mkBin();
-  const run = (...args) => runB(bank, repo, bin, ['backlog', ...args]);
+  const run = (...args: string[]) => runB(bank, repo, bin, ['backlog', ...args]);
   assert.equal(run('add', 'Todo item', '--kind', 'feat', '--id', 'todo-item', '--intent', 'has todos').status, 0);
   const file = join(bank, 'work/todo-proj/backlog/todo-item.md');
 
@@ -312,7 +311,7 @@ test('todo: replacing a line keeps its indented attached body line, unknown fron
   const bank = mkbank();
   const repo = mkrepo('todo-proj', 'main');
   const bin = mkBin();
-  const run = (...args) => runB(bank, repo, bin, ['backlog', ...args]);
+  const run = (...args: string[]) => runB(bank, repo, bin, ['backlog', ...args]);
   const file = join(bank, 'work/todo-proj/backlog/attached-item.md');
   put(bank, 'work/todo-proj/backlog/attached-item.md', [
     '---',
@@ -418,7 +417,7 @@ test('error exit codes: bad input, missing intent, blocked without comment, done
   const bank = mkbank();
   const repo = mkrepo('err-proj', 'main');
   const bin = mkBin();
-  const run = (...args) => runB(bank, repo, bin, ['backlog', ...args]);
+  const run = (...args: string[]) => runB(bank, repo, bin, ['backlog', ...args]);
 
   const badKind = run('add', 'Bad kind', '--kind', 'nope');
   assert.equal(badKind.status, 2);
@@ -486,7 +485,7 @@ test('add --parent: resolves a key or full id for open and done parents; unknown
   const bank = mkbank();
   const repo = mkrepo('add-parent-proj', 'main');
   const bin = mkBin();
-  const run = (...args) => runB(bank, repo, bin, ['backlog', ...args]);
+  const run = (...args: string[]) => runB(bank, repo, bin, ['backlog', ...args]);
   const bd = join(bank, 'work/add-parent-proj/backlog');
 
   assert.equal(run('add', 'Open parent', '--kind', 'feat', '--id', 'open-parent', '--intent', 'parent goal').status, 0);
@@ -537,9 +536,9 @@ test('status --parent: sets, replaces and removes the parent without changing la
   const bank = mkbank();
   const repo = mkrepo('status-parent-proj', 'main');
   const bin = mkBin();
-  const run = (...args) => runB(bank, repo, bin, ['backlog', ...args]);
+  const run = (...args: string[]) => runB(bank, repo, bin, ['backlog', ...args]);
   const bd = join(bank, 'work/status-parent-proj/backlog');
-  const stripTouched = (/** @type {string} */ text) => text.split('\n').filter(l => !l.startsWith('touched:')).join('\n');
+  const stripTouched = (text: string) => text.split('\n').filter(l => !l.startsWith('touched:')).join('\n');
 
   assert.equal(run('add', 'Parent a', '--kind', 'feat', '--id', 'parent-a', '--intent', 'a goal').status, 0);
   assert.equal(run('add', 'Parent b', '--kind', 'feat', '--id', 'parent-b', '--intent', 'b goal').status, 0);
@@ -595,7 +594,7 @@ test('status --parent: refuses self, descendant and unknown parents with the tic
   const bank = mkbank();
   const repo = mkrepo('cycle-parent-proj', 'main');
   const bin = mkBin();
-  const run = (...args) => runB(bank, repo, bin, ['backlog', ...args]);
+  const run = (...args: string[]) => runB(bank, repo, bin, ['backlog', ...args]);
   const bd = join(bank, 'work/cycle-parent-proj/backlog');
 
   assert.equal(run('add', 'Top item', '--kind', 'feat', '--id', 'top-item', '--intent', 'top goal').status, 0);
@@ -630,7 +629,7 @@ test('status --parent: children rules hold after a later parent change, and a co
   const bank = mkbank();
   const repo = mkrepo('children-parent-proj', 'main');
   const bin = mkBin();
-  const run = (...args) => runB(bank, repo, bin, ['backlog', ...args]);
+  const run = (...args: string[]) => runB(bank, repo, bin, ['backlog', ...args]);
   const bd = join(bank, 'work/children-parent-proj/backlog');
 
   assert.equal(run('add', 'Group parent', '--kind', 'feat', '--id', 'group-parent', '--intent', 'group goal').status, 0);
@@ -662,7 +661,7 @@ test('strict flag validation: unknown flags and --flag=value exit 2 without muta
   const bank = mkbank();
   const repo = mkrepo('flag-proj', 'main');
   const bin = mkBin();
-  const run = (...args) => runB(bank, repo, bin, ['backlog', ...args]);
+  const run = (...args: string[]) => runB(bank, repo, bin, ['backlog', ...args]);
   const bd = join(bank, 'work/flag-proj/backlog');
 
   assert.equal(run('add', 'Keep me', '--kind', 'feat', '--id', 'keep-me', '--intent', 'stays').status, 0);
@@ -690,7 +689,7 @@ test('waits-on resolves keys on add, status, and blocks start on stored key', ()
   const bank = mkbank();
   const repo = mkrepo('wait-key-proj', 'main');
   const bin = mkBin();
-  const run = (...args) => runB(bank, repo, bin, ['backlog', ...args]);
+  const run = (...args: string[]) => runB(bank, repo, bin, ['backlog', ...args]);
   const bd = join(bank, 'work/wait-key-proj/backlog');
 
   assert.equal(run('add', 'Blocker', '--kind', 'feat', '--id', 'blocker-item', '--intent', 'first').status, 0);
@@ -725,7 +724,7 @@ test('keys are never reused after drop, and drop refuses open children unless --
   const bank = mkbank();
   const repo = mkrepo('key-reuse-proj', 'main');
   const bin = mkBin();
-  const run = (...args) => runB(bank, repo, bin, ['backlog', ...args]);
+  const run = (...args: string[]) => runB(bank, repo, bin, ['backlog', ...args]);
   const bd = join(bank, 'work/key-reuse-proj/backlog');
 
   assert.equal(run('add', 'First', '--kind', 'feat', '--id', 'first-item', '--intent', 'one').status, 0);

@@ -6,13 +6,13 @@ import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { buildTestEnv } from './test-run.ts';
-import { mkrepo, put, spawnBank, tmp } from '../bin/testkit.mjs';
-import { TEST_ORCA_TIMEOUT_MS } from '../bin/testkit/env.mjs';
+import { mkrepo, put, spawnBank, tmp } from '../bin/testkit.ts';
+import { TEST_ORCA_TIMEOUT_MS } from '../bin/testkit/env.ts';
 import { cfgDefault } from '../bin/infra/config.ts';
 import { callerConfig, claudeEnv, run, seedPinnedPstack } from '../bin/feature/setup/setup-helpers.ts';
 
 const RUNNER = fileURLToPath(new URL('./test-run.ts', import.meta.url));
-const ENV_MODULE = fileURLToPath(new URL('../bin/testkit/env.mjs', import.meta.url));
+const ENV_MODULE = fileURLToPath(new URL('../bin/testkit/env.ts', import.meta.url));
 
 test('buildTestEnv sets temp HOME and MEMORY_BANK, sets the test orca timeout, and drops other inherited BANK_* and ORCA_* vars', () => {
   const home = join(tmpdir(), 'test-run-home-x');
@@ -57,7 +57,7 @@ test('a caller HOME holding group-memory state.json on does not change context o
   put(bank, 'me.md', '## Replies\n- ME_REPLY\n\n## Before acting\n- ME_WORK\n');
   put(bank, 'groups/cds/group.json', JSON.stringify({ repos: [repo], bots: [] }));
   put(bank, 'groups/cds/guide.md', '## Guide\n- GUIDE_LINE\n');
-  const runWith = (caller) => {
+  const runWith = (caller: string) => {
     const home = tmp('run-home-');
     const env = buildTestEnv({ baseEnv: { ...process.env, HOME: caller, BANK_FOO: '1', ORCA_TERMINAL_HANDLE: 'term_x' }, home, bank });
     const r = spawnBank(['context', 'glossary'], { env, cwd: repo });
@@ -89,7 +89,7 @@ test('test runner passes tests, propagates failure exit code, and removes its te
   mkdirSync(join(repo, 'tools'), { recursive: true });
   mkdirSync(join(repo, 'bin/testkit'), { recursive: true });
   copyFileSync(RUNNER, join(repo, 'tools/test-run.ts'));
-  copyFileSync(ENV_MODULE, join(repo, 'bin/testkit/env.mjs'));
+  copyFileSync(ENV_MODULE, join(repo, 'bin/testkit/env.ts'));
   const out = join(repo, 'child-env.json');
   writeFileSync(join(repo, 'bin/ok.test.mjs'), [
     "import { test } from 'node:test';",
@@ -120,7 +120,7 @@ test('test runner discovers and runs *.test.ts files', () => {
   mkdirSync(join(repo, 'tools'), { recursive: true });
   mkdirSync(join(repo, 'bin/testkit'), { recursive: true });
   copyFileSync(RUNNER, join(repo, 'tools/test-run.ts'));
-  copyFileSync(ENV_MODULE, join(repo, 'bin/testkit/env.mjs'));
+  copyFileSync(ENV_MODULE, join(repo, 'bin/testkit/env.ts'));
   const out = join(repo, 'ts-ran.txt');
   writeFileSync(join(repo, 'bin/only.test.ts'), [
     "import { test } from 'node:test';",

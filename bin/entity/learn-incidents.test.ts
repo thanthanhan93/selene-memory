@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdirSync, statSync } from 'node:fs';
 import { join } from 'node:path';
-import { tmp } from '../testkit.mjs';
+import { tmp } from '../testkit.ts';
 import {
   INCIDENT_VERSION,
   INCIDENT_KINDS,

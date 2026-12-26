@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, readlinkSync, realpathSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
-import { snapshotTree } from '../../testkit.mjs';
+import { snapshotTree } from '../../testkit.ts';
 import { ROOT_DIR, claudeEnv, run, seedAgyPstack, seedPinnedPstack, tmp } from './setup-helpers.ts';
 
 const OLD_FILES = [
@@ -35,11 +35,9 @@ function oldFramework() {
   return root;
 }
 
-/** @param {string} home @param {string} old @param {string} bank */
-function seedOldHome(home, old, bank) {
+function seedOldHome(home: string, old: string, bank: string) {
   mkdirSync(join(bank, 'rules/global'), { recursive: true });
-  /** @type {Array<[string, string]>} */
-  const links = [
+  const links: Array<[string, string]> = [
     [join(home, '.config/luna-bank/framework'), old],
     [join(home, '.local/bin/bank'), join(old, 'bin/bank.mjs')],
     [join(home, '.claude/CLAUDE.md'), join(old, 'prompts/global/CLAUDE.md')],
@@ -100,8 +98,7 @@ test('new setup takes over old-system links, removes old links this repo does no
   const r = run(claudeEnv(home, { bank }), 'setup');
   assert.equal(r.status, 0, r.stdout + r.stderr);
 
-  /** @type {Array<[string, string]>} */
-  const live = [
+  const live: Array<[string, string]> = [
     [join(home, '.config/luna-bank/framework'), ROOT_DIR],
     [join(home, '.local/bin/bank'), join(ROOT_DIR, 'bin/bank.ts')],
     [join(home, '.claude/CLAUDE.md'), join(ROOT_DIR, 'prompts/global/CLAUDE.md')],
@@ -117,8 +114,7 @@ test('new setup takes over old-system links, removes old links this repo does no
   ];
   for (const [p, target] of live) assert.equal(realpathSync(p), realpathSync(target), p);
 
-  /** @type {string[]} */
-  const removed = [
+  const removed: string[] = [
     join(home, '.claude/skills/curate'),
     join(home, '.claude/skills/audit-knowledge'),
     join(home, '.claude/agents/curate-extractor.md'),
@@ -185,8 +181,7 @@ test('uninstall removes only what this repo owns, reverts config, and preserves 
   const r = run(env, 'uninstall');
   assert.equal(r.status, 0, r.stdout + r.stderr);
 
-  /** @type {string[]} */
-  const gone = [
+  const gone: string[] = [
     join(home, '.local/bin/bank'),
     join(home, '.config/luna-bank/framework'),
     join(home, '.config/luna-bank/bank'),
@@ -232,8 +227,7 @@ test('uninstall keeps user-created symlinks into this repo and removes the links
   const setup = run(env, 'setup');
   assert.equal(setup.status, 0, setup.stdout + setup.stderr);
 
-  /** @type {Array<[string, string]>} */
-  const userLinks = [
+  const userLinks: Array<[string, string]> = [
     [join(home, '.claude/skills/my-handoff-copy'), join(ROOT_DIR, 'prompts/commands/handoff')],
     [join(home, '.claude/skills/utility'), join(ROOT_DIR, 'prompts/skills/utility')],
     [join(home, '.claude/agents/reviewer.md'), join(ROOT_DIR, 'prompts/agents/reviewer.md')],

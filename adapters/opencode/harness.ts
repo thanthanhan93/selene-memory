@@ -1,20 +1,34 @@
 import { existsSync, readFileSync } from 'node:fs';
 
-const fxCache = new Map();
-export const fx = kind => {
+type JsonObject = Record<string, unknown>;
+const isRecord = (v: unknown): v is JsonObject => typeof v === 'object' && v !== null && !Array.isArray(v);
+const asRecord = (v: unknown): JsonObject => (isRecord(v) ? v : {});
+
+const fxCache = new Map<string, JsonObject>();
+export const fx = (kind: string): JsonObject => {
   let v = fxCache.get(kind);
   if (!v) {
-    const raw = JSON.parse(readFileSync(new URL(`./fixtures/${kind}.json`, import.meta.url), 'utf8'));
-    v = raw && typeof raw === 'object' && Object.hasOwn(raw, 'data') ? raw.data : raw;
+    const raw: unknown = JSON.parse(readFileSync(new URL(`./fixtures/${kind}.json`, import.meta.url), 'utf8'));
+    const rec = asRecord(raw);
+    v = Object.hasOwn(rec, 'data') && isRecord(rec.data) ? rec.data : rec;
     fxCache.set(kind, v);
   }
   return structuredClone(v);
 };
 
-export const REC_SID = fx('hook.context').sessionID;
+const hookContextFx = fx('hook.context');
+export const REC_SID: string = typeof hookContextFx.sessionID === 'string' ? hookContextFx.sessionID : '';
 
-const makeSubscribe = subs => ({ signal }: { signal?: AbortSignal } = {}) => {
-  const sub = { q: [], wake: null, signal, waiting: false, done: false };
+interface Sub {
+  q: unknown[];
+  wake: (() => void) | null;
+  signal?: AbortSignal;
+  waiting: boolean;
+  done: boolean;
+}
+
+const makeSubscribe = (subs: Sub[]) => ({ signal }: { signal?: AbortSignal } = {}) => {
+  const sub: Sub = { q: [], wake: null, signal, waiting: false, done: false };
   subs.push(sub);
   if (signal) {
     if (signal.aborted) {
@@ -33,7 +47,7 @@ const makeSubscribe = subs => ({ signal }: { signal?: AbortSignal } = {}) => {
             yield sub.q.shift();
           }
           if (sub.signal?.aborted) return;
-          await new Promise(f => { sub.waiting = true; sub.wake = f; });
+          await new Promise<void>(f => { sub.waiting = true; sub.wake = f; });
           sub.waiting = false;
         }
       } finally {
@@ -44,17 +58,18 @@ const makeSubscribe = subs => ({ signal }: { signal?: AbortSignal } = {}) => {
   };
 };
 
-export const ev = (type, sessionID, data = {}) => {
+export const ev = (type: string, sessionID: string, data: JsonObject = {}): JsonObject => {
   const rec = existsSync(new URL(`./fixtures/event.${type}.json`, import.meta.url)) ? fx(`event.${type}`) : fx('event.session.execution.started');
-  return { ...rec, type, data: { ...rec.data, sessionID, ...data } };
+  return { ...rec, type, data: { ...asRecord(rec.data), sessionID, ...data } };
 };
 
-export async function withEnv(patch, fn) {
+export async function withEnv<T>(patch: Record<string, string | undefined>, fn: () => Promise<T> | T): Promise<T> {
   const prev: Record<string, string | undefined> = {};
   for (const k of Object.keys(patch)) {
     prev[k] = process.env[k];
-    if (patch[k] === undefined) delete process.env[k];
-    else process.env[k] = patch[k];
+    const v = patch[k];
+    if (v === undefined) delete process.env[k];
+    else process.env[k] = v;
   }
   try { return await fn(); }
   finally {
@@ -65,19 +80,28 @@ export async function withEnv(patch, fn) {
   }
 }
 
-export async function pollUntil(pred, { timeoutMs = Number(process.env.BANK_TEST_WAIT_MS) || 10000, intervalMs = Number(process.env.BANK_TEST_POLL_MS) || 10 } = {}) {
+export async function pollUntil<T>(pred: () => Promise<T | null | undefined> | T | null | undefined, { timeoutMs = Number(process.env.BANK_TEST_WAIT_MS) || 10000, intervalMs = Number(process.env.BANK_TEST_POLL_MS) || 10 }: { timeoutMs?: number; intervalMs?: number } = {}): Promise<T | null | undefined> {
   for (const end = Date.now() + timeoutMs; Date.now() < end;) {
     const v = await pred();
     if (v) return v;
-    await new Promise(f => setTimeout(f, intervalMs));
+    await new Promise<void>(f => setTimeout(f, intervalMs));
   }
   return await pred();
 }
 
-export function makeCtx({ directory, get, context, subs = [] }: any = {}) {
-  const hooks: Record<string, any> = {}, tools: Record<string, any> = {}, perms: Record<string, any> = {};
+type Hook = (e: JsonObject) => unknown;
+
+interface CtxOptions {
+  directory?: string;
+  get?: () => Promise<unknown>;
+  context?: () => Promise<unknown>;
+  subs?: Sub[];
+}
+
+export function makeCtx({ directory, get, context, subs = [] }: CtxOptions = {}) {
+  const hooks: Record<string, Hook> = {}, tools: Record<string, Hook> = {}, perms: Record<string, Hook> = {};
   const subscribe = makeSubscribe(subs);
-  const emit = e => {
+  const emit = (e: unknown) => {
     for (const sub of subs) {
       if (sub.done) continue;
       sub.q.push(e);
@@ -88,32 +112,36 @@ export function makeCtx({ directory, get, context, subs = [] }: any = {}) {
   const ctx = {
     location: { directory },
     session: {
-      hook: (n, f) => { hooks[n] = f; },
+      hook: (n: string, f: Hook) => { hooks[n] = f; },
       get: get ?? (async () => ({ ...fx('session.get'), location: { directory } })),
       context: context ?? (async () => fx('session.context')),
     },
-    tool: { hook: (n, f) => { tools[n] = f; } },
-    permission: { hook: (n, f) => { perms[n] = f; } },
+    tool: { hook: (n: string, f: Hook) => { tools[n] = f; } },
+    permission: { hook: (n: string, f: Hook) => { perms[n] = f; } },
     event: { subscribe },
   };
   return { ctx, hooks, tools, perms, emit, subs };
 }
 
-export async function loadPlugin(opts: any = {}) {
+export async function loadPlugin(opts: CtxOptions & { url?: string } = {}) {
   const { url = './bank.js', ...ctxOpts } = opts;
-  const { default: plugin } = await import(url);
+  const mod: unknown = await import(url);
+  const plugin = asRecord(asRecord(mod).default);
+  const setup = plugin.setup;
+  if (typeof setup !== 'function') throw new Error('plugin has no setup');
   const h = makeCtx(ctxOpts);
-  const dispose = await plugin.setup(h.ctx);
+  const dispose = await setup(h.ctx);
   return { ...h, dispose };
 }
 
-export async function contextText(p, sid) {
-  const e = { sessionID: sid, system: [] };
+export async function contextText(p: { hooks: Record<string, Hook> }, sid: string): Promise<string> {
+  const e = { sessionID: sid, system: [] as Array<{ type: string; text: string }> };
   await p.hooks.context(e);
   return e.system.map(x => x.text).join('\n');
 }
 
-export const afterTool = (p, tool, input, extra = {}, sid = REC_SID) => {
+export const afterTool = async (p: { tools: Record<string, Hook> }, tool: string, input: unknown, extra: JsonObject = {}, sid = REC_SID) => {
   const e = { tool, sessionID: sid, input, status: 'completed', result: { content: [{ type: 'text', text: 'out' }] }, ...extra };
-  return p.tools['execute.after'](e).then(() => e);
+  await p.tools['execute.after'](e);
+  return e;
 };

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { tmp } from '../../testkit.mjs';
+import { tmp } from '../../testkit.ts';
 import { readdirSync } from 'node:fs';
 import { DISPATCH_TIMEOUT_MS, unclaimed, claim, withDeadline } from './guard-limits.ts';
 
@@ -18,8 +18,7 @@ test('DISPATCH_TIMEOUT_MS: default 4000 (below the adapter 5000), env BANK_GUARD
 
 test('unclaimed and claim: a notice stays unclaimed until claimed, per session and key', () => {
   const dir = tmp();
-  /** @param {unknown} s @param {unknown} g */
-  const once = (s, g) => { const u = unclaimed(s, g); claim(s, g); return u; };
+  const once = (s: unknown, g: unknown) => { const u = unclaimed(s, g); claim(s, g); return u; };
   withEnv({ TMPDIR: dir }, () => {
     assert.equal(unclaimed('s', 'g'), true);
     assert.equal(unclaimed('s', 'g'), true);

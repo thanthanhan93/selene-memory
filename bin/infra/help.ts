@@ -19,6 +19,12 @@ interface FlagHelp {
   description: string;
 }
 
+export interface CommandEntry {
+  needsBank?: boolean | number;
+  stdin?: boolean;
+  run(args: string[], ctx: { rawStdin?: string }): unknown;
+}
+
 export interface CommandHelp {
   name: string;
   section: string;
@@ -27,7 +33,7 @@ export interface CommandHelp {
   subcommands?: SubcommandHelp[];
   flags?: FlagHelp[];
   examples: string[];
-  load: () => Promise<{ default?: unknown }>;
+  load: () => Promise<{ default: CommandEntry }>;
 }
 
 const helpHint = (name: string) => `; run "bank ${name} --help"`;

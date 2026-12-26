@@ -4,7 +4,7 @@ import { basename, join, resolve, sep } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { BANK, HOME, CFG, ROOT } from '../../infra/roots.ts';
 import { cfg } from '../../infra/config.ts';
-import { tryJson } from '../../infra/util.ts';
+import { isRecord, tryJson } from '../../infra/util.ts';
 import { AGY_HOOK_KEY, agyHooksFile } from '../../entity/agy-hooks.ts';
 import { GENERATED_LINE } from '../../entity/pstack-models.ts';
 import { discoverManagedBots, orcaBotsDir } from '../../entity/bot.ts';
@@ -19,22 +19,18 @@ const PSTACK_OC_PLUGIN_RE = /^github:michael-denyer\/pstack-claude(?:$|#)/;
 let dryMode = false;
 let failures = 0;
 
-/** @param {string} st @param {string} p */
-const say = (st, p) => console.log(`${st} ${p}`);
+const say = (st: string, p: string) => console.log(`${st} ${p}`);
 
-/** @param {string} verb @param {string} path @param {unknown} e */
-function failRemove(verb, path, e) {
+function failRemove(verb: string, path: string, e: unknown) {
   failures++;
-  console.error(`bank uninstall: failed to ${verb} ${path}: ${/** @type {Error} */ (e).message}`);
+  console.error(`bank uninstall: failed to ${verb} ${path}: ${(e as Error).message}`);
 }
 
-/** @param {string} path */
-function linkText(path) {
+function linkText(path: string) {
   try { return readlinkSync(path); } catch { return ''; }
 }
 
-/** @param {string} path @param {string | string[] | undefined} target */
-function removeLink(path, target) {
+function removeLink(path: string, target: string | string[] | undefined) {
   let st = null;
   try { st = lstatSync(path); } catch {}
   if (!st) return;
@@ -49,8 +45,7 @@ function removeLink(path, target) {
   }
 }
 
-/** @param {string} dir @param {Map<string, string>} links @param {(target: string) => string} nameOf */
-function removeLinksIn(dir, links, nameOf) {
+function removeLinksIn(dir: string, links: Map<string, string>, nameOf: (target: string) => string) {
   if (!existsSync(dir)) return;
   for (const name of readdirSync(dir)) {
     const path = join(dir, name), text = linkText(path);
@@ -59,21 +54,19 @@ function removeLinksIn(dir, links, nameOf) {
   }
 }
 
-/** @param {string} dir */
-const removeSkillLinks = dir => removeLinksIn(dir, new Map(frameworkSkills()), basename);
+const removeSkillLinks = (dir: string) => removeLinksIn(dir, new Map(frameworkSkills()), basename);
 
 function removeClaudeLinks() {
   for (const dir of new Set([skillsHome(), join(HOME, '.claude', 'skills')])) removeSkillLinks(dir);
 }
 
-/** @param {string} oc */
-function removeOpencodeCliPlugin(oc) {
+function removeOpencodeCliPlugin(oc: string) {
   const file = join(oc, 'cli.json');
   const cfg = tryJson(file);
-  if (!cfg || typeof cfg !== 'object' || Array.isArray(cfg) || !Array.isArray(cfg.plugins)) return;
+  if (!isRecord(cfg) || !Array.isArray(cfg.plugins)) return;
   if (!cfg.plugins.includes(OPENCODE_SESSION_HANDLE_PLUGIN)) return;
   if (dryMode) return say('would remove', `${file} ${OPENCODE_SESSION_HANDLE_PLUGIN}`);
-  cfg.plugins = cfg.plugins.filter((/** @type {unknown} */ p) => p !== OPENCODE_SESSION_HANDLE_PLUGIN);
+  cfg.plugins = cfg.plugins.filter((p: unknown) => p !== OPENCODE_SESSION_HANDLE_PLUGIN);
   try {
     writeFileSync(file, JSON.stringify(cfg, null, 2) + '\n');
     say('removed', `${file} ${OPENCODE_SESSION_HANDLE_PLUGIN}`);
@@ -95,7 +88,7 @@ function removeOpencodeLinks() {
 function removeAgyHooks() {
   const file = agyHooksFile(HOME);
   const hooks = tryJson(file);
-  if (!hooks || typeof hooks !== 'object' || Array.isArray(hooks) || !Object.hasOwn(hooks, AGY_HOOK_KEY)) return;
+  if (!isRecord(hooks) || !Object.hasOwn(hooks, AGY_HOOK_KEY)) return;
   if (dryMode) return say('would remove', `${file} ${AGY_HOOK_KEY}`);
   delete hooks[AGY_HOOK_KEY];
   try {
@@ -112,8 +105,7 @@ function removeGlobalInstructionLinks() {
   removeLink(join(HOME, '.gemini', 'GEMINI.md'), target);
 }
 
-/** @param {string} path @returns {boolean} true when the sheet is (or would be) gone */
-function removeSheet(path) {
+function removeSheet(path: string): boolean {
   let st = null;
   try { st = lstatSync(path); } catch {}
   if (!st) return true;
@@ -134,10 +126,13 @@ function removeSheet(path) {
 function removeOpencodeSheetInstruction() {
   const file = opencodeJson(), sheet = opencodeSheet();
   const obj = tryJson(file);
-  if (!obj || typeof obj !== 'object' || Array.isArray(obj) || !Array.isArray(obj.instructions) || !obj.instructions.includes(sheet)) return;
+  if (!isRecord(obj)) return;
+  const instructions = Array.isArray(obj.instructions) ? obj.instructions : null;
+  if (!instructions || !instructions.includes(sheet)) return;
   if (dryMode) return say('would remove', `${file} ${sheet}`);
-  obj.instructions = obj.instructions.filter((/** @type {unknown} */ p) => p !== sheet);
-  if (!obj.instructions.length) delete obj.instructions;
+  const next = instructions.filter((p: unknown) => p !== sheet);
+  if (next.length) obj.instructions = next;
+  else delete obj.instructions;
   try {
     writeFileSync(file, JSON.stringify(obj, null, 2) + '\n');
     say('removed', `${file} ${sheet}`);
@@ -170,13 +165,16 @@ function removePluginSource() {
 function reportKeptPstack() {
   const claudeDir = cfg('paths.claude_config_dir') || join(HOME, '.claude');
   const installed = tryJson(join(claudeDir, 'plugins', 'installed_plugins.json'));
-  const pstackEntries = installed?.plugins?.['pstack@pstack-claude'];
+  const installedPlugins = isRecord(installed) && isRecord(installed.plugins) ? installed.plugins : null;
+  const pstackEntries = installedPlugins ? installedPlugins['pstack@pstack-claude'] : null;
   if (Array.isArray(pstackEntries) && pstackEntries.length) {
-    const ver = pstackEntries.find(x => x?.scope === 'user')?.version || pstackEntries[0]?.version || '';
+    const userEntry = pstackEntries.find((x: unknown) => isRecord(x) && x.scope === 'user');
+    const first = pstackEntries[0];
+    const ver = (isRecord(userEntry) && userEntry.version) || (isRecord(first) && first.version) || '';
     say('kept', ver ? `pstack plugin (claude): pstack@pstack-claude ${ver}` : 'pstack plugin (claude): pstack@pstack-claude');
   }
   const mkts = tryJson(join(claudeDir, 'plugins', 'known_marketplaces.json'));
-  if (mkts?.['pstack-claude']) {
+  if (isRecord(mkts) && mkts['pstack-claude']) {
     say('kept', 'pstack marketplace (claude): pstack-claude');
   }
   const agyPstack = join(HOME, '.gemini', 'config', 'plugins', 'pstack');
@@ -185,8 +183,8 @@ function reportKeptPstack() {
   }
   const ocFile = opencodeJson();
   const ocCfg = tryJson(ocFile);
-  const ocPstack = Array.isArray(ocCfg?.plugins)
-    ? ocCfg.plugins.filter((/** @type {unknown} */ x) => typeof x === 'string' && PSTACK_OC_PLUGIN_RE.test(x))
+  const ocPstack = isRecord(ocCfg) && Array.isArray(ocCfg.plugins)
+    ? ocCfg.plugins.filter((x: unknown) => typeof x === 'string' && PSTACK_OC_PLUGIN_RE.test(x))
     : [];
   for (const entry of ocPstack) {
     say('kept', `pstack plugin (opencode): ${ocFile} ${entry}`);
@@ -218,8 +216,7 @@ function removeEmptyConfigDir() {
 
 function removePlugin() {
   let pluginFail = 0;
-  /** @param {...string} a */
-  const claude = (...a) => spawnSync('claude', a, { encoding: 'utf8' });
+  const claude = (...a: string[]) => spawnSync('claude', a, { encoding: 'utf8' });
   const list = claude('plugin', 'list');
   if ((list.error as NodeJS.ErrnoException | undefined)?.code === 'ENOENT') {
     console.log('claude not found; run:');
@@ -236,7 +233,7 @@ function removePlugin() {
     console.error('bank uninstall: claude plugin marketplace list failed');
     return { failed: 1, confirmed: false };
   }
-  const pCmds = [];
+  const pCmds: string[][] = [];
   if (/luna-bank@luna-bank/.test(list.stdout || '')) pCmds.push(['plugin', 'uninstall', 'luna-bank@luna-bank']);
   if (/\bluna-bank\b/.test(mkts.stdout || '')) pCmds.push(['plugin', 'marketplace', 'remove', 'luna-bank']);
   for (const c of pCmds) {
@@ -247,8 +244,7 @@ function removePlugin() {
   return { failed: pluginFail, confirmed: pluginFail === 0 };
 }
 
-/** @param {string[]} [args] */
-export function uninstall(args = []) {
+export function uninstall(args: string[] = []): number {
   const extra = args.filter(a => a !== '--dry');
   if (extra.length) { console.error(usageError('uninstall', `bank: uninstall: unknown argument ${extra[0]}`)); return 2; }
   dryMode = args.includes('--dry');

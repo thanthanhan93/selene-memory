@@ -4,13 +4,13 @@ import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { TEST_ORCA_TIMEOUT_MS } from '../bin/testkit/env.mjs';
+import { TEST_ORCA_TIMEOUT_MS } from '../bin/testkit/env.ts';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const SKIP = new Set(['node_modules', '.cache', '.worktrees', '.git']);
 
-export function buildTestEnv({ baseEnv = process.env, home, bank }: { baseEnv?: NodeJS.ProcessEnv; home?: string; bank?: string } = {}): Record<string, string> {
-  const env: Record<string, string> = {};
+export function buildTestEnv({ baseEnv = process.env, home, bank }: { baseEnv?: NodeJS.ProcessEnv; home?: string; bank?: string } = {}): Record<string, string | undefined> {
+  const env: Record<string, string | undefined> = {};
   for (const [k, v] of Object.entries(baseEnv)) {
     if (/^(BANK_|ORCA_|XDG_|CLAUDE_CONFIG_DIR$|NODE_TEST_CONTEXT$)/.test(k)) continue;
     if (typeof v === 'string') env[k] = v;

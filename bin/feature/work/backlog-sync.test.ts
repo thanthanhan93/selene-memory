@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { existsSync, readFileSync, realpathSync, writeFileSync, mkdirSync, chmodSync, rmSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
-import { mkrepo, put, tmp, SCRIPT, spawnBank } from '../../testkit.mjs';
+import { mkrepo, put, tmp, SCRIPT, spawnBank } from '../../testkit.ts';
 import { today } from '../../infra/time.ts';
 const BASE = process.env.PATH || '/usr/bin:/bin';
 
@@ -51,7 +51,7 @@ const setup = ({ link = true, item = '# a\n\nTodo:\n', cache, isolated = false }
   if (cache) put(bank, '.cache/backlog-sync.json', JSON.stringify(cache));
   return { bank, repo: SHARED_REPO, home: SHARED_HOME, bin: SHARED_BIN, log, cd: SHARED_CD };
 };
-const envOf = (/** @type {ReturnType<typeof setup>} */ s, extra = {}) => ({
+const envOf = (s: ReturnType<typeof setup>, extra: Record<string, string | undefined> = {}) => ({
   ...process.env,
   HOME: s.home,
   MEMORY_BANK: s.bank,
@@ -84,10 +84,10 @@ const sync = (s: ReturnType<typeof setup>, extra: Record<string, string | undefi
     }
   }
 };
-const syncRaw = (/** @type {ReturnType<typeof setup>} */ s, extra = {}) => spawnSync(process.execPath, [RUNNER, 'p'], { env: envOf(s, extra), cwd: s.repo, encoding: 'utf8' });
-const cacheOf = (/** @type {ReturnType<typeof setup>} */ s) => JSON.parse(readFileSync(join(s.bank, '.cache/backlog-sync.json'), 'utf8'));
-const bdir = (/** @type {ReturnType<typeof setup>} */ s) => join(s.bank, 'work/p/backlog');
-const pr = (/** @type {number} */ number, /** @type {string} */ state, base = 'main', /** @type {string | null} */ mergedAt = null) => ({ number, state, baseRefName: base, mergedAt });
+const syncRaw = (s: ReturnType<typeof setup>, extra: Record<string, string | undefined> = {}) => spawnSync(process.execPath, [RUNNER, 'p'], { env: envOf(s, extra), cwd: s.repo, encoding: 'utf8' });
+const cacheOf = (s: ReturnType<typeof setup>) => JSON.parse(readFileSync(join(s.bank, '.cache/backlog-sync.json'), 'utf8'));
+const bdir = (s: ReturnType<typeof setup>) => join(s.bank, 'work/p/backlog');
+const pr = (number: number, state: string, base = 'main', mergedAt: string | null = null) => ({ number, state, baseRefName: base, mergedAt });
 
 test('sync: a landing PR merged after link time moves the item to done/ with the Done line and drops link and cache entry', () => {
   const s = setup({ cache: { 'p/a': { pr: 7, prState: 'OPEN', base: 'main', at: 'x', ghOk: true } } });

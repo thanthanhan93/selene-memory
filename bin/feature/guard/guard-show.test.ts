@@ -2,21 +2,18 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { mkbank, tmp, putGuard, putSignals, run } from '../../testkit.mjs';
+import { mkbank, tmp, putGuard, putSignals, run } from '../../testkit.ts';
 import { readGuards } from '../../entity/guard.ts';
 import { readSignals } from '../../entity/guard-signal.ts';
 import { showLines, main } from './guard-show.ts';
 
 const NOW = new Date('2026-11-02T10:00:00Z');
-/** @param {string} guard @param {string} kind @param {Record<string, unknown>} [extra] */
-const sig = (guard, kind, extra = {}) => ({ guard, version: 'ffffffff', kind, ...extra });
+const sig = (guard: string, kind: string, extra: Record<string, unknown> = {}) => ({ guard, version: 'ffffffff', kind, ...extra });
 
 /** @param {() => Promise<number>} fn */
-async function capture(fn) {
-  /** @type {string[]} */
-  const out = [];
-  /** @type {string[]} */
-  const err = [];
+async function capture(fn: () => Promise<number>) {
+  const out: string[] = [];
+  const err: string[] = [];
   const log = console.log, error = console.error;
   console.log = (...a) => out.push(a.join(' '));
   console.error = (...a) => err.push(a.join(' '));
@@ -25,8 +22,7 @@ async function capture(fn) {
     return { code, out: out.join('\n'), err: err.join('\n') };
   } finally { console.log = log; console.error = error; }
 }
-/** @param {string} b @param {string} id @param {ReturnType<typeof readSignals>} [recs] */
-const show = (b, id, recs = []) => {
+const show = (b: string, id: string, recs: ReturnType<typeof readSignals> = []) => {
   const g = readGuards(b).find(x => x.id === id);
   assert.ok(g);
   return showLines(g, recs);
@@ -47,7 +43,7 @@ test('show: prints the block in order: id, scope, behaviour, witness, event, fac
   assert.ok(lines.includes('tests: 2 fixture(s)'));
   assert.ok(lines.includes('counts (all versions): runs=1 fires=1 errors=0'));
   assert.deepEqual(lines.slice(lines.indexOf('message:')), ['message:', '  the message']);
-  assert.ok(!lines.some(l => l.startsWith('snapshots:') || l.startsWith('check.mjs')));
+  assert.ok(!lines.some(l => l.startsWith('snapshots:') || l.startsWith('check.ts')));
 });
 
 test('show: counts are split by declaration version and the current one is marked', async () => {
@@ -80,12 +76,12 @@ test('show: a block guard has no snapshots line', async () => {
   assert.ok(!(await show(b, 'blk')).some(l => l.startsWith('snapshots:')));
 });
 
-test('show: check.mjs source is printed after the message, labelled trusted', async () => {
+test('show: check.ts source is printed after the message, labelled trusted', async () => {
   const b = mkbank();
   const src = 'const x = "q";\nconsole.log(`${x} é 日本`);\n// \'end\'\n';
   putGuard(b, 'global', 'chk', { check: src, body: 'm1\nm2' });
   const lines = await show(b, 'chk');
-  const at = lines.indexOf('check.mjs (trusted code):');
+  const at = lines.indexOf('check.ts (trusted code):');
   assert.ok(at > lines.indexOf('message:'));
   assert.deepEqual(lines.slice(at + 1), src.replace(/\n$/, '').split('\n').map(l => '  ' + l));
 });
@@ -106,8 +102,7 @@ test('show: empty body prints (empty); CRLF body and a body with quotes and newl
   putGuard(b, 'global', 'empty', { body: '' });
   putGuard(b, 'global', 'crlf', { body: 'one\r\ntwo' });
   putGuard(b, 'global', 'quotes', { body: 'say "hi"\n\n`x` \'y\' é' });
-  /** @param {string} id */
-  const tail = async id => { const l = await show(b, id); return l.slice(l.indexOf('message:')); };
+  const tail = async (id: string) => { const l = await show(b, id); return l.slice(l.indexOf('message:')); };
   assert.deepEqual(await tail('empty'), ['message:', '  (empty)']);
   assert.deepEqual(await tail('crlf'), ['message:', '  one', '  two']);
   assert.deepEqual(await tail('quotes'), ['message:', '  say "hi"', '  ', '  `x` \'y\' é']);
@@ -173,7 +168,7 @@ test('show via the CLI: bank guard show <id> exits 0, bank guard show nope exits
   assert.match(bad.stderr, /unknown guard nope/);
 });
 
-test('show: normal run prints declaration, message, fixture and signal counts, and check.mjs when present', async () => {
+test('show: normal run prints declaration, message, fixture and signal counts, and check.ts when present', async () => {
   const b = mkbank();
   putGuard(b, 'global', 'with-check', {
     fm: { fact: 'f', source: 'user order', event: 'before-tool', effect: 'block' },
@@ -191,10 +186,10 @@ test('show: normal run prints declaration, message, fixture and signal counts, a
     'tests: 2 fixture(s)',
     'counts (all versions): runs=1 fires=1 errors=0',
     'message:\n  stop running that',
-    'check.mjs (trusted code):\n  export default () => true;',
+    'check.ts (trusted code):\n  export default () => true;',
   ]) assert.ok(withC.out.includes(needle), needle);
   const noC = await capture(() => main(['no-check'], { bank: b, root: b }));
   assert.equal(noC.code, 0);
   assert.ok(noC.out.includes('message:\n  match only msg'));
-  assert.ok(!noC.out.includes('check.mjs'));
+  assert.ok(!noC.out.includes('check.ts'));
 });

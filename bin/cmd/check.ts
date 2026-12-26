@@ -1,12 +1,14 @@
 // Command descriptor for `bank check`.
 import { checkWithFixtures } from '../feature/bank/check.ts';
-import { usageError } from '../infra/help.ts';
+import { usageError, type CommandEntry } from '../infra/help.ts';
 
-export default {
+const command: CommandEntry = {
   needsBank: 1,
   stdin: false,
-  async run(/** @type {string[]} */ args) {
+  async run(args) {
     if (args.length) { console.error(usageError('check', 'bank: check takes no arguments')); return 2; }
     return checkWithFixtures();
   },
 };
+
+export default command;

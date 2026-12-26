@@ -5,7 +5,7 @@ export const AGY_HOOK_KEY = 'luna-bank';
 export const agyHooksFile = (home: string) => join(home, '.gemini', 'config', 'hooks.json');
 
 export function agyHookSpec() {
-  const handler = { type: 'command', command: 'node "${BANK_FRAMEWORK:-$HOME/.config/luna-bank/framework}/adapters/agy/bank.mjs"' };
+  const handler = { type: 'command', command: 'node "${BANK_FRAMEWORK:-$HOME/.config/luna-bank/framework}/adapters/agy/bank.ts"' };
   const tool = [{ matcher: '*', hooks: [handler] }];
   return { SessionStart: [handler], PreInvocation: [handler], Stop: [handler], PreToolUse: tool, PostToolUse: tool };
 }

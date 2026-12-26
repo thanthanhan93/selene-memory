@@ -8,6 +8,7 @@ import { cfg } from '../../infra/config.ts';
 import { git, gitMs, project } from '../../infra/git.ts';
 import { mds, mdsDeep, dirs, load2 } from '../../infra/fs.ts';
 import { parse } from '../../infra/frontmatter.ts';
+import { isRecord } from '../../infra/util.ts';
 import { secretHits } from '../../infra/secrets.ts';
 import { noteProblems, summaryWarns, isInvalid, isInvalidFactLine, extractFactSource, isOverview, notesRoot, noteRel } from '../../entity/note.ts';
 import { readGuards, guardFoldersWithoutDecl } from '../../entity/guard.ts';
@@ -18,23 +19,21 @@ import { LEARN_DIR_NAME } from '../../entity/learn-proposals.ts';
 import { registryProblems, versionProblems, PSTACK_MODELS_REL } from '../../entity/pstack-models.ts';
 import { groupProtocol } from '../session/context.ts';
 
-/** @typedef {{ group: string, session: number }} GroupSize */
-/** @typedef {{ bad: string[], warn: string[], sizes: GroupSize[], limit: number }} CheckResult */
+type GroupSize = { group: string; session: number };
+type CheckResult = { bad: string[]; warn: string[]; sizes: GroupSize[]; limit: number };
 
-/** @returns {Array<{ scope: string, file: string, rel: string }>} */
-function knowledgeNoteFiles() {
+function knowledgeNoteFiles(): Array<{ scope: string; file: string; rel: string }> {
   return mdsDeep(notesRoot(), { soft: true })
     .map(f => ({ scope: f.split('/')[0], file: basename(f), rel: noteRel('', f) }))
     .sort((a, b) => a.rel.localeCompare(b.rel));
 }
 
-/** @param {string} root @returns {string[]} */
-export function protocolProblems(root = ROOT) {
+export function protocolProblems(root: string = ROOT): string[] {
   const proto = join(root, 'prompts', 'group-protocol.md');
   if (!existsSync(proto) || !load2(proto).trim()) return ['prompts/group-protocol.md: missing or empty'];
   const text = load2(proto);
-  const bad = /** @type {string[]} */ ([]);
-  const named = new Set();
+  const bad: string[] = [];
+  const named = new Set<string>();
   const dir = join(root, 'prompts', 'protocol');
   for (const m of text.matchAll(/\$\{BANK_REF\}\/([a-zA-Z0-9._-]+\.md)/g)) {
     named.add(m[1]);
@@ -47,7 +46,7 @@ export function protocolProblems(root = ROOT) {
       if (!existsSync(join(dir, m[1]))) bad.push(`CLAUDE.md: ref prompts/protocol/${m[1]} missing`);
     }
   }
-  let files = /** @type {string[]} */ ([]);
+  let files: string[] = [];
   try { files = readdirSync(dir).filter(f => f.endsWith('.md')).sort(); } catch {}
   const allowedUnnamed = new Set(['backlog.md']);
   for (const f of files) if (!named.has(f) && !allowedUnnamed.has(f)) bad.push(`prompts/protocol/${f}: not named in prompts/group-protocol.md`);
@@ -56,10 +55,9 @@ export function protocolProblems(root = ROOT) {
 
 const LOG_HEADINGS = ['Done', 'Failures', 'Lessons', 'Facts', 'Open', 'Handoff'];
 const LOG_SHAPES = [['Done', 'Open'], ['Done', 'Failures', 'Lessons', 'Facts', 'Open']];
-/** @param {string[]} lines @param {string} h */
-const logHeadingAt = (lines, h) => lines.findIndex(l => new RegExp(`^(?:#+\\s+)?${h}:`).test(l));
-/** @param {string[]} lines */
-function logHeadingsOk(lines) {
+const logHeadingAt = (lines: string[], h: string) => lines.findIndex(l => new RegExp(`^(?:#+\\s+)?${h}:`).test(l));
+
+function logHeadingsOk(lines: string[]) {
   const present = LOG_HEADINGS.filter(h => logHeadingAt(lines, h) >= 0).sort((a, c) => logHeadingAt(lines, a) - logHeadingAt(lines, c));
   const tail = present.includes('Handoff') ? ['Handoff'] : [];
   return LOG_SHAPES.some(shape => {
@@ -67,21 +65,19 @@ function logHeadingsOk(lines) {
     return present.length === want.length && want.every((h, i) => present[i] === h);
   });
 }
-/** @param {string} body @param {string} rel */
-const lintLog = (body, rel) => {
-  const b = body.replace(/\n$/, '').split('\n'), w = /** @type {string[]} */ ([]);
+const lintLog = (body: string, rel: string) => {
+  const b = body.replace(/\n$/, '').split('\n'), w: string[] = [];
   if (!logHeadingsOk(b)) w.push(`warn: ${rel} headings: need Done:, Open: in order with optional Handoff: after Open (historical Done:, Failures:, Lessons:, Facts:, Open:)`);
   if (b.some(l => /^#+\s+(Done|Failures|Lessons|Facts|Open|Handoff):?(\s|$)/.test(l))) w.push(`warn: ${rel} markdown heading: use plain 'Done:', 'Open:', 'Handoff:' (historical 'Failures:', 'Lessons:', 'Facts:')`);
   return w;
 };
 
-/** @returns {{ bad: string[], warn: string[] }} */
-function knowledgeProblems() {
-  const bad = /** @type {string[]} */ ([]);
-  const warn = /** @type {string[]} */ ([]);
+function knowledgeProblems(): { bad: string[]; warn: string[] } {
+  const bad: string[] = [];
+  const warn: string[] = [];
   const noteWarnChars = cfg('knowledge.note_warn_chars');
   for (const { file, rel } of knowledgeNoteFiles()) {
-    let raw;
+    let raw: string;
     try { raw = readFileSync(join(BANK, rel), 'utf8'); }
     catch { bad.push(`${rel}: unreadable`); continue; }
     const { fm, body } = parse(raw);
@@ -101,12 +97,12 @@ const COMMIT = /\bcommits?\s+`?([0-9a-f]{7,40})\b/gi;
 
 /** @returns {string[]} */
 function staleRefWarns() {
-  const out = /** @type {string[]} */ ([]);
+  const out = ([] as string[]);
   const cur = project(), root = git('rev-parse', '--show-toplevel');
-  const seen = /** @type {Map<string, boolean>} */ (new Map()), ok = /** @type {Map<string, boolean>} */ (new Map());
-  const exists = (/** @type {string} */ f) => { if (!seen.has(f)) seen.set(f, existsSync(f)); return seen.get(f); };
-  const has = (/** @type {string} */ cwd, /** @type {string} */ h) => !!cwd && spawnSync('git', ['cat-file', '-e', `${h}^{commit}`], { cwd, stdio: 'ignore', timeout: gitMs() }).status === 0;
-  const commit = (/** @type {string} */ h) => { if (!ok.has(h)) ok.set(h, has(root, h) || has(BANK, h)); return ok.get(h); };
+  const seen = (new Map() as Map<string, boolean>), ok = (new Map() as Map<string, boolean>);
+  const exists = (f: string) => { if (!seen.has(f)) seen.set(f, existsSync(f)); return seen.get(f); };
+  const has = (cwd: string, h: string) => !!cwd && spawnSync('git', ['cat-file', '-e', `${h}^{commit}`], { cwd, stdio: 'ignore', timeout: gitMs() }).status === 0;
+  const commit = (h: string) => { if (!ok.has(h)) ok.set(h, has(root, h) || has(BANK, h)); return ok.get(h); };
   for (const { scope, rel } of knowledgeNoteFiles()) {
     const text = load2(join(BANK, rel));
     if (isInvalid(parse(text).fm)) continue;
@@ -118,7 +114,7 @@ function staleRefWarns() {
       const src = /^source:/.test(l) && i < 10;
       const factSrc = !src ? extractFactSource(l) : '';
       const srcSpan = src ? l : factSrc;
-      const w = (/** @type {string} */ ref, /** @type {string} */ why) => out.push(`warn: ${rel}:${i + 1}: ${ref} (${why})`);
+      const w = (ref: string, why: string) => out.push(`warn: ${rel}:${i + 1}: ${ref} (${why})`);
       for (const m of l.matchAll(LINE)) w(m[0], 'line ref; ref the file only');
       if (srcSpan) for (const m of srcSpan.matchAll(PATH)) {
         const t = m[0].replace(/[.,;:)\]'"`]+$/, '');
@@ -136,9 +132,8 @@ function staleRefWarns() {
   return out;
 }
 
-/** @returns {string[]} */
-function secretProblems() {
-  const bad = /** @type {string[]} */ ([]);
+function secretProblems(): string[] {
+  const bad: string[] = [];
   for (const rel of mdsDeep(BANK, { soft: true })) {
     if (rel === '.git' || rel.startsWith('.git/')) continue;
     let text;
@@ -165,8 +160,7 @@ const READ_FIRST = /read\s+`[^`]+\.md`\s+first/i;
 const BARE_MD = /^[a-z0-9][a-z0-9._-]*\.md$/;
 const BACKTICKED = /`([^`]+)`/g;
 
-/** @param {string} g @returns {string[]} */
-function howtoPages(g) {
+function howtoPages(g: string): string[] {
   const dir = howtoDir(g);
   if (!existsSync(dir)) return [];
   let entries;
@@ -174,9 +168,8 @@ function howtoPages(g) {
   return entries.filter(e => e.isFile() && e.name.endsWith('.md')).map(e => e.name).sort();
 }
 
-/** @param {string} text @param {Set<string>} existing @returns {Set<string>} */
-function howtoNamesInGuide(text, existing) {
-  const named = new Set();
+function howtoNamesInGuide(text: string, existing: Set<string>): Set<string> {
+  const named = new Set<string>();
   for (const m of text.matchAll(HOWTO_REF)) named.add(m[1]);
   for (const line of text.split('\n')) {
     const readFirst = READ_FIRST.test(line);
@@ -188,26 +181,17 @@ function howtoNamesInGuide(text, existing) {
   return named;
 }
 
-/** @param {unknown} o @returns {boolean} */
-const hasStringText = o => !!o && typeof o === 'object' && !Array.isArray(o) && typeof (/** @type {Record<string, unknown>} */ (o)).text === 'string';
+const hasStringText = (o: unknown): boolean => isRecord(o) && typeof o.text === 'string';
 
-/** @param {unknown} o @returns {boolean} */
-const hasCaseFields = o => hasStringText(o) && typeof (/** @type {Record<string, unknown>} */ (o)).lesson === 'string';
+const hasCaseFields = (o: unknown): boolean => isRecord(o) && typeof o.text === 'string' && typeof o.lesson === 'string';
 
-/**
- * @param {string} rel
- * @param {string} file
- * @param {(o: unknown) => boolean} okLine
- * @param {string} needs
- * @returns {string[]}
- */
-function jsonLinesProblems(rel, file, okLine, needs) {
+function jsonLinesProblems(rel: string, file: string, okLine: (o: unknown) => boolean, needs: string): string[] {
   if (!existsSync(file)) return [];
-  const bad = /** @type {string[]} */ ([]);
+  const bad: string[] = [];
   load2(file).split('\n').forEach((line, i) => {
     const s = line.trim();
     if (!s) return;
-    let o;
+    let o: unknown;
     try { o = JSON.parse(s); }
     catch { bad.push(`${rel}:${i + 1}: malformed line (invalid JSON)`); return; }
     if (!okLine(o)) bad.push(`${rel}:${i + 1}: malformed line (${needs})`);
@@ -215,9 +199,8 @@ function jsonLinesProblems(rel, file, okLine, needs) {
   return bad;
 }
 
-/** @returns {string[]} */
-function groupProblems() {
-  const bad = /** @type {string[]} */ ([]);
+function groupProblems(): string[] {
+  const bad: string[] = [];
   for (const g of groupNames()) {
     const gj = join(groupDir(g), 'group.json');
     if (!existsSync(gj)) bad.push(`groups/${g}/group.json: missing`);
@@ -242,13 +225,12 @@ function groupProblems() {
   return bad;
 }
 
-/** @returns {{ sizes: GroupSize[], warn: string[], limit: number }} */
-function sessionSizes() {
+function sessionSizes(): { sizes: GroupSize[]; warn: string[]; limit: number } {
   const limit = cfg('context.total_warn_chars');
   const protocol = groupProtocol().length;
   const me = existsSync(mePath()) ? load2(mePath()).trim().length : 0;
-  const sizes = /** @type {GroupSize[]} */ ([]);
-  const warn = /** @type {string[]} */ ([]);
+  const sizes: GroupSize[] = [];
+  const warn: string[] = [];
   for (const g of groupNames()) {
     const session = protocol + me + groupNotebook(g, BANK).length;
     sizes.push({ group: g, session });
@@ -257,12 +239,11 @@ function sessionSizes() {
   return { sizes, warn, limit };
 }
 
-/** @param {{ root?: string }} [opts] @returns {CheckResult} */
-export function checkData({ root = ROOT } = {}) {
+export function checkData({ root = ROOT }: { root?: string } = {}): CheckResult {
   const bad = protocolProblems(root);
   bad.push(...registryProblems(load2(join(root, PSTACK_MODELS_REL)), root));
   bad.push(...versionProblems(root));
-  const warn = /** @type {string[]} */ ([]);
+  const warn: string[] = [];
   const knowledge = knowledgeProblems();
   bad.push(...knowledge.bad);
   warn.push(...knowledge.warn);
@@ -270,7 +251,7 @@ export function checkData({ root = ROOT } = {}) {
   bad.push(...groupProblems());
   const guards = readGuards(root);
   for (const g of guards) {
-    const r = guardProblems(`guards/${g.scope}/${g.id}`, g.fm, g.body, g.hasCheck);
+    const r = guardProblems(`guards/${g.scope}/${g.id}`, g.fm, g.body, g.hasCheck, g.legacyCheck);
     bad.push(...r.bad);
     warn.push(...r.warn.map(w => `warn: ${w}`));
   }
@@ -296,10 +277,8 @@ const WARN_GROUPS: Array<[string, RegExp]> = [
   ['Log format', /^warn: work\/.*\/log\//],
 ];
 
-/** @param {string[]} warn @returns {Array<[string, string[]]>} */
-function groupWarns(warn) {
-  /** @type {Map<string, string[]>} */
-  const by = new Map();
+function groupWarns(warn: string[]): Array<[string, string[]]> {
+  const by = new Map<string, string[]>();
   for (const name of [...WARN_GROUPS.map(([n]) => n), 'Other']) by.set(name, []);
   for (const m of warn) {
     const name = WARN_GROUPS.find(([, re]) => re.test(m))?.[0] ?? 'Other';
@@ -309,8 +288,7 @@ function groupWarns(warn) {
   return [...by].filter(([, ms]) => ms.length > 0);
 }
 
-/** @param {CheckResult} result @returns {string} */
-export function formatCheck({ bad, warn, sizes, limit }) {
+export function formatCheck({ bad, warn, sizes, limit }: CheckResult): string {
   const out = [bad.length || warn.length ? `bank check: ${bad.length} error, ${warn.length} warn` : 'bank check: ok'];
   if (bad.length) out.push('', 'ERROR', ...bad);
   if (warn.length) {

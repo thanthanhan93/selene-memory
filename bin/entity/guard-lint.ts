@@ -35,7 +35,7 @@ export function witnessProblem(source: unknown): string {
   return 'source must be a user order or a Lessons:/Failures: line with a user quote';
 }
 
-export function guardProblems(rel: string, fm: Record<string, unknown> | null | undefined, body: unknown, hasCheck = false) {
+export function guardProblems(rel: string, fm: Record<string, unknown> | null | undefined, body: unknown, hasCheck = false, hasLegacyCheck = false) {
   const bad: string[] = [], warn: string[] = [], P = (m: string) => `${rel}: ${m}`;
   if (!fm) return { bad: fieldProblems(rel, fm, REQUIRED), warn };
   bad.push(...fieldProblems(rel, fm, REQUIRED));
@@ -65,7 +65,8 @@ export function guardProblems(rel: string, fm: Record<string, unknown> | null | 
       try { new RegExp(v); } catch { bad.push(P(`${k} is not a valid regex`)); break; }
     }
   }
-  if (!hasMatch(fm) && !hasCheck) bad.push(P('neither a match key nor check.ts or check.mjs'));
+  if (!hasMatch(fm) && !hasCheck) bad.push(P('neither a match key nor check.ts'));
+  if (hasLegacyCheck) bad.push(P('check.mjs is not supported; migrate it to check.ts'));
 
   for (const event of events) {
     for (const effect of effects) {

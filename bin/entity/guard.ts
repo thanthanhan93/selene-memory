@@ -12,7 +12,8 @@ export const UNROUTED = [{ cli: 'opencode', moment: 'pre-compact', effect: 'bloc
 export const MOMENT_OF = { UserPromptSubmit: 'prompt-submit', PreToolUse: 'before-tool', PostToolUse: 'after-tool', PreCompact: 'pre-compact', SubagentStart: 'subagent-start' };
 export const EVENTS = Object.keys(CELLS);
 export const CLIS = ['claude', 'opencode', 'agy'];
-export const CHECK_FILES = ['check.ts', 'check.mjs'];
+export const CHECK_FILE = 'check.ts';
+const LEGACY_CHECK_FILE = 'check.mjs';
 export const GUARD_ID_MAX = 60;
 export const GUARD_ID_RE = /^[a-z][a-z0-9]*(-[a-z0-9]+)*$/;
 export const FIXTURE_NAME_RE = /^[a-z][a-z0-9-]*$/;
@@ -21,11 +22,12 @@ export const EFFECTS = ['block', 'inject'];
 export const GUARD_BODY_MAX = 2000;
 export const guardsDir = (root: string = ROOT) => join(root, 'guards');
 export const checkFile = (dir: string): string | null => {
-  for (const name of CHECK_FILES) {
-    const file = join(dir, name);
-    if (existsSync(file)) return file;
-  }
-  return null;
+  const file = join(dir, CHECK_FILE);
+  return existsSync(file) ? file : null;
+};
+export const legacyCheckFile = (dir: string): string | null => {
+  const file = join(dir, LEGACY_CHECK_FILE);
+  return existsSync(file) ? file : null;
 };
 export const declVersion = (raw: unknown) => createHash('sha256').update(String(raw).replace(/\r\n/g, '\n')).digest('hex').slice(0, 8);
 
@@ -46,6 +48,7 @@ export interface Guard {
   body: string;
   version: string;
   hasCheck: boolean;
+  legacyCheck: boolean;
   error?: string;
 }
 
@@ -58,9 +61,9 @@ export function readGuards(root: string = ROOT): Guard[] {
     if (!existsSync(file)) continue;
     let raw;
     try { raw = readFileSync(file, 'utf8'); }
-    catch { out.push({ id, scope, dir, fm: null, body: '', version: '', hasCheck: false, error: 'unreadable' }); continue; }
+    catch { out.push({ id, scope, dir, fm: null, body: '', version: '', hasCheck: false, legacyCheck: false, error: 'unreadable' }); continue; }
     const { fm, body } = parse(raw);
-    out.push({ id, scope, dir, fm, body, version: declVersion(raw), hasCheck: checkFile(dir) !== null });
+    out.push({ id, scope, dir, fm, body, version: declVersion(raw), hasCheck: checkFile(dir) !== null, legacyCheck: legacyCheckFile(dir) !== null });
   }
   return out;
 }

@@ -44,16 +44,17 @@
     const li = /^(\s*)([-*+]|\d+[.)])\s+(.*)$/;
     const I = (/** @type {string} */ t) => inline(t, ctx);
     function fence() {
-      const pad = /^\s*/.exec(L[i])[0].length;
+      const pad = (/^\s*/.exec(L[i])?.[0] || '').length;
       i++;
       const c = [];
-      while (i < L.length && !/^\s*```/.test(L[i])) { c.push(L[i].slice(Math.min(pad, /^\s*/.exec(L[i])[0].length))); i++; }
+      while (i < L.length && !/^\s*```/.test(L[i])) { c.push(L[i].slice(Math.min(pad, (/^\s*/.exec(L[i])?.[0] || '').length))); i++; }
       i++;
       return `<pre tabindex="0"><code>${esc(c.join('\n'))}</code></pre>`;
     }
     /** @param {number} ind */
     function list(ind) {
-      const ol = /\d/.test(li.exec(L[i])[2]);
+      const first = li.exec(L[i]);
+      const ol = /\d/.test(first?.[2] || '');
       let h = '';
       while (i < L.length) {
         const m = li.exec(L[i]);
@@ -69,7 +70,8 @@
         }
         const c = /^\[( |x|X)\]\s+(.*)$/.exec(t);
         h += c ? `<li class="ck">${B.box(c[1] !== ' ')}${I(c[2])}${code}</li>` : `<li>${I(t)}${code}</li>`;
-        if (i < L.length && !L[i].trim() && li.test(L[i + 1] || '') && li.exec(L[i + 1])[1].length >= ind) i++;
+        const next = i < L.length && !L[i].trim() ? li.exec(L[i + 1] ?? '') : null;
+        if (next && next[1].length >= ind) i++;
       }
       return ol ? `<ol>${h}</ol>` : `<ul>${h}</ul>`;
     }
@@ -95,7 +97,8 @@
         out += `<blockquote>${md(q.join('\n'), ctx)}</blockquote>`;
         continue;
       }
-      if (li.test(l)) { out += list(li.exec(l)[1].length); continue; }
+      const lm = li.exec(l);
+      if (lm) { out += list(lm[1].length); continue; }
       const p = [l.trim()];
       i++;
       while (i < L.length && L[i].trim() && !/^(#{1,6}\s|\s*```|\s*>|\s*\|)/.test(L[i]) && !li.test(L[i]) && !/^(Intent|Todo|Cause|catchable|Parent|Goal|Status|Source|Scope):/.test(L[i])) p.push(L[i++].trim());
