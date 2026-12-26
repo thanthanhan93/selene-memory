@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { SCRIPT, tmp, mkrepo, g } from '../../testkit.mjs';
 import { spawnProc } from '../../testkit/proc.mjs';
 import { readActions, withLedgerLock } from '../../entity/action-ledger.mjs';
-import { writeRoleEntry, readRoleEntry, sessionHandleDir, sessionHandlePath } from '../../entity/role-map.mjs';
+import { writeRoleEntry, readRoleEntry, readSessionRoles, sessionHandleDir, sessionHandlePath } from '../../entity/role-map.mjs';
 import { linkText } from '../../entity/backlog.mjs';
 
 function makeSandbox() {
@@ -906,4 +906,144 @@ test('PreToolUse worker-start writes the spawning marker; --help writes none; in
   const arr = runHook('claude', '[]', { cwd: wt, env });
   assert.equal(arr.status, 0);
   assert.equal(arr.stdout + arr.stderr, '');
+});
+
+test('lead prompt: one lead row and role-map entry survive repeated kickoff, follow-up dispatch and a seen worker-start', () => {
+  const { bank, repo, wt, proj, env } = makeSandbox();
+  const spec = 'Read ~/.config/luna-bank/framework/prompts/commands/lead/SKILL.md and act as that role.\n/lead feat-ledger cheap';
+  const start = runHook('claude', {
+    hook_event_name: 'PostToolUse',
+    session_id: 'disp-lead-1',
+    cwd: repo,
+    tool_name: 'Bash',
+    tool_input: { command: `orca orchestration worker-start --agent claude --worktree path:${wt} --spec ${JSON.stringify(spec)} --json` },
+    tool_response: JSON.stringify({ ok: true, result: { dispatchId: 'ctx_lead_spec', terminal: 'term_lead_spec' } }),
+  }, { cwd: repo, env });
+  assert.equal(start.status, 0, start.stderr);
+  assert.equal(rowsOf(bank, proj).filter(r => r.action === 'lead').length, 0, 'worker-start writes no lead row');
+
+  const leadEnv = { ...env, ORCA_TERMINAL_HANDLE: 'term_lead_spec' };
+  const kickoff = (/** @type {string} */ session) => runHook('claude', {
+    hook_event_name: 'UserPromptSubmit',
+    session_id: session,
+    cwd: wt,
+    prompt: '/lead feat-ledger cheap',
+  }, { cwd: wt, env: leadEnv });
+  assert.equal(kickoff('lead-sess-1').status, 0);
+  assert.equal(kickoff('lead-sess-1').status, 0);
+  assert.equal(runHook('claude', {
+    hook_event_name: 'PostToolUse',
+    session_id: 'lead-sess-1',
+    cwd: wt,
+    tool_name: 'Agent',
+    tool_input: { subagent_type: 'implementer', prompt: 'do work' },
+    tool_response: { agentId: 'child-lead-follow' },
+  }, { cwd: wt, env: leadEnv }).status, 0);
+  assert.equal(kickoff('lead-sess-2').status, 0);
+
+  const rows = rowsOf(bank, proj);
+  const leads = rows.filter(r => r.action === 'lead');
+  assert.equal(leads.length, 1);
+  assert.equal(leads[0].cli, 'claude');
+  assert.equal(leads[0].actor, 'term_lead_spec');
+  assert.equal(leads[0].session, 'lead-sess-1');
+  assert.equal(leads[0].role, 'lead');
+  assert.equal(leads[0].item, 'feat-ledger');
+  assert.equal(leads[0].detail, 'via=prompt');
+  assert.deepEqual(leads[0].meta, { via: 'prompt' });
+  assert.equal(readRoleEntry('term_lead_spec', bank)?.role, 'lead');
+  assert.equal(readRoleEntry('term_lead_spec', bank)?.item, 'feat-ledger');
+  assert.equal(readSessionRoles(bank).get('lead-sess-1'), 'lead');
+  assert.equal(rows.filter(r => r.action === 'dispatch').length, 2, 'dispatch rows unchanged');
+});
+
+test('lead prompt: resolves /lead <key> to the item and preserves an existing role-map item when none resolves', () => {
+  const { bank, repo, proj, env } = makeSandbox();
+  writeFileSync(join(bank, 'work', proj, 'backlog', 'sm-37-fix.md'), '---\nkey: SM-37\nkind: fix\nstatus: ready\n---\n# Fix\n');
+  const keyed = runHook('claude', {
+    hook_event_name: 'UserPromptSubmit',
+    session_id: 'lead-key-sess',
+    cwd: repo,
+    prompt: '/lead SM-37 cheap',
+  }, { cwd: repo, env: { ...env, ORCA_TERMINAL_HANDLE: 'term_key_lead' } });
+  assert.equal(keyed.status, 0, keyed.stderr);
+  const keyLead = rowsOf(bank, proj).filter(r => r.action === 'lead' && r.session === 'lead-key-sess');
+  assert.equal(keyLead.length, 1);
+  assert.equal(keyLead[0].item, 'sm-37-fix');
+  assert.equal(readRoleEntry('term_key_lead', bank)?.item, 'sm-37-fix');
+
+  writeRoleEntry('term_keep_lead', 'lead', { bank, item: 'old-item' });
+  const kept = runHook('claude', {
+    hook_event_name: 'UserPromptSubmit',
+    session_id: 'lead-keep-sess',
+    cwd: repo,
+    prompt: '/lead',
+  }, { cwd: repo, env: { ...env, ORCA_TERMINAL_HANDLE: 'term_keep_lead' } });
+  assert.equal(kept.status, 0, kept.stderr);
+  const keptLead = rowsOf(bank, proj).filter(r => r.action === 'lead' && r.session === 'lead-keep-sess');
+  assert.equal(keptLead.length, 1);
+  assert.equal(keptLead[0].item, '');
+  assert.equal(readRoleEntry('term_keep_lead', bank)?.role, 'lead');
+  assert.equal(readRoleEntry('term_keep_lead', bank)?.item, 'old-item');
+});
+
+test('subagent role from spec: acted role wins among several role files and an unacted role file does not steal it', () => {
+  const { bank, wt, proj, env } = makeSandbox();
+  const specs = [
+    ['Read prompts/agents/reviewer.md for context. Then Read prompts/agents/implementer.md and act as that role.', 'implementer'],
+    ['Read prompts/agents/implementer.md. Also note prompts/agents/reviewer.md.', 'implementer'],
+    ['Read prompts/agents/reviewer.md and review the diff.', 'reviewer'],
+    ['Read prompts/agents/researcher.md first. Read prompts/commands/lead/SKILL.md and act as that role.', 'lead'],
+  ];
+  specs.forEach(([prompt], i) => {
+    assert.equal(runHook('claude', {
+      hook_event_name: 'PostToolUse',
+      session_id: `role-spec-${i}`,
+      cwd: wt,
+      tool_name: 'Agent',
+      tool_input: { prompt },
+      tool_response: { agentId: `child-role-spec-${i}` },
+    }, { cwd: wt, env }).status, 0);
+  });
+  assert.deepEqual(rowsOf(bank, proj).filter(r => r.action === 'dispatch').map(r => r.role), specs.map(s => s[1]));
+});
+
+test('subagent model: absent model records inherit; a Claude subagent with a model records the real model once', () => {
+  const { bank, wt, proj, env } = makeSandbox();
+  assert.equal(runHook('agy', {
+    hook_event_name: 'PostToolUse',
+    session_id: 'model-agy',
+    cwd: wt,
+    tool_name: 'Agent',
+    tool_input: { type_name: 'self', prompt: 'Read prompts/agents/reviewer.md and act as that role.' },
+  }, { cwd: wt, env }).status, 0);
+  assert.equal(runHook('claude', {
+    hook_event_name: 'SubagentStart',
+    session_id: 'model-start',
+    cwd: wt,
+    agent_id: 'child-model-start',
+    agent_type: 'Explore',
+  }, { cwd: wt, env }).status, 0);
+  assert.equal(runHook('claude', {
+    hook_event_name: 'PostToolUse',
+    session_id: 'model-claude',
+    cwd: wt,
+    tool_name: 'Agent',
+    tool_input: { subagent_type: 'implementer', model: 'sonnet', effort: 'high', prompt: 'do work' },
+    tool_response: { agentId: 'child-model-claude', resolvedModel: 'role-strong' },
+  }, { cwd: wt, env }).status, 0);
+
+  const rows = rowsOf(bank, proj).filter(r => r.action === 'dispatch');
+  const agyRow = rows.find(r => r.cli === 'agy');
+  assert.equal(agyRow?.meta.model, 'inherit');
+  assert.match(agyRow?.detail || '', /model=inherit/);
+  const startRow = rows.find(r => r.session === 'model-start');
+  assert.equal(startRow?.meta.model, 'inherit');
+  assert.match(startRow?.detail || '', /model=inherit/);
+  const claudeRows = rows.filter(r => r.meta?.child_session === 'child-model-claude');
+  assert.equal(claudeRows.length, 1);
+  assert.equal(claudeRows[0].role, 'implementer');
+  assert.equal(claudeRows[0].meta.model, 'sonnet');
+  assert.equal(claudeRows[0].meta.resolved_model, 'role-strong');
+  assert.match(claudeRows[0].detail, /model=sonnet/);
 });

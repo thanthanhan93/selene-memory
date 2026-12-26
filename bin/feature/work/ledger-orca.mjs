@@ -4,10 +4,10 @@ import { branch, project } from '../../infra/git.mjs';
 import { orcaJson } from '../../infra/orca.mjs';
 import { appendAction, readActions, withLedgerLock } from '../../entity/action-ledger.mjs';
 import { isProjectName } from '../../entity/project.mjs';
-import { isValidHandle, orcaTerminalHandle, readLaunchEntry, readRoleEntry, roleMode, writeLaunchEntry, writeRoleEntry } from '../../entity/role-map.mjs';
+import { isValidHandle, orcaTerminalHandle, readLaunchEntry, readRoleEntry, roleFromSpec, roleMode, writeLaunchEntry, writeRoleEntry } from '../../entity/role-map.mjs';
 import { hasFlag, readFlag, resolveToken } from '../../infra/shell-parse.mjs';
 import { hasVerdict, isReview, parseReportFields, reviewRow, sameReviewReport } from './ledger-report.mjs';
-import { claimedItem, dispatchItem, roleFromSpec, terminalItem } from './ledger-subagent.mjs';
+import { claimedItem, dispatchItem, terminalItem } from './ledger-subagent.mjs';
 
 const CLI_MAP = { antigravity: 'agy', claude: 'claude', opencode: 'opencode', agy: 'agy' };
 

@@ -2,7 +2,7 @@ import { readdirSync } from 'node:fs';
 import { branch, project } from '../../infra/git.mjs';
 import { appendAction, GENERIC_ROLE, readActions, withLedgerLock } from '../../entity/action-ledger.mjs';
 import { bdir, claimedBy } from '../../entity/backlog.mjs';
-import { botRoleFromCwd, orcaTerminalHandle, readRoleEntry, readSessionHandle, readSessionRoles, roleMode } from '../../entity/role-map.mjs';
+import { botRoleFromCwd, isValidHandle, markWorkerSession, orcaTerminalHandle, parseLeadKickoff, readRoleEntry, readSessionHandle, readSessionRoles, roleFromSpec, roleMode, writeRoleEntry } from '../../entity/role-map.mjs';
 import { isReview, parseReportFields, reviewRow, sameReviewReport } from './ledger-report.mjs';
 
 const GENERIC_WORKER_TYPES = new Set(['poteto-agent']);
@@ -22,19 +22,6 @@ function normalizeRole(raw) {
   if (!clean) return '?';
   if (roleMode(clean)) return clean;
   return AGENT_TYPE_ROLES[clean] || GENERIC_ROLE;
-}
-
-const ROLE_MARKER_RE = /prompts\/commands\/lead\/SKILL\.md|^[ \t]*\/lead[ \t]+[a-z0-9][a-z0-9_-]*|prompts\/agents\/([a-z0-9-]+)\.md/gim;
-
-/** Role a worker task spec names: its first lead marker (lead skill path, `/lead <id>`) or valid `prompts/agents/<role>.md`; `?` when none.
- * @param {unknown} specText */
-export function roleFromSpec(specText) {
-  for (const m of String(specText ?? '').matchAll(ROLE_MARKER_RE)) {
-    if (m[1] === undefined) return 'lead';
-    const role = normalizeRole(m[1]);
-    if (roleMode(role)) return role;
-  }
-  return '?';
 }
 
 /** Item claimed by a branch; '' when the project or branch is unknown.
@@ -78,11 +65,11 @@ export function handleSubagentStart(event, { bank, cwd, env, cli }) {
     const fromPrompt = roleFromSpec(event.prompt);
     if (fromPrompt !== '?') role = fromPrompt;
   }
-  const model = event.model ? String(event.model) : null;
+  const model = event.model ? String(event.model) : 'inherit';
   const proj = project(cwd);
   const br = branch(cwd) || '';
   const item = proj ? dispatchItem(proj, bank, br, cwd, String(event.prompt ?? '')) : '';
-  const detail = `via=subagent role=${role} model=${model || '-'} effort=- child=${childSession || '-'}`;
+  const detail = `via=subagent role=${role} model=${model} effort=- child=${childSession || '-'}`;
   appendAction(
     {
       action: 'dispatch',
@@ -110,12 +97,12 @@ export function handleSubagentDispatch(event, { bank, cwd, env, cli }) {
   }
   const requestedModel = input.model ? String(input.model) : null;
   const resolvedModel = resp.resolvedModel ? String(resp.resolvedModel) : null;
-  const model = requestedModel || resolvedModel || null;
+  const model = requestedModel || resolvedModel || 'inherit';
   const effort = input.effort ? String(input.effort) : null;
   const proj = project(cwd);
   const br = branch(cwd) || '';
   const item = proj ? dispatchItem(proj, bank, br, cwd, String(input.prompt ?? '')) : '';
-  const detail = `via=subagent role=${role} model=${model || '-'} effort=${effort || '-'} child=${childSession || '-'}`;
+  const detail = `via=subagent role=${role} model=${model} effort=${effort || '-'} child=${childSession || '-'}`;
   appendAction(
     {
       action: 'dispatch',
@@ -196,16 +183,19 @@ export function handleSubagentStop(event, { bank, cwd, env, cli }) {
       ? rows.find(r => r.action === 'unit:done' && r.cli === cli && r.meta?.via === 'subagent' && r.meta?.child_session === childSession)
       : undefined;
     const matched = !first ? matchSubagentDispatch(rows, { cli, actor, childSession, session }) : null;
-    let role = first ? first.role : normalizeRole(event.agent_type);
-    if (first) {
-      if (isRefinableRole(role)) {
-        const dispatchRole = rows.filter(r => r.action === 'dispatch' && r.cli === cli
-          && r.meta?.via === 'subagent' && r.meta?.child_session === childSession
-          && r.role && r.role !== '?').at(-1)?.role;
-        if (dispatchRole) role = dispatchRole;
+    const promptRole = roleFromSpec(event.prompt);
+    let role = promptRole !== '?' ? promptRole : (first ? first.role : normalizeRole(event.agent_type));
+    if (promptRole === '?') {
+      if (first) {
+        if (isRefinableRole(role)) {
+          const dispatchRole = rows.filter(r => r.action === 'dispatch' && r.cli === cli
+            && r.meta?.via === 'subagent' && r.meta?.child_session === childSession
+            && r.role && r.role !== '?').at(-1)?.role;
+          if (dispatchRole) role = dispatchRole;
+        }
+      } else if (matched?.role && matched.role !== '?' && isRefinableRole(role)) {
+        role = matched.role;
       }
-    } else if (matched?.role && matched.role !== '?' && isRefinableRole(role)) {
-      role = matched.role;
     }
     const item = (first ? first.item : claimed || matched?.item) || fallbackItem;
     if (matched) {
@@ -244,6 +234,44 @@ export function handleSubagentStop(event, { bank, cwd, env, cli }) {
         { bank, cwd, env },
       );
     }
+  }, { bank });
+}
+
+/** @param {Record<string, any>} event @param {HookCtx} ctx */
+export function handleLeadPrompt(event, { bank, cwd, env, cli }) {
+  if (parseLeadKickoff(event.prompt) === null) return;
+  const prompt = String(event.prompt ?? '');
+  const session = String(event.session_id || event.conversationId || '');
+  const terminal = String(event.actor || orcaTerminalHandle(env) || (session ? readSessionHandle(session, bank) : '') || '');
+  const proj = project(cwd);
+  const br = branch(cwd) || '';
+  const item = proj ? dispatchItem(proj, bank, br, cwd, prompt) : '';
+  if (isValidHandle(terminal)) {
+    const existing = readRoleEntry(terminal, bank);
+    const roleItem = item || existing?.item || '';
+    try { writeRoleEntry(terminal, 'lead', { bank, ...(roleItem ? { item: roleItem } : {}) }); } catch (e) {
+      const err = /** @type {Error} */ (e);
+      console.error(`bank: ledger-hook: writeRoleEntry: ${err.message}`);
+    }
+  }
+  if (session) markWorkerSession(session, bank, 'lead');
+  withLedgerLock(proj, () => {
+    const rows = readActions({ project: proj, bank });
+    const duplicate = rows.some(r => r.action === 'lead' && r.cli === cli
+      && ((session && r.session === session) || (terminal && r.actor === terminal)));
+    if (duplicate) return;
+    appendAction({
+      action: 'lead',
+      project: proj,
+      branch: br || '?',
+      cli,
+      session,
+      ...(terminal ? { actor: terminal } : {}),
+      role: 'lead',
+      item,
+      detail: 'via=prompt',
+      meta: { via: 'prompt' },
+    }, { bank, cwd, env });
   }, { bank });
 }
 

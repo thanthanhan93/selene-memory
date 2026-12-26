@@ -4,7 +4,7 @@ import { writeSpawningMarker } from '../../entity/role-map.mjs';
 import { hasFlag, splitCommandSegments } from '../../infra/shell-parse.mjs';
 import { usageError } from '../../infra/help.mjs';
 import { readStdin } from '../../infra/stdin.mjs';
-import { handleSubagentDispatch, handleSubagentStart, handleSubagentStop, handleSessionStop } from './ledger-subagent.mjs';
+import { handleLeadPrompt, handleSubagentDispatch, handleSubagentStart, handleSubagentStop, handleSessionStop } from './ledger-subagent.mjs';
 import { handleOrcaAgentLaunch, handleOrcaWorkerDone, handleOrcaWorkerStart, handlePrOpen, isOrcaCli, parseOrcaWorkerStartOutputs, startFailureFromText } from './ledger-orca.mjs';
 
 const AGENT_TOOLS = new Set(['Agent', 'invoke_subagent']);
@@ -31,6 +31,7 @@ function processLedgerHook(event, { cli: cliArg, bank = BANK, env = process.env 
   const cli = /** @type {string} */ (cliArg || event.cli || '?');
   const cwd = /** @type {string} */ (event.cwd || process.cwd());
   const hook = event.hook_event_name;
+  if (hook === 'UserPromptSubmit') return handleLeadPrompt(event, { bank, cwd, env, cli });
   if (hook === 'PreToolUse') {
     if (event.tool_name !== 'Bash') return;
     const cmd = String(/** @type {{ command?: unknown } | undefined} */ (event.tool_input)?.command ?? '');

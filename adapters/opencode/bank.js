@@ -268,7 +268,13 @@ function hookPrompt(W) {
       if (typeof text !== 'string' || !text) return;
       dump('hook.prompt', { sessionID: e.sessionID, prompt: e.prompt });
       const s = await W.session(e.sessionID);
-      const guardOut = await W.bank(e.sessionID, s.dir, { hook_event_name: 'UserPromptSubmit', session_id: e.sessionID, cwd: s.dir, prompt: text }, 'guard', 'run', 'prompt-submit', '--cli', 'opencode');
+      const promptEvent = { hook_event_name: 'UserPromptSubmit', session_id: e.sessionID, cwd: s.dir, prompt: text };
+      const ledgerHook = W.bank(e.sessionID, s.dir, promptEvent, 'ledger-hook', '--cli', 'opencode')
+        .catch(err => { reportError(undefined, 'bank: ledger-hook:', err?.message, { event: 'UserPromptSubmit', sid: e.sessionID }); });
+      const [guardOut] = await Promise.all([
+        W.bank(e.sessionID, s.dir, promptEvent, 'guard', 'run', 'prompt-submit', '--cli', 'opencode'),
+        ledgerHook,
+      ]);
       const v = verdictOf(guardOut);
       if (v.systemMessage) W.tell(v.systemMessage);
       if (v.kind === 'block') { blocked = new Error(v.text); throw blocked; }

@@ -1,13 +1,14 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { readFileSync } from 'node:fs';
+import { readFileSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { COMMANDS } from '../../bin/registry.mjs';
-import { writeRoleEntry } from '../../bin/entity/role-map.mjs';
+import { readRoleEntry, writeRoleEntry } from '../../bin/entity/role-map.mjs';
 import { ledgerSandbox, readLedger } from '../test-helpers.mjs';
 
-// adapters/claude/fixtures/Stop.json was not recorded from the Claude CLI; it follows the Claude Code Stop hook input shape.
+// adapters/claude/fixtures/Stop.json and the UserPromptSubmit and PostToolUse Agent events in this file were not recorded from the Claude CLI; they follow the Claude Code hook input shape.
 
 const ROOT = fileURLToPath(new URL('../../', import.meta.url));
 const hooks = JSON.parse(readFileSync(new URL('../../hooks/hooks.json', import.meta.url), 'utf8')).hooks;
@@ -62,4 +63,70 @@ test('Stop: the hooks.json ledger-hook command records a top-level reviewer sess
   assert.equal(rows[0].meta.dispatch_id, null);
   assert.equal(rows[0].meta.verdict, 'APPROVE');
   assert.equal(rows[0].meta.range, '1111111..2222222');
+});
+
+test('UserPromptSubmit: the hooks.json ledger-hook command records one lead row in a script, a loop and a background command', () => {
+  const commandsForPrompt = hooks.UserPromptSubmit.flatMap(g => g.hooks.map(h => h.command)).filter(c => /\bledger-hook\b/.test(c));
+  assert.equal(commandsForPrompt.length, 1);
+  const kickoff = 'Read ~/.config/luna-bank/framework/prompts/commands/lead/SKILL.md and act as that role.\n/lead feat-ledger cheap';
+  for (const form of ['script', 'loop', 'background']) {
+    const { root, bank, wt, proj, env } = ledgerSandbox(`claude-lead-${form}-`);
+    const handle = `term_claude_lead_${form}`;
+    const session = `ses_claude_lead_${form}`;
+    const input = JSON.stringify({ hook_event_name: 'UserPromptSubmit', session_id: session, cwd: wt, prompt: kickoff });
+    const runEnv = { ...env, MEMORY_BANK: bank, BANK_FRAMEWORK: ROOT, ORCA_TERMINAL_HANDLE: handle };
+    const command = commandsForPrompt[0];
+    let r;
+    if (form === 'script') {
+      const file = join(root, 'start-lead.sh');
+      writeFileSync(file, `#!/bin/sh\n${command}\n`);
+      r = spawnSync('/bin/sh', [file], { cwd: wt, env: runEnv, input, encoding: 'utf8' });
+    } else if (form === 'loop') {
+      r = spawnSync('/bin/sh', ['-c', `for i in 1; do ${command}; done`], { cwd: wt, env: runEnv, input, encoding: 'utf8' });
+    } else {
+      const eventFile = join(root, 'prompt-event.json');
+      writeFileSync(eventFile, input);
+      r = spawnSync('/bin/sh', ['-c', `${command} < "$1" & wait`, 'sh', eventFile], { cwd: wt, env: runEnv, encoding: 'utf8' });
+    }
+    assert.equal(r.status, 0, r.stderr);
+    const leads = readLedger(bank, proj).filter(row => row.action === 'lead');
+    assert.equal(leads.length, 1, form);
+    assert.equal(leads[0].cli, 'claude', form);
+    assert.equal(leads[0].actor, handle, form);
+    assert.equal(leads[0].session, session, form);
+    assert.equal(leads[0].role, 'lead', form);
+    assert.equal(leads[0].item, 'feat-ledger', form);
+    assert.equal(leads[0].detail, 'via=prompt', form);
+    assert.deepEqual(leads[0].meta, { via: 'prompt' }, form);
+    assert.equal(readRoleEntry(handle, bank)?.role, 'lead', form);
+    assert.equal(readRoleEntry(handle, bank)?.item, 'feat-ledger', form);
+  }
+});
+
+test('PostToolUse Agent: a Claude subagent call with a model records one subagent with its real model', () => {
+  const commandsForPost = hooks.PostToolUse.flatMap(g => g.hooks.map(h => h.command)).filter(c => /\bledger-hook\b/.test(c));
+  assert.equal(commandsForPost.length, 1);
+  const { bank, wt, proj, env } = ledgerSandbox('claude-model-');
+  const input = {
+    hook_event_name: 'PostToolUse',
+    session_id: 'ses_claude_model_1',
+    cwd: wt,
+    tool_name: 'Agent',
+    tool_input: { subagent_type: 'implementer', model: 'haiku', effort: 'low', prompt: 'do work' },
+    tool_response: { agentId: 'child_claude_model_1', resolvedModel: 'role-fast', status: 'async_launched' },
+  };
+  const r = spawnSync('/bin/sh', ['-c', commandsForPost[0]], {
+    cwd: wt,
+    env: { ...env, MEMORY_BANK: bank, BANK_FRAMEWORK: ROOT, ORCA_TERMINAL_HANDLE: '' },
+    input: JSON.stringify(input),
+    encoding: 'utf8',
+  });
+  assert.equal(r.status, 0, r.stderr);
+  const dispatches = readLedger(bank, proj).filter(row => row.action === 'dispatch' && row.meta?.child_session === 'child_claude_model_1');
+  assert.equal(dispatches.length, 1);
+  assert.equal(dispatches[0].role, 'implementer');
+  assert.equal(dispatches[0].meta.model, 'haiku');
+  assert.equal(dispatches[0].meta.resolved_model, 'role-fast');
+  assert.match(dispatches[0].detail, /model=haiku/);
+  assert.doesNotMatch(dispatches[0].detail, /model=inherit/);
 });

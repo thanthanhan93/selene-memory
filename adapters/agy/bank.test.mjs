@@ -6,8 +6,10 @@ import { dirname, join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { fileURLToPath } from 'node:url';
 import { mkrepo, put, tmp } from '../../bin/testkit.mjs';
-import { writeRoleEntry } from '../../bin/entity/role-map.mjs';
+import { readRoleEntry, writeRoleEntry } from '../../bin/entity/role-map.mjs';
 import { ledgerSandbox, readLedger } from '../test-helpers.mjs';
+
+// adapters/agy/fixtures has no recorded PreInvocation, PostToolUse invoke_subagent, or child Stop transcripts; the events and transcripts here follow the agy hook input and transcript shapes.
 
 const ADAPTER = fileURLToPath(new URL('./bank.mjs', import.meta.url));
 const fixture = name => JSON.parse(readFileSync(new URL(`./fixtures/${name}.json`, import.meta.url), 'utf8'));
@@ -132,4 +134,128 @@ test('PostToolUse for gh pr create carries no stdout and writes no false pr:open
   assert.equal(out, '{}');
   const prRows = readLedger(bank, proj).filter(r => r.action === 'pr:open');
   assert.equal(prRows.length, 0);
+});
+
+test('PreInvocation: a /lead kickoff records one lead row with cli, actor, session, item and role-map entry', async () => {
+  const { bank, wt, proj, env } = ledgerSandbox('agy-lead-');
+  const handle = 'term_agy_lead_1';
+  const kickoff = 'Read ~/.config/luna-bank/framework/prompts/commands/lead/SKILL.md and act as that role.\n/lead feat-ledger cheap';
+  const event = {
+    hookEventName: 'PreInvocation',
+    invocationNum: 0,
+    conversationId: 'conv-agy-lead-1',
+    cwd: wt,
+    lastUserInput: kickoff,
+    continuationActive: false,
+  };
+  const runEnv = { ...env, ORCA_TERMINAL_HANDLE: handle };
+  await invoke(bank, event, runEnv, wt);
+  await invoke(bank, event, runEnv, wt);
+  const leads = readLedger(bank, proj).filter(r => r.action === 'lead');
+  assert.equal(leads.length, 1);
+  assert.equal(leads[0].cli, 'agy');
+  assert.equal(leads[0].actor, handle);
+  assert.equal(leads[0].session, 'conv-agy-lead-1');
+  assert.equal(leads[0].role, 'lead');
+  assert.equal(leads[0].item, 'feat-ledger');
+  assert.equal(leads[0].detail, 'via=prompt');
+  assert.deepEqual(leads[0].meta, { via: 'prompt' });
+  assert.equal(readRoleEntry(handle, bank)?.role, 'lead');
+  assert.equal(readRoleEntry(handle, bank)?.item, 'feat-ledger');
+});
+
+test('PostToolUse invoke_subagent without a model records inherit', async () => {
+  const { bank, wt, proj, env } = ledgerSandbox('agy-model-');
+  const event = {
+    hookEventName: 'PostToolUse',
+    conversationId: 'conv-agy-model-1',
+    cwd: wt,
+    toolCall: {
+      name: 'invoke_subagent',
+      args: { TypeName: 'self', Prompt: 'Read prompts/agents/reviewer.md and act as that role.' },
+    },
+  };
+  await invoke(bank, event, env, wt);
+  const dispatches = readLedger(bank, proj).filter(r => r.action === 'dispatch');
+  assert.equal(dispatches.length, 1);
+  assert.equal(dispatches[0].role, 'reviewer');
+  assert.equal(dispatches[0].meta.model, 'inherit');
+  assert.match(dispatches[0].detail, /model=inherit/);
+});
+
+/** @param {string} agyHome @param {string} childId @param {string} prompt @param {string} report */
+function putChildTranscript(agyHome, childId, prompt, report) {
+  const dir = join(agyHome, 'brain', childId, '.system_generated', 'logs');
+  mkdirSync(dir, { recursive: true });
+  const file = join(dir, 'transcript_full.jsonl');
+  const message = {
+    step_index: 0,
+    source: 'SYSTEM',
+    type: 'SYSTEM_MESSAGE',
+    status: 'DONE',
+    created_at: '2026-12-26T10:00:00Z',
+    content: `The following is a <SYSTEM_MESSAGE> not actually sent by the user. It is provided by the system as important information to pay attention to.\n\n<SYSTEM_MESSAGE>\n[Message] timestamp=2026-12-26T10:00:00Z sender=parent-conv-1 priority=MESSAGE_PRIORITY_HIGH content=${prompt}\n</SYSTEM_MESSAGE>`,
+  };
+  const reply = { step_index: 1, source: 'MODEL', type: 'PLANNER_RESPONSE', status: 'DONE', created_at: '2026-12-26T10:00:05Z', content: report };
+  writeFileSync(file, `${JSON.stringify(message)}\n${JSON.stringify(reply)}\n`);
+  return { file, dir };
+}
+
+/** @param {'researcher-first' | 'reviewer-first'} order */
+async function runConcurrentAgySubagents(order) {
+  const { bank, wt, proj, env } = ledgerSandbox(`agy-concurrent-${order}-`);
+  const agyHome = tmp('agy-concurrent-home-');
+  const db = new DatabaseSync(join(agyHome, 'conversation_summaries.db'));
+  db.exec('CREATE TABLE conversation_summaries (conversation_id TEXT PRIMARY KEY, parent_conversation_id TEXT, agent_name TEXT)');
+  db.prepare('INSERT INTO conversation_summaries VALUES (?,?,?)').run('child-res-1', 'parent-conv-1', 'research');
+  db.prepare('INSERT INTO conversation_summaries VALUES (?,?,?)').run('child-rev-1', 'parent-conv-1', 'review');
+  db.close();
+  const researcherPrompt = 'Read prompts/agents/reviewer.md for context. Read prompts/agents/researcher.md and act as that role.';
+  const reviewerPrompt = 'Read prompts/agents/researcher.md for context. Read prompts/agents/reviewer.md and act as that role.';
+  const researcher = putChildTranscript(agyHome, 'child-res-1', researcherPrompt, 'Research done.');
+  const reviewer = putChildTranscript(agyHome, 'child-rev-1', reviewerPrompt, 'VERDICT: APPROVE\nREVIEWED: 1111111..2222222');
+  const runEnv = { ...env, BANK_AGY_DIR: agyHome };
+  for (const prompt of [researcherPrompt, reviewerPrompt]) {
+    await invoke(bank, {
+      hookEventName: 'PostToolUse',
+      conversationId: 'parent-conv-1',
+      cwd: wt,
+      toolCall: { name: 'invoke_subagent', args: { TypeName: 'self', Prompt: prompt } },
+    }, runEnv, wt);
+  }
+  const stop = ({ file, dir }, childId) => invoke(bank, {
+    hookEventName: 'Stop',
+    conversationId: childId,
+    cwd: wt,
+    transcriptPath: file,
+    artifactDirectoryPath: dir,
+    lastUserInput: '',
+    continuationActive: false,
+  }, runEnv, wt);
+  if (order === 'researcher-first') {
+    await stop(researcher, 'child-res-1');
+    await stop(reviewer, 'child-rev-1');
+  } else {
+    await stop(reviewer, 'child-rev-1');
+    await stop(researcher, 'child-res-1');
+  }
+  return readLedger(bank, proj);
+}
+
+test('agy concurrent researcher and reviewer subagents ending in either order keep own prompt roles and write one review', async () => {
+  for (const order of ['researcher-first', 'reviewer-first']) {
+    const rows = await runConcurrentAgySubagents(order);
+    const dispatches = rows.filter(r => r.action === 'dispatch');
+    assert.deepEqual(dispatches.map(r => r.role).sort(), ['researcher', 'reviewer'], order);
+    assert.ok(dispatches.every(r => r.meta.model === 'inherit'), order);
+    const done = rows.filter(r => r.action === 'unit:done');
+    assert.equal(done.length, 2, order);
+    const roleByChild = Object.fromEntries(done.map(r => [r.meta.child_session, r.role]));
+    assert.deepEqual(roleByChild, { 'child-res-1': 'researcher', 'child-rev-1': 'reviewer' }, order);
+    const reviews = rows.filter(r => r.action === 'review');
+    assert.equal(reviews.length, 1, order);
+    assert.equal(reviews[0].role, 'reviewer', order);
+    assert.equal(reviews[0].meta.child_session, 'child-rev-1', order);
+    assert.equal(reviews[0].meta.verdict, 'APPROVE', order);
+  }
 });

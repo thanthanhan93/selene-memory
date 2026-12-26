@@ -4,12 +4,12 @@ import { chmodSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from 
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { mkrepo, put, tmp } from '../../bin/testkit.mjs';
-import { writeRoleEntry } from '../../bin/entity/role-map.mjs';
+import { readRoleEntry, writeRoleEntry } from '../../bin/entity/role-map.mjs';
 import { BASE, ROOT_DIR, claudeBin, run, seedPinnedPstack } from '../../bin/feature/setup/setup-helpers.mjs';
 import { fx, ev, withEnv, pollUntil, loadPlugin, contextText } from './harness.mjs';
 import { ledgerSandbox, readLedger } from '../test-helpers.mjs';
 
-// adapters/opencode/fixtures/session.context.json is not a CLI-dumped event: its shape follows the opencode 2.6.7 session.context reply with synthetic text.
+// adapters/opencode/fixtures/session.context.json is not a CLI-dumped event: its shape follows the opencode 2.6.7 session.context reply with synthetic text. The prompt hook event in this file is also constructed, following the opencode session prompt hook shape ({ sessionID, prompt: { text } }).
 
 const fakeBin = (workers = []) => {
   const dir = tmp('oc-bin-');
@@ -331,6 +331,34 @@ test('subagent: a failed compact load retries next turn and an empty successful 
     assert.doesNotMatch(second, /BEFORE_ACTING_WORD|GUIDE_WORD/);
     assert.doesNotMatch(third, /BEFORE_ACTING_WORD|GUIDE_WORD/);
     assert.equal(compactCalls(emptyLog).length, 1);
+    await p.dispose();
+  });
+});
+
+test('prompt hook: a /lead kickoff records one lead row with cli, actor, session, item and role-map entry', async () => {
+  const { bank, wt, proj, env } = ledgerSandbox('oc-lead-');
+  const handle = 'term_oc_lead_1';
+  const sid = 'ses_oc_lead_1';
+  const kickoff = 'Read ~/.config/luna-bank/framework/prompts/commands/lead/SKILL.md and act as that role.\n/lead feat-ledger cheap';
+  await withEnv({ ...env, MEMORY_BANK: bank, ORCA_TERMINAL_HANDLE: handle, BANK_DISPATCH: '' }, async () => {
+    const p = await loadPlugin({
+      directory: wt,
+      get: async () => ({ ...fx('session.get'), location: { directory: wt }, agent: 'build' }),
+    });
+    const event = () => ({ sessionID: sid, prompt: { text: kickoff } });
+    await p.hooks.prompt(event());
+    await p.hooks.prompt(event());
+    const leads = readLedger(bank, proj).filter(r => r.action === 'lead');
+    assert.equal(leads.length, 1);
+    assert.equal(leads[0].cli, 'opencode');
+    assert.equal(leads[0].actor, handle);
+    assert.equal(leads[0].session, sid);
+    assert.equal(leads[0].role, 'lead');
+    assert.equal(leads[0].item, 'feat-ledger');
+    assert.equal(leads[0].detail, 'via=prompt');
+    assert.deepEqual(leads[0].meta, { via: 'prompt' });
+    assert.equal(readRoleEntry(handle, bank)?.role, 'lead');
+    assert.equal(readRoleEntry(handle, bank)?.item, 'feat-ledger');
     await p.dispose();
   });
 });
