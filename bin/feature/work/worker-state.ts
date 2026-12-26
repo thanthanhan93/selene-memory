@@ -14,37 +14,54 @@ const TERMINAL_STATES = new Set(['succeeded', 'failed', 'stopped']);
 const SHOW_CACHE_FILE = 'orca-worker-show.json';
 
 type ShowInfo = { depth: number; creatorDispatchId: string | null; followUpOf?: string | null; dispatchedAt: string | null };
+type LeadState = { state: string; liveness: string; children: Array<{ kind: 'orca' | 'subagent'; state: string; liveness: string }> };
+type WorkerSummary = { leads?: Array<{ state?: string; liveness?: string; children?: Array<{ kind?: string; state?: string; liveness?: string }> }> };
+type ItemLike = { id: string; checkout: string; owner: string; status: string };
+type LedgerRow = { t: string; action: string; cli: string; actor: string; meta?: Record<string, unknown> };
 const showMemCache: Map<string, ShowInfo> = new Map();
 
-/** @param {string} bank @returns {Record<string, ShowInfo>} */
-function readShowDiskCache(bank) {
+function isStringOrNull(value: unknown): value is string | null {
+  return value === null || typeof value === 'string';
+}
+
+function parseShowInfo(value: unknown): ShowInfo | null {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
+  const r = value as Record<string, unknown>;
+  if (typeof r.depth !== 'number') return null;
+  if (!isStringOrNull(r.creatorDispatchId) || !isStringOrNull(r.followUpOf) || !isStringOrNull(r.dispatchedAt)) return null;
+  return { depth: r.depth, creatorDispatchId: r.creatorDispatchId, followUpOf: r.followUpOf, dispatchedAt: r.dispatchedAt };
+}
+
+function readShowDiskCache(bank: string): Record<string, ShowInfo> {
   const f = join(cacheRoot(bank), SHOW_CACHE_FILE);
-  let out = {};
+  const out: Record<string, ShowInfo> = {};
   try {
-    const v = JSON.parse(readFileSync(f, 'utf8'));
-    if (v && typeof v === 'object' && !Array.isArray(v)) out = v;
+    const v: unknown = JSON.parse(readFileSync(f, 'utf8'));
+    if (v && typeof v === 'object' && !Array.isArray(v)) {
+      for (const [key, value] of Object.entries(v)) {
+        const info = parseShowInfo(value);
+        if (info) out[key] = info;
+      }
+    }
   } catch (e) {
-    const err = /** @type {NodeJS.ErrnoException} */ (e);
+    const err = e as NodeJS.ErrnoException;
     if (err?.code !== 'ENOENT') console.error(`bank: ${f}: ${err.message}`);
   }
   return out;
 }
 
-/** @param {string} bank @param {Record<string, ShowInfo>} obj */
-function writeShowDiskCache(bank, obj) {
+function writeShowDiskCache(bank: string, obj: Record<string, ShowInfo>) {
   initCacheDir(bank);
   writeAtomic(join(cacheRoot(bank), SHOW_CACHE_FILE), JSON.stringify(obj, null, 1) + '\n');
 }
 
-/** @param {string} [workspace] */
-function stripWorkspacePrefix(workspace) {
+function stripWorkspacePrefix(workspace?: string | null): string {
   if (!workspace) return '';
   const idx = workspace.indexOf('::');
   return idx >= 0 ? workspace.slice(idx + 2) : workspace;
 }
 
-/** @param {string | null | undefined} ts @returns {number | null} */
-function parseTimestampMs(ts) {
+function parseTimestampMs(ts: string | null | undefined): number | null {
   if (!ts) return null;
   const s = String(ts).trim();
   const isSqliteUtc = s.length === 19 && DATE_RE.test(s.slice(0, 10)) && /^ \d{2}:\d{2}:\d{2}$/.test(s.slice(10));
@@ -62,17 +79,15 @@ type SessionNode = {
   _creatorRootId: string | null;
 };
 
-/** @param {(args: string[]) => any} orca @param {(w: any) => boolean} isOpenWorker @param {number} stopPages @returns {Promise<any[] | null>} */
-async function listAllWorkers(orca, isOpenWorker, stopPages) {
-  const out = [];
-  const seenIds = new Set();
-  const seenCursors = new Set();
-  /** @type {string | null} */
-  let cursor = null;
+async function listAllWorkers(orca: (args: string[]) => Promise<any>, isOpenWorker: (w: any) => boolean, stopPages: number): Promise<any[] | null> {
+  const out: any[] = [];
+  const seenIds = new Set<string>();
+  const seenCursors = new Set<string>();
+  let cursor: string | null = null;
   let pagesWithoutOpen = 0;
   for (;;) {
-    const args = cursor ? ['orchestration', 'worker-list', '--cursor', cursor] : ['orchestration', 'worker-list'];
-    const res = await orca(args);
+    const args: string[] = cursor ? ['orchestration', 'worker-list', '--cursor', cursor] : ['orchestration', 'worker-list'];
+    const res: any = await orca(args);
     if (!res || !Array.isArray(res.workers)) {
       if (!cursor) return null;
       break;
@@ -86,7 +101,7 @@ async function listAllWorkers(orca, isOpenWorker, stopPages) {
     }
     pagesWithoutOpen = pageHasOpen ? 0 : pagesWithoutOpen + 1;
     if (pagesWithoutOpen >= stopPages) break;
-    const next = typeof res.nextCursor === 'string' && res.nextCursor ? res.nextCursor : null;
+    const next: string | null = typeof res.nextCursor === 'string' && res.nextCursor ? res.nextCursor : null;
     if (!next || seenCursors.has(next)) break;
     seenCursors.add(next);
     cursor = next;
@@ -96,8 +111,7 @@ async function listAllWorkers(orca, isOpenWorker, stopPages) {
 
 function foldFollowUpChains(records: Array<{ w: any; show: ShowInfo }>, metaByDispatch: Map<string, { t: string; terminal: string }>): { sessions: Map<string, SessionNode>; rootByMember: Map<string, string> } {
   const byId = new Map(records.map(r => [r.w.dispatchId, r]));
-  /** @param {string} id */
-  const chainRootOf = id => {
+  const chainRootOf = (id: string): string => {
     let cur = id;
     const seen = new Set([cur]);
     for (;;) {
@@ -108,10 +122,8 @@ function foldFollowUpChains(records: Array<{ w: any; show: ShowInfo }>, metaByDi
     }
   };
 
-  /** @type {Map<string, string>} */
-  const rootByMember = new Map();
-  /** @type {Map<string, Array<{ w: any, show: ShowInfo }>>} */
-  const chains = new Map();
+  const rootByMember = new Map<string, string>();
+  const chains = new Map<string, Array<{ w: any; show: ShowInfo }>>();
   for (const rec of records) {
     const rootId = chainRootOf(rec.w.dispatchId);
     rootByMember.set(rec.w.dispatchId, rootId);
@@ -120,8 +132,7 @@ function foldFollowUpChains(records: Array<{ w: any; show: ShowInfo }>, metaByDi
     list.push(rec);
   }
 
-  /** @type {Map<string, SessionNode>} */
-  const sessions = new Map();
+  const sessions = new Map<string, SessionNode>();
   for (const [rootId, members] of chains) {
     members.sort((a, b) => {
       if (a.w.dispatchId === rootId) return -1;
@@ -145,28 +156,25 @@ function foldFollowUpChains(records: Array<{ w: any; show: ShowInfo }>, metaByDi
   return { sessions, rootByMember };
 }
 
-export async function workerStates(proj: string, { bank = BANK, orca = orcaJsonAsync, items }: { bank?: string; orca?: typeof orcaJsonAsync; items?: any[] } = {}) {
+export async function workerStates(proj: string, { bank = BANK, orca = orcaJsonAsync, items }: { bank?: string; orca?: typeof orcaJsonAsync; items?: ItemLike[] } = {}) {
   const itemList = items ?? readBacklogItems(proj, { states: false });
-  const byCheckout = new Map();
-  const byOwner = new Map();
-  /** @type {Map<string, string>} */
-  const statusById = new Map();
+  const byCheckout = new Map<string, string>();
+  const byOwner = new Map<string, string>();
+  const statusById = new Map<string, string>();
   for (const it of itemList) {
     if (it.checkout) byCheckout.set(it.checkout, it.id);
     if (it.owner) byOwner.set(it.owner, it.id);
     statusById.set(it.id, it.status);
   }
 
-  /** @param {string} worktree */
-  const resolveItemId = worktree => {
+  const resolveItemId = (worktree: string): string => {
     if (!worktree) return '';
     const branch = worktreeBranch(worktree);
     if (branch) return byOwner.get(branch) || claimedBy(proj, branch, bank) || '';
     return byCheckout.get(worktree) || '';
   };
 
-  /** @param {any} w */
-  const belongsToOpenItem = w => {
+  const belongsToOpenItem = (w: any) => {
     const status = statusById.get(resolveItemId(stripWorkspacePrefix(w.workspace)));
     return status === 'running' || status === 'review';
   };
@@ -175,7 +183,7 @@ export async function workerStates(proj: string, { bank = BANK, orca = orcaJsonA
   if (!rawWorkers) return null;
 
   const owners = [...byOwner.keys()];
-  const workers = [];
+  const workers: any[] = [];
   for (const w of rawWorkers) {
     const worktree = stripWorkspacePrefix(w.workspace);
     const branch = worktree ? worktreeBranch(worktree) : '';
@@ -185,33 +193,31 @@ export async function workerStates(proj: string, { bank = BANK, orca = orcaJsonA
   }
   if (!workers.some(w => w.itemId)) return new Map();
 
-  /** @type {Record<string, ShowInfo> | null} */
-  let diskCache = null;
+  let diskCache: Record<string, ShowInfo> | null = null;
   let diskDirty = false;
 
-  /** @param {any} w */
-  const fetchShow = async w => {
+  const fetchShow = async (w: any) => {
     const terminal = TERMINAL_STATES.has(w.state);
     const memKey = `${bank}\0${w.dispatchId}`;
     if (terminal) {
       if (showMemCache.has(memKey)) return showMemCache.get(memKey);
       if (!diskCache) diskCache = readShowDiskCache(bank);
       const cached = diskCache[w.dispatchId];
-      if (cached && Object.hasOwn(cached, 'depth') && Object.hasOwn(cached, 'creatorDispatchId') && Object.hasOwn(cached, 'followUpOf') && Object.hasOwn(cached, 'dispatchedAt')) {
+      if (cached) {
         showMemCache.set(memKey, cached);
         return cached;
       }
     }
     const res = await orca(['orchestration', 'worker-show', '--dispatch', w.dispatchId, '--full']);
     const d = res?.dispatch;
-    if (!d) return null;
-    /** @type {ShowInfo} */
-    const info = {
+    if (!d || typeof d !== 'object') return null;
+    const info = parseShowInfo({
       depth: d.depth,
       creatorDispatchId: d.creatorDispatchId ?? null,
       followUpOf: d.followUpOf ?? null,
       dispatchedAt: d.dispatchedAt ?? null,
-    };
+    });
+    if (!info) return null;
     if (terminal) {
       showMemCache.set(memKey, info);
       if (!diskCache) diskCache = readShowDiskCache(bank);
@@ -221,15 +227,15 @@ export async function workerStates(proj: string, { bank = BANK, orca = orcaJsonA
     return info;
   };
 
-  /** @type {Map<string, { t: string, terminal: string }>} */
-  const metaByDispatch = new Map();
-  const subagentDispatches = [];
-  const subagentDones = [];
+  const metaByDispatch = new Map<string, { t: string; terminal: string }>();
+  const subagentDispatches: LedgerRow[] = [];
+  const subagentDones: LedgerRow[] = [];
   for (const row of readActions({ project: proj, bank })) {
-    if (row.action === 'dispatch' && row.meta?.dispatch_id) {
-      metaByDispatch.set(/** @type {string} */ (row.meta.dispatch_id), {
+    const dispatchId = row.meta?.dispatch_id;
+    if (row.action === 'dispatch' && typeof dispatchId === 'string' && dispatchId) {
+      metaByDispatch.set(dispatchId, {
         t: String(row.t || ''),
-        terminal: String(row.meta.terminal || ''),
+        terminal: String(row.meta?.terminal || ''),
       });
     } else if (row.meta?.via === 'subagent') {
       if (row.action === 'dispatch') subagentDispatches.push(row);
@@ -237,8 +243,7 @@ export async function workerStates(proj: string, { bank = BANK, orca = orcaJsonA
     }
   }
 
-  /** @type {Array<{ w: any, show: ShowInfo }>} */
-  const records = [];
+  const records: Array<{ w: any; show: ShowInfo }> = [];
   for (const w of workers) {
     if (!w._candidate) continue;
     const show = await fetchShow(w);
@@ -247,13 +252,12 @@ export async function workerStates(proj: string, { bank = BANK, orca = orcaJsonA
   if (diskDirty && diskCache) writeShowDiskCache(bank, diskCache);
 
   const { sessions, rootByMember } = foldFollowUpChains(records, metaByDispatch);
-  const out = new Map();
-  /** @type {Map<string, { state: string, liveness: string, children: Array<{ kind: 'orca' | 'subagent', state: string, liveness: string }> }>} */
-  const leadsById = new Map();
+  const out = new Map<string, { leads: LeadState[] }>();
+  const leadsById = new Map<string, LeadState>();
 
   for (const session of sessions.values()) {
     if (session._depth === 1 && session._itemId) {
-      const lead = { state: session.state, liveness: session.liveness, children: /** @type {Array<{ kind: 'orca' | 'subagent', state: string, liveness: string }>} */ ([]) };
+      const lead: LeadState = { state: session.state, liveness: session.liveness, children: [] };
       leadsById.set(session.dispatchId, lead);
       let entry = out.get(session._itemId);
       if (!entry) out.set(session._itemId, entry = { leads: [] });
@@ -261,12 +265,11 @@ export async function workerStates(proj: string, { bank = BANK, orca = orcaJsonA
     }
   }
 
-  /** @param {SessionNode} session */
-  const boxLeadOf = session => {
+  const boxLeadOf = (session: SessionNode): LeadState | null => {
     let cur = session._creatorRootId;
     const seen = new Set([session.dispatchId]);
     while (cur && !seen.has(cur)) {
-      if (leadsById.has(cur)) return leadsById.get(cur);
+      if (leadsById.has(cur)) return leadsById.get(cur) ?? null;
       seen.add(cur);
       cur = sessions.get(cur)?._creatorRootId ?? null;
     }
@@ -279,8 +282,7 @@ export async function workerStates(proj: string, { bank = BANK, orca = orcaJsonA
     if (lead) lead.children.push({ kind: 'orca', state: session.state, liveness: session.liveness });
   }
 
-  /** @type {Map<string, { state: string, liveness: string, children: Array<{ kind: 'orca' | 'subagent', state: string, liveness: string }> }>} */
-  const leadByTerminal = new Map();
+  const leadByTerminal = new Map<string, LeadState>();
   for (const { w } of records) {
     const rootId = rootByMember.get(w.dispatchId) || w.dispatchId;
     const lead = leadsById.get(rootId);
@@ -290,12 +292,10 @@ export async function workerStates(proj: string, { bank = BANK, orca = orcaJsonA
     if (term && !leadByTerminal.has(term)) leadByTerminal.set(term, lead);
   }
 
-  /** @type {Array<{ disp: any, done: any }>} */
-  const subagentRuns = [];
-  /** @type {Map<string, number>} */
-  const runIdxByChild = new Map();
+  const subagentRuns: Array<{ disp: LedgerRow; done: LedgerRow | null }> = [];
+  const runIdxByChild = new Map<string, number>();
   for (const disp of subagentDispatches) {
-    const cs = disp.meta?.child_session;
+    const cs = typeof disp.meta?.child_session === 'string' ? disp.meta.child_session : '';
     if (cs) {
       const existingIdx = runIdxByChild.get(cs);
       if (existingIdx !== undefined) {
@@ -307,8 +307,8 @@ export async function workerStates(proj: string, { bank = BANK, orca = orcaJsonA
     subagentRuns.push({ disp, done: null });
   }
   for (const done of subagentDones) {
-    const cs = done.meta?.child_session;
-    let match;
+    const cs = typeof done.meta?.child_session === 'string' ? done.meta.child_session : '';
+    let match: { disp: LedgerRow; done: LedgerRow | null } | undefined;
     if (cs) {
       for (let i = subagentRuns.length - 1; i >= 0; i--) {
         const r = subagentRuns[i];
@@ -342,11 +342,10 @@ export async function workerStates(proj: string, { bank = BANK, orca = orcaJsonA
   return out;
 }
 
-/** @param {{ leads?: Array<{ state?: string, liveness?: string, children?: Array<{ kind?: string, state?: string, liveness?: string }> }> } | null | undefined} summary @param {string} status @returns {string[]} */
-export function workerFlags(summary, status) {
+export function workerFlags(summary: WorkerSummary | null | undefined, status: string): string[] {
   if (status !== 'running' || !summary) return [];
   const leads = summary.leads || [];
-  const flags = [];
+  const flags: string[] = [];
   const anyLeadLive = leads.some(l => l.liveness === 'live');
   if (!anyLeadLive && leads.some(l => l.state === 'stopped' || l.state === 'failed')) flags.push('lead stopped');
   let deadChildren = 0;
