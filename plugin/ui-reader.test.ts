@@ -3,11 +3,32 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
 
+type JsonObject = Record<string, unknown>;
+type PluginListener = (payload: JsonObject) => void;
+
+interface UiEl {
+  id?: string;
+  innerHTML: string;
+  value: string;
+  textContent: string;
+  hidden: boolean;
+  disabled: boolean;
+  scrollTop: number;
+  scrollLeft: number;
+  dataset: Record<string, string>;
+  classList: { add(c: string): void; remove(c: string): void; toggle(c: string, f?: boolean): void };
+  setAttribute(k: string, v: unknown): void;
+  addEventListener(): void;
+  focus(): void;
+  querySelector: (s: string) => unknown;
+  [key: string]: unknown;
+}
+
 function makeDom() {
-  const els = new Map();
-  const el = id => {
+  const els = new Map<string, UiEl>();
+  const el = (id: string): UiEl => {
     if (!els.has(id)) els.set(id, { id, innerHTML: '', value: '', textContent: '', hidden: false, disabled: false, scrollTop: 0, scrollLeft: 0, dataset: {}, classList: { add() {}, remove() {}, toggle() {} }, setAttribute() {}, addEventListener() {}, focus() {}, querySelector: () => null });
-    return els.get(id);
+    return els.get(id)!;
   };
   const back = { disabled: true, dataset: { nav: 'back' } };
   const fwd = { disabled: true, dataset: { nav: 'forward' } };
@@ -15,37 +36,38 @@ function makeDom() {
     title: '',
     activeElement: null,
     documentElement: { dataset: {} as Record<string, string>, toggleAttribute() {} },
-    querySelector: s => (s === '[data-nav="back"]' ? back : s === '[data-nav="forward"]' ? fwd : s.startsWith('#') ? el(s) : null),
+    querySelector: (s: string) => (s === '[data-nav="back"]' ? back : s === '[data-nav="forward"]' ? fwd : s.startsWith('#') ? el(s) : null),
     querySelectorAll: () => [],
     addEventListener: () => {},
   };
   return { document, el, back, fwd };
 }
 
-function loadReader(docs = {}) {
+function loadReader(docs: Record<string, object> = {}) {
   const { document, el, back, fwd } = makeDom();
-  const pluginListeners = new Map();
-  let storageListener = null;
-  const storageData = new Map<string, any>();
+  const pluginListeners = new Map<string, PluginListener>();
+  let storageListener: ((e: { key: string }) => void) | null = null;
+  const storageData = new Map<string, unknown>();
   const orca = {
     document: { get: async () => ({}) },
     plugin: {
-      request: async (name, input) => {
+      request: async (name: string, input: JsonObject) => {
         if (name === 'files') return { files: Object.values(docs) };
         if (name === 'currentFile') return { path: '' };
         if (name === 'file') {
-          const d = docs[input.path];
+          const p = input.path;
+          const d = typeof p === 'string' ? docs[p] : undefined;
           if (!d) throw Object.assign(new Error('missing'), { code: 'invalid_params' });
           return d;
         }
         return {};
       },
-      on: (ev, fn) => pluginListeners.set(ev, fn),
+      on: (ev: string, fn: PluginListener) => pluginListeners.set(ev, fn),
     },
     storage: {
-      get: async k => storageData.get(k) ?? null,
-      set: async (k, v) => { storageData.set(k, v); if (storageListener) storageListener({ key: k }); },
-      onDidChange: fn => { storageListener = fn; },
+      get: async (k: string) => storageData.get(k) ?? null,
+      set: async (k: string, v: unknown) => { storageData.set(k, v); if (storageListener) storageListener({ key: k }); },
+      onDidChange: (fn: (e: { key: string }) => void) => { storageListener = fn; },
     },
   };
   const window = { orca, setTimeout: () => 0, clearTimeout: () => {} };
@@ -53,10 +75,10 @@ function loadReader(docs = {}) {
   for (const name of ['base.js', 'state.js', 'theme.js', 'markdown.js', 'reader.js']) {
     vm.runInContext(readFileSync(new URL(`./ui/${name}`, import.meta.url), 'utf8'), context, { filename: name });
   }
-  return { B: (window as any).Bank, document, el, back, fwd, pluginListeners, storageData, triggerStorage: key => storageListener?.({ key }) };
+  return { B: (window as any).Bank, document, el, back, fwd, pluginListeners, storageData, triggerStorage: (key: string) => storageListener?.({ key }) };
 }
 
-const DOCS = {
+const DOCS: Record<string, object> = {
   'groups/alpha/guide.md': { path: 'groups/alpha/guide.md', kind: 'guide', group: 'alpha', repo: '', name: 'guide', date: '2026-01-01', format: 'md', body: '# Guide\nHello', truncated: false },
   'knowledge/global/note.md': { path: 'knowledge/global/note.md', kind: 'knowledge', group: '', repo: 'global', name: 'note', date: '2026-01-02', format: 'md', title: 'Note', summary: 'Sum', body: 'Body', truncated: false },
   'groups/alpha/group.json': { path: 'groups/alpha/group.json', kind: 'gfile', group: 'alpha', repo: '', name: 'group', date: '2026-01-03', format: 'json', body: '{"repos":["a"],"bots":["b"]}', truncated: false },
@@ -75,7 +97,7 @@ test('reader opens files, navigates back/forward, and handles bank.open events',
   assert.ok(el('#rmain').innerHTML.includes('Hello'));
   assert.equal(back.disabled, true);
 
-  pluginListeners.get('bank.open')({ path: 'knowledge/global/note.md' });
+  pluginListeners.get('bank.open')!({ path: 'knowledge/global/note.md' });
   await new Promise(r => setImmediate(r));
   assert.deepEqual(structuredClone(B.historyState()), {
     history: ['groups/alpha/guide.md', 'knowledge/global/note.md'],

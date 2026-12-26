@@ -3,14 +3,15 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { bank, fakeOrca, putDone, putTicket, resetBank } from './testkit.ts';
+import type { KanbanCard } from './protocol.ts';
 
 const { default: activate, deactivate } = await import('./worker.ts');
 
 afterEach(() => { deactivate(); resetBank(); });
 
 const start = () => { const f = fakeOrca(); activate(f.orca); return f; };
-const fileOf = (project, id) => join(bank, 'work', project, 'backlog', `${id}.md`);
-const statusOf = (project, id) => /^status: (.*)$/m.exec(readFileSync(fileOf(project, id), 'utf8'))?.[1];
+const fileOf = (project: string, id: string) => join(bank, 'work', project, 'backlog', `${id}.md`);
+const statusOf = (project: string, id: string) => /^status: (.*)$/m.exec(readFileSync(fileOf(project, id), 'utf8'))?.[1];
 
 test('an accepted move changes the status in the ticket file and the board shows the new lane', async () => {
   putTicket('alpha', 'al-1', { status: 'ready' });
@@ -20,7 +21,7 @@ test('an accepted move changes the status in the ticket file and the board shows
   assert.match(out.message, /al-1: ready -> review/);
   assert.equal(statusOf('alpha', 'al-1'), 'review');
   const view = await f.handlers.board({});
-  assert.equal(view.cards.find(c => c.id === 'al-1').lane, 'review');
+  assert.equal(view.cards.find((c: KanbanCard) => c.id === 'al-1')?.lane, 'review');
 });
 
 test('a move the bank command refuses leaves the file unchanged and answers the command message', async () => {

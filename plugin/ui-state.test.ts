@@ -3,51 +3,91 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
 
-function makeStorage(initial: Record<string, any> = {}, gate: any = null) {
-  const map = new Map<string, any>(Object.entries(initial));
-  const listeners = [];
+type JsonObject = Record<string, unknown>;
+type RequestImpl = (name: string, input: JsonObject) => unknown;
+
+interface FakeEvent {
+  target: {
+    id?: string;
+    value?: string;
+    closest?: (selector?: string) => { dataset?: Record<string, string>; matches?: () => boolean } | null;
+  };
+}
+type FakeListener = (event: FakeEvent) => void;
+
+interface UiEl {
+  id?: string;
+  innerHTML: string;
+  value: string;
+  textContent: string;
+  hidden: boolean;
+  disabled: boolean;
+  offsetHeight: number;
+  offsetLeft: number;
+  offsetWidth: number;
+  scrollTop: number;
+  scrollLeft: number;
+  style: Record<string, unknown>;
+  dataset: Record<string, string>;
+  classList: { add(c: string): void; remove(c: string): void; toggle(c: string, f?: boolean): void };
+  setAttribute(k: string, v: unknown): void;
+  addEventListener(): void;
+  focus(): void;
+  querySelector: (s: string) => unknown;
+  [key: string]: unknown;
+}
+
+const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
+
+function makeStorage(initial: Record<string, Record<string, unknown>> = {}, gate: Promise<unknown> | null = null) {
+  const map = new Map<string, Record<string, unknown>>(Object.entries(initial));
+  const listeners: Array<(e: { key: string }) => void> = [];
   return {
     map,
     api: {
-      get: async key => {
+      get: async (key: string) => {
         if (gate) await gate;
         return map.has(key) ? structuredClone(map.get(key)) : null;
       },
-      set: async (key, val) => {
-        map.set(key, structuredClone(val));
+      set: async (key: string, val: unknown) => {
+        map.set(key, structuredClone(isRecord(val) ? val : {}));
         for (const fn of listeners) fn({ key });
       },
-      onDidChange: fn => listeners.push(fn),
+      onDidChange: (fn: (e: { key: string }) => void) => listeners.push(fn),
     },
   };
 }
 
 function makeDom() {
-  const els = new Map();
-  const el = id => {
+  const els = new Map<string, UiEl>();
+  const el = (id: string): UiEl => {
     if (!els.has(id)) els.set(id, { id, innerHTML: '', value: '', textContent: '', hidden: false, disabled: false, offsetHeight: 40, offsetLeft: 0, offsetWidth: 200, scrollTop: 0, scrollLeft: 0, style: {}, dataset: {}, classList: { add() {}, remove() {}, toggle() {} }, setAttribute() {}, addEventListener() {}, focus() {}, querySelector: () => null });
-    return els.get(id);
+    return els.get(id)!;
   };
   const cols = { scrollTop: 0, scrollLeft: 0 };
   const readyIn = { scrollTop: 0, scrollLeft: 0 };
   const main = el('#main');
   main.querySelector = s => (s === '.cols' ? cols : s === '.col.ready .in' ? readyIn : null);
-  const listeners = new Map();
+  const listenerMap = new Map<string, FakeListener[]>();
+  const listeners = {
+    get: (type: string): FakeListener[] => listenerMap.get(type) ?? [],
+    add: (type: string, fn: FakeListener) => {
+      if (!listenerMap.has(type)) listenerMap.set(type, []);
+      listenerMap.get(type)?.push(fn);
+    },
+  };
   const document = {
     title: '',
     activeElement: null,
     documentElement: { dataset: {} as Record<string, string>, toggleAttribute() {} },
-    querySelector: s => (s === '[data-nav="back"]' ? el('__back') : s === '[data-nav="forward"]' ? el('__fwd') : s.startsWith('#') ? el(s) : null),
+    querySelector: (s: string) => (s === '[data-nav="back"]' ? el('__back') : s === '[data-nav="forward"]' ? el('__fwd') : s.startsWith('#') ? el(s) : null),
     querySelectorAll: () => [],
-    addEventListener: (type, fn) => {
-      if (!listeners.has(type)) listeners.set(type, []);
-      listeners.get(type).push(fn);
-    },
+    addEventListener: (type: string, fn: FakeListener) => { listeners.add(type, fn); },
   };
   return { document, el, cols, readyIn, listeners };
 }
 
-function boot(scripts, storageApi, requestImpl) {
+function boot(scripts: string[], storageApi: unknown, requestImpl: RequestImpl) {
   const { document, el, cols, readyIn, listeners } = makeDom();
   const window = {
     orca: {
@@ -66,8 +106,8 @@ function boot(scripts, storageApi, requestImpl) {
 }
 
 test('kanban waits for storage before first draw, restores every field, and clears missing ticket', async () => {
-  let release;
-  const gate = new Promise(r => { release = r; });
+  let release!: () => void;
+  const gate = new Promise<void>(r => { release = r; });
   const saved = {
     scope: 'g:team',
     parent: 'p-1',
@@ -82,7 +122,7 @@ test('kanban waits for storage before first draw, restores every field, and clea
     scroll: { '.cols': [0, 120], '.col.ready .in': [85, 0] },
   };
   const st = makeStorage({ 'state:kanban': saved }, gate);
-  const req = async name => {
+  const req = async (name: string) => {
     if (name === 'board') return { rev: '1', pollMs: 60000, cards: [], done: [], groups: [{ name: 'team', count: 0, projects: [] }], total: 0, lanes: [], keys: {}, parentLabel: '' };
     if (name === 'files') return { rev: '1', files: [] };
     if (name === 'ticket' || name === 'log') throw Object.assign(new Error('gone'), { code: 'invalid_params' });
@@ -109,12 +149,12 @@ test('kanban waits for storage before first draw, restores every field, and clea
 });
 
 test('sidebar waits for storage before first draw and restores filter, search, open nodes, current file, and scroll', async () => {
-  let release;
-  const gate = new Promise(r => { release = r; });
+  let release!: () => void;
+  const gate = new Promise<void>(r => { release = r; });
   const st = makeStorage({
     'state:sidebar': { group: 'alpha', q: 'deploy', open: ['g:alpha', 's:alpha:howto'], current: 'groups/alpha/howto/deploy.md', scroll: 140 },
   }, gate);
-  const req = async name => {
+  const req = async (name: string) => {
     if (name === 'files') return { rev: '1', pollMs: 60000, files: [{ path: 'groups/alpha/howto/deploy.md', kind: 'howto', group: 'alpha', repo: '', name: 'deploy', date: '2026-01-01', summary: '', dead: false }] };
     if (name === 'bankSearch') return { total: 1, results: [{ path: 'groups/alpha/howto/deploy.md', kind: 'howto', group: 'alpha', repo: '', name: 'deploy', before: '', hit: 'deploy', after: '' }] };
     return {};
@@ -134,21 +174,21 @@ test('sidebar waits for storage before first draw and restores filter, search, o
   assert.equal(el('#slist').scrollTop, 140);
   assert.equal(el('#err').textContent, '');
 
-  const req2 = async name => {
+  const req2 = async (name: string) => {
     if (name === 'files') return { rev: '1', pollMs: 60000, files: [{ path: 'knowledge/api/old.md', kind: 'knowledge', group: 'alpha', repo: 'api', name: 'old', date: '2026-01-01', summary: '', dead: true }] };
     return {};
   };
   const booted = boot(['base.js', 'state.js', 'theme.js', 'sidebar.js'], st.api, req2);
   await booted.B.ready;
   for (const fn of booted.listeners.get('click') || []) fn({ target: { closest: () => ({ dataset: { deadToggle: '1' } }) } });
-  assert.equal(st.map.get('state:sidebar').showDead, true);
+  assert.equal(st.map.get('state:sidebar')?.showDead, true);
 });
 
 test('sidebar restores showDead from storage and persists toggling it off', async () => {
   const st = makeStorage({
     'state:sidebar': { showDead: true },
   });
-  const req = async name => {
+  const req = async (name: string) => {
     if (name === 'files') return { rev: '1', pollMs: 60000, files: [{ path: 'knowledge/api/old.md', kind: 'knowledge', group: 'alpha', repo: 'api', name: 'old', date: '2026-01-01', summary: '', dead: true }] };
     return {};
   };
@@ -158,16 +198,16 @@ test('sidebar restores showDead from storage and persists toggling it off', asyn
   assert.ok(el('#slist').innerHTML.includes('Ẩn note đã bỏ (1)'));
   for (const fn of listeners.get('click') || []) fn({ target: { closest: () => ({ dataset: { deadToggle: '1' } }) } });
   assert.equal(B.getState().showDead, false);
-  assert.equal(st.map.get('state:sidebar').showDead, false);
+  assert.equal(st.map.get('state:sidebar')?.showDead, false);
 });
 
 test('reader waits for storage before first draw, restores history/index/scroll, and clears missing file cleanly', async () => {
-  let release;
-  const gate = new Promise(r => { release = r; });
+  let release!: () => void;
+  const gate = new Promise<void>(r => { release = r; });
   const st = makeStorage({
     'state:reader': { path: 'groups/alpha/guide.md', history: ['groups/alpha/guide.md', 'knowledge/global/note.md'], index: 0, scroll: 90 },
   }, gate);
-  const req = async (name, input) => {
+  const req = async (name: string, input: JsonObject) => {
     if (name === 'files') return { files: [] };
     if (name === 'currentFile') return { path: '' };
     if (name === 'file') {
@@ -202,14 +242,14 @@ test('reader keeps its Back position and scroll on reload when worker still hold
       seenId: 'req-2',
     },
   });
-  const docs = {
+  const docs: Record<string, object> = {
     'groups/alpha/howto/howto-2.md': { path: 'groups/alpha/howto/howto-2.md', kind: 'howto', group: 'alpha', repo: '', name: 'howto-2', date: '2026-01-01', format: 'md', body: 'Two', truncated: false },
     'groups/alpha/howto/howto-3.md': { path: 'groups/alpha/howto/howto-3.md', kind: 'howto', group: 'alpha', repo: '', name: 'howto-3', date: '2026-01-02', format: 'md', body: 'Three', truncated: false },
   };
-  const req = async (name, input) => {
+  const req = async (name: string, input: JsonObject) => {
     if (name === 'files') return { files: [] };
     if (name === 'currentFile') return { path: 'groups/alpha/howto/howto-3.md', id: 'req-2' };
-    if (name === 'file') return docs[input.path];
+    if (name === 'file') { const p = input.path; return typeof p === 'string' ? docs[p] : undefined; }
     return {};
   };
 
@@ -235,14 +275,14 @@ test('reader opens an unseen sidebar click that arrived while the reader was clo
       seenId: 'req-1',
     },
   });
-  const docs = {
+  const docs: Record<string, object> = {
     'groups/alpha/howto/howto-2.md': { path: 'groups/alpha/howto/howto-2.md', kind: 'howto', group: 'alpha', repo: '', name: 'howto-2', date: '2026-01-01', format: 'md', body: 'Two', truncated: false },
     'groups/alpha/howto/howto-3.md': { path: 'groups/alpha/howto/howto-3.md', kind: 'howto', group: 'alpha', repo: '', name: 'howto-3', date: '2026-01-02', format: 'md', body: 'Three', truncated: false },
   };
-  const req = async (name, input) => {
+  const req = async (name: string, input: JsonObject) => {
     if (name === 'files') return { files: [] };
     if (name === 'currentFile') return { path: 'groups/alpha/howto/howto-3.md', id: 'req-2' };
-    if (name === 'file') return docs[input.path];
+    if (name === 'file') { const p = input.path; return typeof p === 'string' ? docs[p] : undefined; }
     return {};
   };
 
@@ -276,10 +316,10 @@ test('kanban waits until board data renders before restoring scroll positions', 
   });
   const cols = { scrollTop: 0, scrollLeft: 0 };
   const readyIn = { scrollTop: 0, scrollLeft: 0 };
-  const els = new Map();
-  const el = id => {
+  const els = new Map<string, UiEl>();
+  const el = (id: string): UiEl => {
     if (!els.has(id)) els.set(id, { id, innerHTML: '', value: '', textContent: '', hidden: false, disabled: false, offsetHeight: 40, offsetLeft: 0, offsetWidth: 200, scrollTop: 0, scrollLeft: 0, style: {}, dataset: {}, classList: { add() {}, remove() {}, toggle() {} }, setAttribute() {}, addEventListener() {}, focus() {}, querySelector: () => null });
-    return els.get(id);
+    return els.get(id)!;
   };
   const main = el('#main');
   main.querySelector = s => {
@@ -291,7 +331,7 @@ test('kanban waits until board data renders before restoring scroll positions', 
     title: '',
     activeElement: null,
     documentElement: { dataset: {} as Record<string, string>, toggleAttribute() {} },
-    querySelector: s => (s.startsWith('#') ? el(s) : null),
+    querySelector: (s: string) => (s.startsWith('#') ? el(s) : null),
     querySelectorAll: () => [],
     addEventListener: () => {},
   };
@@ -300,7 +340,7 @@ test('kanban waits until board data renders before restoring scroll positions', 
       document: { get: async () => ({}) },
       storage: st.api,
       plugin: {
-        request: async name => {
+        request: async (name: string) => {
           if (name === 'board') return { rev: '1', pollMs: 60000, cards: [{ project: 'alpha', id: 'a-1', key: 'A-1', title: 'One', kind: 'feat', lane: 'ready', group: '', changedMs: Date.now() }], done: [], groups: [{ name: '', count: 1, projects: [{ name: 'alpha', count: 1 }] }], total: 1, lanes: ['ready'], keys: {}, parentLabel: '' };
           if (name === 'files') return { rev: '1', files: [] };
           return {};
@@ -345,8 +385,8 @@ test('kanban opens a saved ticket panel before applying sideways scroll so the b
     set scrollLeft(v) { colsLeft = panelOpen ? v : 0; },
   };
   const readyIn = { scrollTop: 0, scrollLeft: 0 };
-  const els = new Map();
-  const el = id => {
+  const els = new Map<string, UiEl>();
+  const el = (id: string): UiEl => {
     if (!els.has(id)) {
       els.set(id, {
         id, innerHTML: '', value: '', textContent: '', hidden: false, disabled: false,
@@ -360,7 +400,7 @@ test('kanban opens a saved ticket panel before applying sideways scroll so the b
         setAttribute() {}, addEventListener() {}, focus() {}, querySelector: () => null,
       });
     }
-    return els.get(id);
+    return els.get(id)!;
   };
   const main = el('#main');
   main.querySelector = s => {
@@ -372,7 +412,7 @@ test('kanban opens a saved ticket panel before applying sideways scroll so the b
     title: '',
     activeElement: null,
     documentElement: { dataset: {} as Record<string, string>, toggleAttribute() {} },
-    querySelector: s => (s.startsWith('#') ? el(s) : null),
+    querySelector: (s: string) => (s.startsWith('#') ? el(s) : null),
     querySelectorAll: () => [],
     addEventListener: () => {},
   };
@@ -387,7 +427,7 @@ test('kanban opens a saved ticket panel before applying sideways scroll so the b
       document: { get: async () => ({}) },
       storage: st.api,
       plugin: {
-        request: async name => {
+        request: async (name: string) => {
           if (name === 'board') return { rev: '1', pollMs: 60000, cards: [{ project: 'alpha', id: 'a-1', key: 'A-1', title: 'One', kind: 'feat', lane: 'ready', group: '', changedMs: Date.now() }], done: [], groups: [{ name: '', count: 1, projects: [{ name: 'alpha', count: 1 }] }], total: 1, lanes: ['ready'], keys: {}, parentLabel: '' };
           if (name === 'files') return { rev: '1', files: [] };
           if (name === 'ticket') return ticketDoc;
@@ -426,7 +466,7 @@ test('kanban still draws board cards and shows the error when reading the saved 
       scroll: { '.cols': [0, 0], '.col.ready .in': [0, 0] },
     },
   });
-  const req = async name => {
+  const req = async (name: string) => {
     if (name === 'board') return { rev: '1', pollMs: 60000, cards: [{ project: 'alpha', id: 'a-1', key: 'A-1', title: 'Visible Card', kind: 'feat', lane: 'ready', group: '', changedMs: Date.now() }], done: [], groups: [{ name: '', count: 1, projects: [{ name: 'alpha', count: 1 }] }], total: 1, lanes: ['ready'], keys: {}, parentLabel: '' };
     if (name === 'files') return { rev: '1', files: [] };
     if (name === 'ticket') throw new Error('made-up read error');

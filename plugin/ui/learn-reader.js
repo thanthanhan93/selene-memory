@@ -86,7 +86,7 @@
     return rows.length ? `<dl class="kv">${rows.join('')}</dl>` : '';
   }
 
-  /** @param {string} status */
+  /** @param {string} status @param {Record<string, string[]>} map */
   function tagHtml(status, map) {
     const [cls, label] = map[status] || ['', status || ''];
     return `<span class="tag${cls ? ` ${cls}` : ''}">${esc(label)}</span>`;

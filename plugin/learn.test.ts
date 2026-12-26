@@ -7,6 +7,7 @@ import { tmp } from '../bin/testkit.ts';
 import { bank, fakeOrca, put, putTicket, resetBank } from './testkit.ts';
 import { statusBarSummary } from './lib/status-bar.ts';
 import { today } from '../bin/infra/time.ts';
+import type { LearnDaySummary, LearnFileSummary, LearnLine, LearnSearchHit } from './protocol.ts';
 
 const {
   explainProposals,
@@ -18,17 +19,17 @@ const { default: activate, deactivate } = await import('./worker.ts');
 
 const start = (opts?: any) => { const f = fakeOrca(opts); activate(f.orca); return f; };
 
-function gitExec(dir, ...args) {
+function gitExec(dir: string, ...args: string[]) {
   return execFileSync('git', args, { cwd: dir, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
 }
 
-function initGit(dir) {
+function initGit(dir: string) {
   gitExec(dir, 'init', '-q');
   gitExec(dir, 'config', 'user.email', 'test@example.com');
   gitExec(dir, 'config', 'user.name', 'Test User');
 }
 
-function commitAll(dir, msg) {
+function commitAll(dir: string, msg: string) {
   gitExec(dir, 'add', '-A');
   gitExec(dir, 'commit', '-q', '-m', msg);
 }
@@ -69,19 +70,19 @@ test('learnDays handles neverRun, counts, states, rev caching, and group filter'
   assert.equal(view.unchanged, false);
   assert.equal(view.neverRun, false);
   assert.equal(view.totalWaiting, 3);
-  assert.deepEqual(view.days.map(d => [d.day, d.count, d.waiting, d.state]), [
+  assert.deepEqual(view.days.map((d: LearnDaySummary) => [d.day, d.count, d.waiting, d.state]), [
     ['2026-04-02', 2, 2, 'waiting'],
     ['2026-04-01', 2, 1, 'partly'],
   ]);
   assert.equal(view.files.at(-1).target, 'me.md');
-  assert.deepEqual(view.files.map(x => x.target), [
+  assert.deepEqual(view.files.map((x: LearnFileSummary) => x.target), [
     'groups/alpha/guide.md',
     'groups/beta/guide.md',
     'me.md',
   ]);
 
   const filtered = await f.handlers.learnDays({ group: 'alpha' });
-  assert.deepEqual(filtered.files.map(x => x.target), ['groups/alpha/guide.md']);
+  assert.deepEqual(filtered.files.map((x: LearnFileSummary) => x.target), ['groups/alpha/guide.md']);
 });
 
 test('learnDay reports empty, waiting, partly, done, failed states, recommendedCount, and unapproved changes', async () => {
@@ -234,7 +235,7 @@ test('learnSearch finds matching proposals, respects group filter, and caps at 6
   const beta = await f.handlers.learnSearch({ q: 'needle', group: 'beta' });
   assert.equal(beta.total, 5);
   assert.equal(beta.results.length, 5);
-  assert.ok(beta.results.every(r => r.group === 'beta'));
+  assert.ok(beta.results.every((r: LearnSearchHit) => r.group === 'beta'));
 });
 
 test('learnDecide enforces strict input guard and reverts failed writes to waiting with reason', async () => {
@@ -270,7 +271,7 @@ test('learnDecide enforces strict input guard and reverts failed writes to waiti
   assert.match(failRes.message, /line not found/i);
 
   const day = await f.handlers.learnDay({ day: '2026-04-13' });
-  const p2 = day.lines.find(l => l.number === 2);
+  const p2 = day.lines.find((l: LearnLine) => l.number === 2);
   assert.equal(p2.decision.status, 'waiting');
   assert.match(p2.decision.reason, /line not found/i);
 });
@@ -295,9 +296,9 @@ test('learnApplyRecs applies only waiting lines with valid recommendations and l
   assert.deepEqual(res.errors, []);
 
   const day = await f.handlers.learnDay({ day: '2026-04-14' });
-  assert.equal(day.lines.find(l => l.number === 1).decision.status, 'accepted');
-  assert.equal(day.lines.find(l => l.number === 2).decision.status, 'rejected');
-  assert.equal(day.lines.find(l => l.number === 3).decision.status, 'waiting');
+  assert.equal(day.lines.find((l: LearnLine) => l.number === 1).decision.status, 'accepted');
+  assert.equal(day.lines.find((l: LearnLine) => l.number === 2).decision.status, 'rejected');
+  assert.equal(day.lines.find((l: LearnLine) => l.number === 3).decision.status, 'waiting');
 });
 
 test('learn-git caches results per HEAD without re-scanning git when HEAD is unchanged', () => {
@@ -377,13 +378,13 @@ test('learnDays omits days that only have outside edits and drops unapprovedCoun
 
   const f = start();
   const res = await f.handlers.learnDays({});
-  assert.equal(res.days.find(d => d.day === '2026-04-20'), undefined);
-  const proposalDay = res.days.find(d => d.day === firstDay);
+  assert.equal(res.days.find((d: LearnDaySummary) => d.day === '2026-04-20'), undefined);
+  const proposalDay = res.days.find((d: LearnDaySummary) => d.day === firstDay);
   assert.ok(proposalDay);
   assert.equal(proposalDay.state, 'waiting');
   assert.equal('unapprovedCount' in proposalDay, false);
 
-  const unapprovedFile = res.files.find(x => x.target === 'groups/beta/guide.md');
+  const unapprovedFile = res.files.find((x: LearnFileSummary) => x.target === 'groups/beta/guide.md');
   assert.ok(unapprovedFile);
   assert.equal(unapprovedFile.count, 0);
   assert.equal(unapprovedFile.unapproved, 1);
@@ -400,7 +401,7 @@ test('learnDays marks a day with a waiting failed-write line as failed', async (
 
   const f = start();
   const days = await f.handlers.learnDays({});
-  const d = days.days.find(x => x.day === '2026-04-21');
+  const d = days.days.find((x: LearnDaySummary) => x.day === '2026-04-21');
   assert.ok(d);
   assert.equal(d.state, 'failed');
   assert.equal(d.failed, 1);
@@ -458,11 +459,11 @@ test('status bar updates when learn proposals change', async () => {
   putTicket('alpha', 'al-1', { status: 'ready' });
   const f = start();
   await f.waitFor('statusBar.update');
-  assert.equal(f.callsOf('statusBar.update').at(-1).params.text, '☾ Bank');
+  assert.equal(f.callsOf('statusBar.update').at(-1)?.params.text, '☾ Bank');
 
   recordProposalsWithRefs('2026-04-16', [
     { op: 'add', group: 'alpha', target: 'groups/alpha/guide.md', text: '- Watch me' },
   ], { bank });
   await f.waitFor('statusBar.update', 2);
-  assert.equal(f.callsOf('statusBar.update').at(-1).params.text, '☾ Bank ✎1');
+  assert.equal(f.callsOf('statusBar.update').at(-1)?.params.text, '☾ Bank ✎1');
 });

@@ -54,7 +54,7 @@
   B.pickerClear = () => open.clear();
   B.pickerFirstMatch = () => {
     const rows = [...document.querySelectorAll('#pkl .pi')];
-    const hit = rows.find(x => lc(x.querySelector('.el').textContent).includes(lc(filter.trim()))) || rows[0];
+    const hit = rows.find(x => lc(x.querySelector('.el')?.textContent || '').includes(lc(filter.trim()))) || rows[0];
     return hit;
   };
 })();
