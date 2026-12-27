@@ -19,6 +19,16 @@
     failed: ['bad-t', 'Lỗi'],
   };
 
+  const QUESTIONS = [
+    { short: '1. Bằng chứng', full: 'Lời bạn nói có ủng hộ thay đổi này không?' },
+    { short: '2. Lâu dài', full: 'Có áp dụng vượt ra ngoài tác vụ hiện tại không?' },
+    { short: '3. Cần sửa', full: 'Có thật sự cần sửa hướng dẫn (chưa trùng/chưa có guard) không?' },
+    { short: '4. Hiệu quả', full: 'Thay đổi này có cải thiện hành vi sau này không?' },
+  ];
+
+  let filter = 'all';
+  let filterDay = '';
+
   /** @param {string} d */
   const dmy = d => (d && d.length >= 10 ? `${d.slice(8, 10)}/${d.slice(5, 7)}/${d.slice(0, 4)}` : d || '');
   /** @param {string} n */
@@ -57,17 +67,30 @@
     return p.targets.map((/** @type {import('../protocol.ts').LearnTarget} */ t) => t && t.ownerWords).filter(Boolean).join(' · ');
   }
 
+  /** @param {unknown} answers */
+  function answersHtml(answers) {
+    if (!Array.isArray(answers) || answers.length !== 4) return '';
+    return `<div class="q-pills">${answers.map((a, i) => {
+      const cls = a === 'yes' ? 'yes' : a === 'no' ? 'no' : 'unk';
+      const sym = a === 'yes' ? '✓' : a === 'no' ? '✗' : '?';
+      return `<span class="qp ${cls}" title="${esc(QUESTIONS[i].full)}">${sym} ${esc(QUESTIONS[i].short)}</span>`;
+    }).join('')}</div>`;
+  }
+
   /** @param {import('../protocol.ts').LearnLine} p */
   function kvHtml(p) {
     const words = ownerWordsOf(p);
     const targets = Array.isArray(p.targets) ? p.targets : [];
     const rows = [];
-    if (p.situation) rows.push(`<dt>Lúc đó</dt><dd>${esc(p.situation)}</dd>`);
-    if (words) rows.push(`<dt>Bạn nói</dt><dd>${esc(words)}</dd>`);
-    if (p.rule) rows.push(`<dt>Sẽ ghi</dt><dd>${esc(p.rule)}</dd>`);
+    if (p.situation) rows.push(`<dt>Lúc đó</dt><dd class="ctx-text">${esc(p.situation)}</dd>`);
+    if (words) rows.push(`<dt>Bạn nói</dt><dd><div class="quote">“${esc(words)}”</div></dd>`);
+    if (p.rule) {
+      if (rows.length) rows.push('<div class="sep"></div>');
+      rows.push(`<dt>Sẽ ghi</dt><dd class="rule-text">${esc(p.rule)}</dd>`);
+    }
     if (p.reason) rows.push(`<dt>Vì sao</dt><dd>${esc(p.reason)}</dd>`);
     if (Array.isArray(p.answers) && p.answers.length === 4) {
-      rows.push(`<dt>4 câu hỏi</dt><dd class="num">${esc(p.answers.join(' / '))}</dd>`);
+      rows.push(`<dt>4 câu hỏi</dt><dd>${answersHtml(p.answers)}</dd>`);
     }
     if (Array.isArray(p.notChecked) && p.notChecked.length) {
       rows.push(`<dt>Chưa kiểm</dt><dd>${esc(p.notChecked.join(', '))}</dd>`);
@@ -112,8 +135,8 @@
       + `</article>`;
   }
 
-  /** @param {import('../protocol.ts').LearnLine[]} waiting @param {string} day @param {boolean} busy */
-  function groupedWaitingHtml(waiting, day, busy) {
+  /** @param {import('../protocol.ts').LearnLine[]} waiting */
+  function groupWaiting(waiting) {
     /** @type {Map<string, import('../protocol.ts').LearnLine[]>} */
     const byGroup = new Map();
     for (const p of waiting) {
@@ -127,11 +150,24 @@
       if (b === ME_GROUP_KEY) return -1;
       return a.localeCompare(b);
     });
-    return keys.map(k => {
-      const cards = (byGroup.get(k) || []).map(p => waitingCardHtml(p, day, busy)).join('');
-      const cls = k === ME_GROUP_KEY ? 'lgrp me' : 'lgrp';
-      return `<h3 class="${cls}">${esc(prettyGroup(k))}</h3>${cards}`;
-    }).join('');
+    return keys.map(k => ({ key: k, label: prettyGroup(k), lines: byGroup.get(k) || [] }));
+  }
+
+  /** @param {{ key: string, label: string, lines: import('../protocol.ts').LearnLine[] }} g @param {string} active */
+  function filterPillHtml(g, active) {
+    return `<button class="jp" data-learn-filter="${esc(g.key)}"${B.hs(g.key)} aria-pressed="${g.key === active ? 'true' : 'false'}"><span class="grp-dot"></span>${esc(g.label)} (${g.lines.length})</button>`;
+  }
+
+  /** @param {Array<{ key: string, label: string, lines: import('../protocol.ts').LearnLine[] }>} groups @param {number} total @param {string} active */
+  function filterBarHtml(groups, total, active) {
+    const all = `<button class="jp" data-learn-filter="all" aria-pressed="${active === 'all' ? 'true' : 'false'}">Tất cả (${total})</button>`;
+    return `<div class="jump-bar">${all}${groups.map(g => filterPillHtml(g, active)).join('')}</div>`;
+  }
+
+  /** @param {{ key: string, label: string, lines: import('../protocol.ts').LearnLine[] }} g @param {string} day @param {boolean} busy */
+  function groupSectionHtml(g, day, busy) {
+    const cards = g.lines.map(p => waitingCardHtml(p, day, busy)).join('');
+    return `<section class="grp-3b"${B.hs(g.key)}><div class="grp-3b-h"><span class="grp-dot"></span><h3>${esc(g.label)}</h3><span class="tag wait">${g.lines.length} chờ</span></div>${cards}</section>`;
   }
 
   /** @param {import('../protocol.ts').LearnLine} p @param {Set<number>} expanded @param {boolean} [showDay] */
@@ -185,6 +221,10 @@
     if (opts.neverRun || !data) {
       return '<div class="lin"><div class="big"><b>Chưa có lần học nào</b>Khi có đề xuất học mới, danh sách sẽ hiện ở đây.</div></div>';
     }
+    if (data.day !== filterDay) {
+      filterDay = data.day;
+      filter = 'all';
+    }
     if (data.state === 'empty') {
       const outside = unapprovedHtml(data.unapproved || []);
       return `<div class="lin"><div class="lh"><h1>Ngày ${esc(dmy(data.day))}</h1>${tagHtml('empty', DAY_TAG)}</div>`
@@ -194,6 +234,9 @@
     const lines = Array.isArray(data.lines) ? data.lines : [];
     const waiting = lines.filter(p => p.decision && p.decision.status === 'waiting');
     const decided = lines.filter(p => !p.decision || p.decision.status !== 'waiting');
+    const groups = groupWaiting(waiting);
+    if (filter !== 'all' && !groups.some(g => g.key === filter)) filter = 'all';
+    const visibleGroups = filter === 'all' ? groups : groups.filter(g => g.key === filter);
     const recBtn = data.recommendedCount > 0
       ? `<button class="go p" data-learn-recs="${esc(data.day)}"${busy ? ' disabled' : ''}>Làm theo gợi ý (${esc(data.recommendedCount)})</button>`
       : '';
@@ -207,7 +250,7 @@
       + `<span class="sp"></span>`
       + recBtn
       + `</header>`
-      + (waiting.length ? `<section class="lsec">${groupedWaitingHtml(waiting, data.day, busy)}</section>` : '')
+      + (waiting.length ? filterBarHtml(groups, waiting.length, filter) + visibleGroups.map(g => groupSectionHtml(g, data.day, busy)).join('') : '')
       + (decided.length ? `<section class="lsec"><h2>Đã xử lý</h2>${decided.map(p => decidedRowHtml(p, expanded)).join('')}</section>` : '')
       + unapprovedHtml(data.unapproved || [])
       + `</div>`;
@@ -251,4 +294,14 @@
       + histHtml
       + `</div>`;
   };
+
+  document.addEventListener('click', (/** @type {any} */ e) => {
+    const t = e && e.target;
+    if (!t || typeof t.closest !== 'function') return;
+    const pill = t.closest('[data-learn-filter]');
+    const key = pill && pill.dataset ? pill.dataset.learnFilter : '';
+    if (typeof key !== 'string' || !key) return;
+    filter = key;
+    if (typeof B.render === 'function') B.render();
+  });
 })();

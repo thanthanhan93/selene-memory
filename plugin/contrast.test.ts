@@ -168,6 +168,30 @@ test('sidebar default-row labels keep WCAG AA contrast in every theme', () => {
   }
 });
 
+test('learn card 4A text classes resolve to theme vars and keep WCAG AA contrast in every theme', () => {
+  const css = readFileSync(new URL('./ui/theme.css', import.meta.url), 'utf8');
+  const readerCss = readFileSync(new URL('./ui/reader.css', import.meta.url), 'utf8');
+  const rules = rulesOf(readerCss);
+  const expected: Record<string, string> = {};
+  for (const cls of ['ctx-text', 'quote', 'rule-text']) {
+    const rule = rules.find(r => r.selector === `.kv .${cls}`);
+    assert.ok(rule, `.kv .${cls} rule exists`);
+    const m = /^var\((--[\w-]+)\)$/.exec(rule.decls.color || '');
+    assert.ok(m, `.kv .${cls} color is a theme var: ${rule.decls.color}`);
+    expected[cls] = m[1];
+  }
+  assert.deepEqual(expected, { 'ctx-text': '--soft', quote: '--soft', 'rule-text': '--fg' });
+  const themes = allThemes(css);
+  assert.deepEqual(Object.keys(themes).sort(), ['dark', 'ember', 'forest', 'indigo', 'light', 'orca-dark', 'orca-light', 'paper', 'rose', 'sea', 'terminal']);
+  for (const [name, t] of Object.entries(themes)) {
+    const card = colorValue(t, t['--card']);
+    for (const [cls, v] of Object.entries(expected)) {
+      const c = contrast(colorValue(t, t[v]), card);
+      assert.ok(c >= 4.5, `${name}: .kv .${cls} (${v}) on --card contrast ${c.toFixed(2)} < 4.5`);
+    }
+  }
+});
+
 test('all 9 fixed themes meet WCAG AA (>= 4.5) for primary text, soft text, and primary button contrast', () => {
   const css = readFileSync(new URL('./ui/theme.css', import.meta.url), 'utf8');
   const themes = parseThemes(css);
