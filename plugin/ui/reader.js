@@ -20,6 +20,7 @@
   let loadedQ = '';
   let fileReq = 0;
   let fileLoading = false;
+  let fileOpening = false;
   let learnBusy = false;
   let reqId = 0;
   const FILE_LIMIT = 10;
@@ -128,6 +129,8 @@
     const { push = true, restoring = false, scroll = 0 } = opts;
     const id = ++reqId;
     fileLoading = false;
+    fileOpening = false;
+    fileReq += 1;
     try {
       const f = /** @type {import('../protocol.ts').FileResponse} */ (await B.request('file', { path }));
       if (id !== reqId) return false;
@@ -141,6 +144,8 @@
       return true;
     } catch (e) {
       if (id !== reqId) return false;
+      fileStatus = loadedStatus;
+      fileQ = loadedQ;
       if (restoring && typeof e === 'object' && e !== null && 'code' in e && e.code === 'invalid_params') {
         history = history.filter(p => p !== path);
         index = Math.min(index, history.length - 1);
@@ -167,27 +172,31 @@
   async function loadLearn(mode, key, opts = {}) {
     const { push = true, restoring = false, scroll = 0, keepExpanded = false } = opts;
     const id = ++reqId;
-    fileLoading = false;
+    fileLoading = true;
+    fileOpening = true;
+    fileReq += 1;
     const entry = encodeLearn(mode, key);
-    const prevStatus = fileStatus;
-    const prevQ = fileQ;
+    const reqStatus = /** @type {import('../protocol.ts').LearnFileStatus} */ ('accepted');
+    const reqQ = '';
     if (mode === 'file') {
-      fileStatus = 'accepted';
-      fileQ = '';
+      fileStatus = reqStatus;
+      fileQ = reqQ;
       expandedCommits = new Set();
       openMonths = new Set();
     }
     try {
       const data = /** @type {import('../protocol.ts').LearnDayResponse | import('../protocol.ts').LearnFileResponse} */ (mode === 'day'
         ? await B.request('learnDay', { day: key })
-        : await B.request('learnFile', { target: key, status: fileStatus, q: fileQ, offset: 0, limit: FILE_LIMIT, gitOffset: 0, gitLimit: GIT_LIMIT }));
+        : await B.request('learnFile', { target: key, status: reqStatus, q: reqQ, offset: 0, limit: FILE_LIMIT, gitOffset: 0, gitLimit: GIT_LIMIT }));
       if (id !== reqId) return false;
       current = null;
       currentLearn = { mode, key, data };
       if (!keepExpanded) expandedSet = new Set();
       if (mode === 'file') {
-        loadedStatus = fileStatus;
-        loadedQ = fileQ;
+        fileStatus = reqStatus;
+        fileQ = reqQ;
+        loadedStatus = reqStatus;
+        loadedQ = reqQ;
         openMonths = newestMonthsOf(/** @type {import('../protocol.ts').LearnFileResponse} */ (data));
       }
       pushEntry(entry, push);
@@ -198,10 +207,8 @@
       return true;
     } catch (e) {
       if (id !== reqId) return false;
-      if (mode === 'file') {
-        fileStatus = prevStatus;
-        fileQ = prevQ;
-      }
+      fileStatus = loadedStatus;
+      fileQ = loadedQ;
       if (restoring && typeof e === 'object' && e !== null && 'code' in e && e.code === 'invalid_params') {
         history = history.filter(p => p !== entry);
         index = Math.min(index, history.length - 1);
@@ -212,6 +219,11 @@
       }
       B.fail(e);
       return false;
+    } finally {
+      if (id === reqId) {
+        fileLoading = false;
+        fileOpening = false;
+      }
     }
   }
 
@@ -295,6 +307,7 @@
 
   /** @param {string} status */
   async function handleFileStatus(status) {
+    if (fileOpening) return;
     if (!currentLearn || currentLearn.mode !== 'file') return;
     /** @type {import('../protocol.ts').LearnFileStatus} */
     const next = status === 'all' || status === 'accepted' || status === 'rejected' || status === 'waiting' ? status : 'accepted';
@@ -495,6 +508,7 @@
 
   document.addEventListener('input', (/** @type {any} */ e) => {
     if (!e || !e.target || e.target.id !== 'lq') return;
+    if (fileOpening) return;
     fileQ = String(e.target.value ?? '');
     const caret = typeof e.target.selectionStart === 'number' ? e.target.selectionStart : fileQ.length;
     reloadFile({ focusSearch: true, caret });
