@@ -492,10 +492,12 @@ test('Học sidebar Theo ngày splits Chờ xử lý / Đã xong with badges, co
   });
   const html = B.sidebarHtml();
   const at = (s: string) => html.indexOf(s);
-  assert.ok(at('<div class="sec-lbl">Chờ xử lý (1)</div>') > -1);
-  assert.ok(at('<div class="sec-lbl">Đã xong (3)</div>') > -1);
-  assert.ok(at('Chờ xử lý (1)') < at('Đã xong (3)'));
-  assert.ok(at('data-learn-day="2026-12-29"') < at('data-learn-day="2026-12-27"'));
+  assert.ok(at('<div class="sec-lbl">Chờ xử lý (2)</div>') > -1);
+  assert.ok(at('<div class="sec-lbl">Đã xong (2)</div>') > -1);
+  assert.ok(at('Chờ xử lý (2)') < at('Đã xong (2)'));
+  assert.ok(at('data-learn-day="2026-12-29"') < at('data-learn-day="2026-12-20"'));
+  assert.ok(at('Chờ xử lý (2)') < at('data-learn-day="2026-12-20"'));
+  assert.ok(at('data-learn-day="2026-12-20"') < at('Đã xong (2)'));
   assert.ok(html.includes('<span class="kind-chip">Tidy</span>'));
   assert.ok(html.includes('4 chờ'));
   assert.ok(html.includes('4 mục'));
@@ -504,8 +506,42 @@ test('Học sidebar Theo ngày splits Chờ xử lý / Đã xong with badges, co
   assert.ok(html.includes('>lỗi<'));
   assert.ok(html.includes('Tháng 12/2026'));
   assert.ok(html.includes('Tháng 11/2026'));
-  assert.ok(at('data-learn-day="2026-12-27"') < at('data-learn-day="2026-12-20"'));
+  assert.ok(at('data-learn-day="2026-12-27"') < at('data-learn-day="2026-11-30"'));
   assert.ok(at('Tháng 11/2026') < at('data-learn-day="2026-11-30"'));
+});
+
+test('Học sidebar prioritizes the lỗi badge for a failed day with waiting lines and keeps it under Chờ xử lý', async () => {
+  const { B } = loadSidebar();
+  await B.ready;
+  B.setTab('learn');
+  B.setLearnData({
+    totalWaiting: 5,
+    neverRun: false,
+    days: [
+      { day: '2026-12-28', kind: 'learn', count: 3, waiting: 2, failed: 1, accepted: 0, rejected: 0, state: 'failed' },
+      { day: '2026-12-27', kind: 'learn', count: 2, waiting: 2, failed: 0, accepted: 0, rejected: 0, state: 'waiting' },
+      { day: '2026-12-26', kind: 'learn', count: 2, waiting: 0, failed: 0, accepted: 2, rejected: 0, state: 'done' },
+    ],
+    files: [],
+  });
+  const html = B.sidebarHtml();
+  const at = (s: string) => html.indexOf(s);
+  assert.ok(at('<div class="sec-lbl">Chờ xử lý (2)</div>') > -1);
+  assert.ok(at('<div class="sec-lbl">Đã xong (1)</div>') > -1);
+  assert.ok(at('Chờ xử lý (2)') < at('data-learn-day="2026-12-28"'));
+  assert.ok(at('data-learn-day="2026-12-28"') < at('data-learn-day="2026-12-27"'));
+  assert.ok(at('data-learn-day="2026-12-27"') < at('Đã xong (1)'));
+  const failedAt = html.indexOf('data-learn-day="2026-12-28"');
+  const failedRow = html.slice(html.lastIndexOf('<button', failedAt), html.indexOf('</button>', failedAt));
+  assert.match(failedRow, /class="[^"]*\berr\b/);
+  assert.ok(failedRow.includes('<span class="rstat err num">lỗi</span>'));
+  assert.equal(failedRow.includes('rstat wait'), false);
+  assert.equal(failedRow.includes('chờ'), false);
+  const waitingRow = (() => {
+    const at27 = html.indexOf('data-learn-day="2026-12-27"');
+    return html.slice(html.lastIndexOf('<button', at27), html.indexOf('</button>', at27));
+  })();
+  assert.ok(waitingRow.includes('2 chờ'));
 });
 
 test('Học sidebar Theo file pins me.md, groups guide first with flattened howto names, hides empty files, and filters by group', async () => {

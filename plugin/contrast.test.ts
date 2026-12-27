@@ -84,8 +84,9 @@ function colorValue(theme: Record<string, string>, value: string, depth = 0): st
   if (mixMatch) {
     const [a, b] = splitTop(mixMatch[1]);
     const part = (p: string) => {
-      const pct = /(\d+(?:\.\d+)?)%/.exec(p);
-      return { color: p.replace(/\s*\d+(?:\.\d+)?%/, '').trim(), share: pct ? Number(pct[1]) / 100 : null };
+      const trimmed = p.trim();
+      const pct = /^(.*?)\s+(\d+(?:\.\d+)?)%$/.exec(trimmed);
+      return { color: pct ? pct[1].trim() : trimmed, share: pct ? Number(pct[2]) / 100 : null };
     };
     const A = part(a), B = part(b);
     const share = A.share ?? 1 - (B.share ?? 0.5);
@@ -189,22 +190,32 @@ test('sidebar default-file colors use 7 distinct tokens with WCAG AA pill labels
     }
   }
   assert.deepEqual(mapping, expected);
-  const baseTag = rulesOf(sidebarCss).find(r => r.selector === '.tag');
+  const sidebarRules = rulesOf(sidebarCss);
+  const baseTag = sidebarRules.find(r => r.selector === '.tag');
   assert.equal(baseTag?.decls.color, 'var(--soft)');
+  const pillBg = sidebarRules.find(r => r.selector === '.nv.fr.sys .tag')?.decls.background;
+  assert.ok(pillBg, 'default pill background exists');
+  const selectedPillBg = sidebarRules.find(r => r.selector === '.nv.fr.sys[aria-current=true] .tag')?.decls.background;
+  assert.ok(selectedPillBg, 'selected pill background exists');
   const themes = allThemes(css);
   assert.deepEqual(Object.keys(themes).sort(), ['dark', 'ember', 'forest', 'indigo', 'light', 'orca-dark', 'orca-light', 'paper', 'rose', 'sea', 'terminal']);
   for (const [name, t] of Object.entries(themes)) {
-    const bg = colorValue(t, t['--bg']);
-    const sel = colorValue(t, t['--sel']);
     const resolved: string[] = [];
     for (const [cls, token] of Object.entries(expected)) {
       const decl = overrides[name]?.[cls] || `var(${token})`;
-      const color = colorValue(t, decl);
+      const theme = { ...t, '--fc': decl };
+      const color = colorValue(theme, 'var(--fc)');
       resolved.push(color);
-      const onBg = contrast(color, bg);
-      assert.ok(onBg >= 4.5, `${name}: .k-${cls} (${decl}) on --bg contrast ${onBg.toFixed(2)} < 4.5`);
-      const onSel = contrast(color, sel);
-      assert.ok(onSel >= 4.5, `${name}: .k-${cls} (${decl}) on --sel contrast ${onSel.toFixed(2)} < 4.5`);
+      const backgrounds: Array<[string, string]> = [
+        ['--bg', colorValue(t, t['--bg'])],
+        ['--sel', colorValue(t, t['--sel'])],
+        ['pill', colorValue(theme, pillBg)],
+        ['selected pill', colorValue(theme, selectedPillBg)],
+      ];
+      for (const [label, bg] of backgrounds) {
+        const c = contrast(color, bg);
+        assert.ok(c >= 4.5, `${name}: .k-${cls} (${decl}) on ${label} (${bg}) contrast ${c.toFixed(2)} < 4.5`);
+      }
     }
     assert.equal(new Set(resolved).size, 7, `${name}: 7 default-file colors must be distinct`);
   }

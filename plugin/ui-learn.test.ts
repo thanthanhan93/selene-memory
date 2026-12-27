@@ -1041,6 +1041,107 @@ test('file view git history rows collapse, show badges and stats, expand diff, a
   assert.equal(html.includes('Xem thêm commit'), false);
 });
 
+test('stale pagination responses do not overwrite navigated or refiltered file views', async () => {
+  const baseLine = { ...makeDay().lines[0], day: '2026-12-27', number: 1, title: 'Accepted base', decision: { status: 'accepted' } };
+  const rejectedLine = { ...makeDay().lines[0], day: '2026-12-27', number: 2, title: 'Rejected current', decision: { status: 'rejected' } };
+  const staleMore = { ...makeDay().lines[0], day: '2026-12-26', number: 3, title: 'Stale more line', decision: { status: 'accepted' } };
+  const commits = Array.from({ length: 10 }, (_, i) => ({
+    sha: `commit${i}`,
+    shortSha: `commit${i}`,
+    at: '2026-12-27T10:00:00Z',
+    subject: `commit ${i}`,
+    unapproved: false,
+    added: 1,
+    removed: 0,
+    lines: [],
+  }));
+  const staleCommit = { ...commits[0], sha: 'stalecommit', shortSha: 'staleco', subject: 'Stale commit' };
+  const deferred = () => {
+    let resolve: (v: any) => void = () => {};
+    let reject: (e: unknown) => void = () => {};
+    const promise = new Promise<any>((res, rej) => { resolve = res; reject = rej; });
+    return { promise, resolve, reject };
+  };
+  const linesRequests: Array<ReturnType<typeof deferred>> = [];
+  const commitsRequests: Array<ReturnType<typeof deferred>> = [];
+  const response = (target: string, lines: unknown[], history: unknown[], extra: Record<string, unknown> = {}) => ({
+    target,
+    total: lines.length,
+    offset: 0,
+    limit: 10,
+    statusCounts: { all: lines.length, accepted: lines.length, rejected: 0, waiting: 0 },
+    lines,
+    history,
+    historyHasMore: false,
+    hasMore: false,
+    ...extra,
+  });
+  const { B, el, listeners } = loadReader(async (name, input) => {
+    if (name === 'files') return { files: [] };
+    if (name === 'currentView') return null;
+    if (name === 'currentFile') return { path: '' };
+    if (name === 'file') {
+      return { path: input.path, kind: 'guide', group: 'alpha', repo: '', name: 'guide', date: '2026-01-01', format: 'md', body: 'Guide current body', truncated: false };
+    }
+    if (name === 'learnFile') {
+      const target = String(input.target);
+      if (target === 'me.md') {
+        if (Number(input.offset) > 0) {
+          const d = deferred();
+          linesRequests.push(d);
+          return d.promise;
+        }
+        if (Number(input.gitOffset) > 0) {
+          const d = deferred();
+          commitsRequests.push(d);
+          return d.promise;
+        }
+        if (input.status === 'rejected') return response('me.md', [rejectedLine], []);
+        return response('me.md', [baseLine], commits, { hasMore: true, historyHasMore: true });
+      }
+    }
+    return {};
+  });
+  await B.ready;
+  await B.openLearn('file', 'me.md');
+  const click = (dataset: Record<string, string>) => fireClick(listeners, { target: { closest: () => ({ dataset, matches: () => false }) } });
+
+  click({ learnMore: 'me.md' });
+  await new Promise(r => setImmediate(r));
+  assert.equal(linesRequests.length, 1, 'more lines request is pending');
+  await B.openFile('groups/alpha/guide.md');
+  assert.ok(el('#rmain').innerHTML.includes('Guide current body'));
+  linesRequests[0].resolve(response('me.md', [staleMore], []));
+  await new Promise(r => setImmediate(r));
+  await new Promise(r => setImmediate(r));
+  assert.ok(el('#rmain').innerHTML.includes('Guide current body'));
+  assert.equal(el('#rmain').innerHTML.includes('Stale more line'), false);
+
+  await B.openLearn('file', 'me.md');
+  click({ learnMoreCommits: 'me.md' });
+  await new Promise(r => setImmediate(r));
+  assert.equal(commitsRequests.length, 1, 'more commits request is pending');
+  click({ learnStatus: 'rejected' });
+  await new Promise(r => setImmediate(r));
+  await new Promise(r => setImmediate(r));
+  assert.ok(el('#rmain').innerHTML.includes('Rejected current'));
+  commitsRequests[0].resolve(response('me.md', [rejectedLine], [staleCommit]));
+  await new Promise(r => setImmediate(r));
+  await new Promise(r => setImmediate(r));
+  assert.ok(el('#rmain').innerHTML.includes('Rejected current'));
+  assert.equal(el('#rmain').innerHTML.includes('Stale commit'), false);
+
+  click({ learnMore: 'me.md' });
+  await new Promise(r => setImmediate(r));
+  assert.equal(linesRequests.length, 2, 'stale error request is pending');
+  await B.openFile('groups/alpha/guide.md');
+  linesRequests[1].reject(new Error('stale pagination error'));
+  await new Promise(r => setImmediate(r));
+  await new Promise(r => setImmediate(r));
+  assert.ok(el('#rmain').innerHTML.includes('Guide current body'));
+  assert.equal(el('#err').classList.contains('on'), false);
+});
+
 test('file view history marks trailer/root/countsOnly rows, keeps diffs collapsed until expanded, and escapes XSS', async () => {
   const { B } = loadReader();
   await B.ready;

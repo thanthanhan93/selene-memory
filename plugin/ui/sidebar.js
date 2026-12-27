@@ -273,10 +273,10 @@
     const accepted = Number(d.accepted) || 0;
     const rejected = Number(d.rejected) || 0;
     const err = failed > 0 || d.state === 'failed';
-    const badge = waiting > 0
-      ? `<span class="rstat wait num"><span class="dot wait"></span>${esc(waiting)} chờ</span>`
-      : failed > 0
-        ? '<span class="rstat err num">lỗi</span>'
+    const badge = failed > 0
+      ? '<span class="rstat err num">lỗi</span>'
+      : waiting > 0
+        ? `<span class="rstat wait num"><span class="dot wait"></span>${esc(waiting)} chờ</span>`
         : `<span class="rstat ok num">✓ ${esc(count)}</span>`;
     const meta = waiting > 0 ? `${count} mục` : `${accepted} nhận · ${rejected} bỏ`;
     return `<button class="nv lr-day${waiting > 0 ? ' hot' : ''}${err ? ' err' : ''}" data-learn-day="${esc(d.day)}"${curLearnAttr('day', d.day)}>`
@@ -309,8 +309,8 @@
       }
       return html;
     };
-    const pending = shown.filter(d => (Number(d.waiting) || 0) > 0);
-    const done = shown.filter(d => (Number(d.waiting) || 0) === 0);
+    const pending = shown.filter(d => (Number(d.waiting) || 0) > 0 || (Number(d.failed) || 0) > 0 || d.state === 'failed');
+    const done = shown.filter(d => (Number(d.waiting) || 0) === 0 && (Number(d.failed) || 0) === 0 && d.state !== 'failed');
     let html = '';
     if (pending.length) html += `<div class="sec-lbl">Chờ xử lý (${pending.length})</div>${rowsHtml(pending)}`;
     if (done.length) html += `<div class="sec-lbl">Đã xong (${done.length})</div>${rowsHtml(done)}`;

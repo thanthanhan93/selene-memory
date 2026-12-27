@@ -320,9 +320,15 @@
     await reloadFile();
   }
 
+  /** @param {{ nav: number, fileReq: number, learn: typeof currentLearn, status: import('../protocol.ts').LearnFileStatus, q: string }} ctx @param {string} target */
+  const samePagination = (ctx, target) => ctx.nav === reqId && ctx.fileReq === fileReq
+    && ctx.learn === currentLearn && ctx.status === fileStatus && ctx.q === fileQ
+    && !!currentLearn && currentLearn.mode === 'file' && currentLearn.key === target;
+
   /** @param {string} target */
   async function handleMoreLines(target) {
     if (learnBusy || !currentLearn || currentLearn.mode !== 'file' || currentLearn.key !== target) return;
+    const ctx = { nav: reqId, fileReq, learn: currentLearn, status: fileStatus, q: fileQ };
     learnBusy = true;
     B.render();
     const keepScroll = ($('#rmain') && $('#rmain').scrollTop) || 0;
@@ -340,6 +346,7 @@
         gitOffset: 0,
         gitLimit,
       }));
+      if (!samePagination(ctx, target)) return;
       currentLearn.data = {
         ...curData,
         ...next,
@@ -349,17 +356,19 @@
       };
       B.clearFail();
     } catch (e) {
+      if (!samePagination(ctx, target)) return;
       B.fail(e);
     } finally {
       learnBusy = false;
       B.render();
-      if ($('#rmain')) $('#rmain').scrollTop = keepScroll;
+      if (samePagination(ctx, target) && $('#rmain')) $('#rmain').scrollTop = keepScroll;
     }
   }
 
   /** @param {string} target */
   async function handleMoreCommits(target) {
     if (learnBusy || !currentLearn || currentLearn.mode !== 'file' || currentLearn.key !== target) return;
+    const ctx = { nav: reqId, fileReq, learn: currentLearn, status: fileStatus, q: fileQ };
     learnBusy = true;
     B.render();
     const keepScroll = ($('#rmain') && $('#rmain').scrollTop) || 0;
@@ -375,6 +384,7 @@
         gitOffset: curHistory.length,
         gitLimit: GIT_LIMIT,
       }));
+      if (!samePagination(ctx, target)) return;
       currentLearn.data = {
         ...curData,
         history: [...curHistory, ...(next.history || [])],
@@ -382,11 +392,12 @@
       };
       B.clearFail();
     } catch (e) {
+      if (!samePagination(ctx, target)) return;
       B.fail(e);
     } finally {
       learnBusy = false;
       B.render();
-      if ($('#rmain')) $('#rmain').scrollTop = keepScroll;
+      if (samePagination(ctx, target) && $('#rmain')) $('#rmain').scrollTop = keepScroll;
     }
   }
 

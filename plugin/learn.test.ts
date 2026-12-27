@@ -265,6 +265,26 @@ test('learnSearch finds matching proposals, respects group filter, and caps at 6
   assert.ok(beta.results.every((r: LearnSearchHit) => r.group === 'beta'));
 });
 
+test('learnSearch with __me__ keeps only proposals targeting me.md and preserves meta snippets', async () => {
+  recordProposalsWithRefs('2026-04-12', [
+    { op: 'add', group: 'alpha', target: 'groups/alpha/guide.md', text: '- needle alpha rule', title: 'Alpha needle' },
+    { op: 'add', group: 'me', target: 'me.md', text: '- plain me line', title: 'Me needle title' },
+  ], { bank });
+
+  const f = start();
+  const all = await f.handlers.learnSearch({ q: 'needle' });
+  assert.equal(all.total, 2);
+
+  const me = await f.handlers.learnSearch({ q: 'needle', group: '__me__' });
+  assert.equal(me.total, 1);
+  assert.equal(me.results.length, 1);
+  assert.equal(me.results[0].target, 'me.md');
+  assert.ok(me.results[0].snippet.includes('needle title'));
+
+  const alphaOnly = await f.handlers.learnSearch({ q: 'alpha rule', group: '__me__' });
+  assert.equal(alphaOnly.total, 0);
+});
+
 test('learnDecide enforces strict input guard and reverts failed writes to waiting with reason', async () => {
   put('groups/alpha/guide.md', '# Alpha\n- Original line\n');
   recordProposalsWithRefs('2026-04-13', [

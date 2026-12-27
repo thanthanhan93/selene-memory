@@ -326,9 +326,11 @@ export function learnSearch(input: unknown, { bank = BANK }: { bank?: string } =
     const proposals = readDayProposals(day, { bank });
     for (const p of proposals) {
       const targets = Array.isArray(p.targets) ? p.targets : [];
-      const matchingTargets = group
-        ? targets.filter(t => t?.group === group || String(t?.target ?? '').startsWith(`groups/${group}/`))
-        : targets;
+      const matchingTargets = group === '__me__'
+        ? targets.filter(t => t?.target === 'me.md')
+        : group
+          ? targets.filter(t => t?.group === group || String(t?.target ?? '').startsWith(`groups/${group}/`))
+          : targets;
       if (group && matchingTargets.length === 0) continue;
 
       const metaFields = [p.title, p.situation, p.rule, p.reason];

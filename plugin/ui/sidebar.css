@@ -71,13 +71,37 @@ button.tg1:hover,button.tg2:hover{background:var(--hov)}
 .k-cases{--fc:var(--s-done)}
 .k-inbox{--fc:var(--s-ready)}
 html[data-theme=terminal] .k-inbox{--fc:var(--m3)}
-html[data-theme=orca]:not(.dark) .k-decisions{--fc:color-mix(in srgb,var(--s-running) 80%,var(--fg))}
-html[data-theme=orca]:not(.dark) .k-cases{--fc:color-mix(in srgb,var(--s-done) 80%,var(--fg))}
-html[data-theme=orca]:not(.dark) .k-inbox{--fc:color-mix(in srgb,var(--s-ready) 80%,var(--fg))}
-html.dark[data-theme=orca] .k-decisions{--fc:color-mix(in srgb,var(--s-running) 80%,var(--fg))}
-html[data-theme=paper] .k-decisions{--fc:color-mix(in srgb,var(--s-running) 80%,var(--fg))}
-html[data-theme=paper] .k-inbox{--fc:color-mix(in srgb,var(--s-ready) 80%,var(--fg))}
-html[data-theme=sea] .k-inbox{--fc:color-mix(in srgb,var(--s-ready) 80%,var(--fg))}
+html[data-theme=light] .k-me{--fc:color-mix(in srgb,var(--m1) 89%,var(--fg))}
+html[data-theme=light] .k-guide{--fc:color-mix(in srgb,var(--s-review) 93%,var(--fg))}
+html[data-theme=light] .k-overview{--fc:color-mix(in srgb,var(--m5) 97%,var(--fg))}
+html[data-theme=light] .k-decisions{--fc:color-mix(in srgb,var(--s-running) 79%,var(--fg))}
+html[data-theme=light] .k-config{--fc:color-mix(in srgb,var(--s-todo) 96%,var(--fg))}
+html[data-theme=light] .k-cases{--fc:color-mix(in srgb,var(--s-done) 83%,var(--fg))}
+html[data-theme=light] .k-inbox{--fc:color-mix(in srgb,var(--s-ready) 81%,var(--fg))}
+html[data-theme=dark] .k-decisions{--fc:color-mix(in srgb,var(--s-running) 94%,var(--fg))}
+html[data-theme=orca]:not(.dark) .k-me{--fc:color-mix(in srgb,var(--m1) 65%,var(--fg))}
+html[data-theme=orca]:not(.dark) .k-guide{--fc:color-mix(in srgb,var(--s-review) 61%,var(--fg))}
+html[data-theme=orca]:not(.dark) .k-overview{--fc:color-mix(in srgb,var(--m5) 60%,var(--fg))}
+html[data-theme=orca]:not(.dark) .k-decisions{--fc:color-mix(in srgb,var(--s-running) 45%,var(--fg))}
+html[data-theme=orca]:not(.dark) .k-config{--fc:color-mix(in srgb,var(--s-todo) 63%,var(--fg))}
+html[data-theme=orca]:not(.dark) .k-cases{--fc:color-mix(in srgb,var(--s-done) 49%,var(--fg))}
+html[data-theme=orca]:not(.dark) .k-inbox{--fc:color-mix(in srgb,var(--s-ready) 37%,var(--fg))}
+html.dark[data-theme=orca] .k-guide{--fc:color-mix(in srgb,var(--s-review) 81%,var(--fg))}
+html.dark[data-theme=orca] .k-decisions{--fc:color-mix(in srgb,var(--s-running) 69%,var(--fg))}
+html[data-theme=paper] .k-me{--fc:color-mix(in srgb,var(--m1) 88%,var(--fg))}
+html[data-theme=paper] .k-guide{--fc:color-mix(in srgb,var(--s-review) 84%,var(--fg))}
+html[data-theme=paper] .k-overview{--fc:color-mix(in srgb,var(--m5) 97%,var(--fg))}
+html[data-theme=paper] .k-decisions{--fc:color-mix(in srgb,var(--s-running) 78%,var(--fg))}
+html[data-theme=paper] .k-config{--fc:color-mix(in srgb,var(--s-todo) 86%,var(--fg))}
+html[data-theme=paper] .k-cases{--fc:color-mix(in srgb,var(--s-done) 89%,var(--fg))}
+html[data-theme=paper] .k-inbox{--fc:color-mix(in srgb,var(--s-ready) 71%,var(--fg))}
+html[data-theme=sea] .k-me{--fc:color-mix(in srgb,var(--m1) 89%,var(--fg))}
+html[data-theme=sea] .k-guide{--fc:color-mix(in srgb,var(--s-review) 87%,var(--fg))}
+html[data-theme=sea] .k-overview{--fc:color-mix(in srgb,var(--m5) 97%,var(--fg))}
+html[data-theme=sea] .k-decisions{--fc:color-mix(in srgb,var(--s-running) 84%,var(--fg))}
+html[data-theme=sea] .k-config{--fc:color-mix(in srgb,var(--s-todo) 90%,var(--fg))}
+html[data-theme=sea] .k-cases{--fc:color-mix(in srgb,var(--s-done) 91%,var(--fg))}
+html[data-theme=sea] .k-inbox{--fc:color-mix(in srgb,var(--s-ready) 73%,var(--fg))}
 .nv.fr.sys .tag{padding:1px 7px;border-radius:6px;font-size:11px;font-weight:650;line-height:1.45;color:var(--fc);background:color-mix(in srgb,var(--fc) 17%,var(--bg))}
 .nv.fr.sys[aria-current=true] .tag{background:color-mix(in srgb,var(--fc) 28%,var(--bg));color:var(--fc)}
 .nv.fr[aria-current=true] .num{color:var(--fg)}
