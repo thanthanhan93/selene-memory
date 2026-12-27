@@ -16,6 +16,8 @@
   let openMonths = new Set();
   let fileStatus = /** @type {import('../protocol.ts').LearnFileStatus} */ ('accepted');
   let fileQ = '';
+  let loadedStatus = /** @type {import('../protocol.ts').LearnFileStatus} */ ('accepted');
+  let loadedQ = '';
   let fileReq = 0;
   let fileLoading = false;
   let learnBusy = false;
@@ -167,6 +169,8 @@
     const id = ++reqId;
     fileLoading = false;
     const entry = encodeLearn(mode, key);
+    const prevStatus = fileStatus;
+    const prevQ = fileQ;
     if (mode === 'file') {
       fileStatus = 'accepted';
       fileQ = '';
@@ -181,7 +185,11 @@
       current = null;
       currentLearn = { mode, key, data };
       if (!keepExpanded) expandedSet = new Set();
-      if (mode === 'file') openMonths = newestMonthsOf(/** @type {import('../protocol.ts').LearnFileResponse} */ (data));
+      if (mode === 'file') {
+        loadedStatus = fileStatus;
+        loadedQ = fileQ;
+        openMonths = newestMonthsOf(/** @type {import('../protocol.ts').LearnFileResponse} */ (data));
+      }
       pushEntry(entry, push);
       B.clearFail();
       persist();
@@ -190,6 +198,10 @@
       return true;
     } catch (e) {
       if (id !== reqId) return false;
+      if (mode === 'file') {
+        fileStatus = prevStatus;
+        fileQ = prevQ;
+      }
       if (restoring && typeof e === 'object' && e !== null && 'code' in e && e.code === 'invalid_params') {
         history = history.filter(p => p !== entry);
         index = Math.min(index, history.length - 1);
@@ -295,6 +307,22 @@
   const sameFileQuery = (ctx, target) => ctx.nav === reqId && ctx.fileReq === fileReq
     && ctx.learn === currentLearn && ctx.status === fileStatus && ctx.q === fileQ
     && !!currentLearn && currentLearn.mode === 'file' && currentLearn.key === target;
+  /** @param {{ status: import('../protocol.ts').LearnFileStatus, q: string }} ctx */
+  const matchesLoadedQuery = ctx => ctx.status === loadedStatus && ctx.q === loadedQ;
+
+  const BUSY_CONTROLS = ['button[data-learn-more]', 'button[data-learn-more-commits]', 'button[data-learn-decide]', 'button[data-learn-recs]'];
+
+  function enableLearnControls() {
+    const main = $('#rmain');
+    if (!main || typeof main.querySelectorAll !== 'function') return;
+    for (const selector of BUSY_CONTROLS) {
+      for (const control of main.querySelectorAll(selector)) {
+        if (!control || !control.disabled) continue;
+        control.disabled = false;
+        if (typeof control.removeAttribute === 'function') control.removeAttribute('disabled');
+      }
+    }
+  }
 
   /** @param {{ focusSearch?: boolean, caret?: number }} [opts] */
   async function reloadFile(opts = {}) {
@@ -328,15 +356,23 @@
         error = e;
       }
       if (!sameFileQuery(ctx, target)) return;
-      if (failed) B.fail(error);
-      else if (next) {
+      if (failed) {
+        B.fail(error);
+        fileStatus = loadedStatus;
+        fileQ = loadedQ;
+      } else if (next) {
         currentLearn.data = next;
         openMonths = newestMonthsOf(next);
+        loadedStatus = ctx.status;
+        loadedQ = ctx.q;
         B.clearFail();
       }
       B.render();
       if ($('#rmain')) $('#rmain').scrollTop = keepScroll;
-      if (opts.focusSearch) focusSearchInput(opts.caret);
+      if (opts.focusSearch) {
+        const caret = typeof opts.caret === 'number' ? Math.min(opts.caret, fileQ.length) : undefined;
+        focusSearchInput(caret);
+      }
     } finally {
       if (id === fileReq) fileLoading = false;
     }
@@ -345,6 +381,7 @@
   /** @param {string} target */
   async function handleMoreLines(target) {
     if (learnBusy || fileLoading || !currentLearn || currentLearn.mode !== 'file' || currentLearn.key !== target) return;
+    if (!matchesLoadedQuery({ status: fileStatus, q: fileQ })) return;
     const ctx = { nav: reqId, fileReq, learn: currentLearn, status: fileStatus, q: fileQ };
     learnBusy = true;
     B.render();
@@ -363,7 +400,7 @@
         gitOffset: 0,
         gitLimit,
       }));
-      if (!sameFileQuery(ctx, target)) return;
+      if (!sameFileQuery(ctx, target) || !matchesLoadedQuery(ctx)) return;
       currentLearn.data = {
         ...curData,
         ...next,
@@ -373,13 +410,15 @@
       };
       B.clearFail();
     } catch (e) {
-      if (!sameFileQuery(ctx, target)) return;
+      if (!sameFileQuery(ctx, target) || !matchesLoadedQuery(ctx)) return;
       B.fail(e);
     } finally {
       learnBusy = false;
-      if (sameFileQuery(ctx, target)) {
+      if (sameFileQuery(ctx, target) && matchesLoadedQuery(ctx)) {
         B.render();
         if ($('#rmain')) $('#rmain').scrollTop = keepScroll;
+      } else {
+        enableLearnControls();
       }
     }
   }
@@ -387,6 +426,7 @@
   /** @param {string} target */
   async function handleMoreCommits(target) {
     if (learnBusy || fileLoading || !currentLearn || currentLearn.mode !== 'file' || currentLearn.key !== target) return;
+    if (!matchesLoadedQuery({ status: fileStatus, q: fileQ })) return;
     const ctx = { nav: reqId, fileReq, learn: currentLearn, status: fileStatus, q: fileQ };
     learnBusy = true;
     B.render();
@@ -403,7 +443,7 @@
         gitOffset: curHistory.length,
         gitLimit: GIT_LIMIT,
       }));
-      if (!sameFileQuery(ctx, target)) return;
+      if (!sameFileQuery(ctx, target) || !matchesLoadedQuery(ctx)) return;
       currentLearn.data = {
         ...curData,
         history: [...curHistory, ...(next.history || [])],
@@ -411,13 +451,15 @@
       };
       B.clearFail();
     } catch (e) {
-      if (!sameFileQuery(ctx, target)) return;
+      if (!sameFileQuery(ctx, target) || !matchesLoadedQuery(ctx)) return;
       B.fail(e);
     } finally {
       learnBusy = false;
-      if (sameFileQuery(ctx, target)) {
+      if (sameFileQuery(ctx, target) && matchesLoadedQuery(ctx)) {
         B.render();
         if ($('#rmain')) $('#rmain').scrollTop = keepScroll;
+      } else {
+        enableLearnControls();
       }
     }
   }

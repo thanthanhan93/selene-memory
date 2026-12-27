@@ -1213,6 +1213,157 @@ test('filter reload blocks pagination until settled so old accepted rows are nev
   assert.equal(html.includes('Accepted base'), false);
 });
 
+test('failed filter reload restores the loaded filter and keeps pagination on the loaded rows', async () => {
+  const acceptedLine = { ...makeDay().lines[0], day: '2026-12-27', number: 1, title: 'Accepted base', decision: { status: 'accepted' } };
+  const acceptedMore = { ...makeDay().lines[0], day: '2026-12-26', number: 3, title: 'Accepted more', decision: { status: 'accepted' } };
+  const rejectedLine = { ...makeDay().lines[0], day: '2026-12-26', number: 4, title: 'Rejected fresh', decision: { status: 'rejected' } };
+  const response = (lines: unknown[], extra: Record<string, unknown> = {}) => ({
+    target: 'me.md',
+    total: 3,
+    offset: 0,
+    limit: 10,
+    statusCounts: { all: 3, accepted: 2, rejected: 1, waiting: 0 },
+    lines,
+    history: [],
+    historyHasMore: false,
+    hasMore: true,
+    ...extra,
+  });
+  const filterReload = makeDeferred();
+  const moreRequests: Array<{ input: JsonObject; deferred: ReturnType<typeof makeDeferred> }> = [];
+  const { B, el, listeners } = loadReader(async (name, input) => {
+    if (name === 'files') return { files: [] };
+    if (name === 'currentView') return null;
+    if (name === 'currentFile') return { path: '' };
+    if (name === 'learnFile') {
+      if (input.status === 'rejected') {
+        if (Number(input.offset) > 0) return response([rejectedLine], { offset: 1, limit: 20, hasMore: false });
+        return filterReload.promise;
+      }
+      if (Number(input.offset) > 0) {
+        const d = makeDeferred();
+        moreRequests.push({ input, deferred: d });
+        return d.promise;
+      }
+      return response([acceptedLine]);
+    }
+    return {};
+  });
+  await B.ready;
+  await B.openLearn('file', 'me.md');
+  const click = (dataset: Record<string, string>) => fireClick(listeners, { target: { closest: () => ({ dataset, matches: () => false }) } });
+
+  click({ learnStatus: 'rejected' });
+  await new Promise(r => setImmediate(r));
+  filterReload.reject(new Error('filter reload failed'));
+  await new Promise(r => setImmediate(r));
+  await new Promise(r => setImmediate(r));
+  let html = el('#rmain').innerHTML;
+  assert.ok(html.includes('Accepted base'), 'old accepted row stays visible');
+  assert.ok(html.includes('data-learn-status="accepted" aria-pressed="true"'), 'loaded filter is restored');
+  assert.equal(html.includes('data-learn-status="rejected" aria-pressed="true"'), false, 'failed filter is not left selected');
+  assert.equal(el('#err').classList.contains('on'), true, 'reload failure stays visible');
+
+  click({ learnMore: 'me.md' });
+  await new Promise(r => setImmediate(r));
+  assert.equal(moreRequests.length, 1, 'pagination resumes against the loaded rows');
+  assert.equal(moreRequests[0].input.status, 'accepted', 'pagination uses the restored filter');
+  moreRequests[0].deferred.resolve(response([acceptedMore], { offset: 1, limit: 20, hasMore: false }));
+  await new Promise(r => setImmediate(r));
+  await new Promise(r => setImmediate(r));
+  html = el('#rmain').innerHTML;
+  assert.ok(html.includes('Accepted base'));
+  assert.ok(html.includes('Accepted more'));
+  assert.equal(html.includes('Rejected fresh'), false, 'old accepted rows never merge with rejected rows');
+});
+
+test('stale pagination settling after a new filter re-enables the current Xem thêm button without dropping search focus', async () => {
+  const baseLine = { ...makeDay().lines[0], day: '2026-12-27', number: 1, title: 'Accepted base', decision: { status: 'accepted' } };
+  const searchLine = { ...makeDay().lines[0], day: '2026-12-27', number: 2, title: 'Search result line', decision: { status: 'accepted' } };
+  const staleMore = { ...makeDay().lines[0], day: '2026-12-26', number: 3, title: 'Stale page line', decision: { status: 'accepted' } };
+  const response = (lines: unknown[], extra: Record<string, unknown> = {}) => ({
+    target: 'me.md',
+    total: lines.length,
+    offset: 0,
+    limit: 10,
+    statusCounts: { all: lines.length, accepted: lines.length, rejected: 0, waiting: 0 },
+    lines,
+    history: [],
+    historyHasMore: false,
+    hasMore: false,
+    ...extra,
+  });
+  const moreRequest = makeDeferred();
+  const searchRequest = makeDeferred();
+  const { B, el, listeners } = loadReader(async (name, input) => {
+    if (name === 'files') return { files: [] };
+    if (name === 'currentView') return null;
+    if (name === 'currentFile') return { path: '' };
+    if (name === 'learnFile') {
+      if (input.q === 'abc') return searchRequest.promise;
+      if (Number(input.offset) > 0) return moreRequest.promise;
+      return response([baseLine], { hasMore: true });
+    }
+    return {};
+  });
+  await B.ready;
+  await B.openLearn('file', 'me.md');
+  const click = (dataset: Record<string, string>) => fireClick(listeners, { target: { closest: () => ({ dataset, matches: () => false }) } });
+  const rmain = el('#rmain');
+  assert.equal(/data-learn-more="me\.md"[^>]*disabled/.test(rmain.innerHTML), false, 'pagination button starts enabled');
+
+  click({ learnMore: 'me.md' });
+  await new Promise(r => setImmediate(r));
+  assert.equal(/data-learn-more="me\.md"[^>]*disabled/.test(rmain.innerHTML), true, 'pagination button is disabled while busy');
+
+  const lq = el('#lq');
+  let focusedNow = false;
+  const selections: number[] = [];
+  (lq as any).focus = () => { focusedNow = true; };
+  (lq as any).setSelectionRange = (a: number) => { selections.push(a); };
+  const baseRender = B.render;
+  let renders = 0;
+  B.render = () => { renders += 1; focusedNow = false; baseRender(); };
+  listeners.get('input').at(-1)!({ target: { id: 'lq', value: 'abc', selectionStart: 3 } });
+  searchRequest.resolve(response([searchLine], { hasMore: true }));
+  await new Promise(r => setImmediate(r));
+  await new Promise(r => setImmediate(r));
+  assert.ok(rmain.innerHTML.includes('Search result line'));
+  assert.equal(/data-learn-more="me\.md"[^>]*disabled/.test(rmain.innerHTML), true, 'new filter renders its button disabled while the stale page is still busy');
+  assert.equal(focusedNow, true, 'search reload restores input focus');
+  const settledRenders = renders;
+
+  const controls: Array<{ disabled: boolean; removeAttribute(k: string): void }> = [];
+  rmain.querySelectorAll = (sel: string) => {
+    const attrMatch = sel.match(/\[(data-[a-z-]+)\]/);
+    const attr = attrMatch ? attrMatch[1] : '';
+    return [...rmain.innerHTML.matchAll(/<button\b[^>]*>/g)]
+      .map(m => m[0])
+      .filter(tag => attr && tag.includes(`${attr}=`) && /\bdisabled\b/.test(tag))
+      .map(() => {
+        const node = {
+          disabled: true,
+          removeAttribute: (k: string) => { if (k === 'disabled') node.disabled = false; },
+        };
+        controls.push(node);
+        return node;
+      });
+  };
+
+  moreRequest.resolve(response([staleMore], { offset: 1, limit: 20 }));
+  await new Promise(r => setImmediate(r));
+  await new Promise(r => setImmediate(r));
+  assert.equal(renders, settledRenders, 'stale pagination does not replace the DOM');
+  assert.equal(focusedNow, true, 'stale pagination keeps search input focus');
+  assert.ok(controls.length > 0, 'stale settle updates the current pagination control');
+  assert.equal(controls.some(n => n.disabled), false, 'Xem thêm button is enabled after the stale page settles');
+  assert.deepEqual(selections, [3], 'search caret stays unchanged');
+  const html = rmain.innerHTML;
+  assert.ok(html.includes('Search result line'));
+  assert.ok(html.includes('value="abc"'));
+  assert.equal(html.includes('Stale page line'), false);
+});
+
 test('stale search reload resolving after navigation does not overwrite a reopened file', async () => {
   const response = (lines: unknown[]) => ({
     target: 'me.md',
