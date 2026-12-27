@@ -173,9 +173,10 @@ test('reader toggle #rmode shows only on bank files, defaults to Đọc, renders
   fireClick({ rmode: 'raw' });
   const rawHtml = el('#rmain').innerHTML;
   assert.ok(rawHtml.includes('<div class="dp raw">'));
-  assert.ok(rawHtml.includes('<span class="rn" aria-hidden="true">1</span><span class="rt">---</span>'));
-  assert.ok(rawHtml.includes('<span class="rn" aria-hidden="true">2</span><span class="rt">summary: Sum</span>'));
-  assert.ok(rawHtml.includes('<span class="rt"># Note</span>'));
+  assert.ok(rawHtml.includes('<span class="rn" aria-hidden="true">1</span><span class="rt">---\n</span>'));
+  assert.ok(rawHtml.includes('<span class="rn" aria-hidden="true">2</span><span class="rt">summary: Sum\n</span>'));
+  assert.ok(rawHtml.includes('<span class="rt"># Note\n</span>'));
+  assert.equal(rawHtml.includes('class="trail"'), false);
   assert.equal(rawHtml.includes('<div class="md">'), false);
   assert.equal(rmodeButtons.raw['aria-pressed'], 'true');
   assert.equal(rmodeButtons.doc['aria-pressed'], 'false');
@@ -188,10 +189,12 @@ test('reader toggle #rmode shows only on bank files, defaults to Đọc, renders
   assert.equal(el('#rmode').hidden, true);
 });
 
-test('raw view drops the final newline, renders empty raw as zero rows, and shows the truncation notice', async () => {
+test('raw view keeps line endings, trailing newline, CRLF, and row counts', async () => {
   const docs: Record<string, object> = {
     ...DOCS,
     'knowledge/global/multi.md': { path: 'knowledge/global/multi.md', kind: 'knowledge', group: '', repo: 'global', name: 'multi', date: '2026-01-02', format: 'md', title: 'Multi', summary: 'Multi', body: 'one\ntwo', truncated: false, raw: 'one\ntwo\n', rawTruncated: false },
+    'knowledge/global/gaps.md': { path: 'knowledge/global/gaps.md', kind: 'knowledge', group: '', repo: 'global', name: 'gaps', date: '2026-01-02', format: 'md', title: 'Gaps', summary: 'Gaps', body: 'a\n', truncated: false, raw: 'a\n\n', rawTruncated: false },
+    'knowledge/global/crlf.md': { path: 'knowledge/global/crlf.md', kind: 'knowledge', group: '', repo: 'global', name: 'crlf', date: '2026-01-02', format: 'md', title: 'Crlf', summary: 'Crlf', body: 'one\ntwo', truncated: false, raw: 'one\r\ntwo\r\n', rawTruncated: false },
     'knowledge/global/empty.md': { path: 'knowledge/global/empty.md', kind: 'knowledge', group: '', repo: 'global', name: 'empty', date: '2026-01-02', format: 'md', title: 'Empty', summary: 'Empty', body: '', truncated: false, raw: '', rawTruncated: false },
     'knowledge/global/long.md': { path: 'knowledge/global/long.md', kind: 'knowledge', group: '', repo: 'global', name: 'long', date: '2026-01-03', format: 'md', title: 'Long', summary: 'Long', body: 'a\nb', truncated: false, raw: 'a\nb', rawTruncated: true },
   };
@@ -202,17 +205,35 @@ test('raw view drops the final newline, renders empty raw as zero rows, and show
   await B.openFile('knowledge/global/multi.md');
   fireClick({ rmode: 'raw' });
   assert.equal(rows(), 2);
-  assert.ok(el('#rmain').innerHTML.includes('<span class="rn" aria-hidden="true">2</span><span class="rt">two</span>'));
+  assert.ok(el('#rmain').innerHTML.includes('<span class="rn" aria-hidden="true">1</span><span class="rt">one\n</span>'));
+  assert.ok(el('#rmain').innerHTML.includes('<span class="rn" aria-hidden="true">2</span><span class="rt">two\n</span>'));
+  assert.ok(el('#rmain').innerHTML.includes('<span class="trail">\n</span>'));
   assert.equal(el('#rmain').innerHTML.includes('>3<'), false);
+
+  await B.openFile('knowledge/global/gaps.md');
+  assert.equal(rows(), 2);
+  assert.ok(el('#rmain').innerHTML.includes('<span class="rn" aria-hidden="true">2</span><span class="rt">\n</span>'));
+  assert.ok(el('#rmain').innerHTML.includes('<span class="trail">\n</span>'));
+
+  await B.openFile('knowledge/global/crlf.md');
+  assert.equal(rows(), 2);
+  assert.ok(el('#rmain').innerHTML.includes('<span class="rn" aria-hidden="true">1</span><span class="rt">one&#13;\n</span>'));
+  assert.ok(el('#rmain').innerHTML.includes('<span class="rn" aria-hidden="true">2</span><span class="rt">two&#13;\n</span>'));
+  assert.ok(el('#rmain').innerHTML.includes('<span class="trail">&#13;\n</span>'));
 
   await B.openFile('knowledge/global/empty.md');
   assert.ok(el('#rmain').innerHTML.includes('<div class="dp raw">'));
   assert.equal(rows(), 0);
+  assert.equal(el('#rmain').innerHTML.includes('class="trail"'), false);
 
   await B.openFile('knowledge/global/long.md');
+  assert.equal(rows(), 2);
+  assert.ok(el('#rmain').innerHTML.includes('<span class="rt">b</span>'));
+  assert.equal(el('#rmain').innerHTML.includes('class="trail"'), false);
   assert.ok(el('#rmain').innerHTML.includes('File dài, đã cắt bớt.'));
   const css = readFileSync(new URL('./ui/reader.css', import.meta.url), 'utf8');
   assert.match(css, /\.rn\{[^}]*user-select:none/);
+  assert.match(css, /\.trail\{[^}]*position:absolute/);
 });
 
 test('theme.js exposes 10 themes with indigo default and syncs on storage.onDidChange', async () => {

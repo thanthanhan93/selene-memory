@@ -10,10 +10,11 @@
 #rmain{flex:1;min-height:0;overflow:auto}
 #rmain .dp{margin:0 auto}
 .raw{max-width:960px;padding:18px 22px 60px}
-.rawv{overflow-x:auto;border:1px solid var(--line);border-radius:8px;background:var(--card);font:12.5px/1.55 var(--orca-font-mono,ui-monospace,Menlo,monospace)}
+.rawv{position:relative;overflow-x:auto;border:1px solid var(--line);border-radius:8px;background:var(--card);font:12.5px/1.55 var(--orca-font-mono,ui-monospace,Menlo,monospace)}
 .rl{display:flex;white-space:pre}
 .rn{flex:none;min-width:3.5em;padding:0 10px 0 8px;text-align:right;color:var(--soft);user-select:none;-webkit-user-select:none;border-right:1px solid var(--line);background:color-mix(in srgb,var(--bg) 50%,transparent)}
 .rt{flex:1;padding:0 12px;white-space:pre}
+.trail{position:absolute;width:1px;height:1px;overflow:hidden;font-size:0;white-space:pre}
 .rempty{color:var(--soft);padding:32px 24px;text-align:center;font-size:14px}
 
 .lin{max-width:860px;margin:0 auto;padding:22px 26px 70px}

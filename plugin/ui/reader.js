@@ -85,10 +85,10 @@
 
   /** @param {import('../protocol.ts').FileResponse} f */
   B.rawHtml = f => {
-    const lines = f.raw ? f.raw.split('\n') : [];
-    if (lines.length && lines[lines.length - 1] === '') lines.pop();
-    const rows = lines.map((line, i) => `<div class="rl"><span class="rn" aria-hidden="true">${i + 1}</span><span class="rt">${esc(line)}</span></div>`).join('');
-    return `<div class="dp raw"><div class="rawv">${rows}</div>${f.rawTruncated ? '<p class="none">File dài, đã cắt bớt.</p>' : ''}</div>`;
+    const segs = f.raw ? f.raw.match(/[^\n]*\n|[^\n]+$/g) || [] : [];
+    const rows = segs.map((seg, i) => `<div class="rl"><span class="rn" aria-hidden="true">${i + 1}</span><span class="rt">${esc(seg).replace(/\r/g, '&#13;')}</span></div>`).join('');
+    const trail = f.raw && f.raw.endsWith('\n') ? `<span class="trail">${f.raw.endsWith('\r\n') ? '&#13;\n' : '\n'}</span>` : '';
+    return `<div class="dp raw"><div class="rawv">${rows}${trail}</div>${f.rawTruncated ? '<p class="none">File dài, đã cắt bớt.</p>' : ''}</div>`;
   };
 
   B.historyState = () => ({ history: [...history], index, canBack: index > 0, canForward: index >= 0 && index < history.length - 1 });
