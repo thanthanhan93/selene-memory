@@ -266,6 +266,8 @@ export interface FileResponse {
   date: string;
   body: string;
   truncated: boolean;
+  raw: string;
+  rawTruncated: boolean;
 }
 
 export interface BankSearchRequest {
