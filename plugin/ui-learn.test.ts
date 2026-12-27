@@ -1651,6 +1651,78 @@ test('navigation failure during a pending filter reload restores the loaded filt
   assert.equal(html.includes('Rejected stale'), false);
 });
 
+test('failed file open after expanding a row keeps rejected filter and rows consistent', async () => {
+  const aAccepted = { ...makeDay().lines[0], day: '2026-12-27', number: 1, title: 'A accepted', decision: { status: 'accepted' } };
+  const aRejected = { ...makeDay().lines[0], day: '2026-12-27', number: 2, title: 'A rejected', decision: { status: 'rejected' } };
+  const aRejectedMore = { ...makeDay().lines[0], day: '2026-12-26', number: 3, title: 'A rejected more', decision: { status: 'rejected' } };
+  const response = (lines: unknown[], extra: Record<string, unknown> = {}) => ({
+    target: 'a.md',
+    total: 3,
+    offset: 0,
+    limit: 10,
+    statusCounts: { all: 3, accepted: 1, rejected: 2, waiting: 0 },
+    lines,
+    history: [],
+    historyHasMore: false,
+    hasMore: false,
+    ...extra,
+  });
+  const bOpen = makeDeferred();
+  const moreRequests: JsonObject[] = [];
+  const { B, el, listeners } = loadReader(async (name, input) => {
+    if (name === 'files') return { files: [] };
+    if (name === 'currentView') return null;
+    if (name === 'currentFile') return { path: '' };
+    if (name === 'learnFile') {
+      if (input.target === 'b.md') return bOpen.promise;
+      if (input.status === 'rejected') {
+        if (Number(input.offset) > 0) {
+          moreRequests.push(input);
+          return response([aRejectedMore], { offset: 1, limit: 20 });
+        }
+        return response([aRejected], { hasMore: true });
+      }
+      return response([aAccepted]);
+    }
+    return {};
+  });
+  await B.ready;
+  await B.openLearn('file', 'a.md');
+  const click = (dataset: Record<string, string>) => fireClick(listeners, { target: { closest: () => ({ dataset, matches: () => false }) } });
+
+  click({ learnStatus: 'rejected' });
+  await new Promise(r => setImmediate(r));
+  await new Promise(r => setImmediate(r));
+  let html = el('#rmain').innerHTML;
+  assert.ok(html.includes('A rejected'));
+  assert.ok(html.includes('data-learn-status="rejected" aria-pressed="true"'));
+
+  const opening = B.openLearn('file', 'b.md');
+  await new Promise(r => setImmediate(r));
+  click({ learnToggle: '2026-12-27#2' });
+  bOpen.reject(new Error('file open failed'));
+  await opening;
+  await new Promise(r => setImmediate(r));
+  await new Promise(r => setImmediate(r));
+  html = el('#rmain').innerHTML;
+  assert.ok(html.includes('A rejected'), 'rejected rows stay visible');
+  assert.equal(html.includes('A accepted'), false, 'accepted rows stay hidden');
+  assert.ok(html.includes('data-learn-status="rejected" aria-pressed="true"'), 'rejected chip stays selected after failed open');
+  assert.equal(html.includes('data-learn-status="accepted" aria-pressed="true"'), false, 'accepted chip is not left selected after failed open');
+  assert.equal(el('#err').classList.contains('on'), true, 'open failure stays visible');
+
+  click({ learnMore: 'a.md' });
+  await new Promise(r => setImmediate(r));
+  await new Promise(r => setImmediate(r));
+  assert.equal(moreRequests.length, 1, 'pagination resumes on the visible rejected rows');
+  assert.equal(moreRequests[0].status, 'rejected');
+  assert.equal(moreRequests[0].q, '');
+  html = el('#rmain').innerHTML;
+  assert.ok(html.includes('A rejected'));
+  assert.ok(html.includes('A rejected more'));
+  assert.equal(html.includes('A accepted'), false);
+});
+
 test('file view history marks trailer/root/countsOnly rows, keeps diffs collapsed until expanded, and escapes XSS', async () => {
   const { B } = loadReader();
   await B.ready;
