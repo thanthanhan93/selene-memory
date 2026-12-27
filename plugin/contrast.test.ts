@@ -117,6 +117,184 @@ function allThemes(css: string): Record<string, Record<string, string>> {
   return themes;
 }
 
+interface CssRule { selector: string; decls: Record<string, string>; order: number }
+interface CascadeEl { tag: string; classes: string[]; attrs?: Record<string, string>; firstChild?: boolean; lastChild?: boolean }
+
+const THEME_NAMES = ['dark', 'ember', 'forest', 'indigo', 'light', 'orca-dark', 'orca-light', 'paper', 'rose', 'sea', 'terminal'];
+
+function cascadeRules(css: string, startOrder: number): CssRule[] {
+  const out: CssRule[] = [];
+  for (const { selector, decls } of rulesOf(css)) {
+    for (const one of splitTop(selector)) out.push({ selector: one, decls, order: startOrder + out.length });
+  }
+  return out;
+}
+
+function specificity(selector: string): [number, number, number] {
+  const clean = selector.replace(/::[\w-]+/g, '');
+  const a = (clean.match(/#[\w-]+/g) || []).length;
+  const b = (clean.match(/\.[\w-]+|\[[^\]]+\]|:[\w-]+(?:\([^)]*\))?/g) || []).length;
+  const c = (clean.replace(/[.#][\w-]+|\[[^\]]+\]|:[\w-]+(?:\([^)]*\))?|[*>+~]/g, ' ').match(/[a-zA-Z][\w-]*/g) || []).length;
+  return [a, b, c];
+}
+
+function compareSpec(x: [number, number, number], y: [number, number, number]): number {
+  for (let i = 0; i < 3; i++) if (x[i] !== y[i]) return x[i] - y[i];
+  return 0;
+}
+
+function compoundMatches(comp: string, el: CascadeEl): boolean {
+  if (comp.includes('::')) return false;
+  const tokens = comp.match(/\[[^\]]+\]|::?[\w-]+(?:\([^)]*\))?|\.[\w-]+|#[\w-]+|[a-zA-Z*][\w-]*/g) || [];
+  for (const t of tokens) {
+    if (t === '*') continue;
+    if (t.startsWith('.')) {
+      if (!el.classes.includes(t.slice(1))) return false;
+    } else if (t.startsWith('#')) {
+      return false;
+    } else if (t.startsWith('[')) {
+      const m = /^\[([\w-]+)(?:=(?:"([^"]*)"|'([^']*)'|([^\]]*)))?\]$/.exec(t);
+      if (!m) return false;
+      const val = m[2] ?? m[3] ?? m[4];
+      const attrs = el.attrs || {};
+      if (val === undefined) { if (!(m[1] in attrs)) return false; }
+      else if (attrs[m[1]] !== val) return false;
+    } else if (t.startsWith(':')) {
+      if (t === ':last-child') { if (!el.lastChild) return false; }
+      else if (t === ':first-child') { if (!el.firstChild) return false; }
+      else return false;
+    } else if (el.tag !== t.toLowerCase()) return false;
+  }
+  return true;
+}
+
+function selectorMatches(selector: string, chain: CascadeEl[]): boolean {
+  const tokens = selector.trim().replace(/\s*>\s*/g, ' > ').split(/\s+/);
+  const compounds: string[] = [];
+  const combinators: string[] = [];
+  let pending = ' ';
+  for (const tok of tokens) {
+    if (tok === '>') { pending = '>'; continue; }
+    if (compounds.length) combinators.push(pending);
+    compounds.push(tok);
+    pending = ' ';
+  }
+  if (!compounds.length) return false;
+  let ci = chain.length - 1;
+  if (!compoundMatches(compounds[compounds.length - 1], chain[ci])) return false;
+  for (let k = compounds.length - 2; k >= 0; k--) {
+    if (combinators[k] === '>') {
+      ci -= 1;
+      if (ci < 0 || !compoundMatches(compounds[k], chain[ci])) return false;
+    } else {
+      let found = false;
+      for (let j = ci - 1; j >= 0; j--) {
+        if (compoundMatches(compounds[k], chain[j])) { ci = j; found = true; break; }
+      }
+      if (!found) return false;
+    }
+  }
+  return true;
+}
+
+function winningDecl(rules: CssRule[], chain: CascadeEl[], prop: string): string | undefined {
+  let best: { spec: [number, number, number]; order: number; value: string } | undefined;
+  for (const r of rules) {
+    if (!selectorMatches(r.selector, chain)) continue;
+    let value = r.decls[prop];
+    if (value === undefined && prop === 'font-size' && r.decls.font !== undefined) {
+      if (r.decls.font === 'inherit') value = 'inherit';
+      else {
+        const m = /^([\d.]+px)/.exec(r.decls.font);
+        if (m) value = m[1];
+      }
+    }
+    if (value === undefined) continue;
+    const spec = specificity(r.selector);
+    if (!best || compareSpec(spec, best.spec) > 0 || (compareSpec(spec, best.spec) === 0 && r.order > best.order)) {
+      best = { spec, order: r.order, value };
+    }
+  }
+  return best?.value;
+}
+
+function computedProperty(prop: string, chain: CascadeEl[], rules: CssRule[], theme: Record<string, string>): string {
+  for (let i = chain.length - 1; i >= 0; i--) {
+    const v = winningDecl(rules, chain.slice(0, i + 1), prop);
+    if (v === undefined || v === 'inherit') continue;
+    return prop === 'color' ? colorValue(theme, v) : v;
+  }
+  throw new Error(`no ${prop} for ${chain[chain.length - 1].tag}`);
+}
+
+test('day row date and status badges compute to --fg and semantic status colors in every theme', () => {
+  const themeCss = readFileSync(new URL('./ui/theme.css', import.meta.url), 'utf8');
+  const sidebarCss = readFileSync(new URL('./ui/sidebar.css', import.meta.url), 'utf8');
+  const rules = [...cascadeRules(themeCss, 0), ...cascadeRules(sidebarCss, 100000)];
+  const body: CascadeEl = { tag: 'body', classes: [] };
+  const dayChain = (spanClasses: string[], opts: { hot?: boolean; lastChild?: boolean; firstChild?: boolean }): CascadeEl[] => [
+    body,
+    { tag: 'button', classes: ['nv', 'lr-day', ...(opts.hot ? ['hot'] : [])] },
+    { tag: 'b', classes: [] },
+    { tag: 'span', classes: spanClasses, firstChild: opts.firstChild, lastChild: opts.lastChild },
+  ];
+  const date = dayChain(['el', 'num'], { firstChild: true });
+  const ok = dayChain(['rstat', 'ok', 'num'], { lastChild: true });
+  const wait = dayChain(['rstat', 'wait', 'num'], { hot: true, lastChild: true });
+  const err = dayChain(['rstat', 'err', 'num'], { lastChild: true });
+  const file = [
+    body,
+    { tag: 'button', classes: ['nv', 'lr-file', 'sys', 'k-me'] },
+    { tag: 'b', classes: [] },
+    { tag: 'span', classes: ['cnt-wrap'] },
+    { tag: 'span', classes: ['num'], lastChild: true },
+  ];
+  const themes = allThemes(themeCss);
+  assert.deepEqual(Object.keys(themes).sort(), THEME_NAMES);
+  for (const [name, t] of Object.entries(themes)) {
+    const colors: Array<[string, CascadeEl[], string]> = [
+      ['date', date, '--fg'],
+      ['ok badge', ok, '--green'],
+      ['wait badge', wait, '--amb'],
+      ['err badge', err, '--red'],
+      ['file count', file, '--soft'],
+    ];
+    for (const [label, chain, token] of colors) {
+      const got = computedProperty('color', chain, rules, t);
+      const want = colorValue(t, `var(${token})`);
+      assert.equal(got, want, `${name}: ${label} color ${got} !== ${token} ${want}`);
+    }
+    assert.equal(computedProperty('font-size', date, rules, t), '13.5px', `${name}: date font-size`);
+    assert.equal(computedProperty('font-size', file, rules, t), '12px', `${name}: file count font-size`);
+    const soft = colorValue(t, 'var(--soft)');
+    assert.notEqual(computedProperty('color', date, rules, t), soft, `${name}: date must not resolve to --soft`);
+  }
+});
+
+test('day row completed meta D1 counts keep WCAG AA contrast on --bg in every theme', () => {
+  const themeCss = readFileSync(new URL('./ui/theme.css', import.meta.url), 'utf8');
+  const sidebarCss = readFileSync(new URL('./ui/sidebar.css', import.meta.url), 'utf8');
+  const rules = rulesOf(sidebarCss);
+  const expected: Record<string, string> = {};
+  for (const cls of ['d1-acc', 'd1-rej']) {
+    const rule = rules.find(r => r.selector === `.${cls}`);
+    assert.ok(rule, `.${cls} rule exists`);
+    assert.ok(rule.decls.color, `.${cls} sets color`);
+    expected[cls] = rule.decls.color;
+  }
+  const themes = allThemes(themeCss);
+  assert.deepEqual(Object.keys(themes).sort(), THEME_NAMES);
+  for (const [name, t] of Object.entries(themes)) {
+    const bg = colorValue(t, 'var(--bg)');
+    assert.equal(colorValue(t, expected['d1-acc']), colorValue(t, 'var(--green)'), `${name}: .d1-acc color`);
+    assert.equal(colorValue(t, expected['d1-rej']), colorValue(t, 'color-mix(in srgb,var(--red) 72%,var(--soft))'), `${name}: .d1-rej color`);
+    for (const [cls, decl] of Object.entries(expected)) {
+      const c = contrast(colorValue(t, decl), bg);
+      assert.ok(c >= 4.5, `${name}: .${cls} (${decl}) on --bg (${bg}) contrast ${c.toFixed(2)} < 4.5`);
+    }
+  }
+});
+
 test('sidebar default rows keep no fill and the open row keeps --sel with a --pri bar', () => {
   const sidebarCss = readFileSync(new URL('./ui/sidebar.css', import.meta.url), 'utf8');
   const rules = rulesOf(sidebarCss);

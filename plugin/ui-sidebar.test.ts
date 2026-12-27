@@ -502,8 +502,22 @@ test('Học sidebar Theo ngày splits Chờ xử lý / Đã xong with badges, co
   assert.ok(html.includes('4 chờ'));
   assert.ok(html.includes('4 mục'));
   assert.ok(html.includes('✓ 12'));
-  assert.ok(html.includes('7 nhận · 5 bỏ'));
   assert.ok(html.includes('>lỗi<'));
+  const rowOf = (day: string) => {
+    const i = html.indexOf(`data-learn-day="${day}"`);
+    return html.slice(html.lastIndexOf('<button', i), html.indexOf('</button>', i));
+  };
+  const doneRow = rowOf('2026-12-27');
+  assert.ok(doneRow.includes('<span class="d1-acc num">+7 nhận</span><span class="d1-sep">·</span><span class="d1-rej num">×5 bỏ</span>'));
+  const doneRow2 = rowOf('2026-11-30');
+  assert.ok(doneRow2.includes('<span class="d1-acc num">+2 nhận</span><span class="d1-sep">·</span><span class="d1-rej num">×1 bỏ</span>'));
+  const waitRow = rowOf('2026-12-29');
+  assert.ok(waitRow.includes('<span>4 mục</span>'));
+  assert.equal(waitRow.includes('d1-acc'), false);
+  const failedRow = rowOf('2026-12-20');
+  assert.ok(failedRow.includes('<span class="rstat err num">lỗi</span>'));
+  assert.ok(failedRow.includes('<span>0 nhận · 0 bỏ</span>'));
+  assert.equal(failedRow.includes('d1-acc'), false);
   assert.ok(html.includes('Tháng 12/2026'));
   assert.ok(html.includes('Tháng 11/2026'));
   assert.ok(at('data-learn-day="2026-12-27"') < at('data-learn-day="2026-11-30"'));

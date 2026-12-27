@@ -278,10 +278,14 @@
       : waiting > 0
         ? `<span class="rstat wait num"><span class="dot wait"></span>${esc(waiting)} chờ</span>`
         : `<span class="rstat ok num">✓ ${esc(count)}</span>`;
-    const meta = waiting > 0 ? `${count} mục` : `${accepted} nhận · ${rejected} bỏ`;
+    const meta = waiting > 0
+      ? `<span>${esc(`${count} mục`)}</span>`
+      : err
+        ? `<span>${esc(`${accepted} nhận · ${rejected} bỏ`)}</span>`
+        : `<span class="d1-acc num">+${esc(accepted)} nhận</span><span class="d1-sep">·</span><span class="d1-rej num">×${esc(rejected)} bỏ</span>`;
     return `<button class="nv lr-day${waiting > 0 ? ' hot' : ''}${err ? ' err' : ''}" data-learn-day="${esc(d.day)}"${curLearnAttr('day', d.day)}>`
       + `<b><span class="el num">${esc(dmy(d.day))}</span>${d.kind === 'tidy' ? '<span class="kind-chip">Tidy</span>' : ''}${badge}</b>`
-      + `<div class="lr-meta"><span>${esc(meta)}</span></div>`
+      + `<div class="lr-meta">${meta}</div>`
       + `</button>`;
   }
 
