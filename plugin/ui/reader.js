@@ -131,6 +131,8 @@
     fileLoading = false;
     fileOpening = false;
     fileReq += 1;
+    fileStatus = loadedStatus;
+    fileQ = loadedQ;
     try {
       const f = /** @type {import('../protocol.ts').FileResponse} */ (await B.request('file', { path }));
       if (id !== reqId) return false;
@@ -156,6 +158,7 @@
         return false;
       }
       B.fail(e);
+      B.render();
       return false;
     }
   }
@@ -175,12 +178,12 @@
     fileLoading = true;
     fileOpening = true;
     fileReq += 1;
+    fileStatus = loadedStatus;
+    fileQ = loadedQ;
     const entry = encodeLearn(mode, key);
     const reqStatus = /** @type {import('../protocol.ts').LearnFileStatus} */ ('accepted');
     const reqQ = '';
     if (mode === 'file') {
-      fileStatus = loadedStatus;
-      fileQ = loadedQ;
       expandedCommits = new Set();
       openMonths = new Set();
     }

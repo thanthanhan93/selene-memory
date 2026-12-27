@@ -1797,6 +1797,152 @@ test('row expand during a failed file open over a pending filter reload keeps th
   assert.equal(el('#rmain').innerHTML.includes('Rejected stale'), false, 'stale filter response does not overwrite visible rows');
 });
 
+test('day open over a pending filter reload never shows the rejected chip over accepted rows', async () => {
+  const acceptedLine = { ...makeDay().lines[0], day: '2026-12-27', number: 1, title: 'Accepted base', decision: { status: 'accepted' } };
+  const rejectedLine = { ...makeDay().lines[0], day: '2026-12-27', number: 2, title: 'Rejected stale', decision: { status: 'rejected' } };
+  const dayLine = { ...makeDay().lines[0], day: '2026-12-26', number: 3, title: 'Day card title', decision: { status: 'waiting' } };
+  const response = (lines: unknown[], extra: Record<string, unknown> = {}) => ({
+    target: 'a.md',
+    total: 2,
+    offset: 0,
+    limit: 10,
+    statusCounts: { all: 2, accepted: 1, rejected: 1, waiting: 0 },
+    lines,
+    history: [],
+    historyHasMore: false,
+    hasMore: false,
+    ...extra,
+  });
+  const filterReload = makeDeferred();
+  const dayOpens: Array<ReturnType<typeof makeDeferred>> = [];
+  const { B, el, listeners } = loadReader(async (name, input) => {
+    if (name === 'files') return { files: [] };
+    if (name === 'currentView') return null;
+    if (name === 'currentFile') return { path: '' };
+    if (name === 'learnFile') {
+      if (input.status === 'rejected') return filterReload.promise;
+      return response([acceptedLine]);
+    }
+    if (name === 'learnDay') {
+      const d = makeDeferred();
+      dayOpens.push(d);
+      return d.promise;
+    }
+    return {};
+  });
+  await B.ready;
+  await B.openLearn('file', 'a.md');
+  const click = (dataset: Record<string, string>) => fireClick(listeners, { target: { closest: () => ({ dataset, matches: () => false }) } });
+
+  click({ learnStatus: 'rejected' });
+  await new Promise(r => setImmediate(r));
+  const dayOpening = B.openLearn('day', '2026-12-25');
+  await new Promise(r => setImmediate(r));
+  assert.equal(dayOpens.length, 1, 'day open is pending');
+
+  click({ learnToggle: '2026-12-27#1' });
+  let html = el('#rmain').innerHTML;
+  assert.ok(html.includes('Accepted base'), 'accepted rows stay visible while the day opens');
+  assert.equal(html.includes('Rejected stale'), false, 'rejected rows never appear under the old view');
+  assert.ok(html.includes('data-learn-status="accepted" aria-pressed="true"'), 'render during day open shows the loaded chip');
+  assert.equal(html.includes('data-learn-status="rejected" aria-pressed="true"'), false, 'pending filter chip does not cover loaded rows');
+
+  dayOpens[0].reject(new Error('day open failed'));
+  await dayOpening;
+  await new Promise(r => setImmediate(r));
+  await new Promise(r => setImmediate(r));
+  html = el('#rmain').innerHTML;
+  assert.ok(html.includes('Accepted base'), 'accepted rows stay visible after failed day open');
+  assert.ok(html.includes('data-learn-status="accepted" aria-pressed="true"'), 'accepted chip stays selected after failed day open');
+  assert.equal(html.includes('data-learn-status="rejected" aria-pressed="true"'), false, 'rejected chip is not left selected after failed day open');
+  assert.equal(el('#err').classList.contains('on'), true, 'day open failure stays visible');
+
+  const dayOpening2 = B.openLearn('day', '2026-12-26');
+  await new Promise(r => setImmediate(r));
+  assert.equal(dayOpens.length, 2, 'second day open is pending');
+  dayOpens[1].resolve(makeDay({ day: '2026-12-26', count: 1, waiting: 1, recommendedCount: 0, lines: [dayLine] }));
+  await dayOpening2;
+  await new Promise(r => setImmediate(r));
+  html = el('#rmain').innerHTML;
+  assert.ok(el('#rlabel').textContent.includes('26/12/2026'), 'day view label renders');
+  assert.ok(html.includes('Day card title'), 'day view content renders');
+  assert.equal(html.includes('Accepted base'), false, 'file view rows are replaced by the day view');
+  assert.equal(el('#err').classList.contains('on'), false, 'successful day open clears the error');
+
+  filterReload.resolve(response([rejectedLine]));
+  await new Promise(r => setImmediate(r));
+  await new Promise(r => setImmediate(r));
+  html = el('#rmain').innerHTML;
+  assert.ok(html.includes('Day card title'), 'stale filter response does not overwrite the day view');
+  assert.equal(html.includes('Rejected stale'), false);
+});
+
+test('bank file open over a pending filter reload never shows the rejected chip over accepted rows', async () => {
+  const acceptedLine = { ...makeDay().lines[0], day: '2026-12-27', number: 1, title: 'Accepted base', decision: { status: 'accepted' } };
+  const rejectedLine = { ...makeDay().lines[0], day: '2026-12-27', number: 2, title: 'Rejected stale', decision: { status: 'rejected' } };
+  const response = (lines: unknown[], extra: Record<string, unknown> = {}) => ({
+    target: 'a.md',
+    total: 2,
+    offset: 0,
+    limit: 10,
+    statusCounts: { all: 2, accepted: 1, rejected: 1, waiting: 0 },
+    lines,
+    history: [],
+    historyHasMore: false,
+    hasMore: false,
+    ...extra,
+  });
+  const filterReload = makeDeferred();
+  const bankOpen = makeDeferred();
+  const { B, el, listeners } = loadReader(async (name, input) => {
+    if (name === 'files') return { files: [] };
+    if (name === 'currentView') return null;
+    if (name === 'currentFile') return { path: '' };
+    if (name === 'file') {
+      if (input.path === 'groups/alpha/guide.md') return bankOpen.promise;
+      return { path: input.path, kind: 'guide', group: 'alpha', repo: '', name: 'guide', date: '2026-01-01', format: 'md', body: 'Guide body', truncated: false };
+    }
+    if (name === 'learnFile') {
+      if (input.status === 'rejected') return filterReload.promise;
+      return response([acceptedLine]);
+    }
+    return {};
+  });
+  await B.ready;
+  await B.openLearn('file', 'a.md');
+  const click = (dataset: Record<string, string>) => fireClick(listeners, { target: { closest: () => ({ dataset, matches: () => false }) } });
+
+  click({ learnStatus: 'rejected' });
+  await new Promise(r => setImmediate(r));
+  const opening = B.openFile('groups/alpha/guide.md');
+  await new Promise(r => setImmediate(r));
+
+  click({ learnToggle: '2026-12-27#1' });
+  let html = el('#rmain').innerHTML;
+  assert.ok(html.includes('Accepted base'), 'accepted rows stay visible while the bank file opens');
+  assert.equal(html.includes('Rejected stale'), false, 'rejected rows never appear under the old view');
+  assert.ok(html.includes('data-learn-status="accepted" aria-pressed="true"'), 'render during bank open shows the loaded chip');
+  assert.equal(html.includes('data-learn-status="rejected" aria-pressed="true"'), false, 'pending filter chip does not cover loaded rows');
+
+  bankOpen.reject(new Error('bank open failed'));
+  await opening;
+  await new Promise(r => setImmediate(r));
+  await new Promise(r => setImmediate(r));
+  html = el('#rmain').innerHTML;
+  assert.ok(html.includes('Accepted base'), 'accepted rows stay visible after failed bank open');
+  assert.equal(html.includes('Rejected stale'), false, 'rejected rows stay hidden after failed bank open');
+  assert.ok(html.includes('data-learn-status="accepted" aria-pressed="true"'), 'accepted chip stays selected after failed bank open');
+  assert.equal(html.includes('data-learn-status="rejected" aria-pressed="true"'), false, 'rejected chip is not left selected after failed bank open');
+  assert.equal(el('#err').classList.contains('on'), true, 'bank open failure stays visible');
+
+  filterReload.resolve(response([rejectedLine]));
+  await new Promise(r => setImmediate(r));
+  await new Promise(r => setImmediate(r));
+  html = el('#rmain').innerHTML;
+  assert.ok(html.includes('Accepted base'), 'visible accepted rows stay');
+  assert.equal(html.includes('Rejected stale'), false, 'stale filter response does not overwrite visible rows');
+});
+
 test('file view history marks trailer/root/countsOnly rows, keeps diffs collapsed until expanded, and escapes XSS', async () => {
   const { B } = loadReader();
   await B.ready;
