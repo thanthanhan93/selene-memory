@@ -14,10 +14,11 @@ export function file(input: unknown): FileResponse {
   let full: string | null;
   try { full = locatePath(d.path); } catch { full = null; }
   if (!full) throw invalid('file: no such file');
-  const { fm, body } = readBankFile(d.path);
+  const { fm, body, text } = readBankFile(d.path);
   const isMd = d.path.endsWith('.md');
   const heading = isMd ? /^\s*# (.+)/.exec(body) : null;
   const clipped = maskedClip(isMd ? body.trim().replace(/^# .+\n?/, '') : body, cfg('plugin.text_max_bytes'));
+  const raw = maskedClip(text, cfg('plugin.text_max_bytes'));
   return {
     path: d.path, kind: d.kind, group: d.group, repo: d.repo, name: d.name,
     format: d.path.endsWith('.jsonl') ? 'jsonl' : d.path.endsWith('.json') ? 'json' : 'md',
@@ -27,5 +28,7 @@ export function file(input: unknown): FileResponse {
     date: dayOf(statSync(join(BANK, d.path)).mtimeMs),
     body: clipped.text,
     truncated: clipped.truncated,
+    raw: raw.text,
+    rawTruncated: raw.truncated,
   };
 }

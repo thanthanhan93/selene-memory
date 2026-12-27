@@ -75,6 +75,43 @@ test('file serves a guide, a knowledge note and a data file, masked and without 
   assert.equal(group.format, 'json');
 });
 
+test('file returns raw text from line 1 with frontmatter and heading, exact data files, and masks secrets', async () => {
+  seed();
+  const f = start();
+  const note = await f.handlers.file({ path: 'knowledge/alpha/overview.md' });
+  assert.equal(note.rawTruncated, false);
+  const lines = note.raw.split('\n');
+  assert.deepEqual([lines[0], lines[1], lines.includes('# Alpha overview')], ['---', 'summary: What alpha is', true]);
+  assert.equal(note.raw.includes('hunter2'), false);
+  const jsonl = await f.handlers.file({ path: 'groups/team/inbox.jsonl' });
+  assert.equal(jsonl.raw, '{"at":"2026-01-02","text":"remember the milk"}\n');
+  assert.equal(jsonl.rawTruncated, false);
+  const group = await f.handlers.file({ path: 'groups/team/group.json' });
+  assert.equal(group.raw, JSON.stringify({ repos: ['/x/alpha', '/x/beta'], bots: [] }));
+});
+
+test('file caps raw at plugin.text_max_bytes with rawTruncated while body keeps its own cut', async () => {
+  seed();
+  put('knowledge/alpha/big.md', `---\nsummary: Big note\n---\n# Big\n\n${'word '.repeat(50)}\n`);
+  const prev = process.env.BANK_PLUGIN_TEXT_MAX_BYTES;
+  process.env.BANK_PLUGIN_TEXT_MAX_BYTES = '120';
+  try {
+    const f = start();
+    const out = await f.handlers.file({ path: 'knowledge/alpha/big.md' });
+    assert.equal(out.rawTruncated, true);
+    assert.equal(Buffer.byteLength(out.raw) <= 120, true);
+    assert.equal(out.raw.startsWith('---\nsummary: Big note'), true);
+    assert.equal(out.truncated, true);
+    assert.equal(Buffer.byteLength(out.body) <= 120, true);
+    assert.equal(out.body.includes('summary:'), false);
+    assert.equal(out.body.includes('# Big'), false);
+    assert.equal(out.body.includes('word'), true);
+  } finally {
+    if (prev === undefined) delete process.env.BANK_PLUGIN_TEXT_MAX_BYTES;
+    else process.env.BANK_PLUGIN_TEXT_MAX_BYTES = prev;
+  }
+});
+
 test('file serves me.md masked without frontmatter and openFile accepts it', async () => {
   seed();
   put('me.md', '---\nsummary: Me summary\n---\n# Me\n\nPrivate preferences. password=hunter2hunter2\n');
