@@ -522,6 +522,19 @@ test('learn-reader day cards show 4-question chips with full-question tooltips',
   assert.equal(partial.includes('4 câu hỏi'), false);
 });
 
+test('learn-reader focused question chips reveal the full question visibly', () => {
+  const readerCss = readFileSync(new URL('./ui/reader.css', import.meta.url), 'utf8');
+  const focusRule = /\.qp:focus \.qp-q\{([^}]*)\}/.exec(readerCss);
+  assert.ok(focusRule, 'focus rule for .qp-q exists');
+  assert.match(focusRule[1], /position:static/);
+  assert.match(focusRule[1], /width:auto/);
+  assert.match(focusRule[1], /height:auto/);
+  assert.match(focusRule[1], /overflow:visible/);
+  assert.match(focusRule[1], /clip:auto/);
+  assert.match(focusRule[1], /white-space:normal/);
+  assert.match(readerCss, /\.qp:focus\{[^}]*outline:/);
+});
+
 test('learn-reader day view renders sticky group headers, counts, and the group filter bar', async () => {
   const { B } = loadReader();
   await B.ready;
