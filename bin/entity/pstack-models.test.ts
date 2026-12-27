@@ -110,10 +110,10 @@ test('renderSheet renders role rows, effort levels, and tail settings per CLI fr
 
   const agy = renderSheet(parsed, 'agy');
   assert.ok(agy.endsWith('\n'));
-  assert.match(agy, /\(`-low`, `-medium`, `-high`, `-xhigh`; default `-medium`\)/);
-  assert.match(agy, /^feature, refactoring: m-a-fast$/m);
-  assert.match(agy, /^escalation: m-a-esc$/m);
-  assert.match(agy, /\nescalation: m-a-esc\n\ndefault effort: medium\nsession hook: on\n$/);
+  assert.match(agy, /Each cell holds an `agy` display name at the default effort \(levels: low, medium, high, xhigh; default Medium\); pass it directly as `Model` on `invoke_subagent`\./);
+  assert.match(agy, /^feature, refactoring: M A Fast \(Medium\)$/m);
+  assert.match(agy, /^escalation: M A Esc \(Medium\)$/m);
+  assert.match(agy, /\nescalation: M A Esc \(Medium\)\n\ndefault effort: medium\nsession hook: on\n$/);
 });
 
 test('renderSheet renders header from fixture Effort levels table, drops bare-array tolerance, and throws on missing CLI ladder', () => {
@@ -137,7 +137,7 @@ test('renderSheet renders header from fixture Effort levels table, drops bare-ar
   assert.match(oc, /a value without a level runs at the default effort; raise the level only after a run failed its check, and record why on the ticket\./);
 
   const agyNoDefault = renderSheet(parsed, 'agy');
-  assert.ok(agyNoDefault.includes('(`-one`, `-two`).'), agyNoDefault);
+  assert.ok(agyNoDefault.includes('(levels: one, two).') || agyNoDefault.includes('(levels: one, two);'), agyNoDefault);
   assert.ok(!agyNoDefault.includes('; default'), agyNoDefault);
 
   assert.throws(() => renderSheet(parsed, 'claude'), /effort.*claude/i);
@@ -712,4 +712,46 @@ test('registryProblems: flags a preset role whose needed Models row has no model
     'prompts/pstack/models.md: row "reviewer" has no opencode model for preset "company" role "reviewer"',
   ]);
   assert.deepEqual(registryProblems(models('m-o'), d), []);
+});
+
+test('renderSheet: agy formats display names, panels, passthroughs, and effort qualifiers', () => {
+  const sheet = (defaultEffort: string, rows: string[]) => renderSheet(parseModels([
+    '## Models',
+    '| pstack role | claude | opencode | agy |',
+    '| --- | --- | --- | --- |',
+    ...rows,
+    ...(defaultEffort ? [`| default effort | medium | high | ${defaultEffort} |`] : []),
+    '| session hook | on | on | on |',
+    EFFORT_SEC,
+    '',
+  ].join('\n')), 'agy');
+
+  const medium = sheet('medium', [
+    '| gen | - | - | gemini-4-foo |',
+    '| nogen | - | - | gemini-bar |',
+    '| ver | - | - | claude-baz-5-5 |',
+    '| panel | - | - | gemini-4-foo, gemini-bar |',
+    '| pass | - | - | inherit, inherit-parent, auto, flash_lite, flash, pro |',
+  ]);
+  assert.match(medium, /^gen: Gemini Foo \(Medium\)$/m);
+  assert.match(medium, /^nogen: Gemini Bar \(Medium\)$/m);
+  assert.match(medium, /^ver: Claude Baz 5\.5 \(Medium\)$/m);
+  assert.match(medium, /^panel: Gemini Foo \(Medium\), Gemini Bar \(Medium\)$/m);
+  assert.match(medium, /^pass: inherit, inherit-parent, auto, flash_lite, flash, pro$/m);
+  assert.match(medium, /^default effort: medium$/m);
+  assert.match(medium, /^session hook: on$/m);
+
+  const noEffort = sheet('', [
+    '| gen | - | - | gemini-4-foo |',
+    '| ver | - | - | claude-baz-5-5 |',
+  ]);
+  assert.match(noEffort, /^gen: Gemini Foo$/m);
+  assert.match(noEffort, /^ver: Claude Baz 5\.5$/m);
+  assert.ok(!noEffort.includes('; default'), noEffort);
+
+  const xhigh = sheet('xhigh', [
+    '| gen | - | - | gemini-4-foo |',
+  ]);
+  assert.match(xhigh, /^gen: Gemini Foo \(XHigh\)$/m);
+  assert.match(xhigh, /\(levels: low, medium, high, xhigh; default XHigh\)/);
 });

@@ -6,6 +6,7 @@ import { spawnSync } from 'node:child_process';
 import { pathToFileURL } from 'node:url';
 import { g, mkrepo, note, put, snapshotTree, tmp } from '../../testkit.ts';
 import { HOME } from '../../infra/roots.ts';
+import { readPstackVersion } from '../../entity/pstack-models.ts';
 import { orcaClaudeProfilesDir } from './setup-pstack.ts';
 import { ROOT_DIR, callerConfig, claudeEnv, run, seedAgyPstack, seedPinnedPstack, tmp as setupTmp } from './setup-helpers.ts';
 
@@ -92,7 +93,7 @@ test('opencode wiring: plugin, session handle, agents, commands, cli and opencod
 
   const ocCfg = JSON.parse(readFileSync(join(oc, 'opencode.json'), 'utf8'));
   assert.deepEqual(ocCfg.instructions, ['~/mine.md', join(oc, 'pstack-models.md')]);
-  assert.ok(ocCfg.plugins.includes('github:michael-denyer/pstack-claude#v1.0.1'));
+  assert.ok(ocCfg.plugins.includes(`github:michael-denyer/pstack-claude#v${readPstackVersion(ROOT_DIR)}`));
   assert.ok(ocCfg.plugins.includes('other@latest'));
   assert.match(readFileSync(join(oc, 'pstack-models.md'), 'utf8'), /^# pstack model configuration$/m);
 });
