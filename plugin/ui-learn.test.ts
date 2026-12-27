@@ -731,7 +731,10 @@ test('learn-reader filter click restores focus to the selected pill', async () =
 test('sidebar and reader CSS keep day label left-aligned and header status tag vertically centered', () => {
   const sidebarCss = readFileSync(new URL('./ui/sidebar.css', import.meta.url), 'utf8');
   const readerCss = readFileSync(new URL('./ui/reader.css', import.meta.url), 'utf8');
-  assert.doesNotMatch(sidebarCss, /\.nv\.lr-day \.num,\.nv\.lr-file \.num\{[^}]*margin-left:auto/);
+  assert.doesNotMatch(sidebarCss, /\.nv\.lr-day \.num(?:,|\{)[^}]*color:/);
+  assert.match(sidebarCss, /\.nv\.lr-file \.num\{[^}]*color:var\(--soft\)/);
+  assert.match(sidebarCss, /\.d1-acc\{color:var\(--green\)/);
+  assert.match(sidebarCss, /\.d1-rej\{color:color-mix\(in srgb,var\(--red\) 72%,var\(--soft\)\)/);
   assert.match(sidebarCss, /\.nv\.lr-day b>\.num:last-child,\.nv\.lr-file b>\.num:last-child\{margin-left:auto\}/);
   assert.match(sidebarCss, /\.nv\.lr-day\.err \.st\{/);
   assert.match(readerCss, /\.lh\{[^}]*align-items:center/);
