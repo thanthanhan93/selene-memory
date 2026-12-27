@@ -19,6 +19,7 @@ import {
   recordProposalsWithRefs,
 } from './learn-proposals.ts';
 import { readCases, withGroupWriteLock } from './group-memory.ts';
+import { acquireBankSyncLock, releaseBankSyncLock } from './bank-git.ts';
 import {
   applyDecisionsBatch,
   totalWaitingProposals,
@@ -704,6 +705,112 @@ test('decision commit and bank sync serialize on the shared lock without index.l
   assert.deepEqual(filesOf(bank, trailer[0]), ['groups/alpha/guide.md']);
   assert.match(messageOf(bank, trailer[0]), new RegExp(`^Bank-Learn: ${DAY}#1$`, 'm'));
   g(bank, 'fsck', '--no-progress');
+});
+
+test('target with a pre-existing secret is committed by neither manual nor decision commit', () => {
+  const { bank } = makeGitBank();
+  const guide = join(bank, 'groups', 'alpha', 'guide.md');
+  const fakeAws = 'AKIA' + '1234567890ABCDEF';
+  writeFileSync(guide, '# Alpha\n');
+  recordProposalsWithRefs(DAY, [
+    { group: 'alpha', op: 'add', target: 'groups/alpha/guide.md', before: '', text: '- Learned rule.' },
+  ], { bank, now: AT });
+  commitBaseline(bank);
+  writeFileSync(guide, `# Alpha\n- Manual ${fakeAws}.\n`);
+
+  const res = applyDecisionsBatch(DAY, { numbers: [1], status: 'accepted', at: AT }, { bank });
+  assert.equal(res.ok, false);
+  assert.equal(res.results[0].ok, false);
+  assert.match(res.results[0].message, /groups\/alpha\/guide\.md/);
+  assert.match(res.results[0].message, /aws key/);
+  assert.doesNotMatch(res.results[0].message, new RegExp(fakeAws));
+  assert.equal(commitShas(bank).length, 1);
+  assert.equal(readFileSync(guide, 'utf8'), `# Alpha\n- Manual ${fakeAws}.\n`);
+  const [p] = readDayProposals(DAY, { bank });
+  assert.equal(p.decision.status, 'waiting');
+  assert.doesNotMatch(p.decision.reason, new RegExp(fakeAws));
+});
+
+test('target change made while waiting for the sync lock survives the decision commit', async t => {
+  const { bank } = makeGitBank();
+  const guide = join(bank, 'groups', 'alpha', 'guide.md');
+  writeFileSync(guide, '# Alpha\n');
+  recordProposalsWithRefs(DAY, [
+    { group: 'alpha', op: 'add', target: 'groups/alpha/guide.md', before: '', text: '- Learned after wait.' },
+  ], { bank, now: AT });
+  commitBaseline(bank);
+  const token = acquireBankSyncLock(bank);
+  assert.notEqual(token, null);
+  try {
+    const marker = join(bank, '.git', 'decide-waiting');
+    const ldUrl = new URL('./learn-decisions.ts', import.meta.url).href;
+    const decide = spawnProc(process.execPath, ['--input-type=module', '-e', `
+      import { writeFileSync } from 'node:fs';
+      import { applyDecisionsBatch } from ${JSON.stringify(ldUrl)};
+      writeFileSync(${JSON.stringify(marker)}, 'waiting');
+      const res = applyDecisionsBatch(${JSON.stringify(DAY)}, { numbers: [1], status: 'accepted', at: ${JSON.stringify(AT)} }, { bank: ${JSON.stringify(bank)} });
+      if (!res.ok) { console.error(JSON.stringify(res.results)); process.exit(1); }
+    `], { cwd: bank, t });
+    await waitUntil(() => existsSync(marker));
+    writeFileSync(guide, '# Alpha\n- Manual while waiting.\n');
+    releaseBankSyncLock(bank, token);
+    const res = await decide.done;
+    assert.equal(res.code, 0, res.out + res.err);
+  } finally {
+    releaseBankSyncLock(bank, token);
+  }
+  assert.equal(readFileSync(guide, 'utf8'), '# Alpha\n- Manual while waiting.\n- Learned after wait.\n');
+  const commits = commitShas(bank);
+  assert.equal(commits.length, 3);
+  assert.deepEqual(filesOf(bank, commits[1]), ['groups/alpha/guide.md']);
+  assert.equal(/Bank-Learn:/.test(messageOf(bank, commits[1])), false);
+  assert.match(messageOf(bank, commits[2]), new RegExp(`^Bank-Learn: ${DAY}#1$`, 'm'));
+});
+
+test('staged-only target edit is committed without loss and decision commits with trailer', () => {
+  const { bank } = makeGitBank();
+  const guide = join(bank, 'groups', 'alpha', 'guide.md');
+  writeFileSync(guide, '# Alpha\n');
+  recordProposalsWithRefs(DAY, [
+    { group: 'alpha', op: 'add', target: 'groups/alpha/guide.md', before: '', text: '- Learned rule.' },
+  ], { bank, now: AT });
+  commitBaseline(bank);
+  writeFileSync(guide, '# Alpha\n- Staged manual.\n');
+  g(bank, 'add', 'groups/alpha/guide.md');
+  writeFileSync(guide, '# Alpha\n');
+
+  const res = applyDecisionsBatch(DAY, { numbers: [1], status: 'accepted', at: AT }, { bank });
+  assert.equal(res.ok, true, JSON.stringify(res.results));
+  assert.equal(readFileSync(guide, 'utf8'), '# Alpha\n- Staged manual.\n- Learned rule.\n');
+  const commits = commitShas(bank);
+  assert.equal(commits.length, 3);
+  assert.equal(g(bank, 'show', `${commits[1]}:groups/alpha/guide.md`), '# Alpha\n- Staged manual.\n');
+  assert.equal(/Bank-Learn:/.test(messageOf(bank, commits[1])), false);
+  assert.equal(g(bank, 'show', `${commits[2]}:groups/alpha/guide.md`), '# Alpha\n- Staged manual.\n- Learned rule.\n');
+  assert.match(messageOf(bank, commits[2]), new RegExp(`^Bank-Learn: ${DAY}#1$`, 'm'));
+  assert.equal(g(bank, 'status', '--porcelain', '--', 'groups/alpha/guide.md').trim(), '');
+});
+
+test('target with both staged and worktree edits keeps both changes', () => {
+  const { bank } = makeGitBank();
+  const guide = join(bank, 'groups', 'alpha', 'guide.md');
+  writeFileSync(guide, '# Alpha\n');
+  recordProposalsWithRefs(DAY, [
+    { group: 'alpha', op: 'add', target: 'groups/alpha/guide.md', before: '', text: '- Learned rule.' },
+  ], { bank, now: AT });
+  commitBaseline(bank);
+  writeFileSync(guide, '# Alpha\n- Staged manual.\n');
+  g(bank, 'add', 'groups/alpha/guide.md');
+  writeFileSync(guide, '# Alpha\n- Staged manual.\n- Worktree manual.\n');
+
+  const res = applyDecisionsBatch(DAY, { numbers: [1], status: 'accepted', at: AT }, { bank });
+  assert.equal(res.ok, true, JSON.stringify(res.results));
+  assert.equal(readFileSync(guide, 'utf8'), '# Alpha\n- Staged manual.\n- Worktree manual.\n- Learned rule.\n');
+  const commits = commitShas(bank);
+  assert.equal(commits.length, 3);
+  assert.equal(g(bank, 'show', `${commits[1]}:groups/alpha/guide.md`), '# Alpha\n- Staged manual.\n- Worktree manual.\n');
+  assert.equal(/Bank-Learn:/.test(messageOf(bank, commits[1])), false);
+  assert.match(messageOf(bank, commits[2]), new RegExp(`^Bank-Learn: ${DAY}#1$`, 'm'));
 });
 
 test('paired howto and guide pointer write neither file when one target fails validation', () => {

@@ -23,6 +23,7 @@ import {
   isBankGitRepo,
   releaseBankSyncLock,
   resetPathsToHead,
+  stagedOnlyContent,
   uncommittedPaths,
 } from './bank-git.ts';
 import { casesPath, readCases, withGroupWriteLock } from './group-memory.ts';
@@ -308,23 +309,43 @@ function restoreFiles(snaps: ReturnType<typeof snapshotFiles>) {
   if (unrestored.length) throw new Error(`could not restore ${unrestored.join(', ')}`);
 }
 
-function writeAndCommitDecision(day: string, proposal: Record<string, any>, bank: string, writes: { path: string; content: string }[], caseWrites: { path: string; content: string }[]) {
-  const allWrites = [...writes, ...caseWrites];
-  if (writes.length === 0) {
-    replaceFilesTogether(allWrites);
+function dirtyTargetContent(bank: string, rel: string): string {
+  const staged = stagedOnlyContent(bank, rel);
+  if (staged !== undefined) return staged;
+  const full = join(bank, rel);
+  return existsSync(full) ? readFileSync(full, 'utf8') : '';
+}
+
+function assertTargetsSecretFree(bank: string, dirty: string[]) {
+  for (const rel of dirty) assertNoSecrets(dirtyTargetContent(bank, rel), rel);
+}
+
+function writeAndCommitDecision(day: string, proposal: Record<string, any>, bank: string, planWrites: (() => { path: string; content: string }[]) | null, caseWrites: { path: string; content: string }[]) {
+  if (planWrites === null) {
+    replaceFilesTogether(caseWrites);
     return;
   }
   const token = acquireBankSyncLock(bank);
   if (token === null) throw new Error('bank sync lock: another writer is running');
   try {
+    const writes = planWrites();
+    const allWrites = [...writes, ...caseWrites];
+    if (writes.length === 0) {
+      replaceFilesTogether(allWrites);
+      return;
+    }
     const touched = bankRelativePaths(bank, writes.map(w => w.path));
+    writes.forEach((w, i) => assertNoSecrets(w.content, touched[i]));
     if (!isBankGitRepo(bank)) {
       replaceFilesTogether(allWrites);
       return;
     }
     clearStaleIndexLock(bank);
     const dirty = uncommittedPaths(bank, touched);
-    if (dirty.length) commitPaths(bank, dirty, `bank: manual changes to ${dirty.join(', ')}`);
+    if (dirty.length) {
+      assertTargetsSecretFree(bank, dirty);
+      commitPaths(bank, dirty, `bank: manual changes to ${dirty.join(', ')}`);
+    }
     const snap = snapshotFiles(allWrites.map(w => w.path));
     try {
       replaceFilesTogether(allWrites);
@@ -399,10 +420,12 @@ function planTargetWrites(proposal: Record<string, any>, mode: 'apply' | 'revert
   const initialContents = new Map<string, string>();
   const workingContents = new Map<string, string>();
   const dirtyPaths = new Set<string>();
+  const repo = isBankGitRepo(bank);
 
   for (const { info } of validated) {
     if (!workingContents.has(info.fullPath)) {
-      const raw = existsSync(info.fullPath) ? readFileSync(info.fullPath, 'utf8') : '';
+      const staged = repo ? stagedOnlyContent(bank, bankRelativePaths(bank, [info.fullPath])[0]) : undefined;
+      const raw = staged !== undefined ? staged : existsSync(info.fullPath) ? readFileSync(info.fullPath, 'utf8') : '';
       initialContents.set(info.fullPath, raw);
       workingContents.set(info.fullPath, raw);
     }
@@ -472,11 +495,10 @@ function applySingleLocked(day: string, proposal: Record<string, any>, status: s
         proposal.decision = nextDecision;
         return { number: proposal.number, ok: true, status };
       }
-      const writes = planTargetWrites(proposal, 'apply', bank);
       const caseWrites = prevStatus === 'rejected'
         ? planCasesWrites(proposal, 'remove', at, bank)
         : [];
-      writeAndCommitDecision(day, proposal, bank, writes, caseWrites);
+      writeAndCommitDecision(day, proposal, bank, () => planTargetWrites(proposal, 'apply', bank), caseWrites);
       proposal.decision = nextDecision;
       return { number: proposal.number, ok: true, status };
     }
@@ -486,23 +508,19 @@ function applySingleLocked(day: string, proposal: Record<string, any>, status: s
         proposal.decision = nextDecision;
         return { number: proposal.number, ok: true, status };
       }
-      const writes = prevStatus === 'accepted'
-        ? planTargetWrites(proposal, 'revert', bank)
-        : [];
+      const planWrites = prevStatus === 'accepted' ? () => planTargetWrites(proposal, 'revert', bank) : null;
       const caseWrites = planCasesWrites(proposal, 'add', at, bank);
-      writeAndCommitDecision(day, proposal, bank, writes, caseWrites);
+      writeAndCommitDecision(day, proposal, bank, planWrites, caseWrites);
       proposal.decision = nextDecision;
       return { number: proposal.number, ok: true, status };
     }
 
     if (status === 'waiting') {
-      const writes = prevStatus === 'accepted'
-        ? planTargetWrites(proposal, 'revert', bank)
-        : [];
+      const planWrites = prevStatus === 'accepted' ? () => planTargetWrites(proposal, 'revert', bank) : null;
       const caseWrites = prevStatus === 'rejected'
         ? planCasesWrites(proposal, 'remove', at, bank)
         : [];
-      writeAndCommitDecision(day, proposal, bank, writes, caseWrites);
+      writeAndCommitDecision(day, proposal, bank, planWrites, caseWrites);
       proposal.decision = nextDecision;
       return { number: proposal.number, ok: true, status };
     }

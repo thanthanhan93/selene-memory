@@ -7,7 +7,7 @@ import { BANK } from '../../infra/roots.ts';
 import { cfg } from '../../infra/config.ts';
 import { project, gitLongMs } from '../../infra/git.ts';
 import { initCacheDir } from '../../entity/cache.ts';
-import { acquireBankSyncLock, clearStaleIndexLock, releaseBankSyncLock } from '../../entity/bank-git.ts';
+import { acquireBankSyncLockAsync, clearStaleIndexLock, releaseBankSyncLock } from '../../entity/bank-git.ts';
 import { spawnBankBg } from '../../infra/bg.ts';
 import { isDir } from '../../infra/fs.ts';
 import { secretHits } from '../../infra/secrets.ts';
@@ -145,7 +145,7 @@ async function runSyncSteps(msgFile: string): Promise<{ code: number; unpushed: 
 export async function syncBank(msgFile = '') {
   if (!existsSync(BANK) || !isDir(BANK)) return runSyncSteps(msgFile);
   initCacheDir(BANK);
-  const token = acquireBankSyncLock(BANK);
+  const token = await acquireBankSyncLockAsync(BANK);
   if (token === null) {
     console.error('bank sync: another sync is running, skipped');
     return { code: 0, unpushed: 'another sync is running' };

@@ -1,6 +1,6 @@
 // Bank git entity: owns bank-repo detection, the sync lock, stale index.lock clearing and path-scoped commits.
 import { execFileSync } from 'node:child_process';
-import { realpathSync, rmSync, statSync } from 'node:fs';
+import { realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { join, relative, sep } from 'node:path';
 import { cfg } from '../infra/config.ts';
 import { gitLongMs, gitProcessIn } from '../infra/git.ts';
@@ -28,13 +28,29 @@ function runGitIn(bank: string, args: string[]) {
 
 const firstLine = (r: { stdout: string; stderr: string }) => (r.stderr || r.stdout || '').split(/\r?\n/).map(s => s.trim()).filter(Boolean)[0] || 'failed';
 
+const sleep = (ms: number): Promise<void> => new Promise(r => setTimeout(r, ms));
 const bankSyncLockDir = (bank: string): string => join(cacheRoot(bank), 'sync');
 
+function syncLockWait(bank: string) {
+  return {
+    dir: bankSyncLockDir(bank),
+    staleMs: cfg('timeouts.lock_stale_ms'),
+    pollMs: cfg('timeouts.lock_poll_ms'),
+    until: Date.now() + cfg('timeouts.lock_wait_ms'),
+  };
+}
+
+export async function acquireBankSyncLockAsync(bank: string): Promise<string | null> {
+  const { dir, staleMs, pollMs, until } = syncLockWait(bank);
+  for (;;) {
+    if (takeLock(dir, Date.now(), process.pid, staleMs)) return lockToken(dir);
+    if (Date.now() >= until) return null;
+    await sleep(pollMs);
+  }
+}
+
 export function acquireBankSyncLock(bank: string): string | null {
-  const dir = bankSyncLockDir(bank);
-  const staleMs = cfg('timeouts.lock_stale_ms');
-  const pollMs = cfg('timeouts.lock_poll_ms');
-  const until = Date.now() + cfg('timeouts.lock_wait_ms');
+  const { dir, staleMs, pollMs, until } = syncLockWait(bank);
   for (;;) {
     if (takeLock(dir, Date.now(), process.pid, staleMs)) return lockToken(dir);
     if (Date.now() >= until) return null;
@@ -83,10 +99,38 @@ export function uncommittedPaths(bank: string, relativePaths: string[]): string[
   return [...dirty];
 }
 
+function isStagedOnly(bank: string, rel: string): boolean {
+  const cached = runGitIn(bank, ['diff', '--cached', '--quiet', 'HEAD', '--', literal(rel)]);
+  if (cached.status === 0) return false;
+  const work = runGitIn(bank, ['diff', '--quiet', 'HEAD', '--', literal(rel)]);
+  return work.status === 0;
+}
+
+const indexContent = (bank: string, rel: string): string | null => {
+  const res = runGitIn(bank, ['show', `:0:${rel}`]);
+  return res.status === 0 ? res.stdout : null;
+};
+
+export function stagedOnlyContent(bank: string, relativePath: string): string | undefined {
+  if (!isStagedOnly(bank, relativePath)) return undefined;
+  return indexContent(bank, relativePath) ?? '';
+}
+
+function materializeStagedOnly(bank: string, paths: string[]): void {
+  for (const rel of paths) {
+    if (!isStagedOnly(bank, rel)) continue;
+    const content = indexContent(bank, rel);
+    const full = join(bank, rel);
+    if (content === null) rmSync(full, { force: true });
+    else writeFileSync(full, content);
+  }
+}
+
 export function commitPaths(bank: string, relativePaths: string[], message: string): boolean {
   if (!isBankGitRepo(bank)) return false;
   const paths = [...new Set(relativePaths)].filter(Boolean);
   if (!paths.length) return false;
+  materializeStagedOnly(bank, paths);
   const spec = paths.map(literal);
   const add = runGitIn(bank, ['add', '-A', '--', ...spec]);
   if (add.status !== 0) throw new Error(`git add failed: ${firstLine(add)}`);
