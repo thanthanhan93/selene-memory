@@ -2,8 +2,18 @@
 #rbar{display:flex;align-items:center;gap:8px;padding:8px 14px;border-bottom:1px solid var(--line);flex:none}
 #rbar .btn{padding:4px 9px;min-width:32px;text-align:center}
 #rlabel{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:12.5px}
+#rmode{display:inline-flex;gap:0;border:1px solid var(--line);border-radius:999px;overflow:hidden;background:var(--card)}
+#rmode[hidden]{display:none}
+#rmode button{padding:4px 10px;border:0;background:transparent;color:var(--soft);font-size:12px;font-weight:600;cursor:pointer}
+#rmode button:hover{background:var(--hov);color:var(--fg)}
+#rmode button[aria-pressed=true]{background:var(--pri);border-color:var(--pri);color:var(--prit)}
 #rmain{flex:1;min-height:0;overflow:auto}
 #rmain .dp{margin:0 auto}
+.raw{max-width:960px;padding:18px 22px 60px}
+.rawv{overflow-x:auto;border:1px solid var(--line);border-radius:8px;background:var(--card);font:12.5px/1.55 var(--orca-font-mono,ui-monospace,Menlo,monospace)}
+.rl{display:flex;white-space:pre}
+.rn{flex:none;min-width:3.5em;padding:0 10px 0 8px;text-align:right;color:var(--soft);user-select:none;-webkit-user-select:none;border-right:1px solid var(--line);background:color-mix(in srgb,var(--bg) 50%,transparent)}
+.rt{flex:1;padding:0 12px;white-space:pre}
 .rempty{color:var(--soft);padding:32px 24px;text-align:center;font-size:14px}
 
 .lin{max-width:860px;margin:0 auto;padding:22px 26px 70px}

@@ -11,6 +11,7 @@
   let seenId = '';
   let current = /** @type {import('../protocol.ts').FileResponse | null} */ (null);
   let currentLearn = /** @type {{ mode: 'day'|'file', key: string, data: any } | null} */ (null);
+  let mode = /** @type {'doc' | 'raw'} */ ('doc');
   let expandedSet = new Set();
   let expandedCommits = new Set();
   let openMonths = new Set();
@@ -82,6 +83,14 @@
       + `<div class="md">${body}</div>${f.truncated ? '<p class="none">File dài, đã cắt bớt.</p>' : ''}</div>`;
   };
 
+  /** @param {import('../protocol.ts').FileResponse} f */
+  B.rawHtml = f => {
+    const lines = f.raw ? f.raw.split('\n') : [];
+    if (lines.length && lines[lines.length - 1] === '') lines.pop();
+    const rows = lines.map((line, i) => `<div class="rl"><span class="rn" aria-hidden="true">${i + 1}</span><span class="rt">${esc(line)}</span></div>`).join('');
+    return `<div class="dp raw"><div class="rawv">${rows}</div>${f.rawTruncated ? '<p class="none">File dài, đã cắt bớt.</p>' : ''}</div>`;
+  };
+
   B.historyState = () => ({ history: [...history], index, canBack: index > 0, canForward: index >= 0 && index < history.length - 1 });
 
   B.render = () => {
@@ -91,6 +100,12 @@
     if (fwd) fwd.disabled = !(index >= 0 && index < history.length - 1);
     const label = $('#rlabel');
     B.renderThemeMenu();
+    const rmode = $('#rmode');
+    if (rmode) rmode.hidden = !(current && !currentLearn);
+    const docBtn = /** @type {HTMLElement | null} */ (document.querySelector('[data-rmode="doc"]'));
+    const rawBtn = /** @type {HTMLElement | null} */ (document.querySelector('[data-rmode="raw"]'));
+    if (docBtn) docBtn.setAttribute('aria-pressed', String(mode === 'doc'));
+    if (rawBtn) rawBtn.setAttribute('aria-pressed', String(mode === 'raw'));
     const main = $('#rmain');
     if (currentLearn) {
       if (label) label.textContent = currentLearn.mode === 'day' ? `Học / ${dmy(currentLearn.key)}` : `Học / ${currentLearn.key}`;
@@ -110,7 +125,7 @@
       return;
     }
     if (label) label.textContent = current ? `Bank / ${current.kind === 'me' ? 'Hồ sơ' : gLabel(current.group || '')}` : 'Bank';
-    if (main) main.innerHTML = current ? B.fileHtml(current) : '<p class="rempty">Chọn một file ở thanh Bank bên phải để đọc.</p>';
+    if (main) main.innerHTML = current ? (mode === 'raw' ? B.rawHtml(current) : B.fileHtml(current)) : '<p class="rempty">Chọn một file ở thanh Bank bên phải để đọc.</p>';
     document.title = current ? `${fname(current)} | Bank` : 'Bank';
   };
 
@@ -504,7 +519,10 @@
     else if (b.dataset.learnOpenDay) B.openLearn('day', b.dataset.learnOpenDay);
     else if (b.dataset.learnMore) handleMoreLines(b.dataset.learnMore);
     else if (b.dataset.learnMoreCommits) handleMoreCommits(b.dataset.learnMoreCommits);
-    else if (b.dataset.f) B.openFile(b.dataset.f);
+    else if (b.dataset.rmode) {
+      mode = b.dataset.rmode === 'raw' ? 'raw' : 'doc';
+      B.render();
+    } else if (b.dataset.f) B.openFile(b.dataset.f);
     else if (b.matches('a[href^="http"]')) {
       if (B.bridge && B.bridge.shell) { e.preventDefault(); B.bridge.shell.openExternal(b.href).catch(() => {}); }
     }
