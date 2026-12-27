@@ -22,7 +22,7 @@ When that run also fails its check, hire the `escalation` model and record why o
 | no-comments reviewer | sonnet | jet-general/deepseek-v4p1-flash-1214#high | gemini-helium |
 | reviewer | opus | jet-general/gpt-6.1-terra#medium | gemini-4-neon |
 | explore | sonnet | jet-general/deepseek-v4p1-flash-1214#high | gemini-helium |
-| lead | role-lead | jet-general/deepseek-v4p1-flash-1214#high | gemini-helium |
+| lead | role-lead-gpt | jet-general/deepseek-v4p1-flash-1214#high | gemini-helium |
 | escalation | opus | jet-general/claude-opus-5-6#low | gemini-4-neon |
 | default effort | medium | high | medium |
 | session hook | on | on | on |
