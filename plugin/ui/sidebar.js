@@ -5,7 +5,6 @@
   const MAX_SHOWN = 60;
   const DAY_PAGE = 30;
   const RETRY_MS = 5000;
-  const DAY_STATE = { waiting: 'chờ', partly: 'một phần', done: 'xong', empty: 'trống', failed: 'lỗi' };
   const ICONS = {
     me: '<circle cx="8" cy="5" r="2.5"/><path d="M3 13.5c.5-3 2.500-4.500 5-4.500s4.500 1.500 5 4.500"/>',
     guide: '<path d="M8 4C6.500 3 4.500 2.700 2.500 3v9.500c2-.3 4 0 5.500 1 1.500-1 3.500-1.300 5.500-1V3C11.500 2.700 9.500 3 8 4zM8 4v9.500"/>',
@@ -34,10 +33,12 @@
     currentLearn: /** @type {{ mode: string, key: string } | null} */ (null),
     scroll: 0,
     showDead: false,
+    lclosed: /** @type {string[]} */ ([]),
   };
 
   const store = B.stateStore('state:sidebar', DEFAULTS);
   const openSet = new Set();
+  const closedSet = new Set();
   let files = /** @type {import('../protocol.ts').BankFileRow[]} */ ([]);
   let results = /** @type {import('../protocol.ts').BankSearchResponse | null} */ (null);
   let learnData = /** @type {import('../protocol.ts').LearnDaysView | null} */ (null);
@@ -85,6 +86,7 @@
     currentLearn,
     scroll: ($('#slist') && $('#slist').scrollTop) || 0,
     showDead,
+    lclosed: [...closedSet],
   }, debounce);
 
   /** @param {import('../protocol.ts').BankFileRow[]} list */
@@ -222,34 +224,130 @@
       + `</div>`;
   }
 
+  /** @param {import('../protocol.ts').LearnFileSummary} f @returns {'me' | 'guide' | 'howto'} */
+  function learnKindOf(f) {
+    if (f.kind === 'me' || f.kind === 'guide' || f.kind === 'howto') return f.kind;
+    if (f.target === 'me.md') return 'me';
+    if (/^groups\/[^/]+\/guide\.md$/.test(f.target)) return 'guide';
+    return 'howto';
+  }
+
+  /** @param {string} target */
+  const targetBase = target => String(target || '').slice(String(target || '').lastIndexOf('/') + 1);
+
+  /** @param {import('../protocol.ts').LearnFileSummary} f */
+  const learnDisplayName = f => {
+    const kind = learnKindOf(f);
+    if (kind === 'me') return 'me.md';
+    if (kind === 'guide') return 'guide.md';
+    return pretty(targetBase(f.target).replace(/\.md$/, ''));
+  };
+
+  /** @param {import('../protocol.ts').LearnFileSummary} a @param {import('../protocol.ts').LearnFileSummary} b */
+  const learnFileSort = (a, b) => {
+    const rank = (/** @type {import('../protocol.ts').LearnFileSummary} */ f) => {
+      const kind = learnKindOf(f);
+      return kind === 'guide' ? 0 : kind === 'howto' ? 1 : 2;
+    };
+    return rank(a) - rank(b) || learnDisplayName(a).localeCompare(learnDisplayName(b));
+  };
+
+  /** @param {import('../protocol.ts').LearnFileSummary} f */
+  function learnFileRow(f) {
+    const kind = learnKindOf(f);
+    const tag = kind === 'me' ? 'Hồ sơ' : kind === 'guide' ? 'Hướng dẫn' : '';
+    const icon = kind === 'me' ? ICONS.me : kind === 'guide' ? ICONS.guide : '';
+    const svg = icon ? `<svg class="ic" viewBox="0 0 16 16" aria-hidden="true">${icon}</svg>` : '';
+    const dot = Number(f.unapproved) > 0 ? '<span class="unapp-dot" title="Có sửa ngoài tab Học"></span>' : '';
+    const sys = tag ? ` sys k-${kind}` : '';
+    return `<button class="nv lr-file${sys}" data-learn-file="${esc(f.target)}"${curLearnAttr('file', f.target)} title="${esc(f.target)}">`
+      + `<b>${svg}<span class="el">${esc(learnDisplayName(f))}</span><span class="cnt-wrap">${tag ? `<span class="tag-mini">${esc(tag)}</span>` : ''}${dot}<span class="num">${esc(Number(f.count) || 0)}</span></span></b>`
+      + `</button>`;
+  }
+
+  /** @param {import('../protocol.ts').LearnDaySummary} d */
+  function learnDayRow(d) {
+    const waiting = Number(d.waiting) || 0;
+    const count = Number(d.count) || 0;
+    const failed = Number(d.failed) || 0;
+    const accepted = Number(d.accepted) || 0;
+    const rejected = Number(d.rejected) || 0;
+    const err = failed > 0 || d.state === 'failed';
+    const badge = waiting > 0
+      ? `<span class="rstat wait num"><span class="dot wait"></span>${esc(waiting)} chờ</span>`
+      : failed > 0
+        ? '<span class="rstat err num">lỗi</span>'
+        : `<span class="rstat ok num">✓ ${esc(count)}</span>`;
+    const meta = waiting > 0 ? `${count} mục` : `${accepted} nhận · ${rejected} bỏ`;
+    return `<button class="nv lr-day${waiting > 0 ? ' hot' : ''}${err ? ' err' : ''}" data-learn-day="${esc(d.day)}"${curLearnAttr('day', d.day)}>`
+      + `<b><span class="el num">${esc(dmy(d.day))}</span>${d.kind === 'tidy' ? '<span class="kind-chip">Tidy</span>' : ''}${badge}</b>`
+      + `<div class="lr-meta"><span>${esc(meta)}</span></div>`
+      + `</button>`;
+  }
+
+  /** @param {string} day */
+  const monthLabel = day => `Tháng ${Number(day.slice(5, 7))}/${day.slice(0, 4)}`;
+
   function learnDaysHtml() {
     if (!learnData || learnData.neverRun) return '<p class="none">Chưa có lần học nào.</p>';
     const allDays = Array.isArray(learnData.days) ? learnData.days : [];
     if (!allDays.length) return '<p class="none">Chưa có lần học nào.</p>';
     const shown = allDays.slice(0, learnDaysShown);
     const remain = allDays.length - shown.length;
-    const rows = shown.map((/** @type {import('../protocol.ts').LearnDaySummary} */ d) => {
-      const stateLabel = DAY_STATE[/** @type {'waiting'} */ (d.state)] || d.state || '';
-      const hot = d.state === 'waiting' || d.state === 'partly';
-      const err = d.state === 'failed';
-      const rightLabel = `${d.waiting}/${d.count}`;
-      return `<button class="nv lr-day${hot ? ' hot' : ''}${err ? ' err' : ''}" data-learn-day="${esc(d.day)}"${curLearnAttr('day', d.day)}>`
-        + `<b><span class="el num">${esc(dmy(d.day))}</span><span class="num">${esc(rightLabel)}</span></b>`
-        + `<div class="lr-meta"><span class="st">${esc(stateLabel)}</span></div>`
-        + `</button>`;
-    }).join('');
-    return rows + (remain > 0 ? `<button class="more-btn num" data-learn-more-days="1">Xem thêm (${remain})</button>` : '');
+    const multiMonth = new Set(allDays.map(d => d.day.slice(0, 7))).size > 1;
+    /** @param {import('../protocol.ts').LearnDaySummary[]} list */
+    const rowsHtml = list => {
+      let html = '';
+      let lastMonth = '';
+      for (const d of list) {
+        const month = d.day.slice(0, 7);
+        if (multiMonth && month !== lastMonth) {
+          html += `<div class="month-lbl num">${esc(monthLabel(d.day))}</div>`;
+          lastMonth = month;
+        }
+        html += learnDayRow(d);
+      }
+      return html;
+    };
+    const pending = shown.filter(d => (Number(d.waiting) || 0) > 0);
+    const done = shown.filter(d => (Number(d.waiting) || 0) === 0);
+    let html = '';
+    if (pending.length) html += `<div class="sec-lbl">Chờ xử lý (${pending.length})</div>${rowsHtml(pending)}`;
+    if (done.length) html += `<div class="sec-lbl">Đã xong (${done.length})</div>${rowsHtml(done)}`;
+    return html + (remain > 0 ? `<button class="more-btn num" data-learn-more-days="1">Xem thêm (${remain})</button>` : '');
   }
 
   function learnFilesHtml() {
     const allFiles = learnData && Array.isArray(learnData.files) ? learnData.files : [];
-    const filtered = group ? allFiles.filter((/** @type {import('../protocol.ts').LearnFileSummary} */ f) => groupOfTarget(f.target) === group) : allFiles;
-    if (!filtered.length) return '<p class="none">Chưa có file nào.</p>';
-    return filtered.map((/** @type {import('../protocol.ts').LearnFileSummary} */ f) => {
-      return `<button class="nv lr-file" data-learn-file="${esc(f.target)}"${curLearnAttr('file', f.target)} title="${esc(f.target)}">`
-        + `<b><span class="el">${esc(f.target)}</span><span class="num">${esc(f.count)}</span></b>`
-        + `</button>`;
-    }).join('');
+    const visible = allFiles.filter(f => (Number(f.count) || 0) > 0 || (Number(f.unapproved) || 0) > 0);
+    const me = visible.find(f => f.target === 'me.md' || learnKindOf(f) === 'me') || null;
+    if (group === '__me__') return me ? learnFileRow(me) : '<p class="none">Chưa có file nào.</p>';
+    /** @type {Map<string, import('../protocol.ts').LearnFileSummary[]>} */
+    const byGroup = new Map();
+    for (const f of visible) {
+      if (f === me) continue;
+      const g = groupOfTarget(f.target);
+      const arr = byGroup.get(g);
+      if (arr) arr.push(f);
+      else byGroup.set(g, [f]);
+    }
+    const parts = [];
+    if (me) parts.push(learnFileRow(me));
+    if (group) {
+      const items = [...(byGroup.get(group) || [])].sort(learnFileSort);
+      if (parts.length && items.length) parts.push('<div class="pin-sep"></div>');
+      for (const f of items) parts.push(learnFileRow(f));
+      return parts.length ? parts.join('') : '<p class="none">Chưa có file nào.</p>';
+    }
+    for (const g of [...byGroup.keys()].sort()) {
+      const items = [...(byGroup.get(g) || [])].sort(learnFileSort);
+      if (!items.length) continue;
+      const key = `lg:${g}`;
+      const open = !closedSet.has(key);
+      parts.push(`<button class="tg1" data-ltw="${esc(key)}" aria-expanded="${open}">${B.car(open)}<span class="el">${esc(gLabel(g))}</span><span class="num">${items.length}</span></button>`);
+      if (open) parts.push(`<div class="tgb">${items.map(learnFileRow).join('')}</div>`);
+    }
+    return parts.length ? parts.join('') : '<p class="none">Chưa có file nào.</p>';
   }
 
   function renderTabs() {
@@ -273,7 +371,7 @@
       sel.hidden = hideInDays;
       const allFiles = learnData && Array.isArray(learnData.files) ? learnData.files : [];
       const names = [...new Set(allFiles.map((/** @type {import('../protocol.ts').LearnFileSummary} */ f) => groupOfTarget(f.target)).filter(Boolean))].sort();
-      const opts = [['', 'Tất cả nhóm'], ...names.map(g => [g, gLabel(g)])];
+      const opts = [['', 'Tất cả nhóm'], ['__me__', 'Hồ sơ (me.md)'], ...names.map(g => [g, gLabel(g)])];
       sel.innerHTML = opts.map(([v, label]) => `<option value="${esc(v)}"${v === group ? ' selected' : ''}>${esc(label)}</option>`).join('');
       return;
     }
@@ -341,7 +439,7 @@
   B.setLearnData = (/** @type {import('../protocol.ts').LearnDaysView} */ next) => { learnData = next; B.render(); };
   B.setLearnResults = (/** @type {import('../protocol.ts').LearnSearchResponse | null} */ next) => { learnResults = next; B.render(); };
   B.setTab = (/** @type {string} */ next) => { tab = next === 'learn' ? 'learn' : 'bank'; persist(); B.render(); };
-  B.getState = () => ({ tab, learnMode, group, q, open: [...openSet], current, currentLearn, scroll: ($('#slist') && $('#slist').scrollTop) || 0, showDead });
+  B.getState = () => ({ tab, learnMode, group, q, open: [...openSet], current, currentLearn, scroll: ($('#slist') && $('#slist').scrollTop) || 0, showDead, lclosed: [...closedSet] });
 
   B.refresh = async (force = false) => {
     if (busy) return;
@@ -429,7 +527,7 @@
   });
 
   document.addEventListener('click', (/** @type {any} */ e) => {
-    const b = e.target.closest('[data-stab],[data-lmode],[data-learn-day],[data-learn-file],[data-learn-more-days],[data-dead-toggle],[data-f],[data-tw]');
+    const b = e.target.closest('[data-stab],[data-lmode],[data-learn-day],[data-learn-file],[data-learn-more-days],[data-dead-toggle],[data-ltw],[data-f],[data-tw]');
     if (!b) return;
     if (b.dataset.stab) {
       const next = b.dataset.stab === 'learn' ? 'learn' : 'bank';
@@ -452,6 +550,11 @@
       selectLearn('file', b.dataset.learnFile);
     } else if (b.dataset.deadToggle) {
       showDead = !showDead;
+      persist();
+      B.render();
+    } else if (b.dataset.ltw) {
+      const k = b.dataset.ltw;
+      if (closedSet.has(k)) closedSet.delete(k); else closedSet.add(k);
       persist();
       B.render();
     } else if (b.dataset.f) {
@@ -500,6 +603,8 @@
       : null;
     openSet.clear();
     if (Array.isArray(saved.open)) for (const k of saved.open) if (typeof k === 'string') openSet.add(k);
+    closedSet.clear();
+    if (Array.isArray(saved.lclosed)) for (const k of saved.lclosed) if (typeof k === 'string') closedSet.add(k);
     B.render();
     if (typeof saved.scroll === 'number' && saved.scroll > 0 && $('#slist')) $('#slist').scrollTop = saved.scroll;
     return B.refresh(true);

@@ -19,7 +19,7 @@ import {
   readLearnIndex,
 } from '../../bin/entity/learn-proposals.ts';
 import { invalid } from './clip.ts';
-import { fileGitHistory, gitHead, listUnapprovedFiles } from './learn-git.ts';
+import { fileGitHistoryPage, gitHead, listUnapprovedFiles } from './learn-git.ts';
 import type {
   LearnApplyError,
   LearnApplyRecsResponse,
@@ -28,7 +28,9 @@ import type {
   LearnDaySummary,
   LearnDaysResponse,
   LearnDecisionStatus,
+  LearnFileKind,
   LearnFileResponse,
+  LearnFileStatus,
   LearnFileSummary,
   LearnLine,
   LearnRecommendation,
@@ -77,6 +79,50 @@ function dayState(count: number, waiting: number, failed: number): LearnDayState
   if (waiting === count) return 'waiting';
   if (waiting === 0) return 'done';
   return 'partly';
+}
+
+const finiteNumber = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v);
+
+function dayProposalStats(day: string, bank: string): { accepted: number; rejected: number; tidy: boolean } {
+  let accepted = 0;
+  let rejected = 0;
+  let tidy = false;
+  try {
+    if (!existsSync(proposalDayPath(day, bank))) return { accepted, rejected, tidy };
+    for (const p of readDayProposals(day, { bank })) {
+      const status = p?.decision?.status;
+      if (status === 'accepted') accepted += 1;
+      else if (status === 'rejected') rejected += 1;
+      if (p?.kind === 'tidy') tidy = true;
+    }
+  } catch {
+    return { accepted: 0, rejected: 0, tidy: false };
+  }
+  return { accepted, rejected, tidy };
+}
+
+function targetKind(target: string, bank: string): LearnFileKind {
+  try {
+    return validateWriteTarget(target, bank).kind;
+  } catch {
+    if (target === 'me.md') return 'me';
+    if (/^groups\/[^/]+\/guide\.md$/.test(target)) return 'guide';
+    return 'howto';
+  }
+}
+
+function normalizeFileStatus(v: unknown): LearnFileStatus {
+  return v === 'accepted' || v === 'rejected' || v === 'waiting' ? v : 'all';
+}
+
+function proposalMatchesQuery(p: LearnLine, q: string): boolean {
+  if (!q) return true;
+  const fields: Array<unknown> = [p.title, p.situation, p.rule, p.reason];
+  for (const t of p.targets ?? []) {
+    if (!t) continue;
+    fields.push(t.text, t.before, t.ownerWords);
+  }
+  return fields.some(v => typeof v === 'string' && v.toLowerCase().includes(q));
 }
 
 function mapProposal(raw: Record<string, any>, bank: string = BANK): LearnLine {
@@ -135,10 +181,17 @@ export function learnDays(input: unknown, { bank = BANK }: { bank?: string } = {
 
   const dayMap = new Map<string, LearnDaySummary>();
   for (const [day, info] of Object.entries(idx.days)) {
-    const count = Number(info?.count) || 0;
-    const waiting = Number(info?.waiting) || 0;
-    const failed = Number(info?.failed) || 0;
-    dayMap.set(day, { day, count, waiting, failed, state: dayState(count, waiting, failed) });
+    const raw = asObj(info);
+    const count = Number(raw.count) || 0;
+    const waiting = Number(raw.waiting) || 0;
+    const failed = Number(raw.failed) || 0;
+    const hasKind = typeof raw.kind === 'string';
+    const hasCounts = finiteNumber(raw.accepted) && finiteNumber(raw.rejected);
+    const stats = hasKind && hasCounts ? { accepted: 0, rejected: 0, tidy: false } : dayProposalStats(day, bank);
+    const kind = raw.kind === 'tidy' ? 'tidy' : raw.kind === 'learn' ? 'learn' : (stats.tidy ? 'tidy' : 'learn');
+    const accepted = hasCounts ? raw.accepted : stats.accepted;
+    const rejected = hasCounts ? raw.rejected : stats.rejected;
+    dayMap.set(day, { day, kind, count, waiting, failed, accepted, rejected, state: dayState(count, waiting, failed) });
   }
   const days = [...dayMap.values()].sort((x, y) => y.day.localeCompare(x.day));
 
@@ -146,22 +199,26 @@ export function learnDays(input: unknown, { bank = BANK }: { bank?: string } = {
 
   const fileMap = new Map<string, LearnFileSummary>();
   for (const [target, refs] of Object.entries(idx.byFile)) {
-    fileMap.set(target, { target, count: Array.isArray(refs) ? refs.length : 0, unapproved: 0 });
+    fileMap.set(target, { target, kind: targetKind(target, bank), count: Array.isArray(refs) ? refs.length : 0, unapproved: 0 });
   }
   for (const f of unapproved.files) {
     const cur = fileMap.get(f.target);
     if (cur) cur.unapproved = f.unapprovedCount;
-    else fileMap.set(f.target, { target: f.target, count: 0, unapproved: f.unapprovedCount });
+    else fileMap.set(f.target, { target: f.target, kind: targetKind(f.target, bank), count: 0, unapproved: f.unapprovedCount });
   }
 
-  let files = [...fileMap.values()].sort((x, y) => {
-    if (x.target === 'me.md') return 1;
-    if (y.target === 'me.md') return -1;
-    return x.target.localeCompare(y.target);
-  });
+  let files = [...fileMap.values()]
+    .filter(f => f.count > 0 || f.unapproved > 0)
+    .sort((x, y) => {
+      if (x.target === 'me.md') return -1;
+      if (y.target === 'me.md') return 1;
+      return x.target.localeCompare(y.target);
+    });
 
-  if (group) {
-    files = files.filter(f => f.target.startsWith(`groups/${group}/`));
+  if (group === '__me__') {
+    files = files.filter(f => f.target === 'me.md');
+  } else if (group) {
+    files = files.filter(f => f.target === 'me.md' || f.target.startsWith(`groups/${group}/`));
   }
 
   return {
@@ -225,17 +282,34 @@ export function learnFile(input: unknown, { bank = BANK }: { bank?: string } = {
   const firstDay = firstProposalDayFromIndex(idx);
   const offset = Math.max(0, Number(a.offset) || 0);
   const limit = Math.min(100, Math.max(1, Number(a.limit) || 20));
+  const status = normalizeFileStatus(a.status);
+  const q = typeof a.q === 'string' ? a.q.trim().toLowerCase() : '';
+  const gitOffset = Math.max(0, Number(a.gitOffset) || 0);
+  const rawGitLimit = a.gitLimit === undefined || a.gitLimit === null ? 10 : Number(a.gitLimit);
+  const gitLimit = Number.isFinite(rawGitLimit) ? Math.min(100, Math.max(1, Math.round(rawGitLimit))) : 10;
   const allProposals = listProposalsByFile(target, { bank }).map(p => mapProposal(p, bank));
-  const lines = allProposals.slice(offset, offset + limit);
-  const history = fileGitHistory(target, { bank, proposals: allProposals, limit: 20, firstDay });
+  const matchingQuery = q ? allProposals.filter(p => proposalMatchesQuery(p, q)) : allProposals;
+  const statusCounts = { all: matchingQuery.length, accepted: 0, rejected: 0, waiting: 0 };
+  for (const p of matchingQuery) {
+    const st = p.decision?.status;
+    if (st === 'accepted') statusCounts.accepted += 1;
+    else if (st === 'rejected') statusCounts.rejected += 1;
+    else if (st === 'waiting') statusCounts.waiting += 1;
+  }
+  const filtered = status === 'all' ? matchingQuery : matchingQuery.filter(p => p.decision?.status === status);
+  const total = filtered.length;
+  const lines = filtered.slice(offset, offset + limit);
+  const historyPage = fileGitHistoryPage(target, { bank, proposals: allProposals, limit: gitLimit, offset: gitOffset, firstDay });
   return {
     target,
-    total: allProposals.length,
+    total,
     offset,
     limit,
     lines,
-    history,
-    hasMore: offset + limit < allProposals.length,
+    statusCounts,
+    history: historyPage.entries,
+    historyHasMore: historyPage.hasMore,
+    hasMore: offset + limit < total,
   };
 }
 

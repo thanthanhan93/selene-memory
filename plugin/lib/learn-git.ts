@@ -6,15 +6,24 @@ import { validateWriteTarget } from '../../bin/entity/learn-decisions.ts';
 import { listProposalsByFile } from '../../bin/entity/learn-proposals.ts';
 import type { LearnDiffLine, LearnFileHistoryEntry, LearnUnapprovedEdit } from '../protocol.ts';
 
-const COMMIT_MARKER = '__COMMIT__';
+const RECORD_SEP = '\x1e';
+const LOG_FORMAT = `%x1e%H%x00%aI%x00%P%x00%s%x00%B%x00`;
 const FILE_LIST_GLOBS = ['me.md', 'groups/*/guide.md', 'groups/*/howto/*.md'];
 const SHA_RE = /^[0-9a-f]{40}$/i;
+const TRAILER_RE = /^Bank-Learn:\s*(\d{4}-\d{2}-\d{2})#(\d+)\s*$/;
+const NEWLY_LEARNED_HEADING = '## Newly learned';
 
-interface CommitEntry {
+interface RawCommit {
   sha: string;
-  shortSha: string;
   at: string;
+  parents: string;
   subject: string;
+  body: string;
+  files: string[];
+}
+
+interface CommitEntry extends RawCommit {
+  shortSha: string;
   lines: LearnDiffLine[];
 }
 
@@ -23,6 +32,14 @@ interface TouchedEntry {
   shortSha: string;
   at: string;
   targets: string[];
+  root: boolean;
+  learn: boolean;
+}
+
+interface AcceptedLine {
+  sign: '+' | '-';
+  norm: string;
+  date: string;
 }
 
 const historyCache = new Map<string, CommitEntry[]>();
@@ -31,20 +48,52 @@ const diffCache = new Map<string, LearnDiffLine[]>();
 
 const normLine = (s: unknown): string => String(s ?? '').trim().replace(/^-\s+/, '').trim().toLowerCase().replace(/\s+/g, ' ');
 
-function acceptedLinesFor(proposals: Array<Record<string, any>>, target: string): Set<string> {
-  const accepted = new Set<string>();
+function acceptedLinesFor(proposals: Array<Record<string, any>>, target: string): AcceptedLine[] {
+  const accepted: AcceptedLine[] = [];
   for (const p of proposals ?? []) {
     if (p?.decision?.status !== 'accepted') continue;
+    const decisionDate = typeof p?.decision?.at === 'string' && p.decision.at
+      ? p.decision.at.slice(0, 10)
+      : String(p?.day ?? '').slice(0, 10);
     const entries = Array.isArray(p.targets) ? p.targets : [];
     for (const entry of entries) {
       if (entry?.target && entry.target !== target) continue;
-      const t = normLine(entry?.text);
-      const b = normLine(entry?.before);
-      if (t) accepted.add(t);
-      if (b) accepted.add(b);
+      const text = normLine(entry?.text);
+      const before = normLine(entry?.before);
+      const op = String(p.op ?? '').toLowerCase();
+      const add = (sign: '+' | '-', norm: string) => {
+        if (norm) accepted.push({ sign, norm, date: decisionDate });
+      };
+      if (op === 'delete') {
+        add('-', text || before);
+      } else if (op === 'edit' || op === 'replace') {
+        add('+', text);
+        add('-', before);
+      } else {
+        add('+', text);
+      }
     }
   }
   return accepted;
+}
+
+function isIgnoredDiffLine(line: LearnDiffLine): boolean {
+  const text = String(line?.text ?? '').trim();
+  return !text || text === NEWLY_LEARNED_HEADING;
+}
+
+function lineApproved(line: LearnDiffLine, accepted: AcceptedLine[], commitDay: string): boolean {
+  const norm = normLine(line.text);
+  if (!norm) return false;
+  return accepted.some(a => a.sign === line.sign && a.norm === norm && (!a.date || !commitDay || a.date <= commitDay));
+}
+
+function commitUnapproved(lines: LearnDiffLine[], accepted: AcceptedLine[], commitDay: string): boolean {
+  return lines.some(line => !isIgnoredDiffLine(line) && !lineApproved(line, accepted, commitDay));
+}
+
+function hasLearnTrailer(body: string): boolean {
+  return String(body ?? '').split(/\r?\n/).some(line => TRAILER_RE.test(line));
 }
 
 function parseDiffLines(raw: string): LearnDiffLine[] {
@@ -67,6 +116,23 @@ function countDiffLines(lines: LearnDiffLine[]): { added: number; removed: numbe
     else if (l.sign === '-') removed += 1;
   }
   return { added, removed };
+}
+
+function parseLogChunks(out: string): RawCommit[] {
+  const commits: RawCommit[] = [];
+  if (!out) return commits;
+  for (const rawChunk of out.split(RECORD_SEP)) {
+    const chunk = rawChunk.replace(/^\r?\n+/, '');
+    if (!chunk.trim()) continue;
+    const parts = chunk.split('\0');
+    if (parts.length < 6) continue;
+    const [sha = '', at = '', parents = '', subject = '', body = ''] = parts;
+    if (!sha) continue;
+    const rest = parts.slice(5).join('\0');
+    const files = rest.split('\n').map(x => x.trim()).filter(Boolean);
+    commits.push({ sha, at, parents, subject, body, files });
+  }
+  return commits;
 }
 
 function commitDiffLines(bank: string, head: string, sha: string, target: string): LearnDiffLine[] {
@@ -145,68 +211,81 @@ export function gitHead(bank: string = BANK): string {
   }
 }
 
+function buildHistoryEntry(c: CommitEntry, target: string, firstDay: string, accepted: AcceptedLine[]): LearnFileHistoryEntry {
+  const commitDay = c.at.slice(0, 10);
+  const root = !c.parents.trim();
+  const learn = hasLearnTrailer(c.body);
+  const beforeData = !firstDay || (Boolean(commitDay) && commitDay < firstDay);
+  const { added, removed } = countDiffLines(c.lines);
+  const base = { sha: c.sha, shortSha: c.shortSha, at: c.at, subject: c.subject, added, removed };
+  const countsOnly = target === 'me.md' && beforeData;
+  if (root) {
+    return {
+      ...base,
+      ...(learn ? { learn: true as const } : {}),
+      root: true,
+      lines: [],
+      ...(countsOnly ? { countsOnly: true as const } : {}),
+      unapproved: false,
+    };
+  }
+  if (learn) {
+    return { ...base, learn: true, lines: c.lines, unapproved: false };
+  }
+  if (countsOnly) {
+    return { ...base, lines: [], countsOnly: true, unapproved: false };
+  }
+  return {
+    ...base,
+    lines: c.lines,
+    unapproved: !beforeData && commitUnapproved(c.lines, accepted, commitDay),
+  };
+}
+
 /**
- * Git commit history for a single learn write target, cached by (bank, HEAD).
- * For `me.md`, only `+`/`-` diff lines are returned; for commits before `firstDay` (or when no proposals exist yet),
- * `me.md` returns counts only (zero text) and no file's commits are marked unapproved.
+ * Git commit history page for a single learn write target, cached by (bank, HEAD, target, offset, limit).
+ * Trailer commits are marked learn; root commits carry counts only and empty lines; me.md commits before
+ * `firstDay` return counts only (zero text) and no commit before `firstDay` is marked unapproved.
  */
-export function fileGitHistory(
+export function fileGitHistoryPage(
   target: string,
-  { bank = BANK, proposals = [], limit = 20, firstDay = '' }: { bank?: string; proposals?: Array<Record<string, any>>; limit?: number; firstDay?: string } = {},
-): LearnFileHistoryEntry[] {
+  { bank = BANK, proposals = [], limit = 20, offset = 0, firstDay = '' }: { bank?: string; proposals?: Array<Record<string, any>>; limit?: number; offset?: number; firstDay?: string } = {},
+): { entries: LearnFileHistoryEntry[]; hasMore: boolean } {
   validateWriteTarget(target, bank);
   const head = gitHead(bank);
-  if (!head) return [];
-  const lim = Math.max(1, Math.min(100, Number(limit) || 20));
-  const key = `${bank}\0${head}\0${target}\0${lim}`;
+  if (!head) return { entries: [], hasMore: false };
+  const rawLimit = Number(limit);
+  const lim = Number.isFinite(rawLimit) && limit !== undefined && limit !== null ? Math.min(100, Math.max(1, Math.round(rawLimit))) : 20;
+  const off = Math.max(0, Number(offset) || 0);
+  const key = `${bank}\0${head}\0${target}\0${off}\0${lim}`;
   let commits = historyCache.get(key);
   if (!commits) {
-    const out = git('log', '--format=%H%x00%aI%x00%s', '-n', String(lim), '--', target, { cwd: bank });
-    commits = [];
-    if (out) {
-      for (const row of out.split('\n')) {
-        if (!row) continue;
-        const [sha = '', at = '', ...rest] = row.split('\0');
-        if (!sha) continue;
-        const subject = rest.join('\0');
-        const lines = commitDiffLines(bank, head, sha, target);
-        commits.push({ sha, shortSha: sha.slice(0, 7), at, subject, lines });
-      }
-    }
+    const out = git('log', '-n', String(off + lim + 1), `--format=${LOG_FORMAT}`, '--', target, { cwd: bank });
+    commits = parseLogChunks(out).map(c => ({
+      ...c,
+      shortSha: c.sha.slice(0, 7),
+      lines: commitDiffLines(bank, head, c.sha, target),
+    }));
     historyCache.set(key, commits);
   }
   const accepted = acceptedLinesFor(proposals, target);
-  return commits.map(c => {
-    const commitDay = c.at.slice(0, 10);
-    const beforeData = !firstDay || (Boolean(commitDay) && commitDay < firstDay);
-    if (target === 'me.md' && beforeData) {
-      const { added, removed } = countDiffLines(c.lines);
-      return {
-        sha: c.sha,
-        shortSha: c.shortSha,
-        at: c.at,
-        subject: c.subject,
-        lines: [],
-        added,
-        removed,
-        countsOnly: true,
-        unapproved: false,
-      };
-    }
-    return {
-      sha: c.sha,
-      shortSha: c.shortSha,
-      at: c.at,
-      subject: c.subject,
-      lines: c.lines,
-      unapproved: !beforeData && c.lines.length > 0 && c.lines.some(l => !accepted.has(normLine(l.text))),
-    };
-  });
+  const page = commits.slice(off, off + lim);
+  return {
+    entries: page.map(c => buildHistoryEntry(c, target, firstDay, accepted)),
+    hasMore: commits.length > off + lim,
+  };
+}
+
+export function fileGitHistory(
+  target: string,
+  opts: { bank?: string; proposals?: Array<Record<string, any>>; limit?: number; offset?: number; firstDay?: string } = {},
+): LearnFileHistoryEntry[] {
+  return fileGitHistoryPage(target, opts).entries;
 }
 
 /**
  * Detects commits touching learn write targets whose diff lines do not match accepted proposals.
- * Commits before `firstDay` (or when `firstDay` is empty) are never marked unapproved.
+ * Root and Bank-Learn trailer commits are skipped, as are commits before `firstDay` (or when `firstDay` is empty).
  * Raw git data is cached by (bank, HEAD).
  */
 export function listUnapprovedFiles(
@@ -223,33 +302,34 @@ export function listUnapprovedFiles(
   const cacheKey = `${bank}\0${head}\0${lim}`;
   let entries = touchedCache.get(cacheKey);
   if (!entries) {
-    const out = git('log', '-n', String(lim), '--name-only', `--format=${COMMIT_MARKER}%H%x00%aI`, '--', ...FILE_LIST_GLOBS, { cwd: bank });
+    const out = git('log', '-n', String(lim), '--name-only', `--format=%x1e%H%x00%aI%x00%P%x00%s%x00%B%x00`, '--', ...FILE_LIST_GLOBS, { cwd: bank });
     entries = [];
-    if (out) {
-      let cur: TouchedEntry | null = null;
-      for (const rawLine of out.split('\n')) {
-        const line = rawLine.trim();
-        if (!line) continue;
-        if (line.startsWith(COMMIT_MARKER)) {
-          const [sha = '', at = ''] = line.slice(COMMIT_MARKER.length).split('\0');
-          cur = sha ? { sha, shortSha: sha.slice(0, 7), at, targets: [] } : null;
-          if (cur) entries.push(cur);
-        } else if (cur) {
-          try {
-            validateWriteTarget(line, bank);
-            if (!cur.targets.includes(line)) cur.targets.push(line);
-          } catch {
-          }
+    for (const commit of parseLogChunks(out)) {
+      const targets: string[] = [];
+      for (const file of commit.files) {
+        try {
+          validateWriteTarget(file, bank);
+          if (!targets.includes(file)) targets.push(file);
+        } catch {
         }
       }
+      if (!targets.length) continue;
+      entries.push({
+        sha: commit.sha,
+        shortSha: commit.sha.slice(0, 7),
+        at: commit.at,
+        targets,
+        root: !commit.parents.trim(),
+        learn: hasLearnTrailer(commit.body),
+      });
     }
     touchedCache.set(cacheKey, entries);
   }
 
-  const acceptedByTarget = new Map<string, Set<string>>();
-  const getAccepted = (target: string): Set<string> => {
-    let set = acceptedByTarget.get(target);
-    if (set) return set;
+  const acceptedByTarget = new Map<string, AcceptedLine[]>();
+  const getAccepted = (target: string): AcceptedLine[] => {
+    let list = acceptedByTarget.get(target);
+    if (list) return list;
     let proposals: Array<Record<string, any>> = [];
     if (typeof proposalsByFile === 'function') {
       proposals = proposalsByFile(target) ?? [];
@@ -258,23 +338,23 @@ export function listUnapprovedFiles(
     } else {
       try { proposals = listProposalsByFile(target, { bank }); } catch { proposals = []; }
     }
-    set = acceptedLinesFor(proposals, target);
-    acceptedByTarget.set(target, set);
-    return set;
+    list = acceptedLinesFor(proposals, target);
+    acceptedByTarget.set(target, list);
+    return list;
   };
 
   const fileStats = new Map<string, { target: string; unapprovedCount: number; latestAt: string }>();
   const byDay: Record<string, LearnUnapprovedEdit[]> = {};
 
   for (const entry of entries) {
+    if (entry.root || entry.learn) continue;
     const day = entry.at.slice(0, 10);
     if (!day || day < firstDay) continue;
     for (const target of entry.targets) {
       const lines = commitDiffLines(bank, head, entry.sha, target);
       if (lines.length === 0) continue;
       const accepted = getAccepted(target);
-      const unapproved = lines.some(l => !accepted.has(normLine(l.text)));
-      if (!unapproved) continue;
+      if (!commitUnapproved(lines, accepted, day)) continue;
       const prev = fileStats.get(target);
       if (!prev) {
         fileStats.set(target, { target, unapprovedCount: 1, latestAt: entry.at });

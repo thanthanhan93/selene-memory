@@ -474,3 +474,96 @@ test('sidebar page has no theme toggle and follows the stored theme and storage 
   await new Promise(r => setImmediate(r));
   assert.equal(document.documentElement.dataset.theme, 'paper');
 });
+
+test('Học sidebar Theo ngày splits Chờ xử lý / Đã xong with badges, counts, tidy chip and month headers', async () => {
+  const { B } = loadSidebar();
+  await B.ready;
+  B.setTab('learn');
+  B.setLearnData({
+    totalWaiting: 4,
+    neverRun: false,
+    days: [
+      { day: '2026-12-29', kind: 'tidy', count: 4, waiting: 4, failed: 0, accepted: 0, rejected: 0, state: 'waiting' },
+      { day: '2026-12-27', kind: 'learn', count: 12, waiting: 0, failed: 0, accepted: 7, rejected: 5, state: 'done' },
+      { day: '2026-12-20', kind: 'learn', count: 1, waiting: 0, failed: 1, accepted: 0, rejected: 0, state: 'failed' },
+      { day: '2026-11-30', kind: 'learn', count: 3, waiting: 0, failed: 0, accepted: 2, rejected: 1, state: 'done' },
+    ],
+    files: [],
+  });
+  const html = B.sidebarHtml();
+  const at = (s: string) => html.indexOf(s);
+  assert.ok(at('<div class="sec-lbl">Chờ xử lý (1)</div>') > -1);
+  assert.ok(at('<div class="sec-lbl">Đã xong (3)</div>') > -1);
+  assert.ok(at('Chờ xử lý (1)') < at('Đã xong (3)'));
+  assert.ok(at('data-learn-day="2026-12-29"') < at('data-learn-day="2026-12-27"'));
+  assert.ok(html.includes('<span class="kind-chip">Tidy</span>'));
+  assert.ok(html.includes('4 chờ'));
+  assert.ok(html.includes('4 mục'));
+  assert.ok(html.includes('✓ 12'));
+  assert.ok(html.includes('7 nhận · 5 bỏ'));
+  assert.ok(html.includes('>lỗi<'));
+  assert.ok(html.includes('Tháng 12/2026'));
+  assert.ok(html.includes('Tháng 11/2026'));
+  assert.ok(at('data-learn-day="2026-12-27"') < at('data-learn-day="2026-12-20"'));
+  assert.ok(at('Tháng 11/2026') < at('data-learn-day="2026-11-30"'));
+});
+
+test('Học sidebar Theo file pins me.md, groups guide first with flattened howto names, hides empty files, and filters by group', async () => {
+  const learnFiles = [
+    { target: 'me.md', kind: 'me', count: 16, unapproved: 3 },
+    { target: 'groups/cds/guide.md', kind: 'guide', count: 5, unapproved: 6 },
+    { target: 'groups/cds/howto/git-and-pr.md', kind: 'howto', count: 5, unapproved: 1 },
+    { target: 'groups/cds/howto/overview-maintenance.md', kind: 'howto', count: 0, unapproved: 1 },
+    { target: 'groups/framework/guide.md', kind: 'guide', count: 8, unapproved: 1 },
+    { target: 'groups/framework/howto/code-and-gates.md', kind: 'howto', count: 1, unapproved: 0 },
+    { target: 'groups/framework/howto/docs.md', kind: 'howto', count: 1, unapproved: 1 },
+    { target: 'groups/framework/howto/empty.md', kind: 'howto', count: 0, unapproved: 0 },
+  ];
+  const { B, el, listeners } = loadSidebar();
+  await B.ready;
+  B.setTab('learn');
+  B.setLearnData({ totalWaiting: 0, neverRun: false, days: [], files: learnFiles });
+  const click = listeners.get('click')[0];
+  click({ target: { closest: () => ({ dataset: { lmode: 'files' } }) } });
+  let html = B.sidebarHtml();
+  const at = (s: string) => html.indexOf(s);
+
+  assert.ok(el('#sg').innerHTML.includes('<option value="__me__"'));
+  assert.ok(el('#sg').innerHTML.includes('Hồ sơ (me.md)'));
+  assert.ok(html.includes('class="nv lr-file sys k-me" data-learn-file="me.md"'));
+  assert.ok(html.includes('<span class="tag-mini">Hồ sơ</span>'));
+  assert.ok(html.includes('data-ltw="lg:cds"'));
+  assert.ok(html.includes('data-ltw="lg:framework"'));
+  assert.ok(at('data-learn-file="me.md"') < at('data-ltw="lg:cds"'));
+  assert.ok(at('data-learn-file="groups/cds/guide.md"') < at('data-learn-file="groups/cds/howto/git-and-pr.md"'));
+  assert.ok(at('data-learn-file="groups/cds/howto/git-and-pr.md"') < at('data-learn-file="groups/cds/howto/overview-maintenance.md"'));
+  assert.ok(html.includes('<span class="el">Git and pr</span>'));
+  assert.ok(html.includes('title="groups/cds/howto/git-and-pr.md"'));
+  assert.equal(html.includes('>Howto<'), false);
+  assert.equal(html.includes('data-learn-file="groups/framework/howto/empty.md"'), false);
+  assert.ok(html.includes('<span class="unapp-dot" title="Có sửa ngoài tab Học"></span>'));
+  const cdsGuideRow = html.slice(html.lastIndexOf('<button', html.indexOf('data-learn-file="groups/cds/guide.md"')), html.indexOf('</button>', html.indexOf('data-learn-file="groups/cds/guide.md"')));
+  assert.ok(cdsGuideRow.includes('<span class="tag-mini">Hướng dẫn</span>'));
+
+  click({ target: { closest: () => ({ dataset: { ltw: 'lg:cds' } }) } });
+  html = B.sidebarHtml();
+  assert.ok(html.includes('data-ltw="lg:cds" aria-expanded="false"'));
+  assert.equal(html.includes('data-learn-file="groups/cds/guide.md"'), false);
+  click({ target: { closest: () => ({ dataset: { ltw: 'lg:cds' } }) } });
+  assert.ok(B.sidebarHtml().includes('data-learn-file="groups/cds/guide.md"'));
+
+  listeners.get('change')[0]({ target: { id: 'sg', value: 'cds' } });
+  let filtered = B.sidebarHtml();
+  assert.ok(filtered.includes('data-learn-file="me.md"'));
+  assert.ok(filtered.includes('data-learn-file="groups/cds/guide.md"'));
+  assert.ok(filtered.includes('data-learn-file="groups/cds/howto/git-and-pr.md"'));
+  assert.equal(filtered.includes('groups/framework/guide.md'), false);
+  assert.equal(filtered.includes('data-ltw="lg:cds"'), false);
+  assert.ok(filtered.indexOf('data-learn-file="me.md"') < filtered.indexOf('data-learn-file="groups/cds/guide.md"'));
+
+  listeners.get('change')[0]({ target: { id: 'sg', value: '__me__' } });
+  filtered = B.sidebarHtml();
+  assert.ok(filtered.includes('data-learn-file="me.md"'));
+  assert.equal(filtered.includes('groups/cds/guide.md'), false);
+  assert.equal(filtered.includes('groups/framework/guide.md'), false);
+});

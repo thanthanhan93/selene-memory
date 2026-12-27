@@ -4,9 +4,12 @@ export type Lane = 'triage' | 'todo' | 'ready' | 'running' | 'review' | 'blocked
 export type BankFileKind = 'me' | 'guide' | 'howto' | 'gfile' | 'knowledge';
 export type BankFileFormat = 'md' | 'json' | 'jsonl';
 export type LearnMode = 'day' | 'file';
+export type LearnDayKind = 'learn' | 'tidy';
 export type LearnDayState = 'empty' | 'waiting' | 'failed' | 'done' | 'partly';
 export type LearnDecisionStatus = 'waiting' | 'accepted' | 'rejected' | 'failed';
 export type LearnRecommendation = 'accept' | 'reject';
+export type LearnFileKind = 'me' | 'guide' | 'howto';
+export type LearnFileStatus = 'all' | 'accepted' | 'rejected' | 'waiting';
 
 export interface BankOpenEvent {
   path: string;
@@ -335,14 +338,18 @@ export interface LearnDaysRequest {
 
 export interface LearnDaySummary {
   day: string;
+  kind: LearnDayKind;
   count: number;
   waiting: number;
   failed: number;
+  accepted: number;
+  rejected: number;
   state: LearnDayState;
 }
 
 export interface LearnFileSummary {
   target: string;
+  kind: LearnFileKind;
   count: number;
   unapproved: number;
 }
@@ -451,8 +458,12 @@ export interface LearnDayResponse {
 
 export interface LearnFileRequest {
   target: string;
+  status?: LearnFileStatus;
+  q?: string;
   offset?: number;
   limit?: number;
+  gitOffset?: number;
+  gitLimit?: number;
 }
 
 export interface LearnFileHistoryEntry {
@@ -463,8 +474,17 @@ export interface LearnFileHistoryEntry {
   lines: LearnDiffLine[];
   unapproved: boolean;
   countsOnly?: true;
-  added?: number;
-  removed?: number;
+  root?: true;
+  learn?: true;
+  added: number;
+  removed: number;
+}
+
+export interface LearnFileStatusCounts {
+  all: number;
+  accepted: number;
+  rejected: number;
+  waiting: number;
 }
 
 export interface LearnFileResponse {
@@ -473,7 +493,9 @@ export interface LearnFileResponse {
   offset: number;
   limit: number;
   lines: LearnLine[];
+  statusCounts: LearnFileStatusCounts;
   history: LearnFileHistoryEntry[];
+  historyHasMore: boolean;
   hasMore: boolean;
 }
 

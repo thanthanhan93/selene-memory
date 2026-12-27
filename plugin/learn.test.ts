@@ -1,8 +1,8 @@
 import { test, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
 import { tmp } from '../bin/testkit.ts';
 import { bank, fakeOrca, put, putTicket, resetBank } from './testkit.ts';
 import { statusBarSummary } from './lib/status-bar.ts';
@@ -11,6 +11,8 @@ import type { LearnDaySummary, LearnFileSummary, LearnLine, LearnSearchHit } fro
 
 const {
   explainProposals,
+  listProposalsByFile,
+  readLearnIndex,
   recordProposalsWithRefs,
 } = await import('../bin/entity/learn-proposals.ts');
 const { applyDecisionsBatch } = await import('../bin/entity/learn-decisions.ts');
@@ -32,6 +34,28 @@ function initGit(dir: string) {
 function commitAll(dir: string, msg: string) {
   gitExec(dir, 'add', '-A');
   gitExec(dir, 'commit', '-q', '-m', msg);
+}
+
+function commitAllAt(dir: string, msg: string, isoDate: string) {
+  gitExec(dir, 'add', '-A');
+  execFileSync('git', ['commit', '-q', '-m', msg], {
+    cwd: dir,
+    env: { ...process.env, GIT_AUTHOR_DATE: isoDate, GIT_COMMITTER_DATE: isoDate },
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
+}
+
+function writeProposalDay(day: string, proposals: Array<Record<string, any>>) {
+  const file = join(bank, 'groups', 'learn', `${day}.jsonl`);
+  mkdirSync(dirname(file), { recursive: true });
+  writeFileSync(file, proposals.map((p, i) => JSON.stringify({
+    day,
+    number: i + 1,
+    op: 'add',
+    targets: [],
+    decision: { status: 'waiting' },
+    ...p,
+  })).join('\n') + '\n');
 }
 
 afterEach(() => {
@@ -70,19 +94,22 @@ test('learnDays handles neverRun, counts, states, rev caching, and group filter'
   assert.equal(view.unchanged, false);
   assert.equal(view.neverRun, false);
   assert.equal(view.totalWaiting, 3);
-  assert.deepEqual(view.days.map((d: LearnDaySummary) => [d.day, d.count, d.waiting, d.state]), [
-    ['2026-04-02', 2, 2, 'waiting'],
-    ['2026-04-01', 2, 1, 'partly'],
+  assert.deepEqual(view.days.map((d: LearnDaySummary) => [d.day, d.kind, d.count, d.waiting, d.accepted, d.rejected, d.state]), [
+    ['2026-04-02', 'learn', 2, 2, 0, 0, 'waiting'],
+    ['2026-04-01', 'learn', 2, 1, 0, 1, 'partly'],
   ]);
-  assert.equal(view.files.at(-1).target, 'me.md');
-  assert.deepEqual(view.files.map((x: LearnFileSummary) => x.target), [
-    'groups/alpha/guide.md',
-    'groups/beta/guide.md',
-    'me.md',
+  assert.equal(view.files[0].target, 'me.md');
+  assert.deepEqual(view.files.map((x: LearnFileSummary) => [x.target, x.kind]), [
+    ['me.md', 'me'],
+    ['groups/alpha/guide.md', 'guide'],
+    ['groups/beta/guide.md', 'guide'],
   ]);
 
   const filtered = await f.handlers.learnDays({ group: 'alpha' });
-  assert.deepEqual(filtered.files.map((x: LearnFileSummary) => x.target), ['groups/alpha/guide.md']);
+  assert.deepEqual(filtered.files.map((x: LearnFileSummary) => x.target), ['me.md', 'groups/alpha/guide.md']);
+
+  const onlyMe = await f.handlers.learnDays({ group: '__me__' });
+  assert.deepEqual(onlyMe.files.map((x: LearnFileSummary) => x.target), ['me.md']);
 });
 
 test('learnDay reports empty, waiting, partly, done, failed states, recommendedCount, and unapproved changes', async () => {
@@ -303,6 +330,8 @@ test('learnApplyRecs applies only waiting lines with valid recommendations and l
 
 test('learn-git caches results per HEAD without re-scanning git when HEAD is unchanged', () => {
   initGit(bank);
+  put('groups/alpha/guide.md', '# Alpha\n');
+  commitAll(bank, 'init');
   put('groups/alpha/guide.md', '# Alpha\n- One\n');
   commitAll(bank, 'one');
   const todayDay = today();
@@ -320,8 +349,11 @@ test('learn-git caches results per HEAD without re-scanning git when HEAD is unc
   const hist1 = fileGitHistory('groups/alpha/guide.md', { bank, firstDay: todayDay, proposals: [] });
   const hist2 = fileGitHistory('groups/alpha/guide.md', { bank, firstDay: todayDay, proposals: [] });
   assert.deepEqual(hist1, hist2);
-  assert.equal(hist1.length, 1);
+  assert.equal(hist1.length, 2);
+  assert.equal(hist1[0].subject, 'one');
   assert.equal(hist1[0].unapproved, true);
+  assert.equal(hist1[1].root, true);
+  assert.equal(hist1[1].unapproved, false);
 });
 
 test('gitHead reads loose ref and packed-refs directly from .git', () => {
@@ -362,6 +394,8 @@ test('commits before firstDay show countsOnly for me.md and are never marked una
 
 test('learnDays omits days that only have outside edits and drops unapprovedCount from days', async () => {
   initGit(bank);
+  put('groups/alpha/guide.md', '# Alpha\n');
+  commitAll(bank, 'init');
   const firstDay = '2026-04-01';
   recordProposalsWithRefs(firstDay, [
     { op: 'add', group: 'alpha', target: 'groups/alpha/guide.md', text: '- Proposed alpha' },
@@ -466,4 +500,226 @@ test('status bar updates when learn proposals change', async () => {
   ], { bank });
   await f.waitFor('statusBar.update', 2);
   assert.equal(f.callsOf('statusBar.update').at(-1)?.params.text, '☾ Bank ✎1');
+});
+
+test('Bank-Learn trailer commits are marked learn, keep diff lines, and are never flagged unapproved', () => {
+  initGit(bank);
+  put('groups/alpha/guide.md', '# Alpha\n');
+  commitAll(bank, 'init');
+  put('groups/alpha/guide.md', '# Alpha\n- Trailer rule\n');
+  gitExec(bank, 'add', '-A');
+  execFileSync('git', ['commit', '-q', '-m', 'learn: apply', '-m', 'Bank-Learn: 2026-12-28#4'], { cwd: bank, stdio: ['ignore', 'pipe', 'pipe'] });
+  const firstDay = today();
+
+  const hist = fileGitHistory('groups/alpha/guide.md', { bank, firstDay, proposals: [] });
+  assert.equal(hist.length, 2);
+  assert.equal(hist[0].learn, true);
+  assert.equal(hist[0].unapproved, false);
+  assert.equal(hist[0].added, 1);
+  assert.equal(hist[0].removed, 0);
+  assert.deepEqual(hist[0].lines, [{ sign: '+', text: '- Trailer rule' }]);
+  assert.equal(hist[1].root, true);
+  assert.equal(hist[1].unapproved, false);
+
+  const unapp = listUnapprovedFiles({ bank, firstDay, proposalsByFile: () => [] });
+  assert.deepEqual(unapp.files, []);
+  assert.deepEqual(unapp.byDay, {});
+});
+
+test('root commits are excluded from unapproved detection and report added/removed with empty lines', () => {
+  initGit(bank);
+  put('groups/alpha/guide.md', '# Alpha\n- Root line\n');
+  commitAll(bank, 'init');
+  const firstDay = today();
+
+  const hist = fileGitHistory('groups/alpha/guide.md', { bank, firstDay, proposals: [] });
+  assert.equal(hist.length, 1);
+  assert.equal(hist[0].root, true);
+  assert.equal(hist[0].unapproved, false);
+  assert.deepEqual(hist[0].lines, []);
+  assert.equal(hist[0].added, 2);
+  assert.equal(hist[0].removed, 0);
+
+  const unapp = listUnapprovedFiles({ bank, firstDay, proposalsByFile: () => [] });
+  assert.deepEqual(unapp.files, []);
+  assert.deepEqual(unapp.byDay, {});
+});
+
+test('2A direction-aware matching approves accepted ops, flags reverts, and respects decision dates', () => {
+  initGit(bank);
+  put('groups/alpha/guide.md', '# Alpha\n- Keep\n- Old rule\n- Delete me\n');
+  commitAll(bank, 'init');
+  const decisionAt = '2026-04-10T10:00:00.000Z';
+  writeProposalDay('2026-04-10', [
+    { op: 'add', decision: { status: 'accepted', at: decisionAt }, targets: [{ group: 'alpha', target: 'groups/alpha/guide.md', text: '- Accepted add' }] },
+    { op: 'edit', decision: { status: 'accepted', at: decisionAt }, targets: [{ group: 'alpha', target: 'groups/alpha/guide.md', before: '- Old rule', text: '- New rule' }] },
+    { op: 'delete', decision: { status: 'accepted', at: decisionAt }, targets: [{ group: 'alpha', target: 'groups/alpha/guide.md', text: '- Delete me' }] },
+    { op: 'add', decision: { status: 'accepted', at: decisionAt }, targets: [{ group: 'alpha', target: 'groups/alpha/guide.md', text: '- Same day rule' }] },
+  ]);
+  const proposals = listProposalsByFile('groups/alpha/guide.md', { bank });
+
+  put('groups/alpha/guide.md', '# Alpha\n- Keep\n- Accepted add\n- New rule\n');
+  commitAllAt(bank, 'approved edit', '2026-04-11T10:00:00+00:00');
+  let hist = fileGitHistory('groups/alpha/guide.md', { bank, firstDay: '2026-04-01', proposals });
+  assert.equal(hist.find(c => c.subject === 'approved edit')?.unapproved, false);
+
+  put('groups/alpha/guide.md', '# Alpha\n- Keep\n- New rule\n');
+  commitAllAt(bank, 'revert accepted add', '2026-04-12T10:00:00+00:00');
+  hist = fileGitHistory('groups/alpha/guide.md', { bank, firstDay: '2026-04-01', proposals });
+  assert.equal(hist.find(c => c.subject === 'revert accepted add')?.unapproved, true);
+
+  put('groups/alpha/guide.md', '# Alpha\n- Keep\n- New rule\n- Accepted add\n');
+  commitAllAt(bank, 'edit before decision date', '2026-04-09T10:00:00+00:00');
+  hist = fileGitHistory('groups/alpha/guide.md', { bank, firstDay: '2026-04-01', proposals });
+  assert.equal(hist.find(c => c.subject === 'edit before decision date')?.unapproved, true);
+
+  put('groups/alpha/guide.md', '# Alpha\n- Keep\n- New rule\n- Accepted add\n- Same day rule\n');
+  commitAllAt(bank, 'same day decision', '2026-04-10T10:00:00+00:00');
+  hist = fileGitHistory('groups/alpha/guide.md', { bank, firstDay: '2026-04-01', proposals });
+  assert.equal(hist.find(c => c.subject === 'same day decision')?.unapproved, false);
+
+  const unapp = listUnapprovedFiles({ bank, firstDay: '2026-04-01', proposalsByFile: () => proposals });
+  assert.equal(unapp.files.length, 1);
+  assert.equal(unapp.files[0].target, 'groups/alpha/guide.md');
+  assert.equal(unapp.files[0].unapprovedCount, 2);
+  assert.deepEqual(Object.keys(unapp.byDay).sort(), ['2026-04-09', '2026-04-12']);
+});
+
+test('blank diff lines and the auto-inserted ## Newly learned heading are ignored when deciding unapproved', () => {
+  initGit(bank);
+  put('me.md', '# Me\n');
+  commitAll(bank, 'init');
+  put('me.md', '# Me\n\n## Newly learned\n');
+  commitAllAt(bank, 'snapshot heading', '2026-06-01T10:00:00+00:00');
+  const firstDay = '2026-04-01';
+
+  let hist = fileGitHistory('me.md', { bank, firstDay, proposals: [] });
+  assert.equal(hist[0].subject, 'snapshot heading');
+  assert.equal(hist[0].unapproved, false);
+
+  put('me.md', '# Me\n\n## Newly learned\n- Unapproved line\n');
+  commitAllAt(bank, 'snapshot sneaky', '2026-06-02T10:00:00+00:00');
+  hist = fileGitHistory('me.md', { bank, firstDay, proposals: [] });
+  assert.equal(hist[0].subject, 'snapshot sneaky');
+  assert.equal(hist[0].unapproved, true);
+
+  const unapp = listUnapprovedFiles({ bank, firstDay, proposalsByFile: () => [] });
+  assert.equal(unapp.files.length, 1);
+  assert.equal(unapp.files[0].unapprovedCount, 1);
+  assert.deepEqual(Object.keys(unapp.byDay), ['2026-06-02']);
+});
+
+test('learnDays reads kind and accepted/rejected from index or proposals, hides empty files, and pins me.md', async () => {
+  recordProposalsWithRefs('2026-12-27', [
+    { op: 'add', group: 'alpha', target: 'groups/alpha/guide.md', text: '- Alpha rule' },
+    { op: 'add', group: 'alpha', target: 'groups/alpha/guide.md', text: '- Alpha rule two' },
+    { op: 'add', group: 'me', target: 'me.md', text: '- Me rule' },
+    { op: 'add', group: 'alpha', target: 'groups/alpha/howto/docs.md', text: '- Docs rule' },
+  ], { bank });
+  applyDecisionsBatch('2026-12-27', { numbers: [1], status: 'accepted' }, { bank });
+  applyDecisionsBatch('2026-12-27', { numbers: [2], status: 'rejected' }, { bank });
+  writeProposalDay('2026-12-28', [
+    { op: 'add', kind: 'tidy', decision: { status: 'accepted', at: '2026-12-28T10:00:00.000Z' }, targets: [{ group: 'alpha', target: 'groups/alpha/howto/docs.md', text: '- Tidy rule' }] },
+  ]);
+  writeProposalDay('2026-12-29', [
+    { op: 'add', kind: 'tidy', decision: { status: 'waiting' }, targets: [{ group: 'alpha', target: 'groups/alpha/guide.md', text: '- Waiting rule' }] },
+  ]);
+  readLearnIndex({ bank });
+  const idxPath = join(bank, '.cache', 'learn-index.json');
+  const idx = JSON.parse(readFileSync(idxPath, 'utf8'));
+  idx.days['2026-12-29'] = { ...idx.days['2026-12-29'], kind: 'tidy', accepted: 2, rejected: 3 };
+  idx.byFile['groups/empty/guide.md'] = [];
+  writeFileSync(idxPath, JSON.stringify(idx) + '\n');
+
+  const f = start();
+  const view = await f.handlers.learnDays({});
+  assert.deepEqual(view.days.map((d: LearnDaySummary) => [d.day, d.kind, d.count, d.waiting, d.accepted, d.rejected]), [
+    ['2026-12-29', 'tidy', 1, 1, 2, 3],
+    ['2026-12-28', 'tidy', 1, 0, 1, 0],
+    ['2026-12-27', 'learn', 4, 2, 1, 1],
+  ]);
+  assert.deepEqual(view.files.map((x: LearnFileSummary) => [x.target, x.kind]), [
+    ['me.md', 'me'],
+    ['groups/alpha/guide.md', 'guide'],
+    ['groups/alpha/howto/docs.md', 'howto'],
+  ]);
+  assert.equal(view.files.some((x: LearnFileSummary) => x.target === 'groups/empty/guide.md'), false);
+
+  const alpha = await f.handlers.learnDays({ group: 'alpha' });
+  assert.deepEqual(alpha.files.map((x: LearnFileSummary) => x.target), [
+    'me.md',
+    'groups/alpha/guide.md',
+    'groups/alpha/howto/docs.md',
+  ]);
+  const onlyMe = await f.handlers.learnDays({ group: '__me__' });
+  assert.deepEqual(onlyMe.files.map((x: LearnFileSummary) => x.target), ['me.md']);
+});
+
+test('learnFile filters status and q, returns statusCounts, and paginates git history with historyHasMore', async () => {
+  initGit(bank);
+  put('groups/alpha/guide.md', '# Alpha\n');
+  commitAll(bank, 'init');
+  for (let i = 1; i <= 4; i++) {
+    put('groups/alpha/guide.md', `# Alpha\n- Edit ${i}\n`);
+    commitAll(bank, `edit ${i}`);
+  }
+  recordProposalsWithRefs('2026-12-20', [
+    { op: 'add', group: 'alpha', target: 'groups/alpha/guide.md', text: '- Alpha accepted needle', title: 'Deploy alpha', situation: 'Situation one', rule: 'Rule one', reason: 'Reason one', ownerWords: 'ownerword' },
+    { op: 'add', group: 'alpha', target: 'groups/alpha/guide.md', text: '- Beta rejected', title: 'Beta title' },
+    { op: 'add', group: 'alpha', target: 'groups/alpha/guide.md', text: '- Gamma waiting', title: 'Gamma title' },
+    { op: 'add', group: 'alpha', target: 'groups/alpha/guide.md', before: '- Old needle', text: '- New text', title: 'Edit title' },
+  ], { bank });
+  applyDecisionsBatch('2026-12-20', { numbers: [1], status: 'accepted' }, { bank });
+  applyDecisionsBatch('2026-12-20', { numbers: [2], status: 'rejected' }, { bank });
+  applyDecisionsBatch('2026-12-20', { numbers: [4], status: 'accepted' }, { bank });
+
+  const f = start();
+  const all = await f.handlers.learnFile({ target: 'groups/alpha/guide.md' });
+  assert.equal(all.total, 4);
+  assert.deepEqual(all.statusCounts, { all: 4, accepted: 2, rejected: 1, waiting: 1 });
+  assert.deepEqual(all.lines.map((p: LearnLine) => p.number), [1, 2, 3, 4]);
+
+  const accepted = await f.handlers.learnFile({ target: 'groups/alpha/guide.md', status: 'accepted' });
+  assert.equal(accepted.total, 2);
+  assert.deepEqual(accepted.lines.map((p: LearnLine) => p.number), [1, 4]);
+  assert.deepEqual(accepted.statusCounts, { all: 4, accepted: 2, rejected: 1, waiting: 1 });
+  const rejected = await f.handlers.learnFile({ target: 'groups/alpha/guide.md', status: 'rejected' });
+  assert.deepEqual(rejected.lines.map((p: LearnLine) => p.number), [2]);
+  const waiting = await f.handlers.learnFile({ target: 'groups/alpha/guide.md', status: 'waiting' });
+  assert.deepEqual(waiting.lines.map((p: LearnLine) => p.number), [3]);
+
+  const byTitle = await f.handlers.learnFile({ target: 'groups/alpha/guide.md', q: 'deploy' });
+  assert.deepEqual(byTitle.lines.map((p: LearnLine) => p.number), [1]);
+  const byOwner = await f.handlers.learnFile({ target: 'groups/alpha/guide.md', q: 'OWNERWORD' });
+  assert.deepEqual(byOwner.lines.map((p: LearnLine) => p.number), [1]);
+  const byBefore = await f.handlers.learnFile({ target: 'groups/alpha/guide.md', q: 'OLD NEEDLE' });
+  assert.deepEqual(byBefore.lines.map((p: LearnLine) => p.number), [4]);
+  assert.equal(byBefore.statusCounts.all, 1);
+
+  const capped = await f.handlers.learnFile({ target: 'groups/alpha/guide.md', status: 'accepted', offset: 0, limit: 1 });
+  assert.deepEqual(capped.lines.map((p: LearnLine) => p.number), [1]);
+  assert.equal(capped.hasMore, true);
+  const pageTwo = await f.handlers.learnFile({ target: 'groups/alpha/guide.md', status: 'accepted', offset: 1, limit: 1 });
+  assert.deepEqual(pageTwo.lines.map((p: LearnLine) => p.number), [4]);
+  assert.equal(pageTwo.hasMore, false);
+
+  const gitPage1 = await f.handlers.learnFile({ target: 'groups/alpha/guide.md', gitOffset: 0, gitLimit: 2 });
+  assert.equal(gitPage1.history.length, 2);
+  assert.equal(gitPage1.historyHasMore, true);
+  assert.equal(gitPage1.history[0].subject, 'edit 4');
+  assert.equal(typeof gitPage1.history[0].added, 'number');
+  assert.equal(typeof gitPage1.history[0].removed, 'number');
+  const gitPage2 = await f.handlers.learnFile({ target: 'groups/alpha/guide.md', gitOffset: 2, gitLimit: 2 });
+  assert.equal(gitPage2.history.length, 2);
+  assert.equal(gitPage2.historyHasMore, true);
+  assert.equal(gitPage2.history[0].subject, 'edit 2');
+  const gitPage3 = await f.handlers.learnFile({ target: 'groups/alpha/guide.md', gitOffset: 4, gitLimit: 2 });
+  assert.equal(gitPage3.history.length, 1);
+  assert.equal(gitPage3.historyHasMore, false);
+  assert.equal(gitPage3.history[0].subject, 'init');
+  const gitClamped = await f.handlers.learnFile({ target: 'groups/alpha/guide.md', gitOffset: 0, gitLimit: 0 });
+  assert.equal(gitClamped.history.length, 1);
+  const gitAll = await f.handlers.learnFile({ target: 'groups/alpha/guide.md', gitOffset: 0, gitLimit: 999 });
+  assert.equal(gitAll.history.length, 5);
+  assert.equal(gitAll.historyHasMore, false);
 });

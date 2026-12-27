@@ -12,8 +12,16 @@
   let current = /** @type {import('../protocol.ts').FileResponse | null} */ (null);
   let currentLearn = /** @type {{ mode: 'day'|'file', key: string, data: any } | null} */ (null);
   let expandedSet = new Set();
+  let expandedCommits = new Set();
+  let openMonths = new Set();
+  let fileStatus = /** @type {import('../protocol.ts').LearnFileStatus} */ ('accepted');
+  let fileQ = '';
+  let fileReq = 0;
   let learnBusy = false;
   let reqId = 0;
+  const FILE_LIMIT = 10;
+  const MORE_LIMIT = 20;
+  const GIT_LIMIT = 10;
 
   B.refs.file = B.fileRefResolver(() => files);
 
@@ -85,7 +93,14 @@
       if (main) {
         main.innerHTML = currentLearn.mode === 'day'
           ? B.learnDayHtml(currentLearn.data, { expanded: expandedSet, busy: learnBusy })
-          : B.learnFileHtml(currentLearn.data, { expanded: expandedSet, busy: learnBusy });
+          : B.learnFileHtml(currentLearn.data, {
+            expanded: expandedSet,
+            busy: learnBusy,
+            status: fileStatus,
+            q: fileQ,
+            openMonths,
+            expandedCommits,
+          });
       }
       document.title = currentLearn.mode === 'day' ? `Học ${dmy(currentLearn.key)} | Bank` : `${currentLearn.key} | Học | Bank`;
       return;
@@ -136,19 +151,34 @@
     }
   }
 
+  /** @param {import('../protocol.ts').LearnFileResponse} data */
+  function newestMonthsOf(data) {
+    const lines = data && Array.isArray(data.lines) ? data.lines : [];
+    const firstDay = lines.length && lines[0] ? String(lines[0].day || '') : '';
+    const month = firstDay.slice(0, 7);
+    return new Set(month ? [month] : []);
+  }
+
   /** @param {'day'|'file'} mode @param {string} key @param {{ push?: boolean, restoring?: boolean, scroll?: number, keepExpanded?: boolean }} [opts] */
   async function loadLearn(mode, key, opts = {}) {
     const { push = true, restoring = false, scroll = 0, keepExpanded = false } = opts;
     const id = ++reqId;
     const entry = encodeLearn(mode, key);
+    if (mode === 'file') {
+      fileStatus = 'accepted';
+      fileQ = '';
+      expandedCommits = new Set();
+      openMonths = new Set();
+    }
     try {
       const data = /** @type {import('../protocol.ts').LearnDayResponse | import('../protocol.ts').LearnFileResponse} */ (mode === 'day'
         ? await B.request('learnDay', { day: key })
-        : await B.request('learnFile', { target: key, offset: 0, limit: 20 }));
+        : await B.request('learnFile', { target: key, status: fileStatus, q: fileQ, offset: 0, limit: FILE_LIMIT, gitOffset: 0, gitLimit: GIT_LIMIT }));
       if (id !== reqId) return false;
       current = null;
       currentLearn = { mode, key, data };
       if (!keepExpanded) expandedSet = new Set();
+      if (mode === 'file') openMonths = newestMonthsOf(/** @type {import('../protocol.ts').LearnFileResponse} */ (data));
       pushEntry(entry, push);
       B.clearFail();
       persist();
@@ -237,18 +267,85 @@
     }
   }
 
+  /** @param {number} [caret] */
+  function focusSearchInput(caret) {
+    const inp = /** @type {any} */ ($('#lq'));
+    if (!inp || typeof inp.focus !== 'function') return;
+    inp.focus();
+    if (typeof inp.setSelectionRange === 'function') {
+      const pos = typeof caret === 'number' ? caret : String(inp.value || '').length;
+      try { inp.setSelectionRange(pos, pos); } catch { /* fake DOM */ }
+    }
+  }
+
+  /** @param {{ focusSearch?: boolean, caret?: number }} [opts] */
+  async function reloadFile(opts = {}) {
+    if (!currentLearn || currentLearn.mode !== 'file') return;
+    const target = currentLearn.key;
+    const id = ++fileReq;
+    const keepScroll = ($('#rmain') && $('#rmain').scrollTop) || 0;
+    const curData = currentLearn.data || {};
+    const curHistory = Array.isArray(curData.history) ? curData.history : [];
+    const gitLimit = Math.min(100, Math.max(GIT_LIMIT, curHistory.length));
+    try {
+      const next = /** @type {import('../protocol.ts').LearnFileResponse} */ (await B.request('learnFile', {
+        target,
+        status: fileStatus,
+        q: fileQ,
+        offset: 0,
+        limit: FILE_LIMIT,
+        gitOffset: 0,
+        gitLimit,
+      }));
+      if (id !== fileReq || !currentLearn || currentLearn.mode !== 'file' || currentLearn.key !== target) return;
+      currentLearn.data = next;
+      openMonths = newestMonthsOf(next);
+      B.clearFail();
+    } catch (e) {
+      if (id !== fileReq) return;
+      B.fail(e);
+    }
+    B.render();
+    if ($('#rmain')) $('#rmain').scrollTop = keepScroll;
+    if (opts.focusSearch) focusSearchInput(opts.caret);
+  }
+
+  /** @param {string} status */
+  async function handleFileStatus(status) {
+    if (!currentLearn || currentLearn.mode !== 'file') return;
+    /** @type {import('../protocol.ts').LearnFileStatus} */
+    const next = status === 'all' || status === 'accepted' || status === 'rejected' || status === 'waiting' ? status : 'accepted';
+    if (next === fileStatus) return;
+    fileStatus = next;
+    await reloadFile();
+  }
+
   /** @param {string} target */
   async function handleMoreLines(target) {
     if (learnBusy || !currentLearn || currentLearn.mode !== 'file' || currentLearn.key !== target) return;
     learnBusy = true;
     B.render();
+    const keepScroll = ($('#rmain') && $('#rmain').scrollTop) || 0;
     try {
       const curData = currentLearn.data || {};
       const offset = Array.isArray(curData.lines) ? curData.lines.length : 0;
-      const next = /** @type {import('../protocol.ts').LearnFileResponse} */ (await B.request('learnFile', { target, offset, limit: 20 }));
+      const curHistory = Array.isArray(curData.history) ? curData.history : [];
+      const gitLimit = Math.min(100, Math.max(GIT_LIMIT, curHistory.length));
+      const next = /** @type {import('../protocol.ts').LearnFileResponse} */ (await B.request('learnFile', {
+        target,
+        status: fileStatus,
+        q: fileQ,
+        offset,
+        limit: MORE_LIMIT,
+        gitOffset: 0,
+        gitLimit,
+      }));
       currentLearn.data = {
+        ...curData,
         ...next,
         lines: [...(curData.lines || []), ...(next.lines || [])],
+        history: curHistory.length ? curHistory : (next.history || []),
+        historyHasMore: curHistory.length ? !!curData.historyHasMore : !!next.historyHasMore,
       };
       B.clearFail();
     } catch (e) {
@@ -256,6 +353,40 @@
     } finally {
       learnBusy = false;
       B.render();
+      if ($('#rmain')) $('#rmain').scrollTop = keepScroll;
+    }
+  }
+
+  /** @param {string} target */
+  async function handleMoreCommits(target) {
+    if (learnBusy || !currentLearn || currentLearn.mode !== 'file' || currentLearn.key !== target) return;
+    learnBusy = true;
+    B.render();
+    const keepScroll = ($('#rmain') && $('#rmain').scrollTop) || 0;
+    try {
+      const curData = currentLearn.data || {};
+      const curHistory = Array.isArray(curData.history) ? curData.history : [];
+      const next = /** @type {import('../protocol.ts').LearnFileResponse} */ (await B.request('learnFile', {
+        target,
+        status: fileStatus,
+        q: fileQ,
+        offset: 0,
+        limit: 1,
+        gitOffset: curHistory.length,
+        gitLimit: GIT_LIMIT,
+      }));
+      currentLearn.data = {
+        ...curData,
+        history: [...curHistory, ...(next.history || [])],
+        historyHasMore: !!next.historyHasMore,
+      };
+      B.clearFail();
+    } catch (e) {
+      B.fail(e);
+    } finally {
+      learnBusy = false;
+      B.render();
+      if ($('#rmain')) $('#rmain').scrollTop = keepScroll;
     }
   }
 
@@ -267,15 +398,32 @@
     else if (b.dataset.learnDecide) handleDecide(b.dataset.day, Number(b.dataset.num), b.dataset.learnDecide);
     else if (b.dataset.learnRecs) handleApplyRecs(b.dataset.learnRecs);
     else if (b.dataset.learnToggle) {
-      const num = Number(b.dataset.learnToggle);
-      if (expandedSet.has(num)) expandedSet.delete(num); else expandedSet.add(num);
+      const key = b.dataset.learnToggle;
+      if (expandedSet.has(key)) expandedSet.delete(key); else expandedSet.add(key);
       B.render();
-    } else if (b.dataset.learnOpenDay) B.openLearn('day', b.dataset.learnOpenDay);
+    } else if (b.dataset.learnCommit) {
+      const sha = b.dataset.learnCommit;
+      if (expandedCommits.has(sha)) expandedCommits.delete(sha); else expandedCommits.add(sha);
+      B.render();
+    } else if (b.dataset.learnMonth) {
+      const month = b.dataset.learnMonth;
+      if (openMonths.has(month)) openMonths.delete(month); else openMonths.add(month);
+      B.render();
+    } else if (b.dataset.learnStatus) handleFileStatus(b.dataset.learnStatus);
+    else if (b.dataset.learnOpenDay) B.openLearn('day', b.dataset.learnOpenDay);
     else if (b.dataset.learnMore) handleMoreLines(b.dataset.learnMore);
+    else if (b.dataset.learnMoreCommits) handleMoreCommits(b.dataset.learnMoreCommits);
     else if (b.dataset.f) B.openFile(b.dataset.f);
     else if (b.matches('a[href^="http"]')) {
       if (B.bridge && B.bridge.shell) { e.preventDefault(); B.bridge.shell.openExternal(b.href).catch(() => {}); }
     }
+  });
+
+  document.addEventListener('input', (/** @type {any} */ e) => {
+    if (!e || !e.target || e.target.id !== 'lq') return;
+    fileQ = String(e.target.value ?? '');
+    const caret = typeof e.target.selectionStart === 'number' ? e.target.selectionStart : fileQ.length;
+    reloadFile({ focusSearch: true, caret });
   });
 
   const rmain = $('#rmain');

@@ -27,6 +27,7 @@ interface FakeEvent {
   target: {
     id?: string;
     value?: string;
+    selectionStart?: number;
     closest?: (selector?: string) => { dataset?: Record<string, string>; matches?: () => boolean } | null;
   };
 }
@@ -337,7 +338,7 @@ test('learn-reader day view renders all 6 states, enforces 2 actions on waiting 
     ],
     unapproved: [{ target: 'me.md', sha: 'abcdef1234', shortSha: 'abcdef1', at: '2026-12-25T10:00:00Z', lines: [{ sign: '+', text: '<script>bad</script>' }] }],
   });
-  const partlyHtml = B.learnDayHtml(partlyData, { expanded: new Set([2]), busy: false });
+  const partlyHtml = B.learnDayHtml(partlyData, { expanded: new Set(['2026-12-25#2']), busy: false });
   assert.equal(countButtons(partlyHtml, 'data-learn-decide='), 2);
   assert.ok(partlyHtml.includes('Đã nhận'));
   assert.ok(partlyHtml.includes('Sửa ngoài tab Học'));
@@ -354,7 +355,7 @@ test('learn-reader day view renders all 6 states, enforces 2 actions on waiting 
       { ...makeDay().lines[1], decision: { status: 'rejected' } },
     ],
   });
-  const doneHtml = B.learnDayHtml(doneData, { expanded: new Set([1, 2]), busy: false });
+  const doneHtml = B.learnDayHtml(doneData, { expanded: new Set(['2026-12-25#1', '2026-12-25#2']), busy: false });
   assert.equal(countButtons(doneHtml, 'data-learn-decide='), 0);
   assert.equal(countButtons(doneHtml, 'data-learn-recs='), 0);
   assert.equal(/Hoàn lại|Xét lại/i.test(doneHtml), false);
@@ -366,7 +367,7 @@ test('learn-reader day view renders all 6 states, enforces 2 actions on waiting 
     recommendedCount: 0,
     lines: [{ ...makeDay().lines[0], decision: { status: 'failed', reason: 'permission denied' } }],
   });
-  const failedHtml = B.learnDayHtml(failedData, { expanded: new Set([1]), busy: false });
+  const failedHtml = B.learnDayHtml(failedData, { expanded: new Set(['2026-12-25#1']), busy: false });
   assert.equal(countButtons(failedHtml, 'data-learn-decide='), 0);
   assert.ok(failedHtml.includes('Lỗi'));
   assert.ok(failedHtml.includes('permission denied'));
@@ -797,8 +798,17 @@ test('sidebar hides group filter #sg in Theo ngày unless search is active, and 
   B.setLearnData({
     totalWaiting: 1,
     neverRun: false,
-    days: [{ day: '2026-12-25', count: 1, waiting: 1, failed: 1, state: 'failed' }],
-    files: [{ target: 'groups/alpha/guide.md', count: 1, unapproved: 0 }],
+    days: [{
+      day: '2026-12-25',
+      kind: 'learn',
+      count: 1,
+      waiting: 0,
+      failed: 1,
+      accepted: 0,
+      rejected: 0,
+      state: 'failed',
+    }],
+    files: [{ target: 'groups/alpha/guide.md', kind: 'guide', count: 1, unapproved: 0 }],
   });
   B.setTab('learn');
   assert.equal(el('#sg').hidden, true);
@@ -814,4 +824,286 @@ test('sidebar hides group filter #sg in Theo ngày unless search is active, and 
   listeners.get('input')[0]({ target: { id: 'sq', value: '' } });
   fireClick(listeners, { target: { closest: () => ({ dataset: { lmode: 'files' } }) } });
   assert.equal(el('#sg').hidden, false);
+});
+
+test('file view opens accepted with 10 lines and 10 commits, chips, q search, and focus/scroll preservation', async () => {
+  const acceptedLine = { ...makeDay().lines[0], day: '2026-12-27', number: 1, title: 'Accepted needle', rule: 'Rule needle', decision: { status: 'accepted' } };
+  const rejectedLine = { ...makeDay().lines[0], day: '2026-12-27', number: 2, title: 'Rejected one', decision: { status: 'rejected' } };
+  const waitingLine = { ...makeDay().lines[0], day: '2026-12-26', number: 3, title: 'Waiting one', decision: { status: 'waiting' } };
+  const all = [acceptedLine, rejectedLine, waitingLine];
+  const { B, el, listeners, calls } = loadReader(async (name, input) => {
+    if (name === 'files') return { files: [] };
+    if (name === 'currentView') return null;
+    if (name === 'currentFile') return { path: '' };
+    if (name === 'learnFile') {
+      const status = typeof input.status === 'string' ? input.status : 'all';
+      const q = typeof input.q === 'string' ? input.q.toLowerCase() : '';
+      const queryMatched = all.filter(p => !q || `${p.title} ${p.rule || ''}`.toLowerCase().includes(q));
+      const filtered = status === 'all' ? queryMatched : queryMatched.filter(p => p.decision.status === status);
+      const statusCounts = {
+        all: queryMatched.length,
+        accepted: queryMatched.filter(p => p.decision.status === 'accepted').length,
+        rejected: queryMatched.filter(p => p.decision.status === 'rejected').length,
+        waiting: queryMatched.filter(p => p.decision.status === 'waiting').length,
+      };
+      return {
+        target: 'me.md',
+        total: filtered.length,
+        offset: Number(input.offset) || 0,
+        limit: Number(input.limit) || 20,
+        statusCounts,
+        lines: filtered,
+        history: [],
+        historyHasMore: false,
+        hasMore: false,
+      };
+    }
+    if (name === 'learnDay') return makeDay({ day: input.day });
+    return {};
+  });
+  await B.ready;
+  await B.openLearn('file', 'me.md');
+  const firstCall = calls.filter(c => c.name === 'learnFile').at(-1)!;
+  assert.deepEqual(
+    { status: firstCall.input.status, q: firstCall.input.q, offset: firstCall.input.offset, limit: firstCall.input.limit, gitOffset: firstCall.input.gitOffset, gitLimit: firstCall.input.gitLimit },
+    { status: 'accepted', q: '', offset: 0, limit: 10, gitOffset: 0, gitLimit: 10 },
+  );
+  let html = el('#rmain').innerHTML;
+  assert.ok(html.includes('Tất cả (3)'));
+  assert.ok(html.includes('Đã nhận (1)'));
+  assert.ok(html.includes('Đã bỏ (1)'));
+  assert.ok(html.includes('Chờ duyệt (1)'));
+  assert.ok(html.includes(`data-learn-status="accepted" aria-pressed="true"`));
+  assert.ok(html.includes('id="lq"'));
+  assert.ok(html.includes('placeholder="Tìm nhanh trong me.md (vd: worktree, PID)"'));
+  assert.ok(html.includes('Accepted needle'));
+  assert.equal(html.includes('Rejected one'), false);
+  assert.equal(html.includes('Waiting one'), false);
+  assert.ok(html.includes('class="day-grp num">27/12/2026</div>'));
+  assert.ok(html.includes('data-learn-toggle="2026-12-27#1"'));
+
+  const click = (dataset: Record<string, string>) => fireClick(listeners, { target: { closest: () => ({ dataset, matches: () => false }) } });
+  el('#rmain').scrollTop = 210;
+  click({ learnStatus: 'rejected' });
+  await new Promise(r => setImmediate(r));
+  await new Promise(r => setImmediate(r));
+  assert.equal(calls.filter(c => c.name === 'learnFile').at(-1)!.input.status, 'rejected');
+  html = el('#rmain').innerHTML;
+  assert.ok(html.includes('Rejected one'));
+  assert.ok(html.includes('Đã bỏ'));
+  assert.ok(html.includes(`data-learn-status="rejected" aria-pressed="true"`));
+  assert.equal(el('#rmain').scrollTop, 210);
+
+  const lq = el('#lq');
+  const focused: string[] = [];
+  const selection: number[] = [];
+  (lq as any).focus = () => focused.push('lq');
+  (lq as any).setSelectionRange = (a: number) => selection.push(a);
+  listeners.get('input').at(-1)!({ target: { id: 'lq', value: 'needle', selectionStart: 6 } });
+  await new Promise(r => setImmediate(r));
+  await new Promise(r => setImmediate(r));
+  const searchCall = calls.filter(c => c.name === 'learnFile').at(-1)!;
+  assert.equal(searchCall.input.q, 'needle');
+  assert.equal(searchCall.input.status, 'rejected');
+  assert.equal(searchCall.input.limit, 10);
+  assert.deepEqual(focused, ['lq']);
+  assert.deepEqual(selection, [6]);
+  html = el('#rmain').innerHTML;
+  assert.ok(html.includes('value="needle"'));
+  assert.ok(html.includes('Chưa có đề xuất nào cho file này.'));
+  assert.equal(el('#rmain').scrollTop, 210);
+});
+
+test('file view groups days by month, keeps older months collapsed, expands them, and appends 20 lines', async () => {
+  const decOne = { ...makeDay().lines[0], day: '2026-12-27', number: 1, title: 'Dec one', decision: { status: 'accepted' } };
+  const novOne = { ...makeDay().lines[0], day: '2026-11-28', number: 2, title: 'Nov one', decision: { status: 'accepted' } };
+  const extra = { ...makeDay().lines[0], day: '2026-12-26', number: 3, title: 'Extra line', decision: { status: 'accepted' } };
+  const { B, el, listeners, calls } = loadReader(async (name, input) => {
+    if (name === 'files') return { files: [] };
+    if (name === 'currentView') return null;
+    if (name === 'currentFile') return { path: '' };
+    if (name === 'learnFile') {
+      const offset = Number(input.offset) || 0;
+      const lines = offset === 0 ? [decOne, novOne] : [extra];
+      return {
+        target: 'me.md',
+        total: 3,
+        offset,
+        limit: Number(input.limit) || 10,
+        statusCounts: { all: 3, accepted: 3, rejected: 0, waiting: 0 },
+        lines,
+        history: [],
+        historyHasMore: false,
+        hasMore: offset === 0,
+      };
+    }
+    return {};
+  });
+  await B.ready;
+  await B.openLearn('file', 'me.md');
+  let html = el('#rmain').innerHTML;
+  assert.ok(html.includes('Tháng 12/2026'));
+  assert.ok(html.includes('Tháng 11/2026'));
+  assert.ok(html.includes('Dec one'));
+  assert.equal(html.includes('Nov one'), false);
+  assert.ok(html.includes('data-learn-month="2026-11" aria-expanded="false"'));
+  assert.match(html, /Xem thêm 20 trong tháng \d+/);
+
+  const click = (dataset: Record<string, string>) => fireClick(listeners, { target: { closest: () => ({ dataset, matches: () => false }) } });
+  click({ learnMonth: '2026-11' });
+  html = el('#rmain').innerHTML;
+  assert.ok(html.includes('Nov one'));
+  assert.ok(html.includes('data-learn-month="2026-11" aria-expanded="true"'));
+
+  click({ learnMore: 'me.md' });
+  await new Promise(r => setImmediate(r));
+  await new Promise(r => setImmediate(r));
+  const moreCall = calls.filter(c => c.name === 'learnFile').at(-1)!;
+  assert.equal(moreCall.input.offset, 2);
+  assert.equal(moreCall.input.limit, 20);
+  assert.equal(moreCall.input.status, 'accepted');
+  assert.equal(moreCall.input.q, '');
+  html = el('#rmain').innerHTML;
+  assert.ok(html.includes('Extra line'));
+  assert.equal(html.includes('data-learn-more='), false);
+});
+
+test('file view git history rows collapse, show badges and stats, expand diff, and paginate commits while preserving state', async () => {
+  const acceptedLine = { ...makeDay().lines[0], day: '2026-12-27', number: 1, title: 'Visible line', decision: { status: 'accepted' } };
+  const allHistory = Array.from({ length: 12 }, (_, i) => ({
+    sha: `sha${i}`,
+    shortSha: `sha${i}`,
+    at: '2026-12-27T10:00:00Z',
+    subject: `commit ${i}`,
+    unapproved: false,
+    added: 1,
+    removed: 0,
+    lines: [{ sign: '+', text: `- line ${i}` }],
+  }));
+  const { B, el, listeners, calls } = loadReader(async (name, input) => {
+    if (name === 'files') return { files: [] };
+    if (name === 'currentView') return null;
+    if (name === 'currentFile') return { path: '' };
+    if (name === 'learnFile') {
+      const go = Number(input.gitOffset) || 0;
+      const gl = Number(input.gitLimit) || 10;
+      const history = allHistory.slice(go, go + gl);
+      return {
+        target: 'me.md',
+        total: 1,
+        offset: 0,
+        limit: Number(input.limit) || 10,
+        statusCounts: { all: 1, accepted: 1, rejected: 0, waiting: 0 },
+        lines: [acceptedLine],
+        history,
+        historyHasMore: go + gl < allHistory.length,
+        hasMore: false,
+      };
+    }
+    return {};
+  });
+  await B.ready;
+  await B.openLearn('file', 'me.md');
+  let html = el('#rmain').innerHTML;
+  assert.equal(countButtons(html, 'data-learn-commit='), 10);
+  assert.ok(html.includes('Xem thêm commit'));
+  assert.ok(html.includes('Visible line'));
+  assert.equal(html.includes('- line 0'), false);
+  assert.ok(html.includes('data-learn-commit="sha0" aria-expanded="false"'));
+
+  const click = (dataset: Record<string, string>) => fireClick(listeners, { target: { closest: () => ({ dataset, matches: () => false }) } });
+  click({ learnCommit: 'sha0' });
+  html = el('#rmain').innerHTML;
+  assert.ok(html.includes('data-learn-commit="sha0" aria-expanded="true"'));
+  assert.ok(html.includes('- line 0'));
+
+  click({ learnStatus: 'all' });
+  await new Promise(r => setImmediate(r));
+  await new Promise(r => setImmediate(r));
+  const lq = el('#lq');
+  listeners.get('input').at(-1)!({ target: { id: 'lq', value: 'abc', selectionStart: 3 } });
+  await new Promise(r => setImmediate(r));
+  await new Promise(r => setImmediate(r));
+
+  click({ learnMoreCommits: 'me.md' });
+  await new Promise(r => setImmediate(r));
+  await new Promise(r => setImmediate(r));
+  const moreCall = calls.filter(c => c.name === 'learnFile').at(-1)!;
+  assert.equal(moreCall.input.status, 'all');
+  assert.equal(moreCall.input.q, 'abc');
+  assert.equal(moreCall.input.offset, 0);
+  assert.equal(moreCall.input.limit, 1);
+  assert.equal(moreCall.input.gitOffset, 10);
+  assert.equal(moreCall.input.gitLimit, 10);
+  html = el('#rmain').innerHTML;
+  assert.equal(countButtons(html, 'data-learn-commit='), 12);
+  assert.ok(html.includes('Visible line'));
+  assert.equal(html.includes('Xem thêm commit'), false);
+});
+
+test('file view history marks trailer/root/countsOnly rows, keeps diffs collapsed until expanded, and escapes XSS', async () => {
+  const { B } = loadReader();
+  await B.ready;
+  const history = [
+    { sha: 'learnsha', shortSha: 'learnsh', at: '2026-12-28T10:00:00Z', subject: 'learn apply', unapproved: false, learn: true, added: 1, removed: 0, lines: [{ sign: '+', text: '- Learn line' }] },
+    { sha: 'unappsha', shortSha: 'unappsh', at: '2026-12-27T10:00:00Z', subject: 'manual edit', unapproved: true, added: 3, removed: 2, lines: [{ sign: '+', text: '- Manual line' }] },
+    { sha: 'rootsha', shortSha: 'rootsha', at: '2026-12-26T10:00:00Z', subject: 'init', unapproved: false, root: true, added: 65, removed: 0, lines: [] },
+    { sha: 'oldsha', shortSha: 'oldsha', at: '2026-12-25T10:00:00Z', subject: 'old', unapproved: false, countsOnly: true, added: 20, removed: 12, lines: [] },
+  ];
+  const data = {
+    target: 'me.md',
+    total: 1,
+    offset: 0,
+    limit: 10,
+    statusCounts: { all: 1, accepted: 1, rejected: 0, waiting: 0 },
+    lines: [{ ...makeDay().lines[0], title: '<script>alert(1)</script>', decision: { status: 'accepted' } }],
+    history,
+    historyHasMore: true,
+    hasMore: false,
+  };
+  let html = B.learnFileHtml(data, { expanded: new Set(), expandedCommits: new Set(), status: 'accepted', q: '', openMonths: new Set() });
+  assert.ok(html.includes('Từ tab Học'));
+  assert.ok(html.includes('Sửa ngoài tab Học'));
+  assert.equal(countButtons(html, '<span class="tag src">Từ tab Học</span>'), 1);
+  assert.equal(countButtons(html, '<span class="tag wait">Sửa ngoài tab Học</span>'), 1);
+  assert.ok(html.includes('<span class="stat-add num">+3</span> <span class="stat-del num">-2</span>'));
+  assert.ok(html.includes('+65 / -0 dòng (khởi tạo bank)'));
+  assert.equal(html.includes('data-learn-commit="rootsha"'), false);
+  assert.ok(html.includes('data-learn-commit="unappsha" aria-expanded="false"'));
+  assert.ok(html.includes('+20 / -12 dòng (trước ngày học đầu tiên)'));
+  assert.ok(html.includes('Xem thêm commit'));
+  assert.equal(html.includes('- Manual line'), false);
+  assert.equal(/<script>alert\(1\)<\/script>/i.test(html), false);
+  assert.ok(html.includes('&lt;script&gt;alert(1)&lt;/script&gt;'));
+
+  html = B.learnFileHtml(data, { expanded: new Set(), expandedCommits: new Set(['unappsha']), status: 'accepted', q: '', openMonths: new Set() });
+  assert.ok(html.includes('data-learn-commit="unappsha" aria-expanded="true"'));
+  assert.ok(html.includes('- Manual line'));
+});
+
+test('day view toggles decided lines by day#number string keys', async () => {
+  const dayData = makeDay({
+    state: 'done',
+    waiting: 0,
+    recommendedCount: 0,
+    lines: [
+      { ...makeDay().lines[1], number: 2, decision: { status: 'rejected', reason: 'not needed' } },
+    ],
+  });
+  const { B, el, listeners } = loadReader(async (name) => {
+    if (name === 'files') return { files: [] };
+    if (name === 'currentView') return null;
+    if (name === 'currentFile') return { path: '' };
+    if (name === 'learnDay') return dayData;
+    return {};
+  });
+  await B.ready;
+  await B.openLearn('day', '2026-12-25');
+  let html = el('#rmain').innerHTML;
+  assert.ok(html.includes('data-learn-toggle="2026-12-25#2" aria-expanded="false"'));
+  fireClick(listeners, { target: { closest: () => ({ dataset: { learnToggle: '2026-12-25#2' }, matches: () => false }) } });
+  html = el('#rmain').innerHTML;
+  assert.ok(html.includes('data-learn-toggle="2026-12-25#2" aria-expanded="true"'));
+  assert.ok(html.includes('Không xóa log prod'));
+  assert.ok(html.includes('not needed'));
 });
