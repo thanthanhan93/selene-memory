@@ -19,6 +19,23 @@
 .nv.lr-day.err .st{color:var(--red);font-weight:600}
 .lr-meta{display:flex;align-items:center;gap:6px;margin-top:2px;font-size:11.5px;color:var(--soft)}
 .odd{display:inline-block;padding:0 6px;border-radius:999px;background:color-mix(in srgb,var(--amb) 18%,var(--bg));color:var(--amb);font-size:11px;font-weight:600;white-space:nowrap}
+.rstat{display:inline-flex;align-items:center;gap:4px;font-size:12px;font-weight:600;white-space:nowrap}
+.rstat.ok{color:var(--green)}
+.rstat.wait{color:var(--amb)}
+.rstat.err{color:var(--red)}
+.dot{width:7px;height:7px;border-radius:50%;flex:none;display:inline-block}
+.dot.wait{background:var(--amb)}
+.kind-chip{display:inline-flex;align-items:center;padding:0 6px;border-radius:999px;font-size:10.5px;font-weight:700;border:1px solid color-mix(in srgb,var(--vio) 45%,var(--line));background:color-mix(in srgb,var(--vio) 14%,var(--bg));color:var(--vio);white-space:nowrap}
+.sec-lbl{font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:.04em;color:var(--soft);padding:8px 8px 4px}
+.sec-lbl:first-child{padding-top:2px}
+.month-lbl{font-size:11.5px;font-weight:700;color:var(--fg);padding:6px 8px 2px}
+.nv.lr-day b>.rstat{margin-left:auto}
+.tag-mini{font-size:11px;font-weight:600;color:var(--soft);white-space:nowrap}
+.nv.lr-file.sys b{font-weight:600}
+.nv.lr-file.sys .tag-mini{color:var(--fc)}
+.cnt-wrap{margin-left:auto;display:inline-flex;align-items:center;gap:5px;flex:none}
+.unapp-dot{width:7px;height:7px;border-radius:50%;background:var(--amb);flex:none}
+.pin-sep{height:1px;background:var(--line);margin:6px 4px}
 .more-btn{display:block;width:100%;margin-top:8px;padding:6px 10px;border:1px solid var(--line);border-radius:7px;background:var(--card);text-align:center;font-size:12.5px;color:var(--soft)}
 .more-btn:hover{background:var(--hov);color:var(--fg)}
 #sq,#sg{padding:6px 9px;border:1px solid var(--line);border-radius:7px;background:var(--card);min-width:0}
@@ -46,15 +63,51 @@ button.tg1:hover,button.tg2:hover{background:var(--hov)}
 .nv.fr[aria-current=true] b{font-weight:650}
 .nv.fr .num{margin-left:auto;font-size:12px;font-weight:500;color:var(--soft);white-space:nowrap}
 .tag{margin-left:auto;font-size:11.5px;font-weight:600;color:var(--soft);white-space:nowrap}
-.k-overview .tag{color:var(--m5)}
-.k-decisions .tag{color:var(--m2)}
-.k-guide .tag,.k-me .tag{color:var(--m6)}
-.nv.fr[aria-current=true] .tag{color:var(--fg)}
+.k-me{--fc:var(--m1)}
+.k-guide{--fc:var(--s-review)}
+.k-overview{--fc:var(--m5)}
+.k-decisions{--fc:var(--s-running)}
+.k-config{--fc:var(--s-todo)}
+.k-cases{--fc:var(--s-done)}
+.k-inbox{--fc:var(--s-ready)}
+html[data-theme=terminal] .k-inbox{--fc:var(--m3)}
+html[data-theme=light] .k-me{--fc:color-mix(in srgb,var(--m1) 89%,var(--fg))}
+html[data-theme=light] .k-guide{--fc:color-mix(in srgb,var(--s-review) 93%,var(--fg))}
+html[data-theme=light] .k-overview{--fc:color-mix(in srgb,var(--m5) 97%,var(--fg))}
+html[data-theme=light] .k-decisions{--fc:color-mix(in srgb,var(--s-running) 79%,var(--fg))}
+html[data-theme=light] .k-config{--fc:color-mix(in srgb,var(--s-todo) 96%,var(--fg))}
+html[data-theme=light] .k-cases{--fc:color-mix(in srgb,var(--s-done) 83%,var(--fg))}
+html[data-theme=light] .k-inbox{--fc:color-mix(in srgb,var(--s-ready) 81%,var(--fg))}
+html[data-theme=dark] .k-decisions{--fc:color-mix(in srgb,var(--s-running) 94%,var(--fg))}
+html[data-theme=orca]:not(.dark) .k-me{--fc:color-mix(in srgb,var(--m1) 65%,var(--fg))}
+html[data-theme=orca]:not(.dark) .k-guide{--fc:color-mix(in srgb,var(--s-review) 61%,var(--fg))}
+html[data-theme=orca]:not(.dark) .k-overview{--fc:color-mix(in srgb,var(--m5) 60%,var(--fg))}
+html[data-theme=orca]:not(.dark) .k-decisions{--fc:color-mix(in srgb,var(--s-running) 45%,var(--fg))}
+html[data-theme=orca]:not(.dark) .k-config{--fc:color-mix(in srgb,var(--s-todo) 63%,var(--fg))}
+html[data-theme=orca]:not(.dark) .k-cases{--fc:color-mix(in srgb,var(--s-done) 49%,var(--fg))}
+html[data-theme=orca]:not(.dark) .k-inbox{--fc:color-mix(in srgb,var(--s-ready) 37%,var(--fg))}
+html.dark[data-theme=orca] .k-guide{--fc:color-mix(in srgb,var(--s-review) 81%,var(--fg))}
+html.dark[data-theme=orca] .k-decisions{--fc:color-mix(in srgb,var(--s-running) 69%,var(--fg))}
+html[data-theme=paper] .k-me{--fc:color-mix(in srgb,var(--m1) 88%,var(--fg))}
+html[data-theme=paper] .k-guide{--fc:color-mix(in srgb,var(--s-review) 84%,var(--fg))}
+html[data-theme=paper] .k-overview{--fc:color-mix(in srgb,var(--m5) 97%,var(--fg))}
+html[data-theme=paper] .k-decisions{--fc:color-mix(in srgb,var(--s-running) 78%,var(--fg))}
+html[data-theme=paper] .k-config{--fc:color-mix(in srgb,var(--s-todo) 86%,var(--fg))}
+html[data-theme=paper] .k-cases{--fc:color-mix(in srgb,var(--s-done) 89%,var(--fg))}
+html[data-theme=paper] .k-inbox{--fc:color-mix(in srgb,var(--s-ready) 71%,var(--fg))}
+html[data-theme=sea] .k-me{--fc:color-mix(in srgb,var(--m1) 89%,var(--fg))}
+html[data-theme=sea] .k-guide{--fc:color-mix(in srgb,var(--s-review) 87%,var(--fg))}
+html[data-theme=sea] .k-overview{--fc:color-mix(in srgb,var(--m5) 97%,var(--fg))}
+html[data-theme=sea] .k-decisions{--fc:color-mix(in srgb,var(--s-running) 84%,var(--fg))}
+html[data-theme=sea] .k-config{--fc:color-mix(in srgb,var(--s-todo) 90%,var(--fg))}
+html[data-theme=sea] .k-cases{--fc:color-mix(in srgb,var(--s-done) 91%,var(--fg))}
+html[data-theme=sea] .k-inbox{--fc:color-mix(in srgb,var(--s-ready) 73%,var(--fg))}
+.nv.fr.sys .tag{padding:1px 7px;border-radius:6px;font-size:11px;font-weight:650;line-height:1.45;color:var(--fc);background:color-mix(in srgb,var(--fc) 17%,var(--bg))}
+.nv.fr.sys[aria-current=true] .tag{background:color-mix(in srgb,var(--fc) 28%,var(--bg));color:var(--fc)}
 .nv.fr[aria-current=true] .num{color:var(--fg)}
 .ic{width:14px;height:14px;flex:none;fill:none;stroke:var(--soft);stroke-width:1.5;stroke-linecap:round;stroke-linejoin:round}
-.k-overview .ic{stroke:var(--m5)}
-.k-decisions .ic{stroke:var(--m2)}
-.k-guide .ic,.k-me .ic{stroke:var(--m6)}
+.nv.fr.sys .ic{width:15px;height:15px;stroke:var(--fc);stroke-width:1.95}
+.nv.lr-file.sys .ic{width:15px;height:15px;stroke:var(--fc);stroke-width:1.95}
 .nv .el,.tg1 .el,.tg2 .el{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
 .rp1~.nv.fr{padding-left:24px}
 
