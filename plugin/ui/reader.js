@@ -17,6 +17,7 @@
   let fileStatus = /** @type {import('../protocol.ts').LearnFileStatus} */ ('accepted');
   let fileQ = '';
   let fileReq = 0;
+  let fileLoading = false;
   let learnBusy = false;
   let reqId = 0;
   const FILE_LIMIT = 10;
@@ -124,6 +125,7 @@
   async function loadFile(path, opts = {}) {
     const { push = true, restoring = false, scroll = 0 } = opts;
     const id = ++reqId;
+    fileLoading = false;
     try {
       const f = /** @type {import('../protocol.ts').FileResponse} */ (await B.request('file', { path }));
       if (id !== reqId) return false;
@@ -163,6 +165,7 @@
   async function loadLearn(mode, key, opts = {}) {
     const { push = true, restoring = false, scroll = 0, keepExpanded = false } = opts;
     const id = ++reqId;
+    fileLoading = false;
     const entry = encodeLearn(mode, key);
     if (mode === 'file') {
       fileStatus = 'accepted';
@@ -278,38 +281,6 @@
     }
   }
 
-  /** @param {{ focusSearch?: boolean, caret?: number }} [opts] */
-  async function reloadFile(opts = {}) {
-    if (!currentLearn || currentLearn.mode !== 'file') return;
-    const target = currentLearn.key;
-    const id = ++fileReq;
-    const keepScroll = ($('#rmain') && $('#rmain').scrollTop) || 0;
-    const curData = currentLearn.data || {};
-    const curHistory = Array.isArray(curData.history) ? curData.history : [];
-    const gitLimit = Math.min(100, Math.max(GIT_LIMIT, curHistory.length));
-    try {
-      const next = /** @type {import('../protocol.ts').LearnFileResponse} */ (await B.request('learnFile', {
-        target,
-        status: fileStatus,
-        q: fileQ,
-        offset: 0,
-        limit: FILE_LIMIT,
-        gitOffset: 0,
-        gitLimit,
-      }));
-      if (id !== fileReq || !currentLearn || currentLearn.mode !== 'file' || currentLearn.key !== target) return;
-      currentLearn.data = next;
-      openMonths = newestMonthsOf(next);
-      B.clearFail();
-    } catch (e) {
-      if (id !== fileReq) return;
-      B.fail(e);
-    }
-    B.render();
-    if ($('#rmain')) $('#rmain').scrollTop = keepScroll;
-    if (opts.focusSearch) focusSearchInput(opts.caret);
-  }
-
   /** @param {string} status */
   async function handleFileStatus(status) {
     if (!currentLearn || currentLearn.mode !== 'file') return;
@@ -321,13 +292,59 @@
   }
 
   /** @param {{ nav: number, fileReq: number, learn: typeof currentLearn, status: import('../protocol.ts').LearnFileStatus, q: string }} ctx @param {string} target */
-  const samePagination = (ctx, target) => ctx.nav === reqId && ctx.fileReq === fileReq
+  const sameFileQuery = (ctx, target) => ctx.nav === reqId && ctx.fileReq === fileReq
     && ctx.learn === currentLearn && ctx.status === fileStatus && ctx.q === fileQ
     && !!currentLearn && currentLearn.mode === 'file' && currentLearn.key === target;
 
+  /** @param {{ focusSearch?: boolean, caret?: number }} [opts] */
+  async function reloadFile(opts = {}) {
+    if (!currentLearn || currentLearn.mode !== 'file') return;
+    const target = currentLearn.key;
+    const id = ++fileReq;
+    const ctx = { nav: reqId, fileReq: id, learn: currentLearn, status: fileStatus, q: fileQ };
+    const keepScroll = ($('#rmain') && $('#rmain').scrollTop) || 0;
+    const curData = currentLearn.data || {};
+    const curHistory = Array.isArray(curData.history) ? curData.history : [];
+    const gitLimit = Math.min(100, Math.max(GIT_LIMIT, curHistory.length));
+    fileLoading = true;
+    try {
+      /** @type {import('../protocol.ts').LearnFileResponse | null} */
+      let next = null;
+      let failed = false;
+      /** @type {unknown} */
+      let error = null;
+      try {
+        next = /** @type {import('../protocol.ts').LearnFileResponse} */ (await B.request('learnFile', {
+          target,
+          status: fileStatus,
+          q: fileQ,
+          offset: 0,
+          limit: FILE_LIMIT,
+          gitOffset: 0,
+          gitLimit,
+        }));
+      } catch (e) {
+        failed = true;
+        error = e;
+      }
+      if (!sameFileQuery(ctx, target)) return;
+      if (failed) B.fail(error);
+      else if (next) {
+        currentLearn.data = next;
+        openMonths = newestMonthsOf(next);
+        B.clearFail();
+      }
+      B.render();
+      if ($('#rmain')) $('#rmain').scrollTop = keepScroll;
+      if (opts.focusSearch) focusSearchInput(opts.caret);
+    } finally {
+      if (id === fileReq) fileLoading = false;
+    }
+  }
+
   /** @param {string} target */
   async function handleMoreLines(target) {
-    if (learnBusy || !currentLearn || currentLearn.mode !== 'file' || currentLearn.key !== target) return;
+    if (learnBusy || fileLoading || !currentLearn || currentLearn.mode !== 'file' || currentLearn.key !== target) return;
     const ctx = { nav: reqId, fileReq, learn: currentLearn, status: fileStatus, q: fileQ };
     learnBusy = true;
     B.render();
@@ -346,7 +363,7 @@
         gitOffset: 0,
         gitLimit,
       }));
-      if (!samePagination(ctx, target)) return;
+      if (!sameFileQuery(ctx, target)) return;
       currentLearn.data = {
         ...curData,
         ...next,
@@ -356,18 +373,20 @@
       };
       B.clearFail();
     } catch (e) {
-      if (!samePagination(ctx, target)) return;
+      if (!sameFileQuery(ctx, target)) return;
       B.fail(e);
     } finally {
       learnBusy = false;
-      B.render();
-      if (samePagination(ctx, target) && $('#rmain')) $('#rmain').scrollTop = keepScroll;
+      if (sameFileQuery(ctx, target)) {
+        B.render();
+        if ($('#rmain')) $('#rmain').scrollTop = keepScroll;
+      }
     }
   }
 
   /** @param {string} target */
   async function handleMoreCommits(target) {
-    if (learnBusy || !currentLearn || currentLearn.mode !== 'file' || currentLearn.key !== target) return;
+    if (learnBusy || fileLoading || !currentLearn || currentLearn.mode !== 'file' || currentLearn.key !== target) return;
     const ctx = { nav: reqId, fileReq, learn: currentLearn, status: fileStatus, q: fileQ };
     learnBusy = true;
     B.render();
@@ -384,7 +403,7 @@
         gitOffset: curHistory.length,
         gitLimit: GIT_LIMIT,
       }));
-      if (!samePagination(ctx, target)) return;
+      if (!sameFileQuery(ctx, target)) return;
       currentLearn.data = {
         ...curData,
         history: [...curHistory, ...(next.history || [])],
@@ -392,12 +411,14 @@
       };
       B.clearFail();
     } catch (e) {
-      if (!samePagination(ctx, target)) return;
+      if (!sameFileQuery(ctx, target)) return;
       B.fail(e);
     } finally {
       learnBusy = false;
-      B.render();
-      if (samePagination(ctx, target) && $('#rmain')) $('#rmain').scrollTop = keepScroll;
+      if (sameFileQuery(ctx, target)) {
+        B.render();
+        if ($('#rmain')) $('#rmain').scrollTop = keepScroll;
+      }
     }
   }
 

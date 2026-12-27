@@ -189,6 +189,13 @@ function fireClick(listeners: { get(type: string): FakeListener[] }, event: Fake
   for (const fn of listeners.get('click')) fn(event);
 }
 
+function makeDeferred() {
+  let resolve: (value: any) => void = () => {};
+  let reject: (reason?: unknown) => void = () => {};
+  const promise = new Promise<any>((res, rej) => { resolve = res; reject = rej; });
+  return { promise, resolve, reject };
+}
+
 const makeWaitingDay = () => makeDay({
   day: '2026-12-26',
   count: 4,
@@ -1140,6 +1147,219 @@ test('stale pagination responses do not overwrite navigated or refiltered file v
   await new Promise(r => setImmediate(r));
   assert.ok(el('#rmain').innerHTML.includes('Guide current body'));
   assert.equal(el('#err').classList.contains('on'), false);
+});
+
+test('filter reload blocks pagination until settled so old accepted rows are never merged under the new filter', async () => {
+  const acceptedLine = { ...makeDay().lines[0], day: '2026-12-27', number: 1, title: 'Accepted base', decision: { status: 'accepted' } };
+  const rejectedLine = { ...makeDay().lines[0], day: '2026-12-27', number: 2, title: 'Rejected fresh', decision: { status: 'rejected' } };
+  const rejectedMore = { ...makeDay().lines[0], day: '2026-12-26', number: 3, title: 'Rejected more', decision: { status: 'rejected' } };
+  const response = (lines: unknown[], extra: Record<string, unknown> = {}) => ({
+    target: 'me.md',
+    total: lines.length,
+    offset: 0,
+    limit: 10,
+    statusCounts: { all: 3, accepted: 1, rejected: 2, waiting: 0 },
+    lines,
+    history: [],
+    historyHasMore: false,
+    hasMore: true,
+    ...extra,
+  });
+  const filterReloads: Array<ReturnType<typeof makeDeferred>> = [];
+  const moreRequests: Array<ReturnType<typeof makeDeferred>> = [];
+  const { B, el, listeners } = loadReader(async (name, input) => {
+    if (name === 'files') return { files: [] };
+    if (name === 'currentView') return null;
+    if (name === 'currentFile') return { path: '' };
+    if (name === 'learnFile') {
+      if (input.status === 'accepted') return response([acceptedLine]);
+      if (Number(input.offset) > 0) {
+        const d = makeDeferred();
+        moreRequests.push(d);
+        return d.promise;
+      }
+      const d = makeDeferred();
+      filterReloads.push(d);
+      return d.promise;
+    }
+    return {};
+  });
+  await B.ready;
+  await B.openLearn('file', 'me.md');
+  const click = (dataset: Record<string, string>) => fireClick(listeners, { target: { closest: () => ({ dataset, matches: () => false }) } });
+
+  click({ learnStatus: 'rejected' });
+  await new Promise(r => setImmediate(r));
+  assert.equal(filterReloads.length, 1, 'filter reload is pending');
+  click({ learnMore: 'me.md' });
+  await new Promise(r => setImmediate(r));
+  assert.equal(moreRequests.length, 0, 'pagination is blocked while the filter reload is pending');
+  filterReloads[0].resolve(response([rejectedLine]));
+  await new Promise(r => setImmediate(r));
+  await new Promise(r => setImmediate(r));
+  let html = el('#rmain').innerHTML;
+  assert.ok(html.includes('Rejected fresh'));
+  assert.equal(html.includes('Accepted base'), false);
+
+  click({ learnMore: 'me.md' });
+  await new Promise(r => setImmediate(r));
+  assert.equal(moreRequests.length, 1, 'pagination resumes after the filter reload settles');
+  moreRequests[0].resolve(response([rejectedMore], { offset: 1, limit: 20, hasMore: false }));
+  await new Promise(r => setImmediate(r));
+  await new Promise(r => setImmediate(r));
+  html = el('#rmain').innerHTML;
+  assert.ok(html.includes('Rejected fresh'));
+  assert.ok(html.includes('Rejected more'));
+  assert.equal(html.includes('Accepted base'), false);
+});
+
+test('stale search reload resolving after navigation does not overwrite a reopened file', async () => {
+  const response = (lines: unknown[]) => ({
+    target: 'me.md',
+    total: lines.length,
+    offset: 0,
+    limit: 10,
+    statusCounts: { all: lines.length, accepted: lines.length, rejected: 0, waiting: 0 },
+    lines,
+    history: [],
+    historyHasMore: false,
+    hasMore: false,
+  });
+  const baseLine = { ...makeDay().lines[0], day: '2026-12-27', number: 1, title: 'Base line', decision: { status: 'accepted' } };
+  const freshLine = { ...makeDay().lines[0], day: '2026-12-27', number: 2, title: 'Fresh reopened line', decision: { status: 'accepted' } };
+  const staleLine = { ...makeDay().lines[0], day: '2026-12-27', number: 3, title: 'Stale search line', decision: { status: 'accepted' } };
+  const searchRequest = makeDeferred();
+  let reopened = false;
+  const { B, el, listeners } = loadReader(async (name, input) => {
+    if (name === 'files') return { files: [] };
+    if (name === 'currentView') return null;
+    if (name === 'currentFile') return { path: '' };
+    if (name === 'file') return { path: input.path, kind: 'guide', group: 'alpha', repo: '', name: 'guide', date: '2026-01-01', format: 'md', body: 'Guide current body', truncated: false };
+    if (name === 'learnFile') {
+      if (input.q === 'needle') return searchRequest.promise;
+      return response(reopened ? [freshLine] : [baseLine]);
+    }
+    return {};
+  });
+  await B.ready;
+  await B.openLearn('file', 'me.md');
+  listeners.get('input').at(-1)!({ target: { id: 'lq', value: 'needle', selectionStart: 6 } });
+  await new Promise(r => setImmediate(r));
+  await B.openFile('groups/alpha/guide.md');
+  reopened = true;
+  await B.openLearn('file', 'me.md');
+  assert.ok(el('#rmain').innerHTML.includes('Fresh reopened line'));
+  searchRequest.resolve(response([staleLine]));
+  await new Promise(r => setImmediate(r));
+  await new Promise(r => setImmediate(r));
+  const html = el('#rmain').innerHTML;
+  assert.ok(html.includes('Fresh reopened line'));
+  assert.equal(html.includes('Stale search line'), false);
+  assert.equal(html.includes('value="needle"'), false);
+});
+
+test('stale search reload rejecting after navigation does not fail, render or focus the new view', async () => {
+  const response = {
+    target: 'me.md',
+    total: 1,
+    offset: 0,
+    limit: 10,
+    statusCounts: { all: 1, accepted: 1, rejected: 0, waiting: 0 },
+    lines: [{ ...makeDay().lines[0], day: '2026-12-27', number: 1, title: 'Base line', decision: { status: 'accepted' } }],
+    history: [],
+    historyHasMore: false,
+    hasMore: false,
+  };
+  const searchRequest = makeDeferred();
+  const { B, el, listeners } = loadReader(async (name, input) => {
+    if (name === 'files') return { files: [] };
+    if (name === 'currentView') return null;
+    if (name === 'currentFile') return { path: '' };
+    if (name === 'file') return { path: input.path, kind: 'guide', group: 'alpha', repo: '', name: 'guide', date: '2026-01-01', format: 'md', body: 'Guide current body', truncated: false };
+    if (name === 'learnFile') return input.q === 'needle' ? searchRequest.promise : response;
+    return {};
+  });
+  await B.ready;
+  await B.openLearn('file', 'me.md');
+  const lq = el('#lq');
+  const focused: string[] = [];
+  (lq as any).focus = () => focused.push('lq');
+  const baseRender = B.render;
+  let renders = 0;
+  B.render = () => { renders += 1; baseRender(); };
+  listeners.get('input').at(-1)!({ target: { id: 'lq', value: 'needle', selectionStart: 6 } });
+  await new Promise(r => setImmediate(r));
+  await B.openFile('groups/alpha/guide.md');
+  assert.ok(el('#rmain').innerHTML.includes('Guide current body'));
+  const beforeRenders = renders;
+  const beforeFocus = focused.length;
+  searchRequest.reject(new Error('stale search failed'));
+  await new Promise(r => setImmediate(r));
+  await new Promise(r => setImmediate(r));
+  assert.ok(el('#rmain').innerHTML.includes('Guide current body'));
+  assert.equal(el('#err').classList.contains('on'), false);
+  assert.equal(renders, beforeRenders, 'stale error does not render');
+  assert.equal(focused.length, beforeFocus, 'stale error does not focus the search input');
+});
+
+test('stale pagination after a query change does not render or drop search input focus', async () => {
+  const acceptedLine = { ...makeDay().lines[0], day: '2026-12-27', number: 1, title: 'Accepted base', decision: { status: 'accepted' } };
+  const searchLine = { ...makeDay().lines[0], day: '2026-12-27', number: 2, title: 'Search result line', decision: { status: 'accepted' } };
+  const staleMore = { ...makeDay().lines[0], day: '2026-12-26', number: 3, title: 'Stale page line', decision: { status: 'accepted' } };
+  const response = (lines: unknown[], extra: Record<string, unknown> = {}) => ({
+    target: 'me.md',
+    total: lines.length,
+    offset: 0,
+    limit: 10,
+    statusCounts: { all: lines.length, accepted: lines.length, rejected: 0, waiting: 0 },
+    lines,
+    history: [],
+    historyHasMore: false,
+    hasMore: false,
+    ...extra,
+  });
+  const moreRequest = makeDeferred();
+  const searchRequest = makeDeferred();
+  const { B, el, listeners } = loadReader(async (name, input) => {
+    if (name === 'files') return { files: [] };
+    if (name === 'currentView') return null;
+    if (name === 'currentFile') return { path: '' };
+    if (name === 'learnFile') {
+      if (input.q === 'abc') return searchRequest.promise;
+      if (Number(input.offset) > 0) return moreRequest.promise;
+      return response([acceptedLine], { hasMore: true });
+    }
+    return {};
+  });
+  await B.ready;
+  await B.openLearn('file', 'me.md');
+  const click = (dataset: Record<string, string>) => fireClick(listeners, { target: { closest: () => ({ dataset, matches: () => false }) } });
+  click({ learnMore: 'me.md' });
+  await new Promise(r => setImmediate(r));
+
+  const lq = el('#lq');
+  let focusedNow = false;
+  (lq as any).focus = () => { focusedNow = true; };
+  const baseRender = B.render;
+  let renders = 0;
+  B.render = () => { renders += 1; focusedNow = false; baseRender(); };
+  listeners.get('input').at(-1)!({ target: { id: 'lq', value: 'abc', selectionStart: 3 } });
+  await new Promise(r => setImmediate(r));
+  searchRequest.resolve(response([searchLine]));
+  await new Promise(r => setImmediate(r));
+  await new Promise(r => setImmediate(r));
+  assert.equal(focusedNow, true, 'search reload restores input focus');
+  const settledRenders = renders;
+
+  moreRequest.resolve(response([staleMore], { offset: 1, limit: 20 }));
+  await new Promise(r => setImmediate(r));
+  await new Promise(r => setImmediate(r));
+  const html = el('#rmain').innerHTML;
+  assert.equal(renders, settledRenders, 'stale pagination does not render');
+  assert.equal(focusedNow, true, 'stale pagination keeps search input focus');
+  assert.ok(html.includes('Search result line'));
+  assert.ok(html.includes('value="abc"'));
+  assert.equal(html.includes('Stale page line'), false);
 });
 
 test('file view history marks trailer/root/countsOnly rows, keeps diffs collapsed until expanded, and escapes XSS', async () => {
