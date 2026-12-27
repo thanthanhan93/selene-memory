@@ -3,6 +3,7 @@
   const { esc } = B;
   const ME_GROUP_KEY = '__me__';
   const ME_GROUP_LABEL = 'Chung cho mọi repo';
+  const ALL_FILTER = '__all__';
 
   const DAY_TAG = {
     waiting: ['wait', 'Chờ duyệt'],
@@ -26,7 +27,7 @@
     { short: '4. Hiệu quả', full: 'Thay đổi này có cải thiện hành vi sau này không?' },
   ];
 
-  let filter = 'all';
+  let filter = ALL_FILTER;
   let filterDay = '';
 
   /** @param {string} d */
@@ -73,7 +74,7 @@
     return `<div class="q-pills">${answers.map((a, i) => {
       const cls = a === 'yes' ? 'yes' : a === 'no' ? 'no' : 'unk';
       const sym = a === 'yes' ? '✓' : a === 'no' ? '✗' : '?';
-      return `<span class="qp ${cls}" title="${esc(QUESTIONS[i].full)}">${sym} ${esc(QUESTIONS[i].short)}</span>`;
+      return `<span class="qp ${cls}" tabindex="0" title="${esc(QUESTIONS[i].full)}">${sym} ${esc(QUESTIONS[i].short)}<span class="qp-q">${esc(QUESTIONS[i].full)}</span></span>`;
     }).join('')}</div>`;
   }
 
@@ -160,7 +161,7 @@
 
   /** @param {Array<{ key: string, label: string, lines: import('../protocol.ts').LearnLine[] }>} groups @param {number} total @param {string} active */
   function filterBarHtml(groups, total, active) {
-    const all = `<button class="jp" data-learn-filter="all" aria-pressed="${active === 'all' ? 'true' : 'false'}">Tất cả (${total})</button>`;
+    const all = `<button class="jp" data-learn-filter="${ALL_FILTER}" aria-pressed="${active === ALL_FILTER ? 'true' : 'false'}">Tất cả (${total})</button>`;
     return `<div class="jump-bar">${all}${groups.map(g => filterPillHtml(g, active)).join('')}</div>`;
   }
 
@@ -223,7 +224,7 @@
     }
     if (data.day !== filterDay) {
       filterDay = data.day;
-      filter = 'all';
+      filter = ALL_FILTER;
     }
     if (data.state === 'empty') {
       const outside = unapprovedHtml(data.unapproved || []);
@@ -235,10 +236,13 @@
     const waiting = lines.filter(p => p.decision && p.decision.status === 'waiting');
     const decided = lines.filter(p => !p.decision || p.decision.status !== 'waiting');
     const groups = groupWaiting(waiting);
-    if (filter !== 'all' && !groups.some(g => g.key === filter)) filter = 'all';
-    const visibleGroups = filter === 'all' ? groups : groups.filter(g => g.key === filter);
+    if (filter !== ALL_FILTER && !groups.some(g => g.key === filter)) filter = ALL_FILTER;
+    const visibleGroups = filter === ALL_FILTER ? groups : groups.filter(g => g.key === filter);
+    const dayWide = filter !== ALL_FILTER;
+    const recLabel = dayWide ? `Làm theo gợi ý cả ngày (${esc(data.recommendedCount)})` : `Làm theo gợi ý (${esc(data.recommendedCount)})`;
+    const recTitle = dayWide ? ` title="Áp dụng ${esc(data.recommendedCount)} gợi ý trong cả ngày, kể cả nhóm đang ẩn"` : '';
     const recBtn = data.recommendedCount > 0
-      ? `<button class="go p" data-learn-recs="${esc(data.day)}"${busy ? ' disabled' : ''}>Làm theo gợi ý (${esc(data.recommendedCount)})</button>`
+      ? `<button class="go p" data-learn-recs="${esc(data.day)}"${recTitle}${busy ? ' disabled' : ''}>${recLabel}</button>`
       : '';
     const countText = `${data.waiting} / ${data.count} chờ`;
 
@@ -303,5 +307,16 @@
     if (typeof key !== 'string' || !key) return;
     filter = key;
     if (typeof B.render === 'function') B.render();
+    if (typeof document.querySelectorAll === 'function') {
+      const pills = /** @type {any} */ (document.querySelectorAll('[data-learn-filter]'));
+      if (pills && pills.length) {
+        for (const el of pills) {
+          if (el && el.dataset && el.dataset.learnFilter === key && typeof el.focus === 'function') {
+            el.focus();
+            break;
+          }
+        }
+      }
+    }
   });
 })();

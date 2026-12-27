@@ -53,6 +53,7 @@
 .qp.yes{color:var(--green);background:color-mix(in srgb,var(--green) 11%,var(--bg));border-color:color-mix(in srgb,var(--green) 40%,var(--line))}
 .qp.no{color:var(--red);background:color-mix(in srgb,var(--red) 11%,var(--bg));border-color:color-mix(in srgb,var(--red) 40%,var(--line))}
 .qp.unk{color:var(--amb);background:color-mix(in srgb,var(--amb) 11%,var(--bg));border-color:color-mix(in srgb,var(--amb) 40%,var(--line))}
+.qp-q{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}
 .tgt{margin-bottom:8px}
 .tgt:last-child{margin-bottom:0}
 .dif{margin-top:4px;border:1px solid var(--line);border-radius:7px;overflow:hidden;font:12px/1.45 var(--orca-font-mono,ui-monospace,Menlo,monospace)}
