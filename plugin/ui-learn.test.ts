@@ -1723,6 +1723,80 @@ test('failed file open after expanding a row keeps rejected filter and rows cons
   assert.equal(html.includes('A accepted'), false);
 });
 
+test('row expand during a failed file open over a pending filter reload keeps the loaded filter', async () => {
+  const acceptedLine = { ...makeDay().lines[0], day: '2026-12-27', number: 1, title: 'Accepted base', decision: { status: 'accepted' } };
+  const acceptedMore = { ...makeDay().lines[0], day: '2026-12-26', number: 2, title: 'Accepted more', decision: { status: 'accepted' } };
+  const rejectedLine = { ...makeDay().lines[0], day: '2026-12-27', number: 3, title: 'Rejected stale', decision: { status: 'rejected' } };
+  const response = (target: string, lines: unknown[], extra: Record<string, unknown> = {}) => ({
+    target,
+    total: lines.length,
+    offset: 0,
+    limit: 10,
+    statusCounts: { all: lines.length, accepted: lines.length, rejected: 0, waiting: 0 },
+    lines,
+    history: [],
+    historyHasMore: false,
+    hasMore: false,
+    ...extra,
+  });
+  const filterReload = makeDeferred();
+  const bOpen = makeDeferred();
+  const moreRequests: JsonObject[] = [];
+  const { B, el, listeners } = loadReader(async (name, input) => {
+    if (name === 'files') return { files: [] };
+    if (name === 'currentView') return null;
+    if (name === 'currentFile') return { path: '' };
+    if (name === 'learnFile') {
+      if (input.target === 'b.md') return bOpen.promise;
+      if (input.status === 'rejected') return filterReload.promise;
+      if (Number(input.offset) > 0) {
+        moreRequests.push(input);
+        return response('a.md', [acceptedLine, acceptedMore], { offset: 1, limit: 20 });
+      }
+      return response('a.md', [acceptedLine], { hasMore: true });
+    }
+    return {};
+  });
+  await B.ready;
+  await B.openLearn('file', 'a.md');
+  const click = (dataset: Record<string, string>) => fireClick(listeners, { target: { closest: () => ({ dataset, matches: () => false }) } });
+
+  click({ learnStatus: 'rejected' });
+  await new Promise(r => setImmediate(r));
+  const opening = B.openLearn('file', 'b.md');
+  await new Promise(r => setImmediate(r));
+  click({ learnToggle: '2026-12-27#1' });
+  let html = el('#rmain').innerHTML;
+  assert.ok(html.includes('Accepted base'), 'accepted rows stay visible while the new file opens');
+  assert.equal(html.includes('Rejected stale'), false, 'rejected rows never appear under the old view');
+  assert.ok(html.includes('data-learn-status="accepted" aria-pressed="true"'), 'render during navigation shows the loaded chip');
+  assert.equal(html.includes('data-learn-status="rejected" aria-pressed="true"'), false, 'pending filter chip does not cover loaded rows');
+
+  bOpen.reject(new Error('file open failed'));
+  await opening;
+  await new Promise(r => setImmediate(r));
+  await new Promise(r => setImmediate(r));
+  html = el('#rmain').innerHTML;
+  assert.ok(html.includes('Accepted base'), 'accepted rows stay visible after failed open');
+  assert.ok(html.includes('data-learn-status="accepted" aria-pressed="true"'), 'accepted chip stays selected after failed open');
+  assert.equal(html.includes('data-learn-status="rejected" aria-pressed="true"'), false, 'rejected chip is not left selected after failed open');
+  assert.equal(el('#err').classList.contains('on'), true, 'open failure stays visible');
+
+  click({ learnMore: 'a.md' });
+  await new Promise(r => setImmediate(r));
+  await new Promise(r => setImmediate(r));
+  assert.equal(moreRequests.length, 1, 'pagination resumes on the visible accepted rows');
+  assert.equal(moreRequests[0].status, 'accepted');
+  assert.equal(moreRequests[0].q, '');
+  html = el('#rmain').innerHTML;
+  assert.ok(html.includes('Accepted base'));
+  assert.ok(html.includes('Accepted more'));
+  assert.equal(html.includes('Rejected stale'), false);
+  filterReload.resolve(response('a.md', [rejectedLine]));
+  await new Promise(r => setImmediate(r));
+  assert.equal(el('#rmain').innerHTML.includes('Rejected stale'), false, 'stale filter response does not overwrite visible rows');
+});
+
 test('file view history marks trailer/root/countsOnly rows, keeps diffs collapsed until expanded, and escapes XSS', async () => {
   const { B } = loadReader();
   await B.ready;

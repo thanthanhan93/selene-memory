@@ -179,6 +179,8 @@
     const reqStatus = /** @type {import('../protocol.ts').LearnFileStatus} */ ('accepted');
     const reqQ = '';
     if (mode === 'file') {
+      fileStatus = loadedStatus;
+      fileQ = loadedQ;
       expandedCommits = new Set();
       openMonths = new Set();
     }
@@ -216,6 +218,7 @@
         return false;
       }
       B.fail(e);
+      B.render();
       return false;
     } finally {
       if (id === reqId) {
