@@ -84,8 +84,9 @@ function colorValue(theme: Record<string, string>, value: string, depth = 0): st
   if (mixMatch) {
     const [a, b] = splitTop(mixMatch[1]);
     const part = (p: string) => {
-      const pct = /(\d+(?:\.\d+)?)%/.exec(p);
-      return { color: p.replace(/\s*\d+(?:\.\d+)?%/, '').trim(), share: pct ? Number(pct[1]) / 100 : null };
+      const trimmed = p.trim();
+      const pct = /^(.*?)\s+(\d+(?:\.\d+)?)%$/.exec(trimmed);
+      return { color: pct ? pct[1].trim() : trimmed, share: pct ? Number(pct[2]) / 100 : null };
     };
     const A = part(a), B = part(b);
     const share = A.share ?? 1 - (B.share ?? 0.5);
@@ -119,9 +120,10 @@ function allThemes(css: string): Record<string, Record<string, string>> {
 test('sidebar default rows keep no fill and the open row keeps --sel with a --pri bar', () => {
   const sidebarCss = readFileSync(new URL('./ui/sidebar.css', import.meta.url), 'utf8');
   const rules = rulesOf(sidebarCss);
-  const fills = rules.filter(r => r.selector.includes('.nv.fr') && !r.selector.includes('::before') && ('background' in r.decls || 'background-color' in r.decls));
+  const fills = rules.filter(r => r.selector === '.nv.fr' || r.selector === '.nv.fr:hover' || r.selector === '.nv.fr[aria-current=true]');
   for (const { selector, decls } of fills) {
     const bg = decls.background ?? decls['background-color'];
+    if (!bg) continue;
     if (selector.includes(':hover')) assert.equal(bg, 'var(--hov)', selector);
     else if (selector.includes('[aria-current=true]')) assert.equal(bg, 'var(--sel)', selector);
     else assert.match(bg, /^(none|transparent)$/, selector);
@@ -136,35 +138,86 @@ test('sidebar default rows keep no fill and the open row keeps --sel with a --pr
   assert.equal(rules.find(r => r.selector === '.nv.fr.sys b')?.decls['font-weight'], '600');
   assert.equal(rules.find(r => r.selector === '.nv.fr[aria-current=true] b')?.decls['font-weight'], '650');
   assert.equal(rules.find(r => r.selector === '.tag')?.decls['font-weight'], '600');
+  const icon = rules.find(r => r.selector === '.nv.fr.sys .ic');
+  assert.ok(icon, 'default file icons are styled');
+  assert.equal(icon.decls.width, '15px');
+  assert.equal(icon.decls.height, '15px');
+  assert.equal(icon.decls['stroke-width'], '1.95');
+  assert.equal(icon.decls.stroke, 'var(--fc)');
+  assert.ok(rules.some(r => r.selector === '.nv.lr-file.sys .ic' && r.decls['stroke-width'] === '1.95'));
+  assert.equal(sidebarCss.includes('.ic-wrap'), false, 'default icons have no box wrapper');
+  const pill = rules.find(r => r.selector === '.nv.fr.sys .tag');
+  assert.ok(pill, 'default file tags are pills');
+  assert.equal(pill.decls.color, 'var(--fc)');
+  assert.match(pill.decls.background, /^color-mix\(in srgb,var\(--fc\) 17%,var\(--bg\)\)$/);
+  assert.equal(pill.decls.border, undefined);
+  const selectedPill = rules.find(r => r.selector === '.nv.fr.sys[aria-current=true] .tag');
+  assert.ok(selectedPill, 'selected default file tags keep their role color');
+  assert.equal(selectedPill.decls.color, 'var(--fc)');
+  assert.match(selectedPill.decls.background, /^color-mix\(in srgb,var\(--fc\) 28%,var\(--bg\)\)$/);
+  assert.equal(rules.find(r => r.selector === '.nv.fr[aria-current=true] .tag'), undefined, 'no --fg tag override on selected rows');
 });
 
-test('sidebar default-row labels keep WCAG AA contrast in every theme', () => {
+test('sidebar default-file colors use 7 distinct tokens with WCAG AA pill labels in every theme', () => {
   const css = readFileSync(new URL('./ui/theme.css', import.meta.url), 'utf8');
   const sidebarCss = readFileSync(new URL('./ui/sidebar.css', import.meta.url), 'utf8');
-  const labelVars = new Set<string>();
-  let openLabelVar = '';
+  const expected = {
+    me: '--m1',
+    guide: '--s-review',
+    overview: '--m5',
+    decisions: '--s-running',
+    config: '--s-todo',
+    cases: '--s-done',
+    inbox: '--s-ready',
+  };
+  const mapping: Record<string, string> = {};
+  const overrides: Record<string, Record<string, string>> = {};
   for (const { selector, decls } of rulesOf(sidebarCss)) {
-    for (const sel of selector.split(',').map(s => s.trim())) {
-      if (!/(?:^|\s)\.tag$/.test(sel)) continue;
-      const m = /var\((--[\w-]+)\)/.exec(decls.color || '');
-      if (!m) continue;
-      if (sel.includes('[aria-current=true]')) openLabelVar = m[1];
-      else labelVars.add(m[1]);
+    const fc = decls['--fc'] || '';
+    const direct = /^\.k-(\w+)$/.exec(selector);
+    if (direct) {
+      const m = /^var\((--[\w-]+)\)$/.exec(fc);
+      if (m) mapping[direct[1]] = m[1];
+    }
+    const themed = /^html(?:\.dark)?\[data-theme=(\w+)\](?::not\(\.dark\))?\s+\.k-(\w+)$/.exec(selector);
+    if (themed && fc) {
+      const baseTheme = themed[1];
+      const themeName = baseTheme === 'orca'
+        ? (selector.startsWith('html.dark') ? 'orca-dark' : selector.includes(':not(.dark)') ? 'orca-light' : baseTheme)
+        : baseTheme;
+      if (!overrides[themeName]) overrides[themeName] = {};
+      overrides[themeName][themed[2]] = fc;
     }
   }
-  assert.deepEqual([...labelVars].sort(), ['--m2', '--m5', '--m6', '--soft']);
-  assert.equal(openLabelVar, '--fg');
+  assert.deepEqual(mapping, expected);
+  const sidebarRules = rulesOf(sidebarCss);
+  const baseTag = sidebarRules.find(r => r.selector === '.tag');
+  assert.equal(baseTag?.decls.color, 'var(--soft)');
+  const pillBg = sidebarRules.find(r => r.selector === '.nv.fr.sys .tag')?.decls.background;
+  assert.ok(pillBg, 'default pill background exists');
+  const selectedPillBg = sidebarRules.find(r => r.selector === '.nv.fr.sys[aria-current=true] .tag')?.decls.background;
+  assert.ok(selectedPillBg, 'selected pill background exists');
   const themes = allThemes(css);
   assert.deepEqual(Object.keys(themes).sort(), ['dark', 'ember', 'forest', 'indigo', 'light', 'orca-dark', 'orca-light', 'paper', 'rose', 'sea', 'terminal']);
   for (const [name, t] of Object.entries(themes)) {
-    const bg = colorValue(t, t['--bg']);
-    const sel = colorValue(t, t['--sel']);
-    for (const v of labelVars) {
-      const c = contrast(colorValue(t, t[v]), bg);
-      assert.ok(c >= 4.5, `${name}: ${v} on --bg contrast ${c.toFixed(2)} < 4.5`);
+    const resolved: string[] = [];
+    for (const [cls, token] of Object.entries(expected)) {
+      const decl = overrides[name]?.[cls] || `var(${token})`;
+      const theme = { ...t, '--fc': decl };
+      const color = colorValue(theme, 'var(--fc)');
+      resolved.push(color);
+      const backgrounds: Array<[string, string]> = [
+        ['--bg', colorValue(t, t['--bg'])],
+        ['--sel', colorValue(t, t['--sel'])],
+        ['pill', colorValue(theme, pillBg)],
+        ['selected pill', colorValue(theme, selectedPillBg)],
+      ];
+      for (const [label, bg] of backgrounds) {
+        const c = contrast(color, bg);
+        assert.ok(c >= 4.5, `${name}: .k-${cls} (${decl}) on ${label} (${bg}) contrast ${c.toFixed(2)} < 4.5`);
+      }
     }
-    const open = contrast(colorValue(t, t[openLabelVar]), sel);
-    assert.ok(open >= 4.5, `${name}: ${openLabelVar} on --sel contrast ${open.toFixed(2)} < 4.5`);
+    assert.equal(new Set(resolved).size, 7, `${name}: 7 default-file colors must be distinct`);
   }
 });
 
