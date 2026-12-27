@@ -343,6 +343,38 @@ test('index rebuilds when missing, corrupt, or out of sync', () => {
   assert.equal(rebuiltDrift[0].day, DAY);
 });
 
+test('learn index v3 tracks per-day accepted and rejected counts and rebuilds a v2 index', () => {
+  const bank = makeBank();
+  recordProposalsWithRefs(DAY, [
+    { group: 'alpha', op: 'add', target: 'groups/alpha/guide.md', before: '', text: '- One.' },
+    { group: 'alpha', op: 'add', target: 'groups/alpha/guide.md', before: '', text: '- Two.' },
+    { group: 'alpha', op: 'add', target: 'groups/alpha/guide.md', before: '', text: '- Three.' },
+    { group: 'alpha', op: 'add', target: 'groups/alpha/guide.md', before: '', text: '- Four.' },
+  ], { bank, now: AT });
+  assert.equal(applyDecisionsBatch(DAY, { numbers: [1, 2], status: 'accepted', at: AT2 }, { bank }).ok, true);
+  assert.equal(applyDecisionsBatch(DAY, { numbers: [3], status: 'rejected', at: AT2 }, { bank }).ok, true);
+
+  const idx = readLearnIndex({ bank });
+  assert.equal(idx.version, 3);
+  assert.equal(idx.days[DAY].count, 4);
+  assert.equal(idx.days[DAY].accepted, 2);
+  assert.equal(idx.days[DAY].rejected, 1);
+  assert.equal(idx.days[DAY].waiting, 1);
+  const onDisk = JSON.parse(readFileSync(learnIndexPath(bank), 'utf8'));
+  assert.equal(onDisk.version, 3);
+  assert.equal(onDisk.days[DAY].accepted, 2);
+  assert.equal(onDisk.days[DAY].rejected, 1);
+
+  const v2 = { version: 2, days: { [DAY]: { count: 4, waiting: 1, failed: 0, size: 1, mtimeMs: 1 } }, byFile: {} };
+  writeFileSync(learnIndexPath(bank), JSON.stringify(v2));
+  const rebuilt = readLearnIndex({ bank });
+  assert.equal(rebuilt.version, 3);
+  assert.equal(rebuilt.days[DAY].accepted, 2);
+  assert.equal(rebuilt.days[DAY].rejected, 1);
+  assert.equal(rebuilt.days[DAY].waiting, 1);
+  assert.equal(JSON.parse(readFileSync(learnIndexPath(bank), 'utf8')).version, 3);
+});
+
 test('365 days: listProposalDays and listProposalsByFile read only indexed files', () => {
   const bank = makeBank();
   const dir = learnProposalsDir(bank);

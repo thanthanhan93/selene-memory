@@ -476,6 +476,31 @@ test('bank sync: stale .git/index.lock is removed and the file committed', () =>
   assert.equal(g(repo, 'status', '--porcelain').trim(), '');
 });
 
+test('bank sync: two in-process syncBank calls wait for the lock and both complete', async t => {
+  const repo = mkrepo('inprocsync');
+  put(repo, 'knowledge/k.md', '# K\n');
+  const syncUrl = new URL('./sync.ts', import.meta.url).href;
+  const code = `
+    import { syncBank } from ${JSON.stringify(syncUrl)};
+    const results = await Promise.all([syncBank(), syncBank()]);
+    console.log(JSON.stringify(results));
+    if (results.some(r => r.unpushed === 'another sync is running')) process.exit(3);
+  `;
+  const child = spawnProc(process.execPath, ['--input-type=module', '-e', code], {
+    cwd: repo,
+    env: envOf(repo, { BANK_LOCK_WAIT_MS: '2000', BANK_LOCK_POLL_MS: '10' }),
+    t,
+  });
+  const r = await child.done;
+  assert.equal(r.code, 0, r.out + r.err);
+  const lastLine = r.out.trim().split(/\r?\n/).filter(Boolean).pop();
+  assert.deepEqual(JSON.parse(lastLine ?? '[]'), [{ code: 0, unpushed: '' }, { code: 0, unpushed: '' }]);
+  assert.equal(existsSync(join(repo, '.cache/sync/bg.lock')), false);
+  assert.equal(g(repo, 'status', '--porcelain').trim(), '');
+  assert.equal(snapshots(repo).length, 1);
+  g(repo, 'fsck', '--no-progress');
+});
+
 test('bank sync --bg: detached child commits and pushes', async () => {
   const env = mkSyncRepos();
   put(env.bank, 'knowledge/k.md', '# K\n');

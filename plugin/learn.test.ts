@@ -181,8 +181,6 @@ test('learnFile paginates proposals and returns git history with unapproved flag
     ], { bank });
   }
   applyDecisionsBatch('2026-04-01', { numbers: [1], status: 'accepted' }, { bank });
-  put('groups/alpha/guide.md', '# Alpha\n- Initial\n- Rule 1\n');
-  commitAll(bank, 'approved change');
 
   put('groups/alpha/guide.md', '# Alpha\n- Initial\n- Rule 1\n- Sneaky unapproved\n');
   commitAll(bank, 'unapproved change');
@@ -197,7 +195,7 @@ test('learnFile paginates proposals and returns git history with unapproved flag
   assert.equal(page1.history.length, 3);
   assert.equal(page1.history[0].subject, 'unapproved change');
   assert.equal(page1.history[0].unapproved, true);
-  assert.equal(page1.history[1].subject, 'approved change');
+  assert.equal(page1.history[1].subject, 'bank: learn decision 2026-04-01#1');
   assert.equal(page1.history[1].unapproved, false);
 
   const page2 = await f.handlers.learnFile({ target: 'groups/alpha/guide.md', offset: 4, limit: 2 });
@@ -218,9 +216,7 @@ test('me.md privacy: unrelated sentinel lines never leak through learn endpoints
     { op: 'add', group: 'me', target: 'me.md', text: '- Public proposed rule' },
   ], { bank });
   applyDecisionsBatch('2026-04-11', { numbers: [1], status: 'accepted' }, { bank });
-  put('me.md', `# Me\n- ${sentinel}\n- Old rule\n- Public proposed rule\n`);
-  commitAll(bank, 'apply public rule');
-  put('me.md', `# Me\n- ${sentinel}\n- Old rule\n- Public proposed rule\n- ${diskSentinel}\n`);
+  put('me.md', `# Me\n- ${sentinel}\n- Old rule\n\n## Newly learned\n- Public proposed rule\n- ${diskSentinel}\n`);
 
   const f = start();
   const days = await f.handlers.learnDays({});
@@ -235,8 +231,12 @@ test('me.md privacy: unrelated sentinel lines never leak through learn endpoints
   for (const payload of [days, day, file.lines, file.history[0], search, searchAll]) {
     assert.equal(JSON.stringify(payload).includes(sentinel), false, 'unrelated me.md sentinel leaked');
   }
-  assert.equal(file.history[0].subject, 'apply public rule');
-  assert.deepEqual(file.history[0].lines, [{ sign: '+', text: '- Public proposed rule' }]);
+  assert.equal(file.history[0].subject, 'bank: learn decision 2026-04-11#1');
+  assert.deepEqual(file.history[0].lines, [
+    { sign: '+', text: '' },
+    { sign: '+', text: '## Newly learned' },
+    { sign: '+', text: '- Public proposed rule' },
+  ]);
   assert.equal(file.history[0].unapproved, false);
 });
 
@@ -726,20 +726,24 @@ test('learnFile filters status and q, returns statusCounts, and paginates git hi
   const gitPage1 = await f.handlers.learnFile({ target: 'groups/alpha/guide.md', gitOffset: 0, gitLimit: 2 });
   assert.equal(gitPage1.history.length, 2);
   assert.equal(gitPage1.historyHasMore, true);
-  assert.equal(gitPage1.history[0].subject, 'edit 4');
+  assert.equal(gitPage1.history[0].subject, 'bank: learn decision 2026-12-20#4');
   assert.equal(typeof gitPage1.history[0].added, 'number');
   assert.equal(typeof gitPage1.history[0].removed, 'number');
   const gitPage2 = await f.handlers.learnFile({ target: 'groups/alpha/guide.md', gitOffset: 2, gitLimit: 2 });
   assert.equal(gitPage2.history.length, 2);
   assert.equal(gitPage2.historyHasMore, true);
-  assert.equal(gitPage2.history[0].subject, 'edit 2');
+  assert.equal(gitPage2.history[0].subject, 'edit 4');
   const gitPage3 = await f.handlers.learnFile({ target: 'groups/alpha/guide.md', gitOffset: 4, gitLimit: 2 });
-  assert.equal(gitPage3.history.length, 1);
-  assert.equal(gitPage3.historyHasMore, false);
-  assert.equal(gitPage3.history[0].subject, 'init');
+  assert.equal(gitPage3.history.length, 2);
+  assert.equal(gitPage3.historyHasMore, true);
+  assert.equal(gitPage3.history[0].subject, 'edit 2');
+  const gitPage4 = await f.handlers.learnFile({ target: 'groups/alpha/guide.md', gitOffset: 6, gitLimit: 2 });
+  assert.equal(gitPage4.history.length, 1);
+  assert.equal(gitPage4.historyHasMore, false);
+  assert.equal(gitPage4.history[0].subject, 'init');
   const gitClamped = await f.handlers.learnFile({ target: 'groups/alpha/guide.md', gitOffset: 0, gitLimit: 0 });
   assert.equal(gitClamped.history.length, 1);
   const gitAll = await f.handlers.learnFile({ target: 'groups/alpha/guide.md', gitOffset: 0, gitLimit: 999 });
-  assert.equal(gitAll.history.length, 5);
+  assert.equal(gitAll.history.length, 7);
   assert.equal(gitAll.historyHasMore, false);
 });

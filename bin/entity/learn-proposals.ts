@@ -16,7 +16,7 @@ export const PROPOSAL_STATUSES = ['waiting', 'accepted', 'rejected', 'failed'];
 const PROPOSAL_OPS = ['add', 'edit', 'delete'];
 
 const RECORD_STATUSES = ['waiting', 'accepted'];
-const INDEX_VERSION = 2;
+const INDEX_VERSION = 3;
 const DAY_FILE_RE = /^(\d{4}-\d{2}-\d{2})\.jsonl$/;
 const EXPLAIN_FIELDS = ['title', 'situation', 'rule', 'reason', 'recommendation'];
 
@@ -66,15 +66,20 @@ function statDay(day: string, bank: string) {
 
 const isFailedProposal = (p: Record<string, any>) => p.decision?.status === 'failed' || (p.decision?.status === 'waiting' && Boolean(p.decision?.reason));
 
-function indexDayEntry(day: string, proposals: Array<Record<string, any>>, bank: string) {
-  const { size, mtimeMs } = statDay(day, bank);
+function buildDayEntry(proposals: Array<Record<string, any>>, stat: { size: number; mtimeMs: number }) {
   return {
     count: proposals.length,
     waiting: proposals.filter(p => p.decision?.status === 'waiting').length,
+    accepted: proposals.filter(p => p.decision?.status === 'accepted').length,
+    rejected: proposals.filter(p => p.decision?.status === 'rejected').length,
     failed: proposals.filter(isFailedProposal).length,
-    size,
-    mtimeMs,
+    size: stat.size,
+    mtimeMs: stat.mtimeMs,
   };
+}
+
+function indexDayEntry(day: string, proposals: Array<Record<string, any>>, bank: string) {
+  return buildDayEntry(proposals, statDay(day, bank));
 }
 
 function clearDayFromByFile(byFile: Record<string, any>, day: string) {
@@ -141,7 +146,7 @@ const isPlainObject = (v: unknown): v is Record<string, any> => Boolean(v) && ty
 
 const sameStringList = (a: string[], b: string[]) => a.length === b.length && a.every((v, i) => v === b[i]);
 
-interface DayIndexEntry { count: number; waiting: number; failed: number; size: number; mtimeMs: number }
+interface DayIndexEntry { count: number; waiting: number; accepted: number; rejected: number; failed: number; size: number; mtimeMs: number }
 interface LearnIndex { version: number; days: Record<string, DayIndexEntry>; byFile: Record<string, Array<{ day: string; number: number }>> }
 
 function tryReadRawIndex(bank: string): LearnIndex | null {
@@ -211,13 +216,7 @@ export function readLearnIndex({ bank = BANK }: { bank?: string } = {}) {
     if (cur && cur.size === st.size && cur.mtimeMs === st.mtimeMs) continue;
     const proposals = readDayFile(proposalDayPath(day, bank), day);
     clearDayFromByFile(idx.byFile, day);
-    idx.days[day] = {
-      count: proposals.length,
-      waiting: proposals.filter(p => p.decision?.status === 'waiting').length,
-      failed: proposals.filter(isFailedProposal).length,
-      size: st.size,
-      mtimeMs: st.mtimeMs,
-    };
+    idx.days[day] = buildDayEntry(proposals, st);
     addProposalsToByFile(idx.byFile, day, proposals);
     changed = true;
   }
