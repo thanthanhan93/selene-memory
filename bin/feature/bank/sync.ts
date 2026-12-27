@@ -1,13 +1,13 @@
 // Bank sync: commits and pushes bank changes with secret checks and a background mode.
-import { readFileSync, existsSync, rmSync, statSync } from 'node:fs';
+import { readFileSync, existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { execFile as execFileCb } from 'node:child_process';
 import { promisify } from 'node:util';
 import { BANK } from '../../infra/roots.ts';
 import { cfg } from '../../infra/config.ts';
-import { project, gitLongMs, gitProcessIn } from '../../infra/git.ts';
-import { takeLock, lockToken, releaseLock } from '../../infra/lock.ts';
-import { cacheRoot, initCacheDir } from '../../entity/cache.ts';
+import { project, gitLongMs } from '../../infra/git.ts';
+import { initCacheDir } from '../../entity/cache.ts';
+import { acquireBankSyncLock, clearStaleIndexLock, releaseBankSyncLock } from '../../entity/bank-git.ts';
 import { spawnBankBg } from '../../infra/bg.ts';
 import { isDir } from '../../infra/fs.ts';
 import { secretHits } from '../../infra/secrets.ts';
@@ -19,29 +19,6 @@ import { isRecord } from '../../infra/util.ts';
 const secretIn = (text: string) => secretHits(text)[0]?.name;
 export const secretOf = (rel: string) => { try { return secretIn(readFileSync(join(BANK, rel), 'utf8')); } catch {} };
 const firstLine = (r: { stdout: string; stderr: string }) => (r.stderr || r.stdout || '').split(/\r?\n/).map(s => s.trim()).filter(Boolean)[0] || 'failed';
-const sleep = (ms: number): Promise<void> => new Promise(r => setTimeout(r, ms));
-
-function clearStaleIndexLock(bank: string): boolean {
-  const lock = join(bank, '.git', 'index.lock');
-  let age;
-  try { age = Date.now() - statSync(lock).mtimeMs; } catch { return false; }
-  if (age <= cfg('sync.index_lock_stale_ms') || gitProcessIn(bank) !== false) return false;
-  try { rmSync(lock, { force: true }); return true; } catch { return false; }
-}
-
-const syncLockDir = (bank: string): string => join(cacheRoot(bank), 'sync');
-
-async function acquireSyncLock(dir: string): Promise<string | null> {
-  const staleMs = cfg('timeouts.lock_stale_ms');
-  const pollMs = cfg('timeouts.lock_poll_ms');
-  const until = Date.now() + cfg('timeouts.lock_wait_ms');
-  for (;;) {
-    if (takeLock(dir, Date.now(), process.pid, staleMs)) return lockToken(dir);
-    if (Date.now() >= until) return null;
-    await sleep(pollMs);
-  }
-}
-
 const GIT_ENV = { ...process.env, GIT_TERMINAL_PROMPT: '0', LC_ALL: 'C' };
 const runGit = async (args: string[], timeout = gitLongMs()): Promise<{ status: number; stdout: string; stderr: string; error?: Error }> => {
   try {
@@ -168,13 +145,12 @@ async function runSyncSteps(msgFile: string): Promise<{ code: number; unpushed: 
 export async function syncBank(msgFile = '') {
   if (!existsSync(BANK) || !isDir(BANK)) return runSyncSteps(msgFile);
   initCacheDir(BANK);
-  const dir = syncLockDir(BANK);
-  const token = await acquireSyncLock(dir);
+  const token = acquireBankSyncLock(BANK);
   if (token === null) {
     console.error('bank sync: another sync is running, skipped');
     return { code: 0, unpushed: 'another sync is running' };
   }
-  try { return await runSyncSteps(msgFile); } finally { releaseLock(dir, token); }
+  try { return await runSyncSteps(msgFile); } finally { releaseBankSyncLock(BANK, token); }
 }
 
 async function pushBank() {

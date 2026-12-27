@@ -15,6 +15,16 @@ import { dirname, join, sep } from 'node:path';
 import { BANK } from '../infra/roots.ts';
 import { secretHits } from '../infra/secrets.ts';
 import { DATE_RE } from '../infra/time.ts';
+import {
+  acquireBankSyncLock,
+  bankRelativePaths,
+  clearStaleIndexLock,
+  commitPaths,
+  isBankGitRepo,
+  releaseBankSyncLock,
+  resetPathsToHead,
+  uncommittedPaths,
+} from './bank-git.ts';
 import { casesPath, readCases, withGroupWriteLock } from './group-memory.ts';
 import {
   PROPOSAL_STATUSES,
@@ -273,6 +283,62 @@ function replaceFilesTogether(writes: { path: string; content: string }[]) {
   }
 }
 
+function snapshotFiles(paths: string[]) {
+  return paths.map(path => {
+    const st = lstatSync(path, { throwIfNoEntry: false });
+    return { path, original: st ? { bytes: readFileSync(path), mode: st.mode & 0o7777 } : null };
+  });
+}
+
+function restoreFiles(snaps: ReturnType<typeof snapshotFiles>) {
+  const unrestored: string[] = [];
+  for (const f of snaps) {
+    try {
+      if (f.original === null) {
+        rmSync(f.path, { force: true });
+      } else {
+        chmodSync(f.path, f.original.mode | 0o200);
+        writeFileSync(f.path, f.original.bytes);
+        chmodSync(f.path, f.original.mode);
+      }
+    } catch {
+      unrestored.push(f.path);
+    }
+  }
+  if (unrestored.length) throw new Error(`could not restore ${unrestored.join(', ')}`);
+}
+
+function writeAndCommitDecision(day: string, proposal: Record<string, any>, bank: string, writes: { path: string; content: string }[], caseWrites: { path: string; content: string }[]) {
+  const allWrites = [...writes, ...caseWrites];
+  if (writes.length === 0) {
+    replaceFilesTogether(allWrites);
+    return;
+  }
+  const token = acquireBankSyncLock(bank);
+  if (token === null) throw new Error('bank sync lock: another writer is running');
+  try {
+    const touched = bankRelativePaths(bank, writes.map(w => w.path));
+    if (!isBankGitRepo(bank)) {
+      replaceFilesTogether(allWrites);
+      return;
+    }
+    clearStaleIndexLock(bank);
+    const dirty = uncommittedPaths(bank, touched);
+    if (dirty.length) commitPaths(bank, dirty, `bank: manual changes to ${dirty.join(', ')}`);
+    const snap = snapshotFiles(allWrites.map(w => w.path));
+    try {
+      replaceFilesTogether(allWrites);
+      commitPaths(bank, touched, `bank: learn decision ${day}#${proposal.number}\n\nBank-Learn: ${day}#${proposal.number}`);
+    } catch (e) {
+      try { restoreFiles(snap); } catch {}
+      resetPathsToHead(bank, touched);
+      throw e;
+    }
+  } finally {
+    releaseBankSyncLock(bank, token);
+  }
+}
+
 function buildCasesContent(cases: Array<Record<string, any>>) {
   return cases.map(c => JSON.stringify(c) + '\n').join('');
 }
@@ -386,7 +452,7 @@ function withSortedGroupLocks<T>(names: string[], bank: string, fn: () => T): T 
   return run();
 }
 
-function applySingleLocked(proposal: Record<string, any>, status: string, { reason, at, bank, onlyIfWaiting }: { reason?: string; at: string; bank: string; onlyIfWaiting: boolean }) {
+function applySingleLocked(day: string, proposal: Record<string, any>, status: string, { reason, at, bank, onlyIfWaiting }: { reason?: string; at: string; bank: string; onlyIfWaiting: boolean }) {
   const prevStatus = proposal.decision?.status ?? 'waiting';
   if (onlyIfWaiting && prevStatus !== 'waiting') {
     return {
@@ -410,7 +476,7 @@ function applySingleLocked(proposal: Record<string, any>, status: string, { reas
       const caseWrites = prevStatus === 'rejected'
         ? planCasesWrites(proposal, 'remove', at, bank)
         : [];
-      replaceFilesTogether([...writes, ...caseWrites]);
+      writeAndCommitDecision(day, proposal, bank, writes, caseWrites);
       proposal.decision = nextDecision;
       return { number: proposal.number, ok: true, status };
     }
@@ -424,7 +490,7 @@ function applySingleLocked(proposal: Record<string, any>, status: string, { reas
         ? planTargetWrites(proposal, 'revert', bank)
         : [];
       const caseWrites = planCasesWrites(proposal, 'add', at, bank);
-      replaceFilesTogether([...writes, ...caseWrites]);
+      writeAndCommitDecision(day, proposal, bank, writes, caseWrites);
       proposal.decision = nextDecision;
       return { number: proposal.number, ok: true, status };
     }
@@ -436,7 +502,7 @@ function applySingleLocked(proposal: Record<string, any>, status: string, { reas
       const caseWrites = prevStatus === 'rejected'
         ? planCasesWrites(proposal, 'remove', at, bank)
         : [];
-      replaceFilesTogether([...writes, ...caseWrites]);
+      writeAndCommitDecision(day, proposal, bank, writes, caseWrites);
       proposal.decision = nextDecision;
       return { number: proposal.number, ok: true, status };
     }
@@ -514,7 +580,7 @@ export function applyDecisionsBatch(
             continue;
           }
           const beforeDecision = JSON.stringify(proposal.decision ?? null);
-          const res = applySingleLocked(proposal, status, { reason, at, bank, onlyIfWaiting });
+          const res = applySingleLocked(day, proposal, status, { reason, at, bank, onlyIfWaiting });
           if (JSON.stringify(proposal.decision ?? null) !== beforeDecision) dirty = true;
           results.push(res);
         }
