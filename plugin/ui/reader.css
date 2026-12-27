@@ -10,9 +10,15 @@
 .lh{display:flex;align-items:center;gap:10px;flex-wrap:wrap;padding-bottom:12px;margin-bottom:18px;border-bottom:1px solid var(--line)}
 .lh h1{font-size:22px;line-height:1.25;font-weight:720;color:var(--fg);overflow-wrap:anywhere;margin:0}
 .lh .tag{line-height:1.25;vertical-align:middle}
-.lgrp{font-size:13px;font-weight:700;color:var(--m6);margin:14px 0 8px}
-.lgrp:first-child{margin-top:0}
-.lgrp.me{color:var(--m2)}
+.jump-bar{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:18px}
+.jp{--gcol:hsl(var(--h,239) 65% 52%);display:inline-flex;align-items:center;gap:6px;padding:5px 11px;border-radius:999px;border:1px solid var(--line);background:var(--card);color:var(--fg);font-size:12.5px;font-weight:600;cursor:pointer}
+.jp:hover{background:var(--hov)}
+.jp[aria-pressed=true]{background:var(--pri);border-color:var(--pri);color:var(--prit)}
+.grp-dot{width:9px;height:9px;border-radius:50%;background:var(--gcol,var(--pri));flex:none}
+.grp-3b{--gcol:hsl(var(--h,239) 65% 52%);margin-bottom:30px;padding-top:4px}
+.grp-3b + .grp-3b{border-top:2px solid var(--line);padding-top:18px}
+.grp-3b-h{position:sticky;top:0;z-index:20;display:flex;align-items:center;gap:10px;padding:9px 12px;margin:0 -4px 14px;border-radius:8px;background:color-mix(in srgb,var(--bg) 92%,var(--gcol));border:1px solid color-mix(in srgb,var(--gcol) 40%,var(--line));backdrop-filter:blur(6px)}
+.grp-3b-h h3{margin:0;font-size:14.5px;font-weight:720;color:var(--fg)}
 .lsec,.hist,.unapp{margin-bottom:24px}
 .lsec h2,.hist h2,.unapp h2{font-size:14px;font-weight:700;color:var(--soft);text-transform:uppercase;letter-spacing:.03em;margin-bottom:10px}
 .me-note{margin:-6px 0 16px;padding:9px 12px;border-left:3px solid var(--pri);border-radius:0 7px 7px 0;background:color-mix(in srgb,var(--pri) 10%,var(--bg));color:var(--fg);font-size:13px}
@@ -35,9 +41,21 @@
 .tag.wait{margin-bottom:0;color:var(--amb);border-color:color-mix(in srgb,var(--amb) 45%,var(--line));background:color-mix(in srgb,var(--amb) 12%,var(--bg))}
 .tag.bad-t{color:var(--red);border-color:color-mix(in srgb,var(--red) 45%,var(--line));background:color-mix(in srgb,var(--red) 12%,var(--bg))}
 
-.kv{display:grid;grid-template-columns:84px minmax(0,1fr);gap:6px 12px;margin:0;font-size:13.5px}
-.kv dt{color:var(--soft);font-weight:600}
+.kv{display:grid;grid-template-columns:86px minmax(0,1fr);gap:10px 14px;margin:0;font-size:13.5px;line-height:1.6}
+.kv dt{color:var(--soft);font-size:12px;font-weight:600;padding-top:2px;text-transform:uppercase;letter-spacing:.03em}
 .kv dd{margin:0;overflow-wrap:anywhere}
+.kv .ctx-text{color:var(--soft)}
+.kv .quote{color:var(--soft);font-style:italic;padding:4px 10px;border-left:2px solid color-mix(in srgb,var(--pri) 55%,var(--line));background:color-mix(in srgb,var(--bg) 55%,transparent);border-radius:0 6px 6px 0}
+.kv .sep{grid-column:1 / -1;height:1px;background:var(--line);margin:2px 0}
+.kv .rule-text{color:var(--fg);font-weight:560;font-size:14px}
+.q-pills{display:flex;flex-wrap:wrap;gap:6px}
+.qp{display:inline-flex;align-items:center;gap:4px;padding:2px 8px;border-radius:6px;font-size:12px;font-weight:600;border:1px solid var(--line);cursor:help}
+.qp.yes{color:var(--green);background:color-mix(in srgb,var(--green) 11%,var(--bg));border-color:color-mix(in srgb,var(--green) 40%,var(--line))}
+.qp.no{color:var(--red);background:color-mix(in srgb,var(--red) 11%,var(--bg));border-color:color-mix(in srgb,var(--red) 40%,var(--line))}
+.qp.unk{color:var(--amb);background:color-mix(in srgb,var(--amb) 11%,var(--bg));border-color:color-mix(in srgb,var(--amb) 40%,var(--line))}
+.qp-q{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}
+.qp:focus{outline:2px solid var(--pri);outline-offset:2px}
+.qp:focus .qp-q{position:static;width:auto;height:auto;margin:0;overflow:visible;clip:auto;white-space:normal}
 .tgt{margin-bottom:8px}
 .tgt:last-child{margin-bottom:0}
 .dif{margin-top:4px;border:1px solid var(--line);border-radius:7px;overflow:hidden;font:12px/1.45 var(--orca-font-mono,ui-monospace,Menlo,monospace)}

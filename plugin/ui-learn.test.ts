@@ -184,6 +184,23 @@ const makeDay = (overrides: Record<string, unknown> = {}) => ({
 
 const countButtons = (html: string, attr: string) => (html.match(new RegExp(attr, 'g')) || []).length;
 
+function fireClick(listeners: { get(type: string): FakeListener[] }, event: FakeEvent) {
+  for (const fn of listeners.get('click')) fn(event);
+}
+
+const makeWaitingDay = () => makeDay({
+  day: '2026-12-26',
+  count: 4,
+  waiting: 4,
+  recommendedCount: 0,
+  lines: [
+    { ...makeDay().lines[0], number: 1, title: 'Alpha one', targets: [{ target: 'groups/alpha/guide.md', group: 'alpha', before: '', text: '- A1' }] },
+    { ...makeDay().lines[0], number: 2, title: 'Beta one', targets: [{ target: 'groups/beta/guide.md', group: 'beta', before: '', text: '- B1' }] },
+    { ...makeDay().lines[0], number: 3, title: 'Alpha two', targets: [{ target: 'groups/alpha/guide.md', group: 'alpha', before: '', text: '- A2' }] },
+    { ...makeDay().lines[1], number: 4, title: 'Chung one' },
+  ],
+});
+
 test('sidebar Học tab shows badge when totalWaiting > 0 and hides at 0', async () => {
   const { B, el } = loadSidebar();
   await B.ready;
@@ -228,11 +245,10 @@ test('sidebar Học tab handles neverRun, 30-day cap with Xem thêm, no chưa du
   assert.ok(dayHtml.includes('Xem thêm (5)'));
   assert.equal(dayHtml.includes('chưa duyệt'), false);
 
-  const click = listeners.get('click')[0];
-  click({ target: { closest: () => ({ dataset: { learnMoreDays: '1' } }) } });
+  fireClick(listeners, { target: { closest: () => ({ dataset: { learnMoreDays: '1' } }) } });
   assert.equal(countButtons(B.sidebarHtml(), 'data-learn-day='), 35);
 
-  click({ target: { closest: () => ({ dataset: { lmode: 'files' } }) } });
+  fireClick(listeners, { target: { closest: () => ({ dataset: { lmode: 'files' } }) } });
   const fileHtml = B.sidebarHtml();
   assert.equal(fileHtml.includes('chưa duyệt'), false);
   assert.equal(/<script>/i.test(fileHtml), false);
@@ -266,7 +282,7 @@ test('sidebar Học tab searches via worker learnSearch and opens via openLearn'
   await B.refresh(true);
   assert.ok(calls.some(c => c.name === 'learnSearch' && c.input.q === 'health'));
 
-  listeners.get('click')[0]({ target: { closest: () => ({ dataset: { learnDay: '2026-12-25' } }) } });
+  fireClick(listeners, { target: { closest: () => ({ dataset: { learnDay: '2026-12-25' } }) } });
   assert.ok(calls.some(c => c.name === 'openLearn' && c.input.mode === 'day' && c.input.key === '2026-12-25'));
 });
 
@@ -432,10 +448,9 @@ test('reader preserves scrollTop after Nhận, Bỏ, and Làm theo gợi ý', as
   await B.ready;
   await B.openLearn('day', '2026-12-25');
 
-  const click = listeners.get('click')[0];
   const fireBtn = async (dataset: Record<string, string>) => {
     el('#rmain').scrollTop = 345;
-    click({ target: { closest: () => ({ dataset, matches: () => false }) } });
+    fireClick(listeners, { target: { closest: () => ({ dataset, matches: () => false }) } });
     await new Promise(r => setImmediate(r));
     await new Promise(r => setImmediate(r));
     assert.equal(el('#rmain').scrollTop, 345);
@@ -457,13 +472,252 @@ test('day view groups headings with Chung cho mọi repo last and keeps stored n
     ],
   }), { expanded: new Set(), busy: false });
 
-  const idxAlpha = html.indexOf('>Alpha<');
-  const idxBeta = html.indexOf('>Beta<');
-  const idxMe = html.indexOf('Chung cho mọi repo');
+  const idxAlpha = html.indexOf('<h3>Alpha</h3>');
+  const idxBeta = html.indexOf('<h3>Beta</h3>');
+  const idxMe = html.indexOf('<h3>Chung cho mọi repo</h3>');
   assert.ok(idxAlpha > 0 && idxBeta > idxAlpha && idxMe > idxBeta);
   assert.ok(html.includes('#1'));
   assert.ok(html.includes('#2'));
   assert.ok(html.includes('#3'));
+});
+
+test('learn-reader day cards show 4-question chips with full-question tooltips', async () => {
+  const { B } = loadReader();
+  await B.ready;
+  const base = makeDay().lines[0];
+  const html = B.learnDayHtml(makeDay({
+    count: 1,
+    waiting: 1,
+    recommendedCount: 0,
+    lines: [{ ...base, answers: ['yes', 'no', 'unknown', 'yes'] }],
+  }), { expanded: new Set(), busy: false });
+
+  assert.equal(countButtons(html, 'class="qp '), 4);
+  assert.equal(countButtons(html, 'class="qp yes"'), 2);
+  assert.equal(countButtons(html, 'class="qp no"'), 1);
+  assert.equal(countButtons(html, 'class="qp unk"'), 1);
+  assert.ok(html.includes('✓ 1. Bằng chứng'));
+  assert.ok(html.includes('✗ 2. Lâu dài'));
+  assert.ok(html.includes('? 3. Cần sửa'));
+  assert.ok(html.includes('✓ 4. Hiệu quả'));
+  assert.ok(html.includes('title="Lời bạn nói có ủng hộ thay đổi này không?"'));
+  assert.ok(html.includes('title="Có áp dụng vượt ra ngoài tác vụ hiện tại không?"'));
+  assert.ok(html.includes('title="Có thật sự cần sửa hướng dẫn (chưa trùng/chưa có guard) không?"'));
+  assert.ok(html.includes('title="Thay đổi này có cải thiện hành vi sau này không?"'));
+  assert.equal(countButtons(html, 'tabindex="0"'), 4);
+  assert.ok(html.includes('<span class="qp yes" tabindex="0" title="Lời bạn nói có ủng hộ thay đổi này không?">✓ 1. Bằng chứng<span class="qp-q">Lời bạn nói có ủng hộ thay đổi này không?</span></span>'));
+  assert.ok(html.includes('<span class="qp-q">Có áp dụng vượt ra ngoài tác vụ hiện tại không?</span>'));
+  assert.ok(html.includes('<span class="qp-q">Có thật sự cần sửa hướng dẫn (chưa trùng/chưa có guard) không?</span>'));
+  assert.ok(html.includes('<span class="qp-q">Thay đổi này có cải thiện hành vi sau này không?</span>'));
+  assert.equal(html.includes('yes / no'), false);
+
+  const partial = B.learnDayHtml(makeDay({
+    count: 1,
+    waiting: 1,
+    recommendedCount: 0,
+    lines: [{ ...base, answers: ['yes', 'no'] }],
+  }), { expanded: new Set(), busy: false });
+  assert.equal(countButtons(partial, 'class="qp '), 0);
+  assert.equal(partial.includes('q-pills'), false);
+  assert.equal(partial.includes('4 câu hỏi'), false);
+});
+
+test('learn-reader focused question chips reveal the full question visibly', () => {
+  const readerCss = readFileSync(new URL('./ui/reader.css', import.meta.url), 'utf8');
+  const focusRule = /\.qp:focus \.qp-q\{([^}]*)\}/.exec(readerCss);
+  assert.ok(focusRule, 'focus rule for .qp-q exists');
+  assert.match(focusRule[1], /position:static/);
+  assert.match(focusRule[1], /width:auto/);
+  assert.match(focusRule[1], /height:auto/);
+  assert.match(focusRule[1], /overflow:visible/);
+  assert.match(focusRule[1], /clip:auto/);
+  assert.match(focusRule[1], /white-space:normal/);
+  assert.match(readerCss, /\.qp:focus\{[^}]*outline:/);
+});
+
+test('learn-reader day view renders sticky group headers, counts, and the group filter bar', async () => {
+  const { B } = loadReader();
+  await B.ready;
+  const html = B.learnDayHtml(makeWaitingDay(), { expanded: new Set(), busy: false });
+
+  assert.equal(countButtons(html, '<section class="grp-3b"'), 3);
+  assert.ok(html.includes('<div class="grp-3b-h"><span class="grp-dot"></span><h3>Alpha</h3><span class="tag wait">2 chờ</span></div>'));
+  assert.ok(html.includes('<div class="grp-3b-h"><span class="grp-dot"></span><h3>Beta</h3><span class="tag wait">1 chờ</span></div>'));
+  assert.ok(html.includes('<div class="grp-3b-h"><span class="grp-dot"></span><h3>Chung cho mọi repo</h3><span class="tag wait">1 chờ</span></div>'));
+
+  const idxAlpha = html.indexOf('<h3>Alpha</h3>');
+  const idxBeta = html.indexOf('<h3>Beta</h3>');
+  const idxMe = html.indexOf('<h3>Chung cho mọi repo</h3>');
+  assert.ok(idxAlpha > 0 && idxBeta > idxAlpha && idxMe > idxBeta);
+
+  assert.ok(html.includes('<div class="jump-bar"><button class="jp" data-learn-filter="__all__" aria-pressed="true">Tất cả (4)</button>'));
+  assert.equal(countButtons(html, 'data-learn-filter="'), 4);
+  assert.equal(countButtons(html, 'aria-pressed="true"'), 1);
+  assert.ok(html.includes(`data-learn-filter="alpha"${B.hs('alpha')} aria-pressed="false"`));
+  assert.ok(html.includes('<span class="grp-dot"></span>Alpha (2)</button>'));
+  assert.ok(html.includes('<span class="grp-dot"></span>Beta (1)</button>'));
+  assert.ok(html.includes('<span class="grp-dot"></span>Chung cho mọi repo (1)</button>'));
+  assert.ok(html.indexOf('<div class="jump-bar">') < html.indexOf('<section class="grp-3b"'));
+});
+
+test('learn-reader group filter click shows only that group and resets on day change or missing group', async () => {
+  const makeAlpha = (number: number, title: string) => ({
+    ...makeDay().lines[0],
+    number,
+    title,
+    targets: [{ target: 'groups/alpha/guide.md', group: 'alpha', before: '', text: '- A' }],
+  });
+  const beta = { ...makeDay().lines[0], number: 2, title: 'Beta one', targets: [{ target: 'groups/beta/guide.md', group: 'beta', before: '', text: '- B' }] };
+  const me = { ...makeDay().lines[1], number: 4, title: 'Chung one' };
+  const make = (d: string, lines: unknown[]) => makeDay({ day: d, count: lines.length, waiting: lines.length, recommendedCount: 0, lines });
+  const d1 = make('2026-12-26', [makeAlpha(1, 'Alpha one'), beta, makeAlpha(3, 'Alpha two'), me]);
+  const d2 = make('2026-12-27', [makeAlpha(1, 'Alpha one'), beta, makeAlpha(3, 'Alpha two'), me]);
+  const d2NoBeta = make('2026-12-27', [makeAlpha(1, 'Alpha one'), makeAlpha(3, 'Alpha two'), me]);
+  let current = d1;
+  const { B, el, listeners } = loadReader(async (name) => {
+    if (name === 'files') return { files: [] };
+    if (name === 'currentView') return null;
+    if (name === 'currentFile') return { path: '' };
+    if (name === 'learnDay') return current;
+    return {};
+  });
+  await B.ready;
+  await B.openLearn('day', d1.day);
+
+  const clickFilter = (key: string) => {
+    const pill = { dataset: { learnFilter: key }, matches: () => false };
+    fireClick(listeners, { target: { closest: (selector?: string) => (selector === '[data-learn-filter]' ? pill : null) } });
+  };
+
+  clickFilter('beta');
+  const betaHtml = el('#rmain').innerHTML;
+  assert.equal(countButtons(betaHtml, '<section class="grp-3b"'), 1);
+  assert.ok(betaHtml.includes('<h3>Beta</h3>'));
+  assert.equal(betaHtml.includes('<h3>Alpha</h3>'), false);
+  assert.equal(betaHtml.includes('<h3>Chung cho mọi repo</h3>'), false);
+  assert.ok(betaHtml.includes('Beta one'));
+  assert.equal(betaHtml.includes('Alpha one'), false);
+  assert.equal(betaHtml.includes('Chung one'), false);
+  assert.equal(countButtons(betaHtml, 'aria-pressed="true"'), 1);
+  assert.ok(betaHtml.includes(`data-learn-filter="beta"${B.hs('beta')} aria-pressed="true"`));
+
+  clickFilter('__all__');
+  const allHtml = el('#rmain').innerHTML;
+  assert.equal(countButtons(allHtml, '<section class="grp-3b"'), 3);
+  assert.ok(allHtml.includes('<h3>Alpha</h3>'));
+  assert.ok(allHtml.includes('<h3>Beta</h3>'));
+  assert.ok(allHtml.includes('<h3>Chung cho mọi repo</h3>'));
+  assert.ok(allHtml.includes('data-learn-filter="__all__" aria-pressed="true"'));
+
+  clickFilter('beta');
+  assert.equal(countButtons(el('#rmain').innerHTML, '<section class="grp-3b"'), 1);
+  current = d2;
+  await B.openLearn('day', d2.day);
+  const resetHtml = el('#rmain').innerHTML;
+  assert.equal(countButtons(resetHtml, '<section class="grp-3b"'), 3);
+  assert.ok(resetHtml.includes('data-learn-filter="__all__" aria-pressed="true"'));
+
+  clickFilter('beta');
+  current = d2NoBeta;
+  await B.openLearn('day', d2.day);
+  const fallbackHtml = el('#rmain').innerHTML;
+  assert.equal(countButtons(fallbackHtml, '<section class="grp-3b"'), 2);
+  assert.ok(fallbackHtml.includes('<h3>Alpha</h3>'));
+  assert.equal(fallbackHtml.includes('<h3>Beta</h3>'), false);
+  assert.ok(fallbackHtml.includes('data-learn-filter="__all__" aria-pressed="true"'));
+});
+
+test('learn-reader day-wide recs label states it covers the whole day while a group filter is active', async () => {
+  const alpha = { ...makeDay().lines[0], number: 1, title: 'Alpha one', targets: [{ target: 'groups/alpha/guide.md', group: 'alpha', before: '', text: '- A' }] };
+  const beta = { ...makeDay().lines[0], number: 2, title: 'Beta one', targets: [{ target: 'groups/beta/guide.md', group: 'beta', before: '', text: '- B' }] };
+  const day = makeDay({ count: 2, waiting: 2, recommendedCount: 1, lines: [alpha, beta] });
+  const { B, el, listeners } = loadReader(async (name) => {
+    if (name === 'files') return { files: [] };
+    if (name === 'currentView') return null;
+    if (name === 'currentFile') return { path: '' };
+    if (name === 'learnDay') return day;
+    return {};
+  });
+  await B.ready;
+  await B.openLearn('day', day.day);
+
+  const clickFilter = (key: string) => {
+    const pill = { dataset: { learnFilter: key }, matches: () => false };
+    fireClick(listeners, { target: { closest: (selector?: string) => (selector === '[data-learn-filter]' ? pill : null) } });
+  };
+
+  const allHtml = el('#rmain').innerHTML;
+  assert.ok(allHtml.includes('Làm theo gợi ý (1)'));
+  assert.equal(allHtml.includes('cả ngày'), false);
+  assert.equal(countButtons(allHtml, 'data-learn-recs="2026-12-25"'), 1);
+
+  clickFilter('alpha');
+  const filteredHtml = el('#rmain').innerHTML;
+  assert.ok(filteredHtml.includes('Làm theo gợi ý cả ngày (1)'));
+  assert.ok(filteredHtml.includes('title="Áp dụng 1 gợi ý trong cả ngày, kể cả nhóm đang ẩn"'));
+  assert.equal(countButtons(filteredHtml, 'data-learn-recs="2026-12-25"'), 1);
+  assert.equal(filteredHtml.includes('Làm theo gợi ý (1)'), false);
+
+  clickFilter('__all__');
+  assert.ok(el('#rmain').innerHTML.includes('Làm theo gợi ý (1)'));
+});
+
+test('learn-reader filters a real group named all separately from the all-groups pill', async () => {
+  const allGroup = { ...makeDay().lines[0], number: 1, title: 'All one', targets: [{ target: 'groups/all/guide.md', group: 'all', before: '', text: '- ALL' }] };
+  const beta = { ...makeDay().lines[0], number: 2, title: 'Beta one', targets: [{ target: 'groups/beta/guide.md', group: 'beta', before: '', text: '- B' }] };
+  const day = makeDay({ count: 2, waiting: 2, recommendedCount: 0, lines: [allGroup, beta] });
+  const { B, el, listeners } = loadReader(async (name) => {
+    if (name === 'files') return { files: [] };
+    if (name === 'currentView') return null;
+    if (name === 'currentFile') return { path: '' };
+    if (name === 'learnDay') return day;
+    return {};
+  });
+  await B.ready;
+  await B.openLearn('day', day.day);
+
+  const clickFilter = (key: string) => {
+    const pill = { dataset: { learnFilter: key }, matches: () => false };
+    fireClick(listeners, { target: { closest: (selector?: string) => (selector === '[data-learn-filter]' ? pill : null) } });
+  };
+
+  clickFilter('all');
+  const allGroupHtml = el('#rmain').innerHTML;
+  assert.equal(countButtons(allGroupHtml, '<section class="grp-3b"'), 1);
+  assert.ok(allGroupHtml.includes('<h3>All</h3>'));
+  assert.equal(allGroupHtml.includes('<h3>Beta</h3>'), false);
+  assert.match(allGroupHtml, /data-learn-filter="all"[^>]*aria-pressed="true"/);
+  assert.match(allGroupHtml, /data-learn-filter="__all__" aria-pressed="false"/);
+
+  clickFilter('__all__');
+  const everyHtml = el('#rmain').innerHTML;
+  assert.equal(countButtons(everyHtml, '<section class="grp-3b"'), 2);
+  assert.ok(everyHtml.includes('<h3>All</h3>'));
+  assert.ok(everyHtml.includes('<h3>Beta</h3>'));
+  assert.match(everyHtml, /data-learn-filter="__all__" aria-pressed="true"/);
+});
+
+test('learn-reader filter click restores focus to the selected pill', async () => {
+  const day = makeWaitingDay();
+  const { B, document, listeners } = loadReader(async (name) => {
+    if (name === 'files') return { files: [] };
+    if (name === 'currentView') return null;
+    if (name === 'currentFile') return { path: '' };
+    if (name === 'learnDay') return day;
+    return {};
+  });
+  await B.ready;
+  await B.openLearn('day', day.day);
+
+  const focused: string[] = [];
+  (document as any).querySelectorAll = () => [
+    { dataset: { learnFilter: 'alpha' }, focus: () => focused.push('alpha') },
+    { dataset: { learnFilter: 'beta' }, focus: () => focused.push('beta') },
+    { dataset: { learnFilter: '__all__' }, focus: () => focused.push('__all__') },
+  ];
+  const pill = { dataset: { learnFilter: 'beta' }, matches: () => false };
+  fireClick(listeners, { target: { closest: (selector?: string) => (selector === '[data-learn-filter]' ? pill : null) } });
+  assert.deepEqual(focused, ['beta']);
 });
 
 test('sidebar and reader CSS keep day label left-aligned and header status tag vertically centered', () => {
@@ -476,6 +730,34 @@ test('sidebar and reader CSS keep day label left-aligned and header status tag v
   assert.match(readerCss, /\.lh h1\{[^}]*line-height:1\.25/);
   assert.match(readerCss, /\.lh \.tag\{[^}]*line-height:1\.25/);
   assert.match(readerCss, /\.tag\.wait\{[^}]*margin-bottom:0/);
+});
+
+test('reader CSS styles sticky group headers, filter pills, chips, and 4A card typography', () => {
+  const readerCss = readFileSync(new URL('./ui/reader.css', import.meta.url), 'utf8');
+  assert.match(readerCss, /\.jump-bar\{[^}]*display:flex/);
+  assert.match(readerCss, /\.jp\{[^}]*background:var\(--card\)/);
+  assert.match(readerCss, /\.jp:hover\{[^}]*background:var\(--hov\)/);
+  assert.match(readerCss, /\.jp\[aria-pressed=true\]\{[^}]*background:var\(--pri\)/);
+  assert.match(readerCss, /\.grp-dot\{[^}]*border-radius:50%/);
+  assert.match(readerCss, /\.grp-3b\{[^}]*--gcol:hsl\(var\(--h,239\) 65% 52%\)/);
+  assert.match(readerCss, /\.grp-3b \+ \.grp-3b\{[^}]*border-top:2px solid var\(--line\)/);
+  assert.match(readerCss, /\.grp-3b-h\{[^}]*position:sticky[^}]*top:0/);
+  assert.match(readerCss, /\.grp-3b-h\{[^}]*backdrop-filter:blur\(6px\)/);
+  assert.match(readerCss, /\.grp-3b-h h3\{[^}]*margin:0/);
+  assert.equal(readerCss.includes('.lgrp'), false);
+  assert.match(readerCss, /\.kv\{[^}]*grid-template-columns:86px minmax\(0,1fr\)/);
+  assert.match(readerCss, /\.kv\{[^}]*gap:10px 14px/);
+  assert.match(readerCss, /\.kv\{[^}]*line-height:1\.6/);
+  assert.match(readerCss, /\.kv dt\{[^}]*text-transform:uppercase/);
+  assert.match(readerCss, /\.kv \.ctx-text\{color:var\(--soft\)\}/);
+  assert.match(readerCss, /\.kv \.quote\{[^}]*font-style:italic/);
+  assert.match(readerCss, /\.kv \.quote\{[^}]*border-left:2px solid color-mix\(in srgb,var\(--pri\) 55%,var\(--line\)\)/);
+  assert.match(readerCss, /\.kv \.sep\{[^}]*grid-column:1 \/ -1/);
+  assert.match(readerCss, /\.kv \.rule-text\{[^}]*font-weight:560/);
+  assert.match(readerCss, /\.qp\{[^}]*cursor:help/);
+  assert.match(readerCss, /\.qp-q\{[^}]*position:absolute/);
+  assert.match(readerCss, /\.qp-q\{[^}]*overflow:hidden/);
+  assert.match(readerCss, /\.qp-q\{[^}]*white-space:nowrap/);
 });
 
 test('file view shows day per row and clicking a waiting line opens its day', async () => {
@@ -503,7 +785,7 @@ test('file view shows day per row and clicking a waiting line opens its day', as
   assert.ok(html.includes('25/12/2026'));
   assert.ok(html.includes('data-learn-open-day="2026-12-25"'));
 
-  listeners.get('click')[0]({ target: { closest: () => ({ dataset: { learnOpenDay: '2026-12-25' }, matches: () => false }) } });
+  fireClick(listeners, { target: { closest: () => ({ dataset: { learnOpenDay: '2026-12-25' }, matches: () => false }) } });
   await new Promise(r => setImmediate(r));
   await new Promise(r => setImmediate(r));
   assert.ok(el('#rlabel').textContent.includes('25/12/2026'));
@@ -530,6 +812,6 @@ test('sidebar hides group filter #sg in Theo ngày unless search is active, and 
   assert.equal(el('#sg').hidden, false);
 
   listeners.get('input')[0]({ target: { id: 'sq', value: '' } });
-  listeners.get('click')[0]({ target: { closest: () => ({ dataset: { lmode: 'files' } }) } });
+  fireClick(listeners, { target: { closest: () => ({ dataset: { lmode: 'files' } }) } });
   assert.equal(el('#sg').hidden, false);
 });
