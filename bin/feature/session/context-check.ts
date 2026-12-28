@@ -95,7 +95,7 @@ function collect(h: Record<string, unknown>, out: string[]) {
   for (const l of buf.toString('utf8').split('\n').reverse()) {
     let parsed: unknown; try { parsed = JSON.parse(l); } catch { continue; }
     if (!isRecord(parsed)) continue;
-    if (parsed.subtype === 'compact_boundary') return warn(Number(isRecord(parsed.compactMetadata) ? parsed.compactMetadata.postTokens : 0) || 0);
+    if (parsed.subtype === 'compact_boundary') return warn(Number(isRecord(parsed.compactMetadata) ? parsed.compactMetadata.postTokens : 0) || 0, 'assistant');
     const u = parsed.type === 'assistant' && !parsed.isSidechain && isRecord(parsed.message) && isRecord(parsed.message.usage) ? parsed.message.usage : null;
     const t = u
       ? (Number(u.input_tokens) || 0) + (Number(u.cache_read_input_tokens) || 0) + (Number(u.cache_creation_input_tokens) || 0)

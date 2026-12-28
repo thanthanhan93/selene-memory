@@ -600,4 +600,14 @@ test('context-check: env overrides follow per-CLI > generic > default precedence
   assert.equal(run({ hook_event_name: 'opencode', tokens: 149999 }, { BANK_CTX_WARN_RATIO: '0.5' }), '', 'warn_ratio 0.5 sets opencode ordinary warn to 150k');
   assert.match(JSON.parse(run({ hook_event_name: 'opencode', tokens: 150000 }, { BANK_CTX_WARN_RATIO: '0.5' })).hookSpecificOutput.additionalContext, /Context 150k tokens/);
   assert.equal(run({ hook_event_name: 'opencode', tokens: 149999 }, { BANK_CTX_WARN_RATIO: '0.5', BANK_CTX_WARN_TOKENS: '120000' }).length > 0, true, 'BANK_CTX_WARN_TOKENS overrides computed ratio');
+  const fCb = join(tmp(), 'cb.jsonl');
+  writeFileSync(fCb, JSON.stringify({ type: 'system', subtype: 'compact_boundary', compactMetadata: { postTokens: 150000 } }) + '\n');
+  assert.equal(run({ hook_event_name: 'UserPromptSubmit', transcript_path: fCb }, { BANK_CTX_LEAD_HANDOFF_TOKENS: '100000', BANK_CTX_LEAD_HANDOFF_TOKENS_CLAUDE: '150000' }, true).includes('HANDOFF REQUIRED'), true, 'compact_boundary resolves claude when h.cli is absent');
+  assert.equal(run({ hook_event_name: 'UserPromptSubmit', transcript_path: fCb }, { BANK_CTX_LEAD_HANDOFF_TOKENS: '100000', BANK_CTX_LEAD_HANDOFF_TOKENS_CLAUDE: '150001' }, true), '', 'compact_boundary stays silent below BANK_CTX_LEAD_HANDOFF_TOKENS_CLAUDE');
+  assert.equal(run({ hook_event_name: 'opencode', tokens: 199999 }, { BANK_CTX_LEAD_HANDOFF_TOKENS: '200000', BANK_CTX_LEAD_HANDOFF_TOKENS_OPENCODE: '0' }, true), '', 'zero per-CLI env falls through to generic lead env');
+  assert.match(JSON.parse(run({ hook_event_name: 'opencode', tokens: 200000 }, { BANK_CTX_LEAD_HANDOFF_TOKENS: '200000', BANK_CTX_LEAD_HANDOFF_TOKENS_OPENCODE: '0' }, true)).hookSpecificOutput.additionalContext, /HANDOFF REQUIRED/);
+  assert.equal(run({ hook_event_name: 'UserPromptSubmit', cli: 'claude', tokens: 186999 }, { BANK_CTX_WARN_TOKENS: 'abc' }), '', 'non-numeric BANK_CTX_WARN_TOKENS falls through to default');
+  assert.match(JSON.parse(run({ hook_event_name: 'UserPromptSubmit', cli: 'claude', tokens: 187000 }, { BANK_CTX_WARN_TOKENS: 'abc' })).hookSpecificOutput.additionalContext, /Context 187k tokens/);
+  assert.equal(run({ hook_event_name: 'UserPromptSubmit', cli: 'claude', tokens: 186999 }, { BANK_CTX_WARN_RATIO: '-1' }), '', 'negative BANK_CTX_WARN_RATIO falls through to default');
+  assert.match(JSON.parse(run({ hook_event_name: 'UserPromptSubmit', cli: 'claude', tokens: 187000 }, { BANK_CTX_WARN_RATIO: '-1' })).hookSpecificOutput.additionalContext, /Context 187k tokens/);
 });
