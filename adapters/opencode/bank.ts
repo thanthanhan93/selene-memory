@@ -34,18 +34,26 @@ const adapterCfg = (): AdapterCfg | null => {
     if (typeof adapter.default !== 'number') throw new Error('missing adapter_ms');
     const roleWait = asRecord(t.role_map_wait_ms);
     const roleWaitMs = typeof roleWait.default === 'number' ? roleWait.default : 0;
-    const leadTokens = asRecord(asRecord(file.context).lead_handoff_tokens).default;
-    return (cachedCfg = { adapterMs: adapter.default, roleWaitMs, leadTokens: typeof leadTokens === 'number' ? leadTokens : undefined });
+    const ctxCfg = asRecord(file.context);
+    const ocLeadTokens = asRecord(ctxCfg.lead_handoff_tokens_opencode).default;
+    const fallbackLeadTokens = asRecord(ctxCfg.lead_handoff_tokens).default;
+    const leadTokens = typeof ocLeadTokens === 'number' ? ocLeadTokens : (typeof fallbackLeadTokens === 'number' ? fallbackLeadTokens : undefined);
+    return (cachedCfg = { adapterMs: adapter.default, roleWaitMs, leadTokens });
   } catch (e) {
     console.error('bank: config:', errorMessage(e));
     return (cachedCfg = null);
   }
 };
 const adapterMs = (): number | null => adapterCfg()?.adapterMs ?? null;
-const leadTokenLimit = (): number | undefined => {
-  const n = Number(process.env.BANK_CTX_LEAD_HANDOFF_TOKENS);
-  return Number.isInteger(n) && n > 0 ? n : adapterCfg()?.leadTokens;
+const positiveInt = (v: string | undefined): number | undefined => {
+  if (v === undefined || v === '') return undefined;
+  const n = Number(v);
+  return Number.isInteger(n) && n > 0 ? n : undefined;
 };
+const leadTokenLimit = (): number | undefined =>
+  positiveInt(process.env.BANK_CTX_LEAD_HANDOFF_TOKENS_OPENCODE)
+  ?? positiveInt(process.env.BANK_CTX_LEAD_HANDOFF_TOKENS)
+  ?? adapterCfg()?.leadTokens;
 
 const dispatched = () => process.env.BANK_DISPATCH === '1';
 const isServer = () => process.argv.includes('serve');
@@ -395,7 +403,7 @@ async function claimLeadWarning(W: World, sid: string, s: SessionState) {
   const limit = leadTokenLimit();
   if (s.child || W.warned.has(sid) || typeof tokens !== 'number' || typeof limit !== 'number' || !(tokens >= limit)) return undefined;
   W.warned.add(sid);
-  const { context } = verdictOf(await W.bank(sid, s.dir, { hook_event_name: 'PostToolUse', session_id: sid, cwd: s.dir, tokens }, 'context-check'));
+  const { context } = verdictOf(await W.bank(sid, s.dir, { hook_event_name: 'PostToolUse', cli: 'opencode', session_id: sid, cwd: s.dir, tokens }, 'context-check'));
   if (!context) W.warned.delete(sid);
   return context;
 }

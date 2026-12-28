@@ -195,14 +195,18 @@ Every Markdown page under `groups/<group>/howto/` must be named, and every named
 
 | Input | Condition | Observable result | On failure |
 |---|---|---|---|
-| non-lead main session | context tokens at or over `context.warn_tokens` (default 200000) | warning `Context <N>k tokens. Write bank log, then ask user to run /handoff and /compact.`; `opencode` output is prefixed `context-check: ` | - |
-| lead | role entry, session role or kickoff prompt (`/lead ...` or `Read .../prompts/commands/lead/SKILL.md ...`) | handoff message at or over `context.lead_handoff_tokens` (default 220000): `Context <N>k tokens, past the lead limit. HANDOFF REQUIRED. ...`; the kickoff prompt marks the session lead and writes a role entry for a valid handle | - |
+| non-lead main session | context tokens at or over `Math.round(leadLimit * context.warn_ratio)` (default `warn_ratio` 0.85 -> 187k for `claude`/`agy`/`fallback`, 255k for `opencode`), or `BANK_CTX_WARN_TOKENS` when set | warning `Context <N>k tokens. Write bank log, then ask user to run /handoff and /compact.`; `opencode` output is prefixed `context-check: ` | - |
+| lead | role entry, session role or kickoff prompt (`/lead ...` or `Read .../prompts/commands/lead/SKILL.md ...`) | handoff message at or over the CLI's `lead_handoff_tokens` (`claude` 220000, `agy` 220000, `opencode` 300000, `fallback` 220000): `Context <N>k tokens, past the lead limit. HANDOFF REQUIRED. ...`; the kickoff prompt marks the session lead and writes a role entry for a valid handle | - |
 | worker role | worker role entry or worker bot directory | skipped, no output | - |
 | turn nudge | every `context.turn_nudge_turns` (default 10) `UserPromptSubmit`/`opencode` turns with no log under the project's `log/` newer than session start | nudge to write the bank log | - |
 | `Stop` / `PostToolUse` / `opencode` | over the session's threshold | warns (or `Stop` blocks for a lead; `opencode` still counts the turn) once per session; non-lead `Stop` requires `stop_hook_active`; lead `PostToolUse` skips `agent_id` subagent calls | repeats are silent until `PreCompact` |
 | `PreCompact` | normal | prints the plain-text summary instruction on stdout and resets the session's Stop/PostToolUse/opencode warning markers and transcript cutoff | - |
 | transcript | Claude assistant `message.usage` or `compact_boundary` `postTokens`; agy `PLANNER_RESPONSE` `input_tokens` + `cache_read_tokens`; records older than the last `PreCompact` (`timestamp`/`created_at`) ignored | warning size read from the record | - |
 | stdin / transcript | invalid JSON or non-object input, missing or unreadable transcript | prints nothing, exit 0 | - |
+
+CLI detection checks explicit `cli` (`opencode`, `claude`, `agy`), then `hook_event_name === 'opencode'`, then transcript record type (`PLANNER_RESPONSE` for `agy`, `assistant` for `claude`), and otherwise uses `fallback`.
+Lead limit precedence is `BANK_CTX_LEAD_HANDOFF_TOKENS_<CLI>` > `BANK_CTX_LEAD_HANDOFF_TOKENS` > the per-CLI default (`context.lead_handoff_tokens_claude`, `context.lead_handoff_tokens_agy`, `context.lead_handoff_tokens_opencode`, or `context.lead_handoff_tokens` for `fallback`).
+Ordinary session warn threshold uses `BANK_CTX_WARN_TOKENS` when explicitly set, otherwise `Math.round(leadLimit * context.warn_ratio)` (`BANK_CTX_WARN_RATIO`, default `0.85`).
 
 ### 10. Guards
 
