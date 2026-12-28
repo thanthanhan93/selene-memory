@@ -218,7 +218,7 @@
 
   /**
    * @param {import('../protocol.ts').LearnDayResponse | null} data
-   * @param {{ expanded?: Set<string>, busy?: boolean, neverRun?: boolean }} [opts]
+   * @param {{ expanded?: Set<string>, busy?: boolean, neverRun?: boolean, resetFilter?: boolean }} [opts]
    */
   B.learnDayHtml = (data, opts = {}) => {
     const expanded = opts.expanded && typeof opts.expanded.has === 'function' ? opts.expanded : new Set();
@@ -226,7 +226,7 @@
     if (opts.neverRun || !data) {
       return '<div class="lin"><div class="big"><b>Chưa có lần học nào</b>Khi có đề xuất học mới, danh sách sẽ hiện ở đây.</div></div>';
     }
-    if (data.day !== filterDay) {
+    if (opts.resetFilter || data.day !== filterDay) {
       filterDay = data.day;
       filter = ALL_FILTER;
     }

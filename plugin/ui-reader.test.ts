@@ -54,7 +54,7 @@ function makeDom() {
   return { document, el, back, fwd, rmodeButtons, clickListeners };
 }
 
-function loadReader(docs: Record<string, object> = {}, requestImpl?: (name: string, input: JsonObject) => unknown) {
+function loadReader(docs: Record<string, object> = {}, requestImpl?: (name: string, input: JsonObject) => unknown, extraContext: Record<string, unknown> = {}) {
   const { document, el, back, fwd, rmodeButtons, clickListeners } = makeDom();
   const pluginListeners = new Map<string, PluginListener>();
   let storageListener: ((e: { key: string }) => void) | null = null;
@@ -86,14 +86,14 @@ function loadReader(docs: Record<string, object> = {}, requestImpl?: (name: stri
     },
   };
   const window = { orca, setTimeout: () => 0, clearTimeout: () => {} };
-  const context = vm.createContext({ window, document, setTimeout: window.setTimeout, clearTimeout: window.clearTimeout });
+  const context = vm.createContext({ window, document, setTimeout: window.setTimeout, clearTimeout: window.clearTimeout, ...extraContext });
   for (const name of ['base.js', 'state.js', 'theme.js', 'markdown.js', 'learn-reader.js', 'reader.js']) {
     vm.runInContext(readFileSync(new URL(`./ui/${name}`, import.meta.url), 'utf8'), context, { filename: name });
   }
   const fireClick = (dataset: Record<string, string>) => {
     for (const fn of clickListeners) fn({ target: { closest: () => ({ dataset, matches: () => false }) } });
   };
-  return { B: (window as any).Bank, document, el, back, fwd, rmodeButtons, fireClick, pluginListeners, storageData, triggerStorage: (key: string) => storageListener?.({ key }) };
+  return { B: (window as any).Bank, document, el, back, fwd, rmodeButtons, clickListeners, fireClick, pluginListeners, storageData, triggerStorage: (key: string) => storageListener?.({ key }) };
 }
 
 const DOCS: Record<string, object> = {
@@ -361,4 +361,58 @@ test('reader goBack/goForward syncs sidebar via notifyOnly without duplicate rea
   calls.length = 0;
   await B.goForward();
   assert.ok(calls.some(c => c.name === 'openFile' && c.input.path === 'knowledge/global/note.md' && c.input.notifyOnly === true));
+});
+
+test('reader data-copy-code copies text when clipboard exists and toasts error when unavailable', async () => {
+  const copied: string[] = [];
+  const withClip = loadReader(DOCS, undefined, { navigator: { clipboard: { writeText: async (text: string) => { copied.push(text); } } } });
+  await withClip.B.ready;
+  const btn = {
+    textContent: 'Chép',
+    dataset: { copyCode: '1' },
+    matches: () => false,
+    closest: (sel: string) => (sel === '.code-wrap' ? { querySelector: (s: string) => (s === 'code' ? { textContent: 'npm test' } : null) } : null),
+  };
+  for (const fn of withClip.clickListeners) fn({ target: { closest: () => btn } });
+  await new Promise(r => setImmediate(r));
+  assert.deepEqual(copied, ['npm test']);
+  assert.equal(btn.textContent, 'Đã chép');
+
+  const noClip = loadReader(DOCS, undefined, { navigator: {} });
+  await noClip.B.ready;
+  const toasts: string[] = [];
+  noClip.B.toast = (msg: string) => { toasts.push(msg); };
+  const btnNoClip = {
+    textContent: 'Chép',
+    dataset: { copyCode: '1' },
+    matches: () => false,
+    closest: (sel: string) => (sel === '.code-wrap' ? { querySelector: (s: string) => (s === 'code' ? { textContent: 'npm test' } : null) } : null),
+  };
+  for (const fn of noClip.clickListeners) fn({ target: { closest: () => btnNoClip } });
+  await new Promise(r => setImmediate(r));
+  assert.deepEqual(toasts, ['Không chép được']);
+});
+
+test('reader in-Reader data-f and data-learn-open-day clicks sync sidebar with notifyOnly', async () => {
+  const calls: Array<{ name: string; input: JsonObject }> = [];
+  const { B, fireClick } = loadReader(DOCS, (name, input) => {
+    calls.push({ name, input });
+    if (name === 'openFile') return { ok: true, path: input.path, id: 'sync-f', opened: true, message: '' };
+    if (name === 'openLearn') return { ok: true, mode: input.mode, key: input.key, id: 'sync-l', opened: true, message: '' };
+    if (name === 'learnDay') return { day: String(input.day), state: 'empty', count: 0, waiting: 0, failed: 0, recommendedCount: 0, lines: [], unapproved: [] };
+    return undefined;
+  });
+  await B.ready;
+
+  calls.length = 0;
+  fireClick({ f: 'groups/alpha/guide.md' });
+  await new Promise(r => setImmediate(r));
+  await new Promise(r => setImmediate(r));
+  assert.ok(calls.some(c => c.name === 'openFile' && c.input.path === 'groups/alpha/guide.md' && c.input.notifyOnly === true));
+
+  calls.length = 0;
+  fireClick({ learnOpenDay: '2026-12-25' });
+  await new Promise(r => setImmediate(r));
+  await new Promise(r => setImmediate(r));
+  assert.ok(calls.some(c => c.name === 'openLearn' && c.input.mode === 'day' && c.input.key === '2026-12-25' && c.input.notifyOnly === true));
 });

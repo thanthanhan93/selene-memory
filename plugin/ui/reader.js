@@ -27,6 +27,7 @@
   let lqTimer = 0;
   let lqComposing = false;
   let jumpTimer = 0;
+  let resetDayFilter = false;
   const FILE_LIMIT = 10;
   const MORE_LIMIT = 20;
   const GIT_LIMIT = 10;
@@ -147,8 +148,10 @@
     if (currentLearn) {
       if (label) label.textContent = currentLearn.mode === 'day' ? `Học / ${dmy(currentLearn.key)}` : `Học / ${currentLearn.key}`;
       if (main) {
+        const shouldResetFilter = resetDayFilter;
+        resetDayFilter = false;
         main.innerHTML = currentLearn.mode === 'day'
-          ? B.learnDayHtml(currentLearn.data, { expanded: expandedSet, busy: learnBusy })
+          ? B.learnDayHtml(currentLearn.data, { expanded: expandedSet, busy: learnBusy, resetFilter: shouldResetFilter })
           : B.learnFileHtml(currentLearn.data, {
             expanded: expandedSet,
             busy: learnBusy,
@@ -266,7 +269,10 @@
       currentLearn = { mode, key, data };
       if (!keepExpanded) expandedSet = new Set();
       const jumpNum = mode === 'day' && typeof number === 'number' && number > 0 ? number : 0;
-      if (jumpNum) expandedSet.add(`${key}#${jumpNum}`);
+      if (jumpNum) {
+        expandedSet.add(`${key}#${jumpNum}`);
+        resetDayFilter = true;
+      }
       if (mode === 'file') {
         fileStatus = reqStatus;
         fileQ = reqQ;
@@ -622,7 +628,10 @@
       if (openMonths.has(month)) openMonths.delete(month); else openMonths.add(month);
       B.render();
     } else if (b.dataset.learnStatus) handleFileStatus(b.dataset.learnStatus);
-    else if (b.dataset.learnOpenDay) B.openLearn('day', b.dataset.learnOpenDay);
+    else if (b.dataset.learnOpenDay) {
+      const key = b.dataset.learnOpenDay;
+      B.openLearn('day', key).then(ok => { if (ok) syncSidebar(encodeLearn('day', key)); });
+    }
     else if (b.dataset.learnMore) handleMoreLines(b.dataset.learnMore);
     else if (b.dataset.learnMoreCommits) handleMoreCommits(b.dataset.learnMoreCommits);
     else if (b.dataset.rmode) {
@@ -639,9 +648,12 @@
           setTimeout(() => { b.textContent = 'Chép'; }, 1500);
         }).catch(() => B.toast('Không chép được'));
       } else {
-        B.toast('Đã chép');
+        B.toast('Không chép được');
       }
-    } else if (b.dataset.f) B.openFile(b.dataset.f);
+    } else if (b.dataset.f) {
+      const path = b.dataset.f;
+      B.openFile(path).then(ok => { if (ok) syncSidebar(path); });
+    }
     else if (b.matches('a[href^="http"]')) {
       if (B.bridge && B.bridge.shell) { e.preventDefault(); B.bridge.shell.openExternal(b.href).catch(() => {}); }
     }

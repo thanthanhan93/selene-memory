@@ -642,3 +642,25 @@ test('sidebar updates #sq placeholder per tab, expands parents on bank.open, and
   assert.ok(B.getState().open.includes('k:alpha:api'));
   assert.equal(B.getState().current, 'knowledge/api/overview.md');
 });
+
+test('sidebar keydown moves focus between #sq and #slist items with ArrowDown and ArrowUp', async () => {
+  const { B, document, el, listeners } = loadSidebar(SAMPLE_FILES);
+  await B.ready;
+  const focused: string[] = [];
+  const prevented: number[] = [];
+  const item0 = { focus: () => focused.push('item0'), closest: () => item0 };
+  const item1 = { focus: () => focused.push('item1'), closest: () => item1 };
+  const sq = el('#sq');
+  sq.focus = () => focused.push('sq');
+  (document as any).querySelector = (s: string) => (s.includes('#slist button') ? item0 : s.startsWith('#') ? el(s) : null);
+  (document as any).querySelectorAll = (s: string) => (s.includes('#slist button') ? [item0, item1] : []);
+
+  const keydown = listeners.get('keydown')[0] as (e: any) => void;
+  keydown({ key: 'ArrowDown', target: { id: 'sq' }, preventDefault: () => prevented.push(1) });
+  keydown({ key: 'ArrowDown', target: { closest: () => item0 }, preventDefault: () => prevented.push(2) });
+  keydown({ key: 'ArrowUp', target: { closest: () => item1 }, preventDefault: () => prevented.push(3) });
+  keydown({ key: 'ArrowUp', target: { closest: () => item0 }, preventDefault: () => prevented.push(4) });
+
+  assert.deepEqual(focused, ['item0', 'item1', 'item0', 'sq']);
+  assert.deepEqual(prevented, [1, 2, 3, 4]);
+});

@@ -2152,3 +2152,37 @@ test('reader #lq search skips IME composition and updates #lq-results in place w
   assert.equal(renders, 0, 'does not replace #rmain innerHTML when #lq-results exists');
   assert.ok(box.innerHTML.includes('Matched row'));
 });
+
+test('jumping to a waiting proposal on the already-open day resets an active group filter pill', async () => {
+  const day = makeWaitingDay();
+  const { B, el, listeners, pluginListeners } = loadReader(async (name) => {
+    if (name === 'files') return { files: [] };
+    if (name === 'currentView') return null;
+    if (name === 'currentFile') return { path: '' };
+    if (name === 'learnDay') return day;
+    return {};
+  });
+  await B.ready;
+  await B.openLearn('day', day.day);
+
+  const pill = { dataset: { learnFilter: 'beta' }, matches: () => false };
+  fireClick(listeners, { target: { closest: (selector?: string) => (selector === '[data-learn-filter]' ? pill : null) } });
+  assert.equal(el('#rmain').innerHTML.includes('data-learn-key="2026-12-26#1"'), false);
+
+  const jumped: string[] = [];
+  const addedClasses: string[] = [];
+  (el('#rmain') as any).querySelector = (sel: string) => {
+    jumped.push(sel);
+    return {
+      scrollIntoView() {},
+      classList: { add: (c: string) => addedClasses.push(c), remove() {} },
+    };
+  };
+  pluginListeners.get('bank.learn')!({ mode: 'day', key: day.day, id: 'j-filter', number: 1 });
+  await new Promise(r => setImmediate(r));
+  await new Promise(r => setImmediate(r));
+  assert.ok(el('#rmain').innerHTML.includes('data-learn-key="2026-12-26#1"'));
+  assert.ok(el('#rmain').innerHTML.includes('data-learn-filter="__all__" aria-pressed="true"'));
+  assert.deepEqual(jumped, ['[data-learn-key="2026-12-26#1"]']);
+  assert.deepEqual(addedClasses, ['jump-hi']);
+});
