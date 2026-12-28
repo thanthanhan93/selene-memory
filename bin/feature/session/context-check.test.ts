@@ -8,13 +8,13 @@ import { today } from '../../infra/time.ts';
 import { writeRoleEntry } from '../../entity/role-map.ts';
 const markerOf = (sid: string) => join(tmpdir(), `bank-ctx-guard-${sid.replace(/\W/g, '')}`);
 
-test('context-check: warns at 200k on main thread only, Stop only in a hook loop once, never fails', () => {
+test('context-check: warns at 187k on main thread only, Stop only in a hook loop once, never fails', () => {
   const d = tmp(), f = join(d, 't.jsonl');
   const a = (tok: number, side: boolean = false) => JSON.stringify({ type: 'assistant', isSidechain: side, message: { usage: { input_tokens: 10, cache_read_input_tokens: tok - 10, cache_creation_input_tokens: 0 } } });
   const cg = (input: string) => spawnBank(['context-check'], { input });
   const guard = (lines: string[], h: Record<string, unknown> = {}) => { writeFileSync(f, lines.join('\n') + '\n'); const r = cg(JSON.stringify({ hook_event_name: 'UserPromptSubmit', transcript_path: f, session_id: `s${Math.random()}`.replace('.', ''), ...h })); assert.equal(r.status, 0); return r.stdout; };
-  assert.equal(guard([a(195000)]), '', 'silent below 200k');
-  assert.match(JSON.parse(guard([a(40000), a(205000)])).hookSpecificOutput.additionalContext, /Context 205k tokens/);
+  assert.equal(guard([a(186999)]), '', 'silent below 187k');
+  assert.match(JSON.parse(guard([a(40000), a(187000)])).hookSpecificOutput.additionalContext, /Context 187k tokens/);
   assert.equal(guard([a(205000), a(40000)]), '');
   assert.equal(guard([a(40000), a(205000, true), '{bad']), '', 'sidechain and junk ignored');
   assert.equal(guard([a(205000)], { hook_event_name: 'Stop' }), '', 'Stop outside a hook loop would force a continue');
@@ -132,10 +132,10 @@ test('context-check: turn 10 nudge plus 200k token warning print one JSON envelo
 });
 
 test('context-check: opencode tokens message carries the context-check: prefix, Claude message carries none', () => {
-  const cc = (h: Record<string, unknown>) => spawnBank(['context-check'], { input: JSON.stringify({ session_id: `pfx${process.pid}`, tokens: 205000, ...h }) });
+  const cc = (h: Record<string, unknown>) => spawnBank(['context-check'], { input: JSON.stringify({ session_id: `pfx${process.pid}`, tokens: 260000, ...h }) });
   const ctx = (r: import('node:child_process').SpawnSyncReturns<string>) => JSON.parse(r.stdout).hookSpecificOutput.additionalContext;
-  assert.match(ctx(cc({ hook_event_name: 'opencode' })), /^context-check: Context 205k tokens\. Write bank log/);
-  assert.match(ctx(cc({ hook_event_name: 'UserPromptSubmit' })), /^Context 205k tokens\./);
+  assert.match(ctx(cc({ hook_event_name: 'opencode' })), /^context-check: Context 260k tokens\. Write bank log/);
+  assert.match(ctx(cc({ hook_event_name: 'UserPromptSubmit' })), /^Context 260k tokens\./);
 });
 
 test('context-check: empty, malformed and non-object stdin print nothing and exit 0', () => {
@@ -187,19 +187,19 @@ test('context-check: the turn nudge counts opencode calls, the bank decides the 
   } finally { rmSync(tfNoTok, { force: true }); }
 });
 
-test('context-check: opencode warns once per session until PreCompact, below warn_tokens stays silent', () => {
+test('context-check: opencode warns once per session until PreCompact, below warn threshold stays silent', () => {
   const sid = `oconce${process.pid}`, stamp = join(tmpdir(), `bank-ctx-compact-${sid}`);
   rmSync(markerOf(sid), { force: true });
   const cg = (h: Record<string, unknown>) => spawnBank(['context-check'], { input: JSON.stringify({ hook_event_name: 'opencode', session_id: sid, ...h }) });
   try {
-    assert.equal(cg({ tokens: 199000 }).stdout, '', 'below warn_tokens stays silent');
-    const first = cg({ tokens: 205000 });
+    assert.equal(cg({ tokens: 254999 }).stdout, '', 'below 255k opencode warn threshold stays silent');
+    const first = cg({ tokens: 255000 });
     assert.equal(first.status, 0);
-    assert.match(JSON.parse(first.stdout).hookSpecificOutput.additionalContext, /^context-check: Context 205k tokens\. Write bank log/);
-    assert.equal(cg({ tokens: 205000 }).stdout, '', 'second consecutive opencode call is silent');
+    assert.match(JSON.parse(first.stdout).hookSpecificOutput.additionalContext, /^context-check: Context 255k tokens\. Write bank log/);
+    assert.equal(cg({ tokens: 255000 }).stdout, '', 'second consecutive opencode call is silent');
     const pc = spawnBank(['context-check'], { input: JSON.stringify({ hook_event_name: 'PreCompact', session_id: sid }) });
     assert.equal(pc.status, 0);
-    assert.match(JSON.parse(cg({ tokens: 206000 }).stdout).hookSpecificOutput.additionalContext, /context-check: Context 206k tokens/);
+    assert.match(JSON.parse(cg({ tokens: 256000 }).stdout).hookSpecificOutput.additionalContext, /context-check: Context 256k tokens/);
   } finally {
     cleanup(sid);
     rmSync(stamp, { force: true });
@@ -212,13 +212,13 @@ test('context-check: lead opencode handoff warns once per session until PreCompa
   rmSync(markerOf(sid), { force: true });
   const cg = (h: Record<string, unknown>) => spawnBank(['context-check'], { input: JSON.stringify({ hook_event_name: 'opencode', session_id: sid, ...h }), env: { ...process.env, MEMORY_BANK: bank, ORCA_TERMINAL_HANDLE: handle } });
   try {
-    assert.equal(cg({ tokens: 219000 }).stdout, '', 'below lead_handoff_tokens stays silent');
-    const first = cg({ tokens: 225000 });
+    assert.equal(cg({ tokens: 299999 }).stdout, '', 'below 300k opencode lead_handoff_tokens stays silent');
+    const first = cg({ tokens: 300000 });
     assert.equal(first.status, 0);
-    assert.match(JSON.parse(first.stdout).hookSpecificOutput.additionalContext, /^context-check: Context 225k tokens, past the lead limit\. HANDOFF REQUIRED/);
-    assert.equal(cg({ tokens: 225000 }).stdout, '', 'second consecutive opencode call is silent');
+    assert.match(JSON.parse(first.stdout).hookSpecificOutput.additionalContext, /^context-check: Context 300k tokens, past the lead limit\. HANDOFF REQUIRED/);
+    assert.equal(cg({ tokens: 300000 }).stdout, '', 'second consecutive opencode call is silent');
     spawnBank(['context-check'], { input: JSON.stringify({ hook_event_name: 'PreCompact', session_id: sid }), env: { ...process.env, MEMORY_BANK: bank } });
-    assert.match(JSON.parse(cg({ tokens: 226000 }).stdout).hookSpecificOutput.additionalContext, /Context 226k tokens, past the lead limit/);
+    assert.match(JSON.parse(cg({ tokens: 301000 }).stdout).hookSpecificOutput.additionalContext, /Context 301k tokens, past the lead limit/);
   } finally {
     cleanup(sid);
     rmSync(stamp, { force: true });
@@ -230,8 +230,8 @@ test('context-check: opencode call at a nudge turn after a warning prints the tu
   rmSync(markerOf(sid), { force: true });
   const cg = (h: Record<string, unknown>) => spawnBank(['context-check'], { input: JSON.stringify({ hook_event_name: 'opencode', session_id: sid, cwd: repo, ...h }), env: { ...process.env, MEMORY_BANK: bank, BANK_TURN_NUDGE_TURNS: '2' } });
   try {
-    assert.match(JSON.parse(cg({ tokens: 205000 }).stdout).hookSpecificOutput.additionalContext, /Context 205k tokens/);
-    const second = cg({ tokens: 205000 });
+    assert.match(JSON.parse(cg({ tokens: 255000 }).stdout).hookSpecificOutput.additionalContext, /Context 255k tokens/);
+    const second = cg({ tokens: 255000 });
     assert.equal(second.status, 0);
     const ctx = JSON.parse(second.stdout).hookSpecificOutput.additionalContext;
     assert.match(ctx, /2 user turns this session, no bank log written yet/);
@@ -527,4 +527,77 @@ test('context-check: kickoff prompts mark a session as lead across PostToolUse a
   } finally {
     cleanup(sidHandle);
   }
+});
+
+test('context-check: per-CLI thresholds apply for explicit cli, inferred signals, and fallback', () => {
+  const bank = tmp(), fClaude = join(tmp(), 'claude.jsonl'), fAgy = join(tmp(), 'agy.jsonl');
+  const writeClaude = (tok: number) => writeFileSync(fClaude, usage(tok) + '\n');
+  const writeAgy = (tok: number) => writeFileSync(fAgy, JSON.stringify({ type: 'PLANNER_RESPONSE', input_tokens: 1000, cache_read_tokens: tok - 1000 }) + '\n');
+  writeRoleEntry('term_cli_lead', 'lead', { bank });
+  const run = (payload: Record<string, unknown>, lead = false) => {
+    const sid = `cli-${Math.random()}`.replace('.', '');
+    const env: NodeJS.ProcessEnv = { ...process.env, MEMORY_BANK: bank, ORCA_TERMINAL_HANDLE: lead ? 'term_cli_lead' : '' };
+    const r = spawnBank(['context-check'], { input: JSON.stringify({ session_id: sid, ...payload }), env });
+    cleanup(sid);
+    assert.equal(r.status, 0);
+    return r.stdout;
+  };
+  const cases: Array<[string, Record<string, unknown>, number, number]> = [
+    ['explicit claude', { hook_event_name: 'UserPromptSubmit', cli: 'claude' }, 187000, 220000],
+    ['explicit agy', { hook_event_name: 'UserPromptSubmit', cli: 'agy' }, 187000, 220000],
+    ['explicit opencode', { hook_event_name: 'UserPromptSubmit', cli: 'opencode' }, 255000, 300000],
+    ['inferred opencode event', { hook_event_name: 'opencode' }, 255000, 300000],
+    ['fallback tokens', { hook_event_name: 'UserPromptSubmit' }, 187000, 220000],
+  ];
+  for (const [label, base, warnAt, leadAt] of cases) {
+    assert.equal(run({ ...base, tokens: warnAt - 1 }), '', `${label} ordinary silent at ${warnAt - 1}`);
+    assert.match(JSON.parse(run({ ...base, tokens: warnAt })).hookSpecificOutput.additionalContext, /Context \d+k tokens/, `${label} ordinary warns at ${warnAt}`);
+    assert.equal(run({ ...base, tokens: leadAt - 1 }, true), '', `${label} lead silent at ${leadAt - 1}`);
+    assert.match(JSON.parse(run({ ...base, tokens: leadAt }, true)).hookSpecificOutput.additionalContext, /HANDOFF REQUIRED/, `${label} lead warns at ${leadAt}`);
+  }
+  writeClaude(186999);
+  assert.equal(run({ hook_event_name: 'UserPromptSubmit', transcript_path: fClaude }), '', 'inferred claude assistant silent at 186999');
+  writeClaude(187000);
+  assert.match(JSON.parse(run({ hook_event_name: 'UserPromptSubmit', transcript_path: fClaude })).hookSpecificOutput.additionalContext, /Context 187k tokens/);
+  assert.equal(run({ hook_event_name: 'UserPromptSubmit', transcript_path: fClaude, cli: 'opencode' }), '', 'explicit cli overrides inferred assistant transcript');
+  writeClaude(219999);
+  assert.equal(run({ hook_event_name: 'UserPromptSubmit', transcript_path: fClaude }, true), '', 'inferred claude lead silent at 219999');
+  writeClaude(220000);
+  assert.match(JSON.parse(run({ hook_event_name: 'UserPromptSubmit', transcript_path: fClaude }, true)).hookSpecificOutput.additionalContext, /HANDOFF REQUIRED/);
+  writeAgy(186999);
+  assert.equal(run({ hook_event_name: 'UserPromptSubmit', transcript_path: fAgy }), '', 'inferred agy PLANNER_RESPONSE silent at 186999');
+  writeAgy(187000);
+  assert.match(JSON.parse(run({ hook_event_name: 'UserPromptSubmit', transcript_path: fAgy })).hookSpecificOutput.additionalContext, /Context 187k tokens/);
+  writeAgy(219999);
+  assert.equal(run({ hook_event_name: 'UserPromptSubmit', transcript_path: fAgy }, true), '', 'inferred agy lead silent at 219999');
+  writeAgy(220000);
+  assert.match(JSON.parse(run({ hook_event_name: 'UserPromptSubmit', transcript_path: fAgy }, true)).hookSpecificOutput.additionalContext, /HANDOFF REQUIRED/);
+});
+
+test('context-check: env overrides follow per-CLI > generic > default precedence and warn_ratio scales ordinary warn', () => {
+  const bank = tmp();
+  writeRoleEntry('term_env_lead', 'lead', { bank });
+  const run = (payload: Record<string, unknown>, env: Record<string, string>, lead = false) => {
+    const sid = `env-${Math.random()}`.replace('.', '');
+    const r = spawnBank(['context-check'], {
+      input: JSON.stringify({ session_id: sid, ...payload }),
+      env: { ...process.env, MEMORY_BANK: bank, ORCA_TERMINAL_HANDLE: lead ? 'term_env_lead' : '', ...env },
+    });
+    cleanup(sid);
+    assert.equal(r.status, 0);
+    return r.stdout;
+  };
+  assert.equal(run({ hook_event_name: 'opencode', tokens: 199999 }, { BANK_CTX_LEAD_HANDOFF_TOKENS: '200000' }, true), '', 'generic lead env overrides opencode default');
+  assert.match(JSON.parse(run({ hook_event_name: 'opencode', tokens: 200000 }, { BANK_CTX_LEAD_HANDOFF_TOKENS: '200000' }, true)).hookSpecificOutput.additionalContext, /HANDOFF REQUIRED/);
+  assert.equal(run({ hook_event_name: 'opencode', tokens: 249999 }, { BANK_CTX_LEAD_HANDOFF_TOKENS: '200000', BANK_CTX_LEAD_HANDOFF_TOKENS_OPENCODE: '250000' }, true), '', 'per-CLI opencode env overrides generic lead env');
+  assert.match(JSON.parse(run({ hook_event_name: 'opencode', tokens: 250000 }, { BANK_CTX_LEAD_HANDOFF_TOKENS: '200000', BANK_CTX_LEAD_HANDOFF_TOKENS_OPENCODE: '250000' }, true)).hookSpecificOutput.additionalContext, /HANDOFF REQUIRED/);
+  assert.equal(run({ hook_event_name: 'UserPromptSubmit', cli: 'claude', tokens: 149999 }, { BANK_CTX_LEAD_HANDOFF_TOKENS: '100000', BANK_CTX_LEAD_HANDOFF_TOKENS_CLAUDE: '150000' }, true), '', 'per-CLI claude env overrides generic');
+  assert.match(JSON.parse(run({ hook_event_name: 'UserPromptSubmit', cli: 'claude', tokens: 150000 }, { BANK_CTX_LEAD_HANDOFF_TOKENS: '100000', BANK_CTX_LEAD_HANDOFF_TOKENS_CLAUDE: '150000' }, true)).hookSpecificOutput.additionalContext, /HANDOFF REQUIRED/);
+  assert.equal(run({ hook_event_name: 'UserPromptSubmit', cli: 'agy', tokens: 159999 }, { BANK_CTX_LEAD_HANDOFF_TOKENS: '100000', BANK_CTX_LEAD_HANDOFF_TOKENS_AGY: '160000' }, true), '', 'per-CLI agy env overrides generic');
+  assert.match(JSON.parse(run({ hook_event_name: 'UserPromptSubmit', cli: 'agy', tokens: 160000 }, { BANK_CTX_LEAD_HANDOFF_TOKENS: '100000', BANK_CTX_LEAD_HANDOFF_TOKENS_AGY: '160000' }, true)).hookSpecificOutput.additionalContext, /HANDOFF REQUIRED/);
+  assert.equal(run({ hook_event_name: 'UserPromptSubmit', cli: 'claude', tokens: 109999 }, { BANK_CTX_WARN_RATIO: '0.5' }), '', 'warn_ratio 0.5 sets claude ordinary warn to 110k');
+  assert.match(JSON.parse(run({ hook_event_name: 'UserPromptSubmit', cli: 'claude', tokens: 110000 }, { BANK_CTX_WARN_RATIO: '0.5' })).hookSpecificOutput.additionalContext, /Context 110k tokens/);
+  assert.equal(run({ hook_event_name: 'opencode', tokens: 149999 }, { BANK_CTX_WARN_RATIO: '0.5' }), '', 'warn_ratio 0.5 sets opencode ordinary warn to 150k');
+  assert.match(JSON.parse(run({ hook_event_name: 'opencode', tokens: 150000 }, { BANK_CTX_WARN_RATIO: '0.5' })).hookSpecificOutput.additionalContext, /Context 150k tokens/);
+  assert.equal(run({ hook_event_name: 'opencode', tokens: 149999 }, { BANK_CTX_WARN_RATIO: '0.5', BANK_CTX_WARN_TOKENS: '120000' }).length > 0, true, 'BANK_CTX_WARN_TOKENS overrides computed ratio');
 });
