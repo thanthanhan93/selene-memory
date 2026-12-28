@@ -14,21 +14,25 @@ let lastView: FileView | LearnView | null = null;
 const invalid = (message: string): Error & { code: string } => Object.assign(new Error(message), { code: 'invalid_params' });
 
 export async function openFile(input: unknown, host: Host, panels?: { post?: (event: string, payload: unknown) => void }): Promise<OpenFileResponse> {
-  const p = (input as { path?: unknown } | null)?.path;
+  const a = input as { path?: unknown; notifyOnly?: unknown } | null;
+  const p = a?.path;
+  const notifyOnly = a?.notifyOnly === true;
   const info = describePath(p);
   if (!info) throw invalid('Đường dẫn không hợp lệ');
   lastPath = info.path;
   lastId = `${Date.now()}-${++reqSeq}`;
   lastView = { kind: 'file', path: info.path, id: lastId };
-  const opened = await openReader(host);
+  const opened = notifyOnly ? { ok: true, message: '' } : await openReader(host);
   if (typeof panels?.post === 'function') panels.post('bank.open', { path: info.path, id: lastId });
   return { ok: true, path: info.path, id: lastId, opened: opened.ok, message: opened.ok ? '' : opened.message };
 }
 
 export async function openLearn(input: unknown, host: Host, panels?: { post?: (event: string, payload: unknown) => void }): Promise<OpenLearnResponse> {
-  const a = input as { mode?: unknown; key?: unknown } | null;
+  const a = input as { mode?: unknown; key?: unknown; number?: unknown; notifyOnly?: unknown } | null;
   const mode = a?.mode;
   const key = a?.key;
+  const notifyOnly = a?.notifyOnly === true;
+  const num = typeof a?.number === 'number' && Number.isInteger(a.number) && a.number > 0 ? a.number : undefined;
   if (mode === 'day') {
     if (typeof key !== 'string' || !DATE_RE.test(key)) throw invalid('Ngày không hợp lệ');
   } else if (mode === 'file') {
@@ -41,10 +45,11 @@ export async function openLearn(input: unknown, host: Host, panels?: { post?: (e
     throw invalid('Chế độ không hợp lệ');
   }
   const id = `${Date.now()}-${++reqSeq}`;
-  lastView = { kind: 'learn', mode, key: key as string, id };
-  const opened = await openReader(host);
-  if (typeof panels?.post === 'function') panels.post('bank.learn', { mode, key, id });
-  return { ok: true, mode, key: key as string, id, opened: opened.ok, message: opened.ok ? '' : opened.message };
+  const numField = num !== undefined ? { number: num } : {};
+  lastView = { kind: 'learn', mode, key: key as string, id, ...numField };
+  const opened = notifyOnly ? { ok: true, message: '' } : await openReader(host);
+  if (typeof panels?.post === 'function') panels.post('bank.learn', { mode, key, id, ...numField });
+  return { ok: true, mode, key: key as string, id, opened: opened.ok, message: opened.ok ? '' : opened.message, ...numField };
 }
 
 export function currentFile(): CurrentFileResponse {

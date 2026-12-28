@@ -54,7 +54,7 @@ function makeDom() {
   return { document, el, back, fwd, rmodeButtons, clickListeners };
 }
 
-function loadReader(docs: Record<string, object> = {}, requestImpl?: (name: string, input: JsonObject) => unknown) {
+function loadReader(docs: Record<string, object> = {}, requestImpl?: (name: string, input: JsonObject) => unknown, extraContext: Record<string, unknown> = {}) {
   const { document, el, back, fwd, rmodeButtons, clickListeners } = makeDom();
   const pluginListeners = new Map<string, PluginListener>();
   let storageListener: ((e: { key: string }) => void) | null = null;
@@ -86,14 +86,14 @@ function loadReader(docs: Record<string, object> = {}, requestImpl?: (name: stri
     },
   };
   const window = { orca, setTimeout: () => 0, clearTimeout: () => {} };
-  const context = vm.createContext({ window, document, setTimeout: window.setTimeout, clearTimeout: window.clearTimeout });
+  const context = vm.createContext({ window, document, setTimeout: window.setTimeout, clearTimeout: window.clearTimeout, ...extraContext });
   for (const name of ['base.js', 'state.js', 'theme.js', 'markdown.js', 'learn-reader.js', 'reader.js']) {
     vm.runInContext(readFileSync(new URL(`./ui/${name}`, import.meta.url), 'utf8'), context, { filename: name });
   }
   const fireClick = (dataset: Record<string, string>) => {
     for (const fn of clickListeners) fn({ target: { closest: () => ({ dataset, matches: () => false }) } });
   };
-  return { B: (window as any).Bank, document, el, back, fwd, rmodeButtons, fireClick, pluginListeners, storageData, triggerStorage: (key: string) => storageListener?.({ key }) };
+  return { B: (window as any).Bank, document, el, back, fwd, rmodeButtons, clickListeners, fireClick, pluginListeners, storageData, triggerStorage: (key: string) => storageListener?.({ key }) };
 }
 
 const DOCS: Record<string, object> = {
@@ -111,7 +111,7 @@ test('reader opens files, navigates back/forward, and handles bank.open events',
   assert.equal(fwd.disabled, true);
 
   await B.openFile('groups/alpha/guide.md');
-  assert.equal(el('#rlabel').textContent, 'Bank / Alpha');
+  assert.equal(el('#rlabel').textContent, 'Bank / Alpha / guide.md');
   assert.ok(el('#rmain').innerHTML.includes('Hello'));
   assert.equal(back.disabled, true);
 
@@ -127,12 +127,12 @@ test('reader opens files, navigates back/forward, and handles bank.open events',
   assert.equal(fwd.disabled, true);
 
   await B.goBack();
-  assert.equal(el('#rlabel').textContent, 'Bank / Alpha');
+  assert.equal(el('#rlabel').textContent, 'Bank / Alpha / guide.md');
   assert.equal(back.disabled, true);
   assert.equal(fwd.disabled, false);
 
   await B.goForward();
-  assert.equal(el('#rlabel').textContent, 'Bank / Dùng chung');
+  assert.equal(el('#rlabel').textContent, 'Bank / Dùng chung / note.md');
   assert.equal(back.disabled, false);
   assert.equal(fwd.disabled, true);
 
@@ -145,7 +145,7 @@ test('reader renders me.md as Hồ sơ with the path line and body', async () =>
   const { B, document, el } = loadReader(DOCS);
   await B.ready;
   await B.openFile('me.md');
-  assert.equal(el('#rlabel').textContent, 'Bank / Hồ sơ');
+  assert.equal(el('#rlabel').textContent, 'Bank / Hồ sơ / me.md');
   assert.equal(document.title, 'Hồ sơ | Bank');
   const html = el('#rmain').innerHTML;
   assert.ok(html.includes('<h1>Hồ sơ</h1>'));
@@ -250,4 +250,169 @@ test('theme.js exposes 10 themes with indigo default and syncs on storage.onDidC
   triggerStorage('theme');
   await new Promise(r => setImmediate(r));
   assert.equal(document.documentElement.dataset.theme, 'paper');
+});
+
+test('reader renders cases.jsonl as lesson cards with status, count, date, lesson and quote while keeping inbox.jsonl plain', async () => {
+  const docs: Record<string, object> = {
+    'groups/alpha/cases.jsonl': {
+      path: 'groups/alpha/cases.jsonl',
+      kind: 'gfile',
+      group: 'alpha',
+      repo: '',
+      name: 'cases',
+      date: '2026-01-05',
+      format: 'jsonl',
+      body: [
+        JSON.stringify({ at: '2026-01-02', status: 'active', count: 3, lesson: 'Run npm test first', text: 'remember to run tests' }),
+        JSON.stringify({ at: '2026-01-03', status: 'dropped', count: 1, lesson: 'Old rule', text: 'Old rule' }),
+      ].join('\n'),
+      truncated: false,
+      raw: '',
+      rawTruncated: false,
+    },
+    'groups/alpha/inbox.jsonl': {
+      path: 'groups/alpha/inbox.jsonl',
+      kind: 'gfile',
+      group: 'alpha',
+      repo: '',
+      name: 'inbox',
+      date: '2026-01-05',
+      format: 'jsonl',
+      body: JSON.stringify({ at: '2026-01-04', text: 'raw inbox note' }),
+      truncated: false,
+      raw: '',
+      rawTruncated: false,
+    },
+  };
+  const { B, el } = loadReader(docs);
+  await B.ready;
+
+  await B.openFile('groups/alpha/cases.jsonl');
+  const casesHtml = el('#rmain').innerHTML;
+  assert.ok(casesHtml.includes('class="case-card"'));
+  assert.ok(casesHtml.includes('Đang dùng'));
+  assert.ok(casesHtml.includes('Đã bỏ'));
+  assert.ok(casesHtml.includes('×3'));
+  assert.equal(casesHtml.includes('×1'), false);
+  assert.ok(casesHtml.includes('Run npm test first'));
+  assert.ok(casesHtml.includes('“remember to run tests”'));
+  assert.equal(casesHtml.includes('“Old rule”'), false);
+
+  await B.openFile('groups/alpha/inbox.jsonl');
+  const inboxHtml = el('#rmain').innerHTML;
+  assert.equal(inboxHtml.includes('class="case-card"'), false);
+  assert.ok(inboxHtml.includes('raw inbox note'));
+});
+
+test('reader renders TOC dropdown for markdown with 3+ H2/H3 headings and keeps rawHtml free of copy buttons', async () => {
+  const docs: Record<string, object> = {
+    ...DOCS,
+    'knowledge/global/toc.md': {
+      path: 'knowledge/global/toc.md',
+      kind: 'knowledge',
+      group: '',
+      repo: 'global',
+      name: 'toc',
+      date: '2026-01-06',
+      format: 'md',
+      title: 'TOC Doc',
+      summary: '',
+      body: '## First\ntext\n### Sub\ntext\n## Second\ntext',
+      truncated: false,
+      raw: '## First\n',
+      rawTruncated: false,
+    },
+  };
+  const { B, el, fireClick } = loadReader(docs);
+  await B.ready;
+  await B.openFile('knowledge/global/toc.md');
+  const html = el('#rmain').innerHTML;
+  assert.ok(html.includes('<details class="toc">'));
+  assert.ok(html.includes('Mục lục (3)'));
+  assert.ok(html.includes('href="#first"'));
+  assert.ok(html.includes('id="first"'));
+  assert.ok(html.includes('class="toc-l3" href="#sub"'));
+
+  fireClick({ rmode: 'raw' });
+  const rawHtml = el('#rmain').innerHTML;
+  assert.equal(rawHtml.includes('Chép path'), false);
+  assert.equal(rawHtml.includes('Chép gốc'), false);
+});
+
+test('reader goBack/goForward syncs sidebar via notifyOnly without duplicate reader opens', async () => {
+  const calls: Array<{ name: string; input: JsonObject }> = [];
+  const { B, pluginListeners } = loadReader(DOCS, (name, input) => {
+    calls.push({ name, input });
+    if (name === 'openFile') return { ok: true, path: input.path, id: 'sync-1', opened: true, message: '' };
+    return undefined;
+  });
+  await B.ready;
+  await B.openFile('groups/alpha/guide.md');
+  pluginListeners.get('bank.open')!({ path: 'knowledge/global/note.md', id: 'ev-2' });
+  await new Promise(r => setImmediate(r));
+
+  calls.length = 0;
+  await B.goBack();
+  assert.ok(calls.some(c => c.name === 'openFile' && c.input.path === 'groups/alpha/guide.md' && c.input.notifyOnly === true));
+  pluginListeners.get('bank.open')!({ path: 'groups/alpha/guide.md', id: 'sync-1' });
+  await new Promise(r => setImmediate(r));
+  assert.equal(calls.filter(c => c.name === 'file').length, 1);
+
+  calls.length = 0;
+  await B.goForward();
+  assert.ok(calls.some(c => c.name === 'openFile' && c.input.path === 'knowledge/global/note.md' && c.input.notifyOnly === true));
+});
+
+test('reader data-copy-code copies text when clipboard exists and toasts error when unavailable', async () => {
+  const copied: string[] = [];
+  const withClip = loadReader(DOCS, undefined, { navigator: { clipboard: { writeText: async (text: string) => { copied.push(text); } } } });
+  await withClip.B.ready;
+  const btn = {
+    textContent: 'Chép',
+    dataset: { copyCode: '1' },
+    matches: () => false,
+    closest: (sel: string) => (sel === '.code-wrap' ? { querySelector: (s: string) => (s === 'code' ? { textContent: 'npm test' } : null) } : null),
+  };
+  for (const fn of withClip.clickListeners) fn({ target: { closest: () => btn } });
+  await new Promise(r => setImmediate(r));
+  assert.deepEqual(copied, ['npm test']);
+  assert.equal(btn.textContent, 'Đã chép');
+
+  const noClip = loadReader(DOCS, undefined, { navigator: {} });
+  await noClip.B.ready;
+  const toasts: string[] = [];
+  noClip.B.toast = (msg: string) => { toasts.push(msg); };
+  const btnNoClip = {
+    textContent: 'Chép',
+    dataset: { copyCode: '1' },
+    matches: () => false,
+    closest: (sel: string) => (sel === '.code-wrap' ? { querySelector: (s: string) => (s === 'code' ? { textContent: 'npm test' } : null) } : null),
+  };
+  for (const fn of noClip.clickListeners) fn({ target: { closest: () => btnNoClip } });
+  await new Promise(r => setImmediate(r));
+  assert.deepEqual(toasts, ['Không chép được']);
+});
+
+test('reader in-Reader data-f and data-learn-open-day clicks sync sidebar with notifyOnly', async () => {
+  const calls: Array<{ name: string; input: JsonObject }> = [];
+  const { B, fireClick } = loadReader(DOCS, (name, input) => {
+    calls.push({ name, input });
+    if (name === 'openFile') return { ok: true, path: input.path, id: 'sync-f', opened: true, message: '' };
+    if (name === 'openLearn') return { ok: true, mode: input.mode, key: input.key, id: 'sync-l', opened: true, message: '' };
+    if (name === 'learnDay') return { day: String(input.day), state: 'empty', count: 0, waiting: 0, failed: 0, recommendedCount: 0, lines: [], unapproved: [] };
+    return undefined;
+  });
+  await B.ready;
+
+  calls.length = 0;
+  fireClick({ f: 'groups/alpha/guide.md' });
+  await new Promise(r => setImmediate(r));
+  await new Promise(r => setImmediate(r));
+  assert.ok(calls.some(c => c.name === 'openFile' && c.input.path === 'groups/alpha/guide.md' && c.input.notifyOnly === true));
+
+  calls.length = 0;
+  fireClick({ learnOpenDay: '2026-12-25' });
+  await new Promise(r => setImmediate(r));
+  await new Promise(r => setImmediate(r));
+  assert.ok(calls.some(c => c.name === 'openLearn' && c.input.mode === 'day' && c.input.key === '2026-12-25' && c.input.notifyOnly === true));
 });

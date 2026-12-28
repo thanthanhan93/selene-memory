@@ -617,3 +617,50 @@ test('Học sidebar Theo file pins me.md, groups guide first with flattened howt
   assert.equal(filtered.includes('groups/cds/guide.md'), false);
   assert.equal(filtered.includes('groups/framework/guide.md'), false);
 });
+
+test('sidebar updates #sq placeholder per tab, expands parents on bank.open, and highlights learn search matches', async () => {
+  const { B, el, listeners, pluginListeners } = loadSidebar(SAMPLE_FILES);
+  await B.ready;
+  assert.equal(el('#sq').placeholder, 'Tìm file, nội dung');
+  B.setTab('learn');
+  assert.equal(el('#sq').placeholder, 'Tìm đề xuất Học');
+
+  listeners.get('input')[0]({ target: { id: 'sq', value: 'health' } });
+  B.setLearnResults({
+    total: 1,
+    results: [{ day: '2026-12-25', number: 4, op: 'add', status: 'waiting', title: 'Check Health <x>', target: 'groups/alpha/guide.md', group: 'alpha', snippet: 'run health check' }],
+  });
+  const html = B.sidebarHtml();
+  assert.ok(html.includes('data-learn-num="4"'));
+  assert.ok(html.includes('<mark>Health</mark>'));
+  assert.ok(html.includes('<mark>health</mark>'));
+  assert.ok(html.includes('&lt;x&gt;'));
+
+  pluginListeners.get('bank.open')!({ path: 'knowledge/api/overview.md', id: 'p1' });
+  assert.equal(B.getState().tab, 'bank');
+  assert.ok(B.getState().open.includes('g:alpha'));
+  assert.ok(B.getState().open.includes('k:alpha:api'));
+  assert.equal(B.getState().current, 'knowledge/api/overview.md');
+});
+
+test('sidebar keydown moves focus between #sq and #slist items with ArrowDown and ArrowUp', async () => {
+  const { B, document, el, listeners } = loadSidebar(SAMPLE_FILES);
+  await B.ready;
+  const focused: string[] = [];
+  const prevented: number[] = [];
+  const item0 = { focus: () => focused.push('item0'), closest: () => item0 };
+  const item1 = { focus: () => focused.push('item1'), closest: () => item1 };
+  const sq = el('#sq');
+  sq.focus = () => focused.push('sq');
+  (document as any).querySelector = (s: string) => (s.includes('#slist button') ? item0 : s.startsWith('#') ? el(s) : null);
+  (document as any).querySelectorAll = (s: string) => (s.includes('#slist button') ? [item0, item1] : []);
+
+  const keydown = listeners.get('keydown')[0] as (e: any) => void;
+  keydown({ key: 'ArrowDown', target: { id: 'sq' }, preventDefault: () => prevented.push(1) });
+  keydown({ key: 'ArrowDown', target: { closest: () => item0 }, preventDefault: () => prevented.push(2) });
+  keydown({ key: 'ArrowUp', target: { closest: () => item1 }, preventDefault: () => prevented.push(3) });
+  keydown({ key: 'ArrowUp', target: { closest: () => item0 }, preventDefault: () => prevented.push(4) });
+
+  assert.deepEqual(focused, ['item0', 'item1', 'item0', 'sq']);
+  assert.deepEqual(prevented, [1, 2, 3, 4]);
+});

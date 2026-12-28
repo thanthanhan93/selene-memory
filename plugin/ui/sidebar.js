@@ -207,13 +207,31 @@
     return `<p class="none num">${head}</p>${shown.map(f => `<button class="hit" data-f="${esc(f.path)}"${curAttr(f)}><span class="hh1"><b>${esc(fname(f))}</b><span class="soft">${esc(f.kind === 'knowledge' && f.group ? f.repo : gLabel(f.kind === 'knowledge' ? GLOBAL : f.group || ''))}</span></span><span>${esc(f.before || '')}${f.hit ? `<mark>${esc(f.hit)}</mark>` : ''}${esc(f.after || '')}</span></button>`).join('')}`;
   }
 
+  /** @param {string} text @param {string} needle */
+  function highlight(text, needle) {
+    const raw = String(text || '');
+    const t = String(needle || '').trim();
+    if (!t) return esc(raw);
+    const re = new RegExp(t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'gi');
+    let out = '';
+    let last = 0;
+    for (const m of raw.matchAll(re)) {
+      const i = m.index ?? 0;
+      if (i > last) out += esc(raw.slice(last, i));
+      out += `<mark>${esc(m[0])}</mark>`;
+      last = i + m[0].length;
+    }
+    if (last < raw.length) out += esc(raw.slice(last));
+    return out;
+  }
+
   /** @param {import('../protocol.ts').LearnSearchHit[]} list @param {number} total */
   function learnSearchHtml(list, total) {
     const shown = list.slice(0, MAX_SHOWN);
     const head = shown.length ? `${total} đề xuất khớp${total > MAX_SHOWN ? `, hiện ${shown.length} dòng đầu` : ''}` : `Không có đề xuất nào khớp “${esc(q)}”.`;
     return `<p class="none num">${head}</p>${shown.map(r => {
       const label = r.title || r.target || `#${r.number}`;
-      return `<button class="hit" data-learn-day="${esc(r.day)}"${curLearnAttr('day', r.day)}><span class="hh1"><b>${esc(label)}</b><span class="soft num">${esc(dmy(r.day))} #${esc(r.number)}</span></span><span>${esc(r.snippet || '')}</span></button>`;
+      return `<button class="hit" data-learn-day="${esc(r.day)}" data-learn-num="${esc(r.number)}"${curLearnAttr('day', r.day)}><span class="hh1"><b>${highlight(label, q)}</b><span class="soft num">${esc(dmy(r.day))} #${esc(r.number)}</span></span><span>${highlight(r.snippet || '', q)}</span></button>`;
     }).join('')}`;
   }
 
@@ -414,7 +432,12 @@
   B.render = () => {
     renderTabs();
     const sq = $('#sq');
-    if (sq && sq.value !== q) sq.value = q;
+    if (sq) {
+      if (sq.value !== q) sq.value = q;
+      const ph = tab === 'learn' ? 'Tìm đề xuất Học' : 'Tìm file, nội dung';
+      sq.placeholder = ph;
+      sq.setAttribute('aria-label', ph);
+    }
     renderFilter();
     const list = $('#slist');
     if (list) list.innerHTML = B.sidebarHtml();
@@ -429,13 +452,14 @@
     if (B.request) B.request('openFile', { path }).catch(B.fail);
   };
 
-  /** @param {'day'|'file'} mode @param {string} key */
-  const selectLearn = (mode, key) => {
+  /** @param {'day'|'file'} mode @param {string} key @param {number} [number] */
+  const selectLearn = (mode, key, number) => {
     currentLearn = { mode, key };
     current = '';
     persist();
     B.render();
-    if (B.request) B.request('openLearn', { mode, key }).catch(B.fail);
+    const payload = typeof number === 'number' && number > 0 ? { mode, key, number } : { mode, key };
+    if (B.request) B.request('openLearn', payload).catch(B.fail);
   };
 
   B.setFiles = (/** @type {import('../protocol.ts').BankFileRow[]} */ next) => { files = next; };
@@ -523,10 +547,30 @@
     }
   });
 
+  const NAV_SEL = '#slist button[data-f],#slist button[data-learn-day],#slist button[data-learn-file]';
+
   document.addEventListener('keydown', (/** @type {any} */ e) => {
     if (e.key === 'ArrowDown' && e.target.id === 'sq') {
-      const first = document.querySelector('#slist button[data-f],#slist button[data-learn-day],#slist button[data-learn-file]');
+      const first = document.querySelector(NAV_SEL);
       if (first) { e.preventDefault(); /** @type {HTMLElement} */ (first).focus(); }
+      return;
+    }
+    if ((e.key === 'ArrowDown' || e.key === 'ArrowUp') && typeof e.target.closest === 'function') {
+      const item = e.target.closest('button[data-f],button[data-learn-day],button[data-learn-file]');
+      if (!item) return;
+      const items = [...document.querySelectorAll(NAV_SEL)];
+      const idx = items.indexOf(item);
+      if (idx === -1) return;
+      e.preventDefault();
+      if (e.key === 'ArrowDown') {
+        const next = items[idx + 1];
+        if (next) /** @type {HTMLElement} */ (next).focus();
+      } else if (idx === 0) {
+        const sq = $('#sq');
+        if (sq && typeof sq.focus === 'function') sq.focus();
+      } else {
+        /** @type {HTMLElement} */ (items[idx - 1]).focus();
+      }
     }
   });
 
@@ -549,7 +593,8 @@
       learnDaysShown += DAY_PAGE;
       B.render();
     } else if (b.dataset.learnDay) {
-      selectLearn('day', b.dataset.learnDay);
+      const num = b.dataset.learnNum ? Number(b.dataset.learnNum) : undefined;
+      selectLearn('day', b.dataset.learnDay, num && Number.isInteger(num) && num > 0 ? num : undefined);
     } else if (b.dataset.learnFile) {
       selectLearn('file', b.dataset.learnFile);
     } else if (b.dataset.deadToggle) {
@@ -576,21 +621,55 @@
     slist.addEventListener('scroll', () => persist(true), { passive: true });
   }
 
+  /** @param {string} path */
+  function expandParentsForFile(path) {
+    const f = files.find(x => x.path === path);
+    if (f) {
+      if (f.kind === 'me') return;
+      if (f.kind === 'knowledge') {
+        if (f.repo === GLOBAL || !f.group) { openSet.add(`g:${GLOBAL}`); openSet.add(`k:${GLOBAL}:${f.repo}`); }
+        else { openSet.add(`g:${f.group}`); openSet.add(`k:${f.group}:${f.repo}`); }
+        return;
+      }
+      if (f.group) openSet.add(`g:${f.group}`);
+      return;
+    }
+    const gm = /^groups\/([^/]+)\//.exec(path);
+    if (gm) { openSet.add(`g:${gm[1]}`); return; }
+    const km = /^knowledge\/([^/]+)\//.exec(path);
+    if (km) {
+      openSet.add(`g:${GLOBAL}`);
+      openSet.add(`k:${GLOBAL}:${km[1]}`);
+    }
+  }
+
+  function scrollActiveIntoView() {
+    const list = $('#slist');
+    const active = list && typeof list.querySelector === 'function' ? list.querySelector('[aria-current="true"]') : null;
+    if (active && typeof active.scrollIntoView === 'function') active.scrollIntoView({ block: 'nearest' });
+  }
+
   if (B.bridge && B.bridge.plugin && typeof B.bridge.plugin.on === 'function') {
     B.bridge.plugin.on('bank.open', (/** @type {import('../protocol.ts').BankOpenEvent} */ payload) => {
-      if (payload && typeof payload.path === 'string' && payload.path !== current) {
+      if (payload && typeof payload.path === 'string') {
         current = payload.path;
         currentLearn = null;
+        tab = 'bank';
+        expandParentsForFile(payload.path);
         persist();
         B.render();
+        scrollActiveIntoView();
       }
     });
     B.bridge.plugin.on('bank.learn', (/** @type {import('../protocol.ts').BankLearnEvent} */ payload) => {
       if (payload && (payload.mode === 'day' || payload.mode === 'file') && typeof payload.key === 'string') {
         currentLearn = { mode: payload.mode, key: payload.key };
         current = '';
+        tab = 'learn';
+        learnMode = payload.mode === 'file' ? 'files' : 'days';
         persist();
         B.render();
+        scrollActiveIntoView();
       }
     });
   }

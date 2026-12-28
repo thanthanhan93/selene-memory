@@ -51,7 +51,10 @@
     const diffs = [];
     if (t.before) diffs.push({ sign: '-', text: t.before });
     if (t.text) diffs.push({ sign: '+', text: t.text });
-    return `<div class="tgt"><code class="num">${esc(t.target || '')}</code>${diffLinesHtml(diffs)}</div>`;
+    const label = t.target
+      ? `<button class="ref num" data-f="${esc(t.target)}">${esc(t.target)}</button>`
+      : '';
+    return `<div class="tgt">${label}${diffLinesHtml(diffs)}</div>`;
   }
 
   /** @param {import('../protocol.ts').LearnLine} p */
@@ -120,7 +123,7 @@
   function waitingCardHtml(p, day, busy) {
     const rec = p.recommendation === 'accept' ? 'Gợi ý: Nhận' : p.recommendation === 'reject' ? 'Gợi ý: Bỏ' : '';
     const errReason = p.decision && p.decision.reason ? `<div class="bad"><b>Ghi thất bại:</b> ${esc(p.decision.reason)}</div>` : '';
-    return `<article class="wl">`
+    return `<article class="wl" data-learn-key="${esc(day)}#${esc(p.number)}">`
       + `<header class="wh">`
       + `<span class="num soft">#${esc(p.number)}</span>`
       + `<b>${esc(proposalTitle(p))}</b>`
@@ -191,7 +194,7 @@
     const reasonHtml = p.decision && p.decision.reason
       ? `<div class="${status === 'failed' ? 'bad' : 'soft'}">${esc(p.decision.reason)}</div>`
       : '';
-    return `<div class="lr-wrap">`
+    return `<div class="lr-wrap" data-learn-key="${esc(key)}">`
       + `<button class="lr" data-learn-toggle="${esc(key)}" aria-expanded="${isOpen ? 'true' : 'false'}">`
       + `${dayPrefix}<span class="num soft">#${esc(p.number)}</span>`
       + `<span class="el">${esc(proposalTitle(p))}</span>`
@@ -215,7 +218,7 @@
 
   /**
    * @param {import('../protocol.ts').LearnDayResponse | null} data
-   * @param {{ expanded?: Set<string>, busy?: boolean, neverRun?: boolean }} [opts]
+   * @param {{ expanded?: Set<string>, busy?: boolean, neverRun?: boolean, resetFilter?: boolean }} [opts]
    */
   B.learnDayHtml = (data, opts = {}) => {
     const expanded = opts.expanded && typeof opts.expanded.has === 'function' ? opts.expanded : new Set();
@@ -223,7 +226,7 @@
     if (opts.neverRun || !data) {
       return '<div class="lin"><div class="big"><b>Chưa có lần học nào</b>Khi có đề xuất học mới, danh sách sẽ hiện ở đây.</div></div>';
     }
-    if (data.day !== filterDay) {
+    if (opts.resetFilter || data.day !== filterDay) {
       filterDay = data.day;
       filter = ALL_FILTER;
     }
@@ -240,7 +243,13 @@
     if (filter !== ALL_FILTER && !groups.some(g => g.key === filter)) filter = ALL_FILTER;
     const visibleGroups = filter === ALL_FILTER ? groups : groups.filter(g => g.key === filter);
     const dayWide = filter !== ALL_FILTER;
-    const recLabel = dayWide ? `Làm theo gợi ý cả ngày (${esc(data.recommendedCount)})` : `Làm theo gợi ý (${esc(data.recommendedCount)})`;
+    const recAcc = waiting.filter(p => p.recommendation === 'accept').length;
+    const recRej = waiting.filter(p => p.recommendation === 'reject').length;
+    const recParts = [];
+    if (recAcc > 0) recParts.push(`${recAcc} nhận`);
+    if (recRej > 0) recParts.push(`${recRej} bỏ`);
+    const recBreakdown = recParts.length ? recParts.join(' · ') : String(data.recommendedCount);
+    const recLabel = dayWide ? `Làm theo gợi ý cả ngày (${esc(recBreakdown)})` : `Làm theo gợi ý (${esc(recBreakdown)})`;
     const recTitle = dayWide ? ` title="Áp dụng ${esc(data.recommendedCount)} gợi ý trong cả ngày, kể cả nhóm đang ẩn"` : '';
     const recBtn = data.recommendedCount > 0
       ? `<button class="go p" data-learn-recs="${esc(data.day)}"${recTitle}${busy ? ' disabled' : ''}>${recLabel}</button>`
@@ -352,28 +361,14 @@
 
   /**
    * @param {import('../protocol.ts').LearnFileResponse | null} data
-   * @param {{ expanded?: Set<string>, busy?: boolean, status?: string, q?: string, openMonths?: Set<string>, expandedCommits?: Set<string> }} [opts]
+   * @param {{ expanded?: Set<string>, busy?: boolean, q?: string, openMonths?: Set<string> }} [opts]
    */
-  B.learnFileHtml = (data, opts = {}) => {
+  B.learnFileResultsHtml = (data, opts = {}) => {
+    if (!data) return '';
     const expanded = opts.expanded && typeof opts.expanded.has === 'function' ? opts.expanded : new Set();
     const busy = !!opts.busy;
-    if (!data) return '<div class="lin"><div class="big"><b>Chưa chọn file</b>Chọn một file bên phải để xem.</div></div>';
     const lines = Array.isArray(data.lines) ? data.lines : [];
-    const history = Array.isArray(data.history) ? data.history : [];
-    const expandedCommits = opts.expandedCommits && typeof opts.expandedCommits.has === 'function' ? opts.expandedCommits : new Set();
-    const activeStatus = typeof opts.status === 'string' && FILE_STATUSES.includes(opts.status) ? opts.status : 'accepted';
     const q = typeof opts.q === 'string' ? opts.q : '';
-    const counts = fileStatusCounts(data, lines);
-    const chips = STATUS_CHIPS.map(([key, label]) => {
-      const countKey = /** @type {'all'|'accepted'|'rejected'|'waiting'} */ (key);
-      return `<button class="pill" data-learn-status="${key}" aria-pressed="${activeStatus === key ? 'true' : 'false'}">${esc(label)} (${esc(counts[countKey])})</button>`;
-    }).join('');
-    const toolbar = `<div class="toolbar"><div class="pill-bar">${chips}</div>`
-      + `<input id="lq" class="inline-search" type="search" value="${esc(q)}" placeholder="${esc(`Tìm nhanh trong ${data.target || ''} (vd: worktree, PID)`)}" aria-label="Tìm nhanh trong file"></div>`;
-    const meNote = data.target === 'me.md'
-      ? '<p class="me-note">Chỉ hiện các dòng đề xuất và thay đổi, không hiện phần còn lại của me.md.</p>'
-      : '';
-
     let listHtml = '';
     if (!lines.length) {
       listHtml = '<p class="soft">Chưa có đề xuất nào cho file này.</p>';
@@ -400,7 +395,6 @@
           + (open ? dayGroupsHtml(rows, expanded) : '');
       }).join('');
     }
-
     let moreBtn = '';
     if (data.hasMore) {
       const total = Number(data.total) || lines.length;
@@ -411,14 +405,43 @@
         : `Xem thêm 20 trong tháng ${monthNumber(newestMonth)}${remain > 0 ? ` (còn ${remain})` : ''}`;
       moreBtn = `<div class="pager"><button class="more-btn" data-learn-more="${esc(data.target)}"${busy ? ' disabled' : ''}>${esc(label)}</button></div>`;
     }
+    return listHtml + moreBtn;
+  };
+
+  /**
+   * @param {import('../protocol.ts').LearnFileResponse | null} data
+   * @param {{ expanded?: Set<string>, busy?: boolean, status?: string, q?: string, openMonths?: Set<string>, expandedCommits?: Set<string> }} [opts]
+   */
+  B.learnFileHtml = (data, opts = {}) => {
+    const expanded = opts.expanded && typeof opts.expanded.has === 'function' ? opts.expanded : new Set();
+    const busy = !!opts.busy;
+    if (!data) return '<div class="lin"><div class="big"><b>Chưa chọn file</b>Chọn một file bên phải để xem.</div></div>';
+    const lines = Array.isArray(data.lines) ? data.lines : [];
+    const history = Array.isArray(data.history) ? data.history : [];
+    const expandedCommits = opts.expandedCommits && typeof opts.expandedCommits.has === 'function' ? opts.expandedCommits : new Set();
+    const activeStatus = typeof opts.status === 'string' && FILE_STATUSES.includes(opts.status) ? opts.status : 'accepted';
+    const q = typeof opts.q === 'string' ? opts.q : '';
+    const counts = fileStatusCounts(data, lines);
+    const chips = STATUS_CHIPS.map(([key, label]) => {
+      const countKey = /** @type {'all'|'accepted'|'rejected'|'waiting'} */ (key);
+      return `<button class="pill" data-learn-status="${key}" aria-pressed="${activeStatus === key ? 'true' : 'false'}">${esc(label)} (${esc(counts[countKey])})</button>`;
+    }).join('');
+    const toolbar = `<div class="toolbar"><div class="pill-bar">${chips}</div>`
+      + `<input id="lq" class="inline-search" type="search" value="${esc(q)}" placeholder="${esc(`Tìm nhanh trong ${data.target || ''} (vd: worktree, PID)`)}" aria-label="Tìm nhanh trong file"></div>`;
+    const meNote = data.target === 'me.md'
+      ? '<p class="me-note">Chỉ hiện các dòng đề xuất và thay đổi, không hiện phần còn lại của me.md.</p>'
+      : '';
+    const openSrcBtn = data.target
+      ? `<span class="sp"></span><button class="go" data-f="${esc(data.target)}">Mở file gốc</button>`
+      : '';
+    const resultsHtml = B.learnFileResultsHtml(data, { expanded, busy, q, openMonths: opts.openMonths });
 
     return `<div class="lin">`
-      + `<header class="lh"><h1>${esc(data.target || '')}</h1><span class="soft num">${esc(data.total || 0)} đề xuất</span></header>`
+      + `<header class="lh"><h1>${esc(data.target || '')}</h1><span class="soft num">${esc(data.total || 0)} đề xuất</span>${openSrcBtn}</header>`
       + meNote
       + `<section class="lsec"><h2>Đề xuất</h2>`
       + toolbar
-      + listHtml
-      + moreBtn
+      + `<div id="lq-results">${resultsHtml}</div>`
       + `</section>`
       + historyHtml(data, history, expandedCommits, busy)
       + `</div>`;
