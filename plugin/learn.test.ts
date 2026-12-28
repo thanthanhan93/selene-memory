@@ -492,6 +492,11 @@ test('openLearn and currentView track learn day/file views and stay compatible w
   assert.deepEqual(await f.handlers.currentView({}), { kind: 'learn', mode: 'day', key: '2026-04-15', id: dRes.id });
   assert.deepEqual(f.posts.at(-1), { event: 'bank.learn', payload: { mode: 'day', key: '2026-04-15', id: dRes.id } });
 
+  const nRes = await f.handlers.openLearn({ mode: 'day', key: '2026-04-15', number: 3, notifyOnly: true });
+  assert.equal(nRes.number, 3);
+  assert.deepEqual(await f.handlers.currentView({}), { kind: 'learn', mode: 'day', key: '2026-04-15', id: nRes.id, number: 3 });
+  assert.deepEqual(f.posts.at(-1), { event: 'bank.learn', payload: { mode: 'day', key: '2026-04-15', id: nRes.id, number: 3 } });
+
   const fRes = await f.handlers.openLearn({ mode: 'file', key: 'me.md' });
   assert.equal(fRes.ok, true);
   assert.deepEqual(await f.handlers.currentView({}), { kind: 'learn', mode: 'file', key: 'me.md', id: fRes.id });

@@ -37,8 +37,42 @@
     return s;
   }
 
-  /** @param {string} src @param {string} [ctx] */
-  function md(src, ctx = '') {
+  /** @param {string} text @param {Map<string, number>} seen */
+  function slug(text, seen) {
+    const base = String(text || '')
+      .replace(/`([^`]+)`/g, '$1')
+      .replace(/\[([^\]]+)\]\([^)]+\)/g, '$1')
+      .replace(/[*_~<>]/g, '')
+      .trim()
+      .toLowerCase()
+      .replace(/[^\p{L}\p{N}]+/gu, '-')
+      .replace(/^-+|-+$/g, '') || 'sec';
+    const n = (seen.get(base) || 0) + 1;
+    seen.set(base, n);
+    return n === 1 ? base : `${base}-${n}`;
+  }
+
+  /** @param {string} src */
+  function mdToc(src) {
+    const L = String(src || '').replace(/\r/g, '').replace(/<!--[\s\S]*?-->/g, '').split('\n');
+    /** @type {Array<{ level: number, text: string, id: string }>} */
+    const out = [];
+    const seen = new Map();
+    let inFence = false;
+    for (const l of L) {
+      if (/^\s*```/.test(l)) { inFence = !inFence; continue; }
+      if (inFence) continue;
+      const m = /^(#{2,3})\s+(.*)$/.exec(l);
+      if (!m) continue;
+      const raw = m[2].trim();
+      const text = raw.replace(/`([^`]+)`/g, '$1').replace(/\[([^\]]+)\]\([^)]+\)/g, '$1').replace(/\*\*(.+?)\*\*/g, '$1').replace(/\*(.+?)\*/g, '$1').trim();
+      out.push({ level: m[1].length, text, id: slug(raw, seen) });
+    }
+    return out;
+  }
+
+  /** @param {string} src @param {string} [ctx] @param {Map<string, number>} [seenIds] */
+  function md(src, ctx = '', seenIds = new Map()) {
     const L = src.replace(/\r/g, '').replace(/<!--[\s\S]*?-->/g, '').split('\n');
     let i = 0, out = '';
     const li = /^(\s*)([-*+]|\d+[.)])\s+(.*)$/;
@@ -49,7 +83,7 @@
       const c = [];
       while (i < L.length && !/^\s*```/.test(L[i])) { c.push(L[i].slice(Math.min(pad, (/^\s*/.exec(L[i])?.[0] || '').length))); i++; }
       i++;
-      return `<pre tabindex="0"><code>${esc(c.join('\n'))}</code></pre>`;
+      return `<div class="code-wrap"><button class="code-copy" type="button" data-copy-code="1" aria-label="Chép đoạn mã">Chép</button><pre tabindex="0"><code>${esc(c.join('\n'))}</code></pre></div>`;
     }
     /** @param {number} ind */
     function list(ind) {
@@ -81,7 +115,13 @@
       let m;
       if (!l.trim()) { i++; continue; }
       if (/^\s*```/.test(l)) { out += fence(); continue; }
-      if ((m = /^(#{1,6})\s+(.*)$/.exec(l))) { const n = Math.min(4, m[1].length); out += `<h${n}>${I(m[2])}</h${n}>`; i++; continue; }
+      if ((m = /^(#{1,6})\s+(.*)$/.exec(l))) {
+        const n = Math.min(4, m[1].length);
+        const idAttr = m[1].length === 2 || m[1].length === 3 ? ` id="${esc(slug(m[2].trim(), seenIds))}"` : '';
+        out += `<h${n}${idAttr}>${I(m[2])}</h${n}>`;
+        i++;
+        continue;
+      }
       if (/^\s*([-*_])(\s*\1){2,}\s*$/.test(l)) { out += '<hr>'; i++; continue; }
       if (/^\s*\|/.test(l) && /^\s*\|?[\s:|-]+$/.test(L[i + 1] || '')) {
         const h = cells(l);
@@ -94,7 +134,7 @@
       if (/^\s*>/.test(l)) {
         const q = [];
         while (i < L.length && /^\s*>/.test(L[i])) q.push(L[i++].replace(/^\s*>\s?/, ''));
-        out += `<blockquote>${md(q.join('\n'), ctx)}</blockquote>`;
+        out += `<blockquote>${md(q.join('\n'), ctx, seenIds)}</blockquote>`;
         continue;
       }
       const lm = li.exec(l);
@@ -109,4 +149,5 @@
 
   B.inline = inline;
   B.md = md;
+  B.mdToc = mdToc;
 })();

@@ -138,12 +138,23 @@ function loadReader(requestImpl?: RequestImpl) {
       onDidChange: () => {},
     },
   };
-  const window = { orca, setTimeout: () => 0, clearTimeout: () => {} };
+  let nextTimer = 1;
+  const timers = new Map<number, () => void>();
+  const window = {
+    orca,
+    setTimeout: (fn: () => void) => { const id = nextTimer++; timers.set(id, fn); return id; },
+    clearTimeout: (id: number) => { timers.delete(id); },
+  };
+  const flushTimers = () => {
+    const fns = [...timers.values()];
+    timers.clear();
+    for (const fn of fns) fn();
+  };
   const context = vm.createContext({ window, document, setTimeout: window.setTimeout, clearTimeout: window.clearTimeout });
   for (const name of ['base.js', 'state.js', 'theme.js', 'markdown.js', 'learn-reader.js', 'reader.js']) {
     vm.runInContext(readFileSync(new URL(`./ui/${name}`, import.meta.url), 'utf8'), context, { filename: name });
   }
-  return { B: (window as any).Bank, document, el, back, fwd, listeners, pluginListeners, calls, storageData };
+  return { B: (window as any).Bank, document, el, back, fwd, listeners, pluginListeners, calls, storageData, flushTimers };
 }
 
 const makeDay = (overrides: Record<string, unknown> = {}) => ({
@@ -317,7 +328,7 @@ test('learn-reader day view renders all 6 states, enforces 2 actions on waiting 
   assert.equal(emptyOutsideHtml.includes('Chưa duyệt'), false);
 
   const waitHtml = B.learnDayHtml(makeDay(), { expanded: new Set(), busy: false });
-  assert.ok(waitHtml.includes('Làm theo gợi ý (1)'));
+  assert.ok(waitHtml.includes('Làm theo gợi ý (1 nhận)'));
   assert.equal(countButtons(waitHtml, 'data-learn-decide="accepted"'), 2);
   assert.equal(countButtons(waitHtml, 'data-learn-decide="rejected"'), 2);
   assert.equal(/Hoàn lại|Xét lại|<input|<textarea/i.test(waitHtml), false);
@@ -418,7 +429,7 @@ test('reader navigates back/forward mixing Bank files and Học views', async ()
   await B.ready;
 
   await B.openFile('groups/alpha/guide.md');
-  assert.equal(el('#rlabel').textContent, 'Bank / Alpha');
+  assert.equal(el('#rlabel').textContent, 'Bank / Alpha / guide.md');
 
   pluginListeners.get('bank.learn')!({ mode: 'day', key: '2026-12-25', id: 'v1' });
   await new Promise(r => setImmediate(r));
@@ -435,7 +446,7 @@ test('reader navigates back/forward mixing Bank files and Học views', async ()
   assert.equal(fwd.disabled, false);
 
   await B.goBack();
-  assert.equal(el('#rlabel').textContent, 'Bank / Alpha');
+  assert.equal(el('#rlabel').textContent, 'Bank / Alpha / guide.md');
   assert.equal(back.disabled, true);
 
   await B.goForward();
@@ -637,7 +648,7 @@ test('learn-reader group filter click shows only that group and resets on day ch
 
 test('learn-reader day-wide recs label states it covers the whole day while a group filter is active', async () => {
   const alpha = { ...makeDay().lines[0], number: 1, title: 'Alpha one', targets: [{ target: 'groups/alpha/guide.md', group: 'alpha', before: '', text: '- A' }] };
-  const beta = { ...makeDay().lines[0], number: 2, title: 'Beta one', targets: [{ target: 'groups/beta/guide.md', group: 'beta', before: '', text: '- B' }] };
+  const beta = { ...makeDay().lines[0], number: 2, title: 'Beta one', recommendation: null, targets: [{ target: 'groups/beta/guide.md', group: 'beta', before: '', text: '- B' }] };
   const day = makeDay({ count: 2, waiting: 2, recommendedCount: 1, lines: [alpha, beta] });
   const { B, el, listeners } = loadReader(async (name) => {
     if (name === 'files') return { files: [] };
@@ -655,19 +666,19 @@ test('learn-reader day-wide recs label states it covers the whole day while a gr
   };
 
   const allHtml = el('#rmain').innerHTML;
-  assert.ok(allHtml.includes('Làm theo gợi ý (1)'));
+  assert.ok(allHtml.includes('Làm theo gợi ý (1 nhận)'));
   assert.equal(allHtml.includes('cả ngày'), false);
   assert.equal(countButtons(allHtml, 'data-learn-recs="2026-12-25"'), 1);
 
   clickFilter('alpha');
   const filteredHtml = el('#rmain').innerHTML;
-  assert.ok(filteredHtml.includes('Làm theo gợi ý cả ngày (1)'));
+  assert.ok(filteredHtml.includes('Làm theo gợi ý cả ngày (1 nhận)'));
   assert.ok(filteredHtml.includes('title="Áp dụng 1 gợi ý trong cả ngày, kể cả nhóm đang ẩn"'));
   assert.equal(countButtons(filteredHtml, 'data-learn-recs="2026-12-25"'), 1);
-  assert.equal(filteredHtml.includes('Làm theo gợi ý (1)'), false);
+  assert.equal(filteredHtml.includes('Làm theo gợi ý (1 nhận)'), false);
 
   clickFilter('__all__');
-  assert.ok(el('#rmain').innerHTML.includes('Làm theo gợi ý (1)'));
+  assert.ok(el('#rmain').innerHTML.includes('Làm theo gợi ý (1 nhận)'));
 });
 
 test('learn-reader filters a real group named all separately from the all-groups pill', async () => {
@@ -841,7 +852,7 @@ test('file view opens accepted with 10 lines and 10 commits, chips, q search, an
   const rejectedLine = { ...makeDay().lines[0], day: '2026-12-27', number: 2, title: 'Rejected one', decision: { status: 'rejected' } };
   const waitingLine = { ...makeDay().lines[0], day: '2026-12-26', number: 3, title: 'Waiting one', decision: { status: 'waiting' } };
   const all = [acceptedLine, rejectedLine, waitingLine];
-  const { B, el, listeners, calls } = loadReader(async (name, input) => {
+  const { B, el, listeners, calls, flushTimers } = loadReader(async (name, input) => {
     if (name === 'files') return { files: [] };
     if (name === 'currentView') return null;
     if (name === 'currentFile') return { path: '' };
@@ -910,6 +921,7 @@ test('file view opens accepted with 10 lines and 10 commits, chips, q search, an
   (lq as any).focus = () => focused.push('lq');
   (lq as any).setSelectionRange = (a: number) => selection.push(a);
   listeners.get('input').at(-1)!({ target: { id: 'lq', value: 'needle', selectionStart: 6 } });
+  flushTimers();
   await new Promise(r => setImmediate(r));
   await new Promise(r => setImmediate(r));
   const searchCall = calls.filter(c => c.name === 'learnFile').at(-1)!;
@@ -990,7 +1002,7 @@ test('file view git history rows collapse, show badges and stats, expand diff, a
     removed: 0,
     lines: [{ sign: '+', text: `- line ${i}` }],
   }));
-  const { B, el, listeners, calls } = loadReader(async (name, input) => {
+  const { B, el, listeners, calls, flushTimers } = loadReader(async (name, input) => {
     if (name === 'files') return { files: [] };
     if (name === 'currentView') return null;
     if (name === 'currentFile') return { path: '' };
@@ -1032,6 +1044,7 @@ test('file view git history rows collapse, show badges and stats, expand diff, a
   await new Promise(r => setImmediate(r));
   const lq = el('#lq');
   listeners.get('input').at(-1)!({ target: { id: 'lq', value: 'abc', selectionStart: 3 } });
+  flushTimers();
   await new Promise(r => setImmediate(r));
   await new Promise(r => setImmediate(r));
 
@@ -1298,7 +1311,7 @@ test('stale pagination settling after a new filter re-enables the current Xem th
   });
   const moreRequest = makeDeferred();
   const searchRequest = makeDeferred();
-  const { B, el, listeners } = loadReader(async (name, input) => {
+  const { B, el, listeners, flushTimers } = loadReader(async (name, input) => {
     if (name === 'files') return { files: [] };
     if (name === 'currentView') return null;
     if (name === 'currentFile') return { path: '' };
@@ -1328,6 +1341,7 @@ test('stale pagination settling after a new filter re-enables the current Xem th
   let renders = 0;
   B.render = () => { renders += 1; focusedNow = false; baseRender(); };
   listeners.get('input').at(-1)!({ target: { id: 'lq', value: 'abc', selectionStart: 3 } });
+  flushTimers();
   searchRequest.resolve(response([searchLine], { hasMore: true }));
   await new Promise(r => setImmediate(r));
   await new Promise(r => setImmediate(r));
@@ -1384,7 +1398,7 @@ test('stale search reload resolving after navigation does not overwrite a reopen
   const staleLine = { ...makeDay().lines[0], day: '2026-12-27', number: 3, title: 'Stale search line', decision: { status: 'accepted' } };
   const searchRequest = makeDeferred();
   let reopened = false;
-  const { B, el, listeners } = loadReader(async (name, input) => {
+  const { B, el, listeners, flushTimers } = loadReader(async (name, input) => {
     if (name === 'files') return { files: [] };
     if (name === 'currentView') return null;
     if (name === 'currentFile') return { path: '' };
@@ -1398,6 +1412,7 @@ test('stale search reload resolving after navigation does not overwrite a reopen
   await B.ready;
   await B.openLearn('file', 'me.md');
   listeners.get('input').at(-1)!({ target: { id: 'lq', value: 'needle', selectionStart: 6 } });
+  flushTimers();
   await new Promise(r => setImmediate(r));
   await B.openFile('groups/alpha/guide.md');
   reopened = true;
@@ -1425,7 +1440,7 @@ test('stale search reload rejecting after navigation does not fail, render or fo
     hasMore: false,
   };
   const searchRequest = makeDeferred();
-  const { B, el, listeners } = loadReader(async (name, input) => {
+  const { B, el, listeners, flushTimers } = loadReader(async (name, input) => {
     if (name === 'files') return { files: [] };
     if (name === 'currentView') return null;
     if (name === 'currentFile') return { path: '' };
@@ -1442,6 +1457,7 @@ test('stale search reload rejecting after navigation does not fail, render or fo
   let renders = 0;
   B.render = () => { renders += 1; baseRender(); };
   listeners.get('input').at(-1)!({ target: { id: 'lq', value: 'needle', selectionStart: 6 } });
+  flushTimers();
   await new Promise(r => setImmediate(r));
   await B.openFile('groups/alpha/guide.md');
   assert.ok(el('#rmain').innerHTML.includes('Guide current body'));
@@ -1474,7 +1490,7 @@ test('stale pagination after a query change does not render or drop search input
   });
   const moreRequest = makeDeferred();
   const searchRequest = makeDeferred();
-  const { B, el, listeners } = loadReader(async (name, input) => {
+  const { B, el, listeners, flushTimers } = loadReader(async (name, input) => {
     if (name === 'files') return { files: [] };
     if (name === 'currentView') return null;
     if (name === 'currentFile') return { path: '' };
@@ -1498,6 +1514,7 @@ test('stale pagination after a query change does not render or drop search input
   let renders = 0;
   B.render = () => { renders += 1; focusedNow = false; baseRender(); };
   listeners.get('input').at(-1)!({ target: { id: 'lq', value: 'abc', selectionStart: 3 } });
+  flushTimers();
   await new Promise(r => setImmediate(r));
   searchRequest.resolve(response([searchLine]));
   await new Promise(r => setImmediate(r));
@@ -2011,4 +2028,127 @@ test('day view toggles decided lines by day#number string keys', async () => {
   assert.ok(html.includes('data-learn-toggle="2026-12-25#2" aria-expanded="true"'));
   assert.ok(html.includes('Không xóa log prod'));
   assert.ok(html.includes('not needed'));
+});
+
+test('learn-reader bulk suggestion button breaks down accept and reject counts', async () => {
+  const { B } = loadReader();
+  await B.ready;
+  const both = makeDay({
+    recommendedCount: 3,
+    lines: [
+      { ...makeDay().lines[0], number: 1, recommendation: 'accept' },
+      { ...makeDay().lines[0], number: 2, recommendation: 'accept' },
+      { ...makeDay().lines[0], number: 3, recommendation: 'reject' },
+    ],
+  });
+  assert.ok(B.learnDayHtml(both, { expanded: new Set(), busy: false }).includes('Làm theo gợi ý (2 nhận · 1 bỏ)'));
+
+  const rejOnly = makeDay({
+    recommendedCount: 1,
+    lines: [{ ...makeDay().lines[0], number: 1, recommendation: 'reject' }],
+  });
+  assert.ok(B.learnDayHtml(rejOnly, { expanded: new Set(), busy: false }).includes('Làm theo gợi ý (1 bỏ)'));
+});
+
+test('learn-reader file view offers Mở file gốc and clickable Ghi vào targets', async () => {
+  const { B } = loadReader();
+  await B.ready;
+  const fileHtml = B.learnFileHtml({
+    target: 'groups/alpha/howto/deploy.md',
+    total: 1,
+    offset: 0,
+    limit: 10,
+    statusCounts: { all: 1, accepted: 1, rejected: 0, waiting: 0 },
+    lines: [makeDay().lines[0]],
+    history: [],
+    historyHasMore: false,
+    hasMore: false,
+  }, { expanded: new Set(), busy: false });
+  assert.ok(fileHtml.includes('id="lq-results"'));
+  assert.ok(fileHtml.includes('data-f="groups/alpha/howto/deploy.md">Mở file gốc</button>'));
+
+  const dayHtml = B.learnDayHtml(makeDay(), { expanded: new Set(), busy: false });
+  assert.ok(dayHtml.includes('<button class="ref num" data-f="groups/alpha/howto/deploy.md">groups/alpha/howto/deploy.md</button>'));
+  assert.ok(dayHtml.includes('data-learn-key="2026-12-25#1"'));
+});
+
+test('reader deep-link bank.learn with number auto-expands decided proposal and adds jump-hi', async () => {
+  const dayData = makeDay({
+    waiting: 0,
+    state: 'done',
+    recommendedCount: 0,
+    lines: [{ ...makeDay().lines[1], number: 2, decision: { status: 'accepted' } }],
+  });
+  const { B, el, pluginListeners } = loadReader(async (name) => {
+    if (name === 'files') return { files: [] };
+    if (name === 'currentView') return null;
+    if (name === 'currentFile') return { path: '' };
+    if (name === 'learnDay') return dayData;
+    return {};
+  });
+  await B.ready;
+  const jumped: string[] = [];
+  const addedClasses: string[] = [];
+  (el('#rmain') as any).querySelector = (sel: string) => {
+    if (sel === '[data-learn-key="2026-12-25#2"]') {
+      return {
+        scrollIntoView: () => jumped.push(sel),
+        classList: { add: (c: string) => addedClasses.push(c), remove() {} },
+      };
+    }
+    return null;
+  };
+  pluginListeners.get('bank.learn')!({ mode: 'day', key: '2026-12-25', id: 'j1', number: 2 });
+  await new Promise(r => setImmediate(r));
+  await new Promise(r => setImmediate(r));
+  assert.ok(el('#rmain').innerHTML.includes('data-learn-toggle="2026-12-25#2" aria-expanded="true"'));
+  assert.deepEqual(jumped, ['[data-learn-key="2026-12-25#2"]']);
+  assert.deepEqual(addedClasses, ['jump-hi']);
+});
+
+test('reader #lq search skips IME composition and updates #lq-results in place without rerendering #lq', async () => {
+  const hits: string[] = [];
+  const line = { ...makeDay().lines[0], day: '2026-12-27', number: 1, title: 'Matched row', decision: { status: 'accepted' } };
+  const { B, el, listeners, flushTimers } = loadReader(async (name, input) => {
+    if (name === 'files') return { files: [] };
+    if (name === 'currentView') return null;
+    if (name === 'currentFile') return { path: '' };
+    if (name === 'learnFile') {
+      hits.push(String(input.q || ''));
+      return {
+        target: 'me.md',
+        total: 1,
+        offset: 0,
+        limit: 10,
+        statusCounts: { all: 1, accepted: 1, rejected: 0, waiting: 0 },
+        lines: [line],
+        history: [],
+        historyHasMore: false,
+        hasMore: false,
+      };
+    }
+    return {};
+  });
+  await B.ready;
+  await B.openLearn('file', 'me.md');
+  hits.length = 0;
+
+  const box = { innerHTML: '' };
+  (el('#rmain') as any).querySelector = (sel: string) => (sel === '#lq-results' ? box : null);
+  let renders = 0;
+  const origRender = B.render;
+  B.render = () => { renders += 1; origRender(); };
+
+  listeners.get('compositionstart')[0]({ target: { id: 'lq', value: 'v' } });
+  listeners.get('input').at(-1)!({ target: { id: 'lq', value: 'vi', selectionStart: 2 } });
+  flushTimers();
+  assert.deepEqual(hits, [], 'does not trigger search while composing');
+
+  listeners.get('compositionend')[0]({ target: { id: 'lq', value: 'việt', selectionStart: 4 } });
+  flushTimers();
+  await new Promise(r => setImmediate(r));
+  await new Promise(r => setImmediate(r));
+  assert.deepEqual(hits, ['việt']);
+  assert.equal(renders, 0, 'does not replace #rmain innerHTML when #lq-results exists');
+  assert.ok(box.innerHTML.includes('Matched row'));
 });

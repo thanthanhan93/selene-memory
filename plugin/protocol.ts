@@ -20,6 +20,7 @@ export interface BankLearnEvent {
   mode: LearnMode;
   key: string;
   id: string;
+  number?: number;
 }
 
 export interface FileView {
@@ -33,6 +34,7 @@ export interface LearnView {
   mode: LearnMode;
   key: string;
   id: string;
+  number?: number;
 }
 
 export type CurrentView = FileView | LearnView;
@@ -294,6 +296,7 @@ export interface BankSearchResponse {
 
 export interface OpenFileRequest {
   path: string;
+  notifyOnly?: boolean;
 }
 
 export interface OpenFileResponse {
@@ -316,6 +319,8 @@ export interface CurrentFileResponse {
 export interface OpenLearnRequest {
   mode: LearnMode;
   key: string;
+  number?: number;
+  notifyOnly?: boolean;
 }
 
 export interface OpenLearnResponse {
@@ -325,6 +330,7 @@ export interface OpenLearnResponse {
   id: string;
   opened: boolean;
   message: string;
+  number?: number;
 }
 
 export interface CurrentViewRequest {

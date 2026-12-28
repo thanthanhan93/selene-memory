@@ -24,9 +24,13 @@
   let fileOpening = false;
   let learnBusy = false;
   let reqId = 0;
+  let lqTimer = 0;
+  let lqComposing = false;
+  let jumpTimer = 0;
   const FILE_LIMIT = 10;
   const MORE_LIMIT = 20;
   const GIT_LIMIT = 10;
+  const LQ_DEBOUNCE_MS = 180;
 
   B.refs.file = B.fileRefResolver(() => files);
 
@@ -60,12 +64,34 @@
     return store.save({ path, history: [...history], index, scroll, seenId }, debounce);
   };
 
-  /** @param {string} text @param {string} format */
-  function dataBody(text, format) {
+  /** @param {string} p */
+  const fileBase = p => String(p || '').slice(String(p || '').lastIndexOf('/') + 1);
+
+  /** @param {string} text @param {string} format @param {string} [name] */
+  function dataBody(text, format, name = '') {
     try {
       if (format === 'jsonl') {
         const rows = text.trim().split('\n').filter(Boolean).map(l => JSON.parse(l));
-        return rows.map(o => `<p><span class="soft num">${esc(B.dm(String(o.at || '')))}</span><br>${esc(o.text ?? '')}</p>`).join('') || '<p>Trống.</p>';
+        if (!rows.length) return '<p>Trống.</p>';
+        const isCases = name === 'cases' || rows.some(o => o && (typeof o.lesson === 'string' || typeof o.status === 'string'));
+        if (isCases) {
+          return rows.map(o => {
+            const st = o.status === 'active'
+              ? '<span class="tag ok">Đang dùng</span>'
+              : o.status === 'dropped'
+                ? '<span class="tag no">Đã bỏ</span>'
+                : o.status ? `<span class="tag">${esc(String(o.status))}</span>` : '';
+            const count = Number(o.count) > 1 ? `<span class="tag num">×${esc(o.count)}</span>` : '';
+            const date = `<span class="soft num">${esc(B.dm(String(o.at || '')))}</span>`;
+            const lesson = o.lesson ? `<div class="case-lesson">${esc(o.lesson)}</div>` : '';
+            const rawText = o.text ? String(o.text) : '';
+            const quote = rawText && rawText !== String(o.lesson || '')
+              ? `<div class="case-quote">${lesson ? `“${esc(rawText)}”` : esc(rawText)}</div>`
+              : '';
+            return `<article class="case-card"><div class="case-h">${st}${count}${date}</div>${lesson}${quote}</article>`;
+          }).join('');
+        }
+        return rows.map(o => `<p><span class="soft num">${esc(B.dm(String(o.at || '')))}</span><br>${esc(o.text ?? '')}</p>`).join('');
       }
       const j = JSON.parse(text);
       const list = (/** @type {unknown} */ x) => `<ul>${[...new Set(Array.isArray(x) ? x : [])].map(r => `<li>${esc(r)}</li>`).join('')}</ul>`;
@@ -73,13 +99,24 @@
     } catch { return `<pre tabindex="0"><code>${esc(text)}</code></pre>`; }
   }
 
+  /** @param {string} src */
+  function tocHtml(src) {
+    if (typeof B.mdToc !== 'function') return '';
+    const items = B.mdToc(src);
+    if (!Array.isArray(items) || items.length < 3) return '';
+    const links = items.map(h => `<a class="toc-l${h.level}" href="#${esc(h.id)}">${esc(h.text)}</a>`).join('');
+    return `<details class="toc"><summary>Mục lục (${items.length})</summary><nav class="toc-list">${links}</nav></details>`;
+  }
+
   /** @param {import('../protocol.ts').FileResponse} f */
   B.fileHtml = f => {
-    const body = f.format === 'md' ? B.md(f.body, f.path) : dataBody(f.body, f.format);
+    const body = f.format === 'md' ? B.md(f.body, f.path) : dataBody(f.body, f.format, f.name);
+    const toc = f.format === 'md' ? tocHtml(f.body) : '';
     const title = f.kind === 'knowledge' && f.title ? B.inline(f.title, f.path) : esc(f.kind === 'guide' ? `Hướng dẫn chung của ${f.group}` : fname(f));
     return `<div class="dp ty-${typeOf(f)}"><h1>${title}</h1><p class="path num">${esc(f.path)}, sửa ${esc(B.dm(f.date))}</p>`
       + (f.invalidAt ? `<p class="wait">Không còn đúng từ ${esc(B.dm(f.invalidAt))}</p>` : '')
       + (f.kind === 'knowledge' && f.summary ? `<p class="sum">${B.inline(f.summary, f.path)}</p>` : '')
+      + toc
       + `<div class="md">${body}</div>${f.truncated ? '<p class="none">File dài, đã cắt bớt.</p>' : ''}</div>`;
   };
 
@@ -124,7 +161,7 @@
       document.title = currentLearn.mode === 'day' ? `Học ${dmy(currentLearn.key)} | Bank` : `${currentLearn.key} | Học | Bank`;
       return;
     }
-    if (label) label.textContent = current ? `Bank / ${current.kind === 'me' ? 'Hồ sơ' : gLabel(current.group || '')}` : 'Bank';
+    if (label) label.textContent = current ? `Bank / ${current.kind === 'me' ? 'Hồ sơ' : gLabel(current.group || '')} / ${fileBase(current.path)}` : 'Bank';
     if (main) main.innerHTML = current ? (mode === 'raw' ? B.rawHtml(current) : B.fileHtml(current)) : '<p class="rempty">Chọn một file ở thanh Bank bên phải để đọc.</p>';
     document.title = current ? `${fname(current)} | Bank` : 'Bank';
   };
@@ -142,6 +179,8 @@
   /** @param {string} path @param {{ push?: boolean, restoring?: boolean, scroll?: number }} [opts] */
   async function loadFile(path, opts = {}) {
     const { push = true, restoring = false, scroll = 0 } = opts;
+    clearTimeout(lqTimer);
+    lqTimer = 0;
     const id = ++reqId;
     fileLoading = false;
     fileOpening = false;
@@ -186,9 +225,25 @@
     return new Set(month ? [month] : []);
   }
 
-  /** @param {'day'|'file'} mode @param {string} key @param {{ push?: boolean, restoring?: boolean, scroll?: number, keepExpanded?: boolean }} [opts] */
+  /** @param {string} day @param {number} number */
+  function highlightJump(day, number) {
+    const main = $('#rmain');
+    if (!main || typeof main.querySelector !== 'function') return;
+    const node = /** @type {any} */ (main.querySelector(`[data-learn-key="${day}#${number}"]`));
+    if (!node) return;
+    if (typeof node.scrollIntoView === 'function') node.scrollIntoView({ block: 'nearest' });
+    if (node.classList && typeof node.classList.add === 'function') {
+      node.classList.add('jump-hi');
+      clearTimeout(jumpTimer);
+      jumpTimer = setTimeout(() => { node.classList.remove('jump-hi'); }, 1600);
+    }
+  }
+
+  /** @param {'day'|'file'} mode @param {string} key @param {{ push?: boolean, restoring?: boolean, scroll?: number, keepExpanded?: boolean, number?: number }} [opts] */
   async function loadLearn(mode, key, opts = {}) {
-    const { push = true, restoring = false, scroll = 0, keepExpanded = false } = opts;
+    const { push = true, restoring = false, scroll = 0, keepExpanded = false, number } = opts;
+    clearTimeout(lqTimer);
+    lqTimer = 0;
     const id = ++reqId;
     fileLoading = true;
     fileOpening = true;
@@ -210,6 +265,8 @@
       current = null;
       currentLearn = { mode, key, data };
       if (!keepExpanded) expandedSet = new Set();
+      const jumpNum = mode === 'day' && typeof number === 'number' && number > 0 ? number : 0;
+      if (jumpNum) expandedSet.add(`${key}#${jumpNum}`);
       if (mode === 'file') {
         fileStatus = reqStatus;
         fileQ = reqQ;
@@ -222,6 +279,7 @@
       persist();
       B.render();
       if ($('#rmain')) $('#rmain').scrollTop = scroll;
+      if (jumpNum) highlightJump(key, jumpNum);
       return true;
     } catch (e) {
       if (id !== reqId) return false;
@@ -254,21 +312,37 @@
       : loadFile(parsed.path, opts);
   }
 
+  /** @param {string} entry */
+  function syncSidebar(entry) {
+    const parsed = parseHistEntry(entry);
+    if (parsed.kind === 'learn') {
+      B.request('openLearn', { mode: parsed.mode, key: parsed.key, notifyOnly: true }).catch(() => {});
+    } else {
+      B.request('openFile', { path: parsed.path, notifyOnly: true }).catch(() => {});
+    }
+  }
+
   /** @param {string} path */
   B.openFile = path => loadFile(path, { push: true, scroll: 0 });
-  /** @param {'day'|'file'} mode @param {string} key @param {{ push?: boolean, scroll?: number }} [opts] */
+  /** @param {'day'|'file'} mode @param {string} key @param {{ push?: boolean, scroll?: number, number?: number }} [opts] */
   B.openLearn = (mode, key, opts = {}) => loadLearn(mode, key, { push: true, scroll: 0, ...opts });
 
   B.goBack = async () => {
     if (index <= 0) return false;
     index -= 1;
-    return loadEntry(history[index], { push: false, restoring: true, scroll: 0 });
+    const entry = history[index];
+    const ok = await loadEntry(entry, { push: false, restoring: true, scroll: 0 });
+    if (ok) syncSidebar(entry);
+    return ok;
   };
 
   B.goForward = async () => {
     if (index < 0 || index >= history.length - 1) return false;
     index += 1;
-    return loadEntry(history[index], { push: false, restoring: true, scroll: 0 });
+    const entry = history[index];
+    const ok = await loadEntry(entry, { push: false, restoring: true, scroll: 0 });
+    if (ok) syncSidebar(entry);
+    return ok;
   };
 
   /** @param {string} day @param {number} number @param {'accepted'|'rejected'} status */
@@ -331,6 +405,8 @@
     /** @type {import('../protocol.ts').LearnFileStatus} */
     const next = status === 'all' || status === 'accepted' || status === 'rejected' || status === 'waiting' ? status : 'accepted';
     if (next === fileStatus) return;
+    clearTimeout(lqTimer);
+    lqTimer = 0;
     fileStatus = next;
     await reloadFile();
   }
@@ -356,7 +432,33 @@
     }
   }
 
-  /** @param {{ focusSearch?: boolean, caret?: number }} [opts] */
+  /** @param {import('../protocol.ts').LearnFileResponse} data */
+  function updateFileResultsInPlace(data) {
+    const main = $('#rmain');
+    if (!main || typeof main.querySelector !== 'function') return false;
+    const box = main.querySelector('#lq-results');
+    if (!box) return false;
+    box.innerHTML = B.learnFileResultsHtml(data, {
+      expanded: expandedSet,
+      busy: learnBusy,
+      q: fileQ,
+      openMonths,
+    });
+    const counts = data.statusCounts;
+    if (counts && typeof main.querySelectorAll === 'function') {
+      const labels = { all: 'Tất cả', accepted: 'Đã nhận', rejected: 'Đã bỏ', waiting: 'Chờ duyệt' };
+      for (const chip of main.querySelectorAll('[data-learn-status]')) {
+        const key = chip && chip.dataset ? chip.dataset.learnStatus : '';
+        if (key in labels) {
+          chip.setAttribute('aria-pressed', String(fileStatus === key));
+          chip.textContent = `${labels[/** @type {keyof typeof labels} */ (key)]} (${counts[/** @type {keyof typeof labels} */ (key)] ?? 0})`;
+        }
+      }
+    }
+    return true;
+  }
+
+  /** @param {{ focusSearch?: boolean, caret?: number, resultsOnly?: boolean }} [opts] */
   async function reloadFile(opts = {}) {
     if (!currentLearn || currentLearn.mode !== 'file') return;
     const target = currentLearn.key;
@@ -398,6 +500,10 @@
         loadedStatus = ctx.status;
         loadedQ = ctx.q;
         B.clearFail();
+        if (opts.resultsOnly && updateFileResultsInPlace(next)) {
+          if ($('#rmain')) $('#rmain').scrollTop = keepScroll;
+          return;
+        }
       }
       B.render();
       if ($('#rmain')) $('#rmain').scrollTop = keepScroll;
@@ -522,18 +628,54 @@
     else if (b.dataset.rmode) {
       mode = b.dataset.rmode === 'raw' ? 'raw' : 'doc';
       B.render();
+    } else if (b.dataset.copyCode) {
+      const wrap = typeof b.closest === 'function' ? b.closest('.code-wrap') : null;
+      const code = wrap && typeof wrap.querySelector === 'function' ? wrap.querySelector('code') : null;
+      const text = code ? String(code.textContent || '') : '';
+      const nav = typeof navigator !== 'undefined' ? navigator : null;
+      if (nav && nav.clipboard && typeof nav.clipboard.writeText === 'function') {
+        nav.clipboard.writeText(text).then(() => {
+          b.textContent = 'Đã chép';
+          setTimeout(() => { b.textContent = 'Chép'; }, 1500);
+        }).catch(() => B.toast('Không chép được'));
+      } else {
+        B.toast('Đã chép');
+      }
     } else if (b.dataset.f) B.openFile(b.dataset.f);
     else if (b.matches('a[href^="http"]')) {
       if (B.bridge && B.bridge.shell) { e.preventDefault(); B.bridge.shell.openExternal(b.href).catch(() => {}); }
     }
   });
 
+  /** @param {any} target */
+  function scheduleFileSearch(target) {
+    if (fileOpening) return;
+    fileQ = String(target.value ?? '');
+    const caret = typeof target.selectionStart === 'number' ? target.selectionStart : fileQ.length;
+    clearTimeout(lqTimer);
+    if (lqComposing) return;
+    lqTimer = setTimeout(() => {
+      lqTimer = 0;
+      reloadFile({ focusSearch: true, caret, resultsOnly: true });
+    }, LQ_DEBOUNCE_MS);
+  }
+
+  document.addEventListener('compositionstart', (/** @type {any} */ e) => {
+    if (!e || !e.target || e.target.id !== 'lq') return;
+    lqComposing = true;
+    clearTimeout(lqTimer);
+    lqTimer = 0;
+  });
+
+  document.addEventListener('compositionend', (/** @type {any} */ e) => {
+    if (!e || !e.target || e.target.id !== 'lq') return;
+    lqComposing = false;
+    scheduleFileSearch(e.target);
+  });
+
   document.addEventListener('input', (/** @type {any} */ e) => {
     if (!e || !e.target || e.target.id !== 'lq') return;
-    if (fileOpening) return;
-    fileQ = String(e.target.value ?? '');
-    const caret = typeof e.target.selectionStart === 'number' ? e.target.selectionStart : fileQ.length;
-    reloadFile({ focusSearch: true, caret });
+    scheduleFileSearch(e.target);
   });
 
   const rmain = $('#rmain');
@@ -545,13 +687,16 @@
     B.bridge.plugin.on('bank.open', (/** @type {import('../protocol.ts').BankOpenEvent} */ payload) => {
       if (payload && typeof payload.path === 'string') {
         if (typeof payload.id === 'string' && payload.id) seenId = payload.id;
+        if (current && !currentLearn && current.path === payload.path) return;
         B.openFile(payload.path);
       }
     });
     B.bridge.plugin.on('bank.learn', (/** @type {import('../protocol.ts').BankLearnEvent} */ payload) => {
       if (payload && (payload.mode === 'day' || payload.mode === 'file') && typeof payload.key === 'string') {
         if (typeof payload.id === 'string' && payload.id) seenId = payload.id;
-        B.openLearn(payload.mode, payload.key);
+        const num = typeof payload.number === 'number' && payload.number > 0 ? payload.number : undefined;
+        if (currentLearn && currentLearn.mode === payload.mode && currentLearn.key === payload.key && num === undefined) return;
+        B.openLearn(payload.mode, payload.key, num !== undefined ? { number: num } : {});
       }
     });
   }
@@ -574,7 +719,8 @@
       const viewId = typeof view.id === 'string' ? view.id : '';
       if (viewId && viewId !== seenId) {
         seenId = viewId;
-        const ok = await loadLearn(view.mode, view.key, { push: true, restoring: false, scroll: 0 });
+        const num = typeof view.number === 'number' && view.number > 0 ? view.number : undefined;
+        const ok = await loadLearn(view.mode, view.key, { push: true, restoring: false, scroll: 0, ...(num !== undefined ? { number: num } : {}) });
         if (!ok) B.render();
         return;
       }

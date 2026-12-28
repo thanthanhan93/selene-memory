@@ -36,3 +36,20 @@ test('text helpers escape quotes and angle brackets', () => {
   assert.equal(B.esc('<a href="x">&</a>'), '&lt;a href=&quot;x&quot;&gt;&amp;&lt;/a&gt;');
   assert.equal(B.plain('**bold** `code` <i>'), 'bold code &lt;i&gt;');
 });
+
+test('markdown assigns stable deduplicated heading IDs, exposes mdToc, and wraps fenced code with copy button', () => {
+  const src = '# Top\n## Setup\n```md\n## Not a heading\n```\n### Setup\n## Step 2\n';
+  const toc = B.mdToc(src);
+  assert.deepEqual(structuredClone(toc.map((h: any) => ({ level: h.level, text: h.text, id: h.id }))), [
+    { level: 2, text: 'Setup', id: 'setup' },
+    { level: 3, text: 'Setup', id: 'setup-2' },
+    { level: 2, text: 'Step 2', id: 'step-2' },
+  ]);
+  const html = B.md(src);
+  assert.ok(html.includes('<h2 id="setup">Setup</h2>'));
+  assert.ok(html.includes('<h3 id="setup-2">Setup</h3>'));
+  assert.ok(html.includes('<h2 id="step-2">Step 2</h2>'));
+  assert.ok(html.includes('class="code-wrap"'));
+  assert.ok(html.includes('data-copy-code="1"'));
+  assert.ok(html.includes('>Chép</button>'));
+});
