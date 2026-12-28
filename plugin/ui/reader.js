@@ -238,7 +238,7 @@
     if (node.classList && typeof node.classList.add === 'function') {
       node.classList.add('jump-hi');
       clearTimeout(jumpTimer);
-      jumpTimer = setTimeout(() => { node.classList.remove('jump-hi'); }, 1600);
+      jumpTimer = window.setTimeout(() => { node.classList.remove('jump-hi'); }, 1600);
     }
   }
 
@@ -630,7 +630,7 @@
     } else if (b.dataset.learnStatus) handleFileStatus(b.dataset.learnStatus);
     else if (b.dataset.learnOpenDay) {
       const key = b.dataset.learnOpenDay;
-      B.openLearn('day', key).then(ok => { if (ok) syncSidebar(encodeLearn('day', key)); });
+      B.openLearn('day', key).then((/** @type {boolean} */ ok) => { if (ok) syncSidebar(encodeLearn('day', key)); });
     }
     else if (b.dataset.learnMore) handleMoreLines(b.dataset.learnMore);
     else if (b.dataset.learnMoreCommits) handleMoreCommits(b.dataset.learnMoreCommits);
@@ -652,7 +652,7 @@
       }
     } else if (b.dataset.f) {
       const path = b.dataset.f;
-      B.openFile(path).then(ok => { if (ok) syncSidebar(path); });
+      B.openFile(path).then((/** @type {boolean} */ ok) => { if (ok) syncSidebar(path); });
     }
     else if (b.matches('a[href^="http"]')) {
       if (B.bridge && B.bridge.shell) { e.preventDefault(); B.bridge.shell.openExternal(b.href).catch(() => {}); }
@@ -666,7 +666,7 @@
     const caret = typeof target.selectionStart === 'number' ? target.selectionStart : fileQ.length;
     clearTimeout(lqTimer);
     if (lqComposing) return;
-    lqTimer = setTimeout(() => {
+    lqTimer = window.setTimeout(() => {
       lqTimer = 0;
       reloadFile({ focusSearch: true, caret, resultsOnly: true });
     }, LQ_DEBOUNCE_MS);
