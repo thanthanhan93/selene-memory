@@ -6,8 +6,30 @@ import { BANK } from '../../infra/roots.ts';
 import { project } from '../../infra/git.ts';
 import { say, stopBlock } from '../../infra/hook.ts';
 import { botRoleFromCwd, isValidHandle, isWorkerRole, markWorkerSession, orcaTerminalHandle, parseLeadKickoff, readRoleEntry, readSessionRoles, writeRoleEntry } from '../../entity/role-map.ts';
-import { cfg } from '../../infra/config.ts';
+import { cfg, cfgOverride } from '../../infra/config.ts';
 import { isRecord } from '../../infra/util.ts';
+type Cli = 'opencode' | 'claude' | 'agy' | 'fallback';
+const LEAD_KEY: Record<Cli, string> = {
+  opencode: 'context.lead_handoff_tokens_opencode',
+  claude: 'context.lead_handoff_tokens_claude',
+  agy: 'context.lead_handoff_tokens_agy',
+  fallback: 'context.lead_handoff_tokens',
+};
+
+function detectCli(h: Record<string, unknown>, transcriptType?: string): Cli {
+  if (h.cli === 'opencode' || h.cli === 'claude' || h.cli === 'agy') return h.cli;
+  if (h.hook_event_name === 'opencode') return 'opencode';
+  if (transcriptType === 'PLANNER_RESPONSE') return 'agy';
+  if (transcriptType === 'assistant') return 'claude';
+  return 'fallback';
+}
+
+function threshold(cli: Cli, lead: boolean): number {
+  const leadLimit = cfgOverride(LEAD_KEY[cli]) ?? cfgOverride('context.lead_handoff_tokens') ?? cfg(LEAD_KEY[cli]);
+  if (lead) return leadLimit;
+  return cfgOverride('context.warn_tokens') ?? Math.round(leadLimit * cfg('context.warn_ratio'));
+}
+
 const CTX_TAIL = 1 << 20;
 const TURN_EVENTS = new Set(['UserPromptSubmit', 'opencode']);
 const COMPACT_NOTE = 'Leave out of the summary any context size or token count and any advice to run /handoff or /compact taken from a "Context <N>k tokens" warning: it measured the context before this compaction.\n';
@@ -57,8 +79,8 @@ function collect(h: Record<string, unknown>, out: string[]) {
   const hasTok = typeof tokens === 'number';
   const transcriptPath = typeof h.transcript_path === 'string' ? h.transcript_path : '';
   if ((!hasTok && (!transcriptPath || !h.session_id)) || (stop && (!h.session_id || existsSync(mark) || (!lead && !h.stop_hook_active)))) return;
-  const warn = (t: number) => {
-    if (t < cfg(lead ? 'context.lead_handoff_tokens' : 'context.warn_tokens')) return;
+  const warn = (t: number, transcriptType?: string) => {
+    if (t < threshold(detectCli(h, transcriptType), lead)) return;
     if (open && existsSync(mark)) return;
     if (stop || post || open) writeFileSync(mark, '');
     const k = Math.round(t / 1000);
@@ -73,7 +95,7 @@ function collect(h: Record<string, unknown>, out: string[]) {
   for (const l of buf.toString('utf8').split('\n').reverse()) {
     let parsed: unknown; try { parsed = JSON.parse(l); } catch { continue; }
     if (!isRecord(parsed)) continue;
-    if (parsed.subtype === 'compact_boundary') return warn(Number(isRecord(parsed.compactMetadata) ? parsed.compactMetadata.postTokens : 0) || 0);
+    if (parsed.subtype === 'compact_boundary') return warn(Number(isRecord(parsed.compactMetadata) ? parsed.compactMetadata.postTokens : 0) || 0, 'assistant');
     const u = parsed.type === 'assistant' && !parsed.isSidechain && isRecord(parsed.message) && isRecord(parsed.message.usage) ? parsed.message.usage : null;
     const t = u
       ? (Number(u.input_tokens) || 0) + (Number(u.cache_read_input_tokens) || 0) + (Number(u.cache_creation_input_tokens) || 0)
@@ -81,7 +103,7 @@ function collect(h: Record<string, unknown>, out: string[]) {
     if (!t) continue;
     const timestamp = typeof parsed.timestamp === 'string' ? parsed.timestamp : typeof parsed.created_at === 'string' ? parsed.created_at : '';
     if (Date.parse(timestamp) < cutoff) return;
-    return warn(t);
+    return warn(t, u ? 'assistant' : 'PLANNER_RESPONSE');
   }
 }
 

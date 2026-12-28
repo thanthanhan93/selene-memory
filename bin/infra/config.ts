@@ -71,16 +71,22 @@ function entry(key: string): ConfigEntry {
   return leaf;
 }
 
+export function cfgOverride(key: string, env: NodeJS.ProcessEnv = process.env): number | undefined {
+  const { default: dflt, env: name } = entry(key);
+  if (typeof dflt !== 'number' || !name) return undefined;
+  const raw = env[name];
+  if (raw === undefined || raw === '') return undefined;
+  const n = Number(raw);
+  const valid = Number.isInteger(dflt) ? Number.isInteger(n) : Number.isFinite(n);
+  return valid && n > 0 ? n : undefined;
+}
+
 export function cfg(key: StringKey, env?: NodeJS.ProcessEnv): string;
 export function cfg(key: string, env?: NodeJS.ProcessEnv): number;
 export function cfg(key: string, env: NodeJS.ProcessEnv = process.env): string | number {
   const { default: dflt, env: name } = entry(key);
+  if (typeof dflt === 'number') return cfgOverride(key, env) ?? dflt;
   const raw = name ? env[name] : undefined;
-  if (typeof dflt === 'number') {
-    const n = Number(raw);
-    const valid = Number.isInteger(dflt) ? Number.isInteger(n) : Number.isFinite(n);
-    return valid && n > 0 ? n : dflt;
-  }
   return typeof raw === 'string' && raw !== '' ? raw : dflt;
 }
 

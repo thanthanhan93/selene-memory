@@ -573,3 +573,60 @@ process.stdout.write(JSON.stringify({ system: e.system }));
   assert.notEqual(c.status, 0);
   assert.match(c.stderr, /config\/defaults\.json missing or unparsable/);
 });
+
+test('opencode mid-turn lead warning uses 300k default and per-CLI > generic > default env precedence', async () => {
+  const runCase = async (
+    name: string,
+    tokens: number,
+    envPatch: Record<string, string | undefined>,
+  ): Promise<Array<{ type?: string; text?: string }>> => {
+    const { bank, wt, env } = ledgerSandbox(`oc-lead-ctx-${name}-`);
+    const handle = `term_oc_ctx_${name}_${process.pid}`;
+    const sid = `ses_oc_ctx_${name}_${process.pid}`;
+    writeRoleEntry(handle, 'lead', { bank });
+    let content: Array<{ type?: string; text?: string }> = [];
+    await withEnv({
+      ...env,
+      MEMORY_BANK: bank,
+      ORCA_TERMINAL_HANDLE: handle,
+      BANK_DISPATCH: '',
+      BANK_CTX_LEAD_HANDOFF_TOKENS: undefined,
+      BANK_CTX_LEAD_HANDOFF_TOKENS_OPENCODE: undefined,
+      ...envPatch,
+    }, async () => {
+      const p = await loadPlugin({
+        directory: wt,
+        get: async () => ({ ...fx('session.get'), location: { directory: wt }, agent: 'build' }),
+      });
+      await p.emit({ type: 'session.step.ended', data: { sessionID: sid, tokens: { input: tokens } } });
+      await new Promise(r => setTimeout(r, 30));
+      content = [{ type: 'text', text: 'ok' }];
+      await p.tools['execute.after']({
+        tool: 'read',
+        sessionID: sid,
+        input: { path: 'README.md' },
+        status: 'completed',
+        result: { content },
+      });
+      await p.dispose();
+    });
+    return content;
+  };
+
+  assert.equal((await runCase('default-250k', 250000, {})).length, 1, 'silent at 250k under 300k opencode default');
+  const warn300 = await runCase('default-300k', 300000, {});
+  assert.equal(warn300.length, 2, 'warns at 300k under opencode default');
+  assert.match(warn300[1].text ?? '', /HANDOFF REQUIRED/);
+
+  assert.equal((await runCase('generic-below', 239999, { BANK_CTX_LEAD_HANDOFF_TOKENS: '240000' })).length, 1, 'generic env below limit stays silent');
+  const genericHit = await runCase('generic-at', 240000, { BANK_CTX_LEAD_HANDOFF_TOKENS: '240000' });
+  assert.equal(genericHit.length, 2, 'generic env overrides opencode default');
+  assert.match(genericHit[1].text ?? '', /HANDOFF REQUIRED/);
+
+  assert.equal((await runCase('percli-over-generic', 245000, { BANK_CTX_LEAD_HANDOFF_TOKENS: '240000', BANK_CTX_LEAD_HANDOFF_TOKENS_OPENCODE: '260000' })).length, 1, 'per-CLI env overrides generic env');
+  const perCliHit = await runCase('percli-at', 260000, { BANK_CTX_LEAD_HANDOFF_TOKENS: '240000', BANK_CTX_LEAD_HANDOFF_TOKENS_OPENCODE: '260000' });
+  assert.equal(perCliHit.length, 2, 'per-CLI env fires at its limit');
+  assert.match(perCliHit[1].text ?? '', /HANDOFF REQUIRED/);
+
+  assert.equal((await runCase('invalid-percli', 250000, { BANK_CTX_LEAD_HANDOFF_TOKENS: '240000', BANK_CTX_LEAD_HANDOFF_TOKENS_OPENCODE: '0' })).length, 2, 'invalid per-CLI env falls back to generic env');
+});
