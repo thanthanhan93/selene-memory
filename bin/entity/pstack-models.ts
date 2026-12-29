@@ -114,10 +114,14 @@ export function parseModels(modelsText: string, dispatchText: string = '') {
   const mSecs = splitSections(modelsText);
   const dSecs = splitSections(dispatchText);
 
+  const needs = needsByRole(dispatchText);
   const rTab = parseTable(dSecs.get('Roles') ?? []);
   const rIdx = Math.max(0, rTab.header.indexOf('role'));
   const fIdx = rTab.header.includes('file') ? rTab.header.indexOf('file') : 1;
-  const roles = rTab.rows.map(c => ({ role: c[rIdx] ?? '', file: c[fIdx] ?? '' }));
+  const roles = rTab.rows.map(c => {
+    const role = c[rIdx] ?? '';
+    return { role, file: c[fIdx] ?? '', needs: needs.get(role) ?? [] };
+  });
 
   const pTab = parseTable(dSecs.get('Presets') ?? []);
   const pIdx = Math.max(0, pTab.header.indexOf('preset'));
@@ -129,7 +133,11 @@ export function parseModels(modelsText: string, dispatchText: string = '') {
     return { preset, cells };
   });
 
-  const mTab = parseTable(mSecs.get('Models') ?? []);
+  const mLines = mSecs.get('Models') ?? [];
+  const opencodeNotes = mLines
+    .map(l => l.trim())
+    .filter(l => l.startsWith('On opencode,') || l.startsWith('When that run also fails its check,'));
+  const mTab = parseTable(mLines);
   const mIdx = Math.max(0, mTab.header.indexOf('pstack role'));
   const cIdx = mTab.header.includes('claude') ? mTab.header.indexOf('claude') : 1;
   const oIdx = mTab.header.includes('opencode') ? mTab.header.indexOf('opencode') : 2;
@@ -151,7 +159,7 @@ export function parseModels(modelsText: string, dispatchText: string = '') {
     levels: (c[eLevelsIdx] ?? '').split(',').map(s => s.trim()).filter(Boolean),
   }));
 
-  return { roles, presets, models, effort };
+  return { roles, presets, models, effort, opencodeNotes };
 }
 
 export function renderSheet(models: any, cli: string) {
@@ -179,11 +187,22 @@ export function renderSheet(models: any, cli: string) {
     const line = `${row.pstackRole}: ${rendered}`;
     (isSetting ? settingLines : roleLines).push(line);
   }
-  const out = ['# pstack model configuration', '', renderHeader(cli, effortRow.levels, defaultEffort), '', GENERATED_LINE, ''];
+  const ocNotes = cli === 'opencode' && Array.isArray(models.opencodeNotes) && models.opencodeNotes.length
+    ? ' ' + models.opencodeNotes.join(' ')
+    : '';
+  const out = ['# pstack model configuration', '', renderHeader(cli, effortRow.levels, defaultEffort) + ocNotes, '', GENERATED_LINE, ''];
   out.push(...roleLines);
   if (settingLines.length) {
     if (roleLines.length) out.push('');
     out.push(...settingLines);
+  }
+  const roleNeedLines = Array.isArray(models.roles)
+    ? models.roles
+      .filter((r: any) => r.role && Array.isArray(r.needs) && r.needs.length)
+      .map((r: any) => `${r.role}: ${r.needs.join(', ')}`)
+    : [];
+  if (roleNeedLines.length) {
+    out.push('', '## Role sheet rows', ...roleNeedLines);
   }
   return out.join('\n') + '\n';
 }

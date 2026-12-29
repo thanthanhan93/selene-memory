@@ -55,11 +55,12 @@ const FIXTURE_MODELS = [
 
 test('parseModels parses roles, presets (stripping default), models, and effort', () => {
   assert.equal(DISPATCH_REL, join('prompts', 'protocol', 'dispatch.md'));
-  const { roles, presets, models, effort } = parseModels(FIXTURE_MODELS, FIXTURE_DISPATCH);
+  const { roles, presets, models, effort, opencodeNotes } = parseModels(FIXTURE_MODELS, FIXTURE_DISPATCH);
   assert.deepEqual(roles, [
-    { role: 'implementer', file: 'prompts/agents/implementer.md' },
-    { role: 'reviewer', file: 'prompts/agents/reviewer.md' },
+    { role: 'implementer', file: 'prompts/agents/implementer.md', needs: [] },
+    { role: 'reviewer', file: 'prompts/agents/reviewer.md', needs: [] },
   ]);
+  assert.deepEqual(opencodeNotes, []);
   assert.deepEqual(presets, [
     { preset: 'cheap', cells: { implementer: 'agy', reviewer: 'claude' } },
     { preset: 'claude-only', cells: { implementer: 'claude', reviewer: 'claude' } },
@@ -159,7 +160,7 @@ test('orca seats row: rendered only on claude, excluded from modelNames and regi
   assert.equal(byRole['orca seats']?.claude, 'antigravity');
   const claude = renderSheet(real, 'claude');
   assert.match(claude, /^orca seats: antigravity$/m);
-  assert.match(claude, /\nsession hook: on\norca seats: antigravity\n$/);
+  assert.match(claude, /\nsession hook: on\norca seats: antigravity\n/);
   assert.doesNotMatch(renderSheet(real, 'opencode'), /orca seats/);
   assert.doesNotMatch(renderSheet(real, 'agy'), /orca seats/);
   assert.equal(modelNames(real).has('antigravity'), false);
@@ -391,7 +392,7 @@ test('pstack/bank.md: Rebase Replace payloads are identical', () => {
 });
 
 test('parseModels, renderSheet, modelNames, registryProblems edge cases', () => {
-  assert.deepEqual(parseModels('', ''), { roles: [], presets: [], models: [], effort: [] });
+  assert.deepEqual(parseModels('', ''), { roles: [], presets: [], models: [], effort: [], opencodeNotes: [] });
 
   const reorderedModels = [
     '## Models',
@@ -420,7 +421,7 @@ test('parseModels, renderSheet, modelNames, registryProblems edge cases', () => 
     '| p2 |',
   ].join('\n');
   const p = parseModels(reorderedModels, reorderedDispatch);
-  assert.deepEqual(p.roles, [{ role: 'r1', file: 'f1' }, { role: '', file: 'f2' }]);
+  assert.deepEqual(p.roles, [{ role: 'r1', file: 'f1', needs: [] }, { role: '', file: 'f2', needs: [] }]);
   assert.deepEqual(p.presets, [{ preset: 'p1', cells: { implementer: 'agy' } }, { preset: 'p2', cells: { implementer: '' } }]);
   assert.deepEqual(p.models, [
     { pstackRole: 'r1', claude: 'c1', opencode: 'o1', agy: 'a1' },
@@ -440,7 +441,7 @@ test('parseModels, renderSheet, modelNames, registryProblems edge cases', () => 
     '## Roles', '| r | p |', '| --- | --- |', '| r1 | f1 |', '| r2 |',
     '## Presets', '| preset |', '| --- |', '| p1 |',
   ].join('\n'));
-  assert.deepEqual(fallbackParsed.roles, [{ role: 'r1', file: 'f1' }, { role: 'r2', file: '' }]);
+  assert.deepEqual(fallbackParsed.roles, [{ role: 'r1', file: 'f1', needs: [] }, { role: 'r2', file: '', needs: [] }]);
   assert.deepEqual(fallbackParsed.presets, [{ preset: 'p1', cells: {} }]);
   assert.deepEqual(fallbackParsed.models, [
     { pstackRole: 'r1', claude: 'c1', opencode: 'o1', agy: 'a1' },
@@ -754,4 +755,38 @@ test('renderSheet: agy formats display names, panels, passthroughs, and effort q
   ]);
   assert.match(xhigh, /^gen: Gemini Foo \(XHigh\)$/m);
   assert.match(xhigh, /\(levels: low, medium, high, xhigh; default XHigh\)/);
+});
+
+test('renderSheet includes opencode escalation rules from models.md and role-to-row mapping from dispatch.md for all CLIs', () => {
+  const modelsText = [
+    '## Models',
+    'On opencode, synthetic pass rule.',
+    'When that run also fails its check, synthetic escalation rule with fallback `vendor/fallback#high`.',
+    '| pstack role | claude | opencode | agy |',
+    '| --- | --- | --- | --- |',
+    '| feature, refactoring | m-c | m-o#high | m-a |',
+    '| reviewer | m-c-rev | m-o-rev#medium | m-a-rev |',
+    '| default effort | medium | high | medium |',
+    EFFORT_SEC,
+    '',
+  ].join('\n');
+  const dispatchText = [
+    '## Roles',
+    '| role | pstack need | file |',
+    '| --- | --- | --- |',
+    '| implementer | `feature, refactoring` | prompts/agents/implementer.md |',
+    '| reviewer | `reviewer` | prompts/agents/reviewer.md |',
+    '',
+  ].join('\n');
+  const parsed = parseModels(modelsText, dispatchText);
+
+  const oc = renderSheet(parsed, 'opencode');
+  assert.ok(oc.includes('On opencode, synthetic pass rule.'), oc);
+  assert.ok(oc.includes('When that run also fails its check, synthetic escalation rule with fallback `vendor/fallback#high`.'), oc);
+
+  for (const cli of ['claude', 'opencode', 'agy']) {
+    const sheet = renderSheet(parsed, cli);
+    assert.match(sheet, /\n## Role sheet rows\nimplementer: feature, refactoring\nreviewer: reviewer\n$/, cli);
+    if (cli !== 'opencode') assert.ok(!sheet.includes('synthetic escalation rule'), cli);
+  }
 });
