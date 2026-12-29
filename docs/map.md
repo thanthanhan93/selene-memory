@@ -60,7 +60,7 @@ Behaviour is in `bin/`; the adapters and the Orca plugin are front ends to it.
 | `<bank>/knowledge/<project>/*.md`, `overview.md` | facts notes | `bin/entity/note.ts` |
 | `<bank>/work/<p>/backlog/` | `<id>.md`, `<id>.claim`, `done/<id>-<date>.md` | `bin/entity/backlog.ts` |
 | `<bank>/work/<p>/ledger/<YYYY-MM>.jsonl` | action rows, append-only | `bin/entity/action-ledger.ts` |
-| `<bank>/work/<p>/log/` | session logs | `bin/entity/log.ts`, `bin/entity/log-list.ts` |
+| `<bank>/work/<p>/log/` | session logs (`bank handoff`, `bank recent`) | `bin/entity/log.ts`, `bin/entity/log-list.ts` |
 | `<bank>/me.md`, `groups/<g>/` | `group.json`, `guide.md`, `howto/`, `inbox.jsonl`, `cases.jsonl` | `bin/entity/group-memory.ts` |
 | `<bank>/groups/learn/<day>.jsonl` | proposals and decisions | `bin/entity/learn-proposals.ts`, `bin/entity/learn-decisions.ts` |
 | `<bank>/.cache/` | rebuildable or local state: search db, sync cache, role map, guard signals and state, learn cursor, `owner-evidence/<16-hex>.json`, `group-learn/events-state.json`, `group-learn/incidents.jsonl`, `group-learn/receipts/<date>-<runId>.json`, `learn-index.json`, locks | `bin/entity/cache.ts` and the writing entity |
