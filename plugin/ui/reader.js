@@ -15,6 +15,13 @@
   let expandedSet = new Set();
   let expandedCommits = new Set();
   let openMonths = new Set();
+  let tocItems = /** @type {Array<{ id: string, level: number, text: string }>} */ ([]);
+  let tocActiveId = '';
+  let tocJumpId = '';
+  let tocScrollTop = 0;
+  let tocFocusReturn = false;
+  let tocContext = '';
+  let tocOpen = false;
   let fileStatus = /** @type {import('../protocol.ts').LearnFileStatus} */ ('accepted');
   let fileQ = '';
   let loadedStatus = /** @type {import('../protocol.ts').LearnFileStatus} */ ('accepted');
@@ -101,23 +108,229 @@
   }
 
   /** @param {string} src */
-  function tocHtml(src) {
-    if (typeof B.mdToc !== 'function') return '';
+  function tocItemsOf(src) {
+    if (typeof B.mdToc !== 'function') return [];
     const items = B.mdToc(src);
-    if (!Array.isArray(items) || items.length < 3) return '';
-    const links = items.map(h => `<a class="toc-l${h.level}" href="#${esc(h.id)}">${esc(h.text)}</a>`).join('');
-    return `<details class="toc"><summary>Mục lục (${items.length})</summary><nav class="toc-list">${links}</nav></details>`;
+    return Array.isArray(items) && items.length >= 3 ? items : [];
+  }
+
+  function syncTocDom() {
+    const wrap = $('#tocwrap');
+    const btn = $('#tocbtn');
+    const cur = $('#tocbtncur');
+    const pop = $('#tocpop');
+    const head = $('#tocpoph');
+    const list = $('#toclist');
+    const visible = tocItems.length >= 3;
+    if (wrap) wrap.hidden = !visible;
+    if (!visible) {
+      tocOpen = false;
+      tocFocusReturn = false;
+      if (btn) btn.setAttribute('aria-expanded', 'false');
+      if (pop) pop.hidden = true;
+      if (cur) cur.textContent = '';
+      if (head) head.textContent = '';
+      if (list) list.innerHTML = '';
+      return;
+    }
+    const active = tocItems.find(it => it.id === tocActiveId) || tocItems[0];
+    if (btn) btn.setAttribute('aria-expanded', String(tocOpen));
+    if (pop) pop.hidden = !tocOpen;
+    if (head) head.textContent = `Mục lục (${tocItems.length})`;
+    if (cur) cur.textContent = active ? `· ${active.text}` : '';
+    if (list) {
+      const focused = /** @type {any} */ (document.activeElement);
+      const focusedToc = tocOpen && focused && focused.dataset && typeof focused.dataset.toc === 'string' ? focused.dataset.toc : '';
+      list.innerHTML = tocItems.map(h => {
+        const on = !!active && h.id === active.id;
+        return `<a class="toc-l${h.level}${on ? ' active' : ''}" href="#${esc(h.id)}" data-toc="${esc(h.id)}"${on ? ' aria-current="true"' : ''}>${esc(h.text)}</a>`;
+      }).join('');
+      if (focusedToc) {
+        for (const a of Array.from(list.querySelectorAll('a[data-toc]'))) {
+          const link = /** @type {any} */ (a);
+          if (link.dataset && link.dataset.toc === focusedToc && typeof link.focus === 'function') {
+            link.focus();
+            break;
+          }
+        }
+      }
+    }
+    keepTocBtnFocused();
+  }
+
+  function keepTocBtnFocused() {
+    if (!tocFocusReturn || tocOpen) return;
+    const btn = $('#tocbtn');
+    if (!btn || typeof btn.focus !== 'function') return;
+    const active = document.activeElement;
+    if (active && active !== document.body && active !== document.documentElement) return;
+    btn.focus();
+  }
+
+  /** @param {string} id */
+  function tocHeading(id) {
+    const main = $('#rmain');
+    if (!main || typeof main.querySelectorAll !== 'function') return null;
+    for (const h of /** @type {any[]} */ (Array.from(main.querySelectorAll('h2[id],h3[id]')))) {
+      if (h && h.id === id) return /** @type {any} */ (h);
+    }
+    return null;
+  }
+
+  /** @param {any} main */
+  function atScrollBottom(main) {
+    if (typeof main.scrollHeight !== 'number' || typeof main.clientHeight !== 'number' || typeof main.scrollTop !== 'number') return false;
+    const max = main.scrollHeight - main.clientHeight;
+    return max > 0 && main.scrollTop >= max - 1;
+  }
+
+  /** @param {any} main */
+  function noteTocScroll(main) {
+    const top = typeof main.scrollTop === 'number' ? main.scrollTop : 0;
+    if (tocJumpId && top < tocScrollTop - 1) tocJumpId = '';
+    tocScrollTop = top;
+  }
+
+  /** @param {number} cutoff */
+  function clampedTocId(cutoff) {
+    if (!tocJumpId || !tocItems.some(it => it.id === tocJumpId)) return '';
+    const node = tocHeading(tocJumpId);
+    if (!node || typeof node.getBoundingClientRect !== 'function') return '';
+    return node.getBoundingClientRect().top > cutoff ? tocJumpId : '';
+  }
+
+  function activeTocId() {
+    const main = $('#rmain');
+    if (!main || typeof main.getBoundingClientRect !== 'function') return tocItems[0].id;
+    const cutoff = main.getBoundingClientRect().top + 70;
+    let cur = tocItems[0].id;
+    for (const it of tocItems) {
+      const node = tocHeading(it.id);
+      if (node && typeof node.getBoundingClientRect === 'function' && node.getBoundingClientRect().top <= cutoff) cur = it.id;
+    }
+    if (!atScrollBottom(main)) return cur;
+    return clampedTocId(cutoff) || tocItems[tocItems.length - 1].id;
+  }
+
+  function updateTocActiveOnScroll() {
+    if (tocItems.length < 3) return;
+    const main = $('#rmain');
+    if (!main || typeof main.getBoundingClientRect !== 'function') return;
+    const cur = activeTocId();
+    if (cur === tocActiveId) return;
+    tocActiveId = cur;
+    syncTocDom();
+  }
+
+  /** @param {number} y */
+  function restoreScroll(y) {
+    const main = $('#rmain');
+    if (main) main.scrollTop = y;
+    tocScrollTop = main && typeof main.scrollTop === 'number' ? main.scrollTop : 0;
+    updateTocActiveOnScroll();
+  }
+
+  /** @param {string} hash @returns {string} */
+  function tocIdFromHash(hash) {
+    const raw = hash.startsWith('#') ? hash.slice(1) : '';
+    if (!raw) return '';
+    try {
+      return decodeURIComponent(raw);
+    } catch {
+      return raw;
+    }
+  }
+
+  /** @param {string} oldURL @param {string} newURL */
+  function emitHashChange(oldURL, newURL) {
+    if (typeof window.dispatchEvent !== 'function') return;
+    if (typeof window.HashChangeEvent === 'function') {
+      window.dispatchEvent(new window.HashChangeEvent('hashchange', { oldURL, newURL }));
+      return;
+    }
+    if (typeof window.Event === 'function') {
+      const ev = new window.Event('hashchange');
+      try {
+        Object.defineProperty(ev, 'oldURL', { value: oldURL });
+        Object.defineProperty(ev, 'newURL', { value: newURL });
+      } catch { /* non-extensible event */ }
+      window.dispatchEvent(ev);
+    }
+  }
+
+  /** @param {string} id */
+  function setTocHash(id) {
+    const hash = `#${id}`;
+    const loc = window.location;
+    if (!loc) return;
+    if (tocIdFromHash(typeof loc.hash === 'string' ? loc.hash : '') === id) return;
+    const oldURL = typeof loc.href === 'string' ? loc.href : '';
+    if (window.history && typeof window.history.pushState === 'function') {
+      try {
+        window.history.pushState(null, '', hash);
+        emitHashChange(oldURL, typeof loc.href === 'string' ? loc.href : hash);
+        return;
+      } catch { /* opaque origin */ }
+    }
+    loc.hash = hash;
+  }
+
+  function syncTocFromHash() {
+    const loc = window.location;
+    const hash = loc && typeof loc.hash === 'string' ? loc.hash : '';
+    const id = tocIdFromHash(hash);
+    if (!id || id === tocActiveId || !tocItems.some(it => it.id === id)) return;
+    const target = tocHeading(id);
+    if (target && typeof target.scrollIntoView === 'function') target.scrollIntoView({ block: 'start' });
+    tocActiveId = id;
+    tocJumpId = id;
+    syncTocDom();
+  }
+
+  function focusTocBtn() {
+    const btn = $('#tocbtn');
+    if (btn && typeof btn.focus === 'function') btn.focus();
+  }
+
+  /** @param {string} id */
+  function jumpToToc(id) {
+    const target = tocHeading(id);
+    if (target && typeof target.scrollIntoView === 'function') target.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    if (tocItems.some(it => it.id === id)) {
+      tocActiveId = id;
+      tocJumpId = id;
+    }
+    tocOpen = false;
+    tocFocusReturn = true;
+    syncTocDom();
+    focusTocBtn();
+    setTocHash(id);
+  }
+
+  function toggleToc() {
+    if (tocItems.length < 3) return;
+    tocOpen = !tocOpen;
+    syncTocDom();
+  }
+
+  /** @param {any} e @param {any} b */
+  function closeTocOnOutside(e, b) {
+    if (!tocOpen) return;
+    if (b && (b.dataset.tocToggle || b.dataset.toc)) return;
+    const wrap = $('#tocwrap');
+    if (e && e.target && wrap && typeof wrap.contains === 'function' && wrap.contains(e.target)) return;
+    tocOpen = false;
+    tocFocusReturn = false;
+    syncTocDom();
   }
 
   /** @param {import('../protocol.ts').FileResponse} f */
   B.fileHtml = f => {
     const body = f.format === 'md' ? B.md(f.body, f.path) : dataBody(f.body, f.format, f.name);
-    const toc = f.format === 'md' ? tocHtml(f.body) : '';
     const title = f.kind === 'knowledge' && f.title ? B.inline(f.title, f.path) : esc(f.kind === 'guide' ? `Hướng dẫn chung của ${f.group}` : fname(f));
     return `<div class="dp ty-${typeOf(f)}"><h1>${title}</h1><p class="path num">${esc(f.path)}, sửa ${esc(B.dm(f.date))}</p>`
       + (f.invalidAt ? `<p class="wait">Không còn đúng từ ${esc(B.dm(f.invalidAt))}</p>` : '')
       + (f.kind === 'knowledge' && f.summary ? `<p class="sum">${B.inline(f.summary, f.path)}</p>` : '')
-      + toc
       + `<div class="md">${body}</div>${f.truncated ? '<p class="none">File dài, đã cắt bớt.</p>' : ''}</div>`;
   };
 
@@ -162,10 +375,30 @@
           });
       }
       document.title = currentLearn.mode === 'day' ? `Học ${dmy(currentLearn.key)} | Bank` : `${currentLearn.key} | Học | Bank`;
+      tocOpen = false;
+      tocItems = [];
+      tocActiveId = '';
+      tocJumpId = '';
+      tocScrollTop = 0;
+      tocFocusReturn = false;
+      tocContext = '';
+      syncTocDom();
       return;
     }
     if (label) label.textContent = current ? `Bank / ${current.kind === 'me' ? 'Hồ sơ' : gLabel(current.group || '')} / ${fileBase(current.path)}` : 'Bank';
     if (main) main.innerHTML = current ? (mode === 'raw' ? B.rawHtml(current) : B.fileHtml(current)) : '<p class="rempty">Chọn một file ở thanh Bank bên phải để đọc.</p>';
+    tocOpen = false;
+    const nextContext = current && mode === 'doc' && current.format === 'md' ? current.path : '';
+    if (nextContext !== tocContext) {
+      tocContext = nextContext;
+      tocJumpId = '';
+      tocScrollTop = 0;
+      tocFocusReturn = false;
+    }
+    tocItems = current && mode === 'doc' && current.format === 'md' ? tocItemsOf(current.body) : [];
+    tocActiveId = tocItems.length ? tocItems[0].id : '';
+    syncTocDom();
+    updateTocActiveOnScroll();
     document.title = current ? `${fname(current)} | Bank` : 'Bank';
   };
 
@@ -196,11 +429,13 @@
       if (id !== reqId) return false;
       current = f;
       currentLearn = null;
+      tocJumpId = '';
+      tocFocusReturn = false;
       pushEntry(path, push);
       B.clearFail();
       persist();
       B.render();
-      if ($('#rmain')) $('#rmain').scrollTop = scroll;
+      restoreScroll(scroll);
       return true;
     } catch (e) {
       if (id !== reqId) return false;
@@ -286,7 +521,7 @@
       B.clearFail();
       persist();
       B.render();
-      if ($('#rmain')) $('#rmain').scrollTop = scroll;
+      restoreScroll(scroll);
       if (jumpNum) highlightJump(key, jumpNum);
       return true;
     } catch (e) {
@@ -369,7 +604,7 @@
     } finally {
       learnBusy = false;
       B.render();
-      if ($('#rmain')) $('#rmain').scrollTop = keepScroll;
+      restoreScroll(keepScroll);
     }
   }
 
@@ -391,7 +626,7 @@
     } finally {
       learnBusy = false;
       B.render();
-      if ($('#rmain')) $('#rmain').scrollTop = keepScroll;
+      restoreScroll(keepScroll);
     }
   }
 
@@ -511,12 +746,12 @@
         loadedQ = ctx.q;
         B.clearFail();
         if (opts.resultsOnly && updateFileResultsInPlace(next)) {
-          if ($('#rmain')) $('#rmain').scrollTop = keepScroll;
+          restoreScroll(keepScroll);
           return;
         }
       }
       B.render();
-      if ($('#rmain')) $('#rmain').scrollTop = keepScroll;
+      restoreScroll(keepScroll);
       if (opts.focusSearch) {
         const caret = typeof opts.caret === 'number' ? Math.min(opts.caret, fileQ.length) : undefined;
         focusSearchInput(caret);
@@ -564,7 +799,7 @@
       learnBusy = false;
       if (sameFileQuery(ctx, target) && matchesLoadedQuery(ctx)) {
         B.render();
-        if ($('#rmain')) $('#rmain').scrollTop = keepScroll;
+        restoreScroll(keepScroll);
       } else {
         enableLearnControls();
       }
@@ -605,7 +840,7 @@
       learnBusy = false;
       if (sameFileQuery(ctx, target) && matchesLoadedQuery(ctx)) {
         B.render();
-        if ($('#rmain')) $('#rmain').scrollTop = keepScroll;
+        restoreScroll(keepScroll);
       } else {
         enableLearnControls();
       }
@@ -614,7 +849,11 @@
 
   document.addEventListener('click', (/** @type {any} */ e) => {
     const b = e.target.closest('button,a[href]');
-    if (!b) return;
+    if (!b || !(b.dataset.tocToggle || b.dataset.toc)) tocFocusReturn = false;
+    if (!b) {
+      closeTocOnOutside(e, null);
+      return;
+    }
     if (b.dataset.nav === 'back') B.goBack();
     else if (b.dataset.nav === 'forward') B.goForward();
     else if (b.dataset.learnDecide) handleDecide(b.dataset.day, Number(b.dataset.num), b.dataset.learnDecide);
@@ -641,6 +880,11 @@
     else if (b.dataset.rmode) {
       mode = b.dataset.rmode === 'raw' ? 'raw' : 'doc';
       B.render();
+    } else if (b.dataset.tocToggle) {
+      toggleToc();
+    } else if (b.dataset.toc) {
+      if (typeof e.preventDefault === 'function') e.preventDefault();
+      jumpToToc(b.dataset.toc);
     } else if (b.dataset.copyCode) {
       B.copyCode(b);
     } else if (b.dataset.f) {
@@ -650,6 +894,15 @@
     else if (b.matches('a[href^="http"]')) {
       if (B.bridge && B.bridge.shell) { e.preventDefault(); B.bridge.shell.openExternal(b.href).catch(() => {}); }
     }
+    closeTocOnOutside(e, b);
+  });
+
+  document.addEventListener('keydown', (/** @type {any} */ e) => {
+    if (!e || e.key !== 'Escape' || !tocOpen) return;
+    tocOpen = false;
+    tocFocusReturn = true;
+    syncTocDom();
+    focusTocBtn();
   });
 
   /** @param {any} target */
@@ -685,7 +938,15 @@
 
   const rmain = $('#rmain');
   if (rmain && typeof rmain.addEventListener === 'function') {
-    rmain.addEventListener('scroll', () => persist(true), { passive: true });
+    rmain.addEventListener('scroll', () => {
+      persist(true);
+      noteTocScroll(rmain);
+      updateTocActiveOnScroll();
+    }, { passive: true });
+  }
+
+  if (typeof window.addEventListener === 'function') {
+    window.addEventListener('hashchange', syncTocFromHash);
   }
 
   if (B.bridge && B.bridge.plugin && typeof B.bridge.plugin.on === 'function') {
