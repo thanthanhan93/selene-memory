@@ -13,6 +13,7 @@ const CLIS = ['claude', 'opencode', 'agy'];
 const CLI_SET = new Set(CLIS);
 const SETTING_ROLES = new Set(['default effort', 'session hook', 'orca seats']);
 const AGY_PASSTHROUGH = new Set(['inherit', 'inherit-parent', 'auto', 'flash_lite', 'flash', 'pro']);
+const AGY_EXTRA_ROLES = ['reviewer', 'explore', 'escalation'];
 const AGY_EFFORT_LABELS: Record<string, string> = {
   low: 'Low',
   medium: 'Medium',
@@ -171,6 +172,26 @@ export function renderRoleSheetRows(roles: { role?: string; needs?: string[] }[]
   return lines.length ? ['## Role sheet rows', ...lines].join('\n') : '';
 }
 
+function defaultEffortFor(models: ModelRow[], cli: string) {
+  const defaultRow = models.find(r => r.pstackRole === 'default effort');
+  const raw = (defaultRow?.[cli as 'claude' | 'opencode' | 'agy'] ?? '').trim();
+  return raw && raw !== '-' ? raw : '';
+}
+
+export function renderAgyExtraModelRows(models: ModelRow[]) {
+  if (!Array.isArray(models)) return '';
+  const defaultEffort = defaultEffortFor(models, 'agy');
+  const byRole = new Map(models.map(r => [r.pstackRole.trim(), r]));
+  const lines: string[] = [];
+  for (const role of AGY_EXTRA_ROLES) {
+    const cell = (byRole.get(role)?.agy ?? '').trim();
+    if (!cell || cell === '-') continue;
+    const rendered = cell.split(',').map(part => agyDisplayName(part.trim(), defaultEffort)).join(', ');
+    lines.push(`${role}: ${rendered}`);
+  }
+  return lines.length ? ['## Agy extra model rows', ...lines].join('\n') : '';
+}
+
 export function renderSheet(models: any, cli: string) {
   if (!CLI_SET.has(cli)) throw new Error(`unknown CLI: ${cli}`);
   if (!models || Array.isArray(models) || !Array.isArray(models.models) || !Array.isArray(models.effort)) {
@@ -180,9 +201,7 @@ export function renderSheet(models: any, cli: string) {
   if (!effortRow) throw new Error(`prompts/pstack/models.md: Effort levels missing row for CLI "${cli}"`);
 
   const rows = models.models;
-  const defaultRow = rows.find((r: any) => r.pstackRole === 'default effort');
-  const rawDefaultEffort = (defaultRow?.[cli] ?? '').trim();
-  const defaultEffort = rawDefaultEffort && rawDefaultEffort !== '-' ? rawDefaultEffort : '';
+  const defaultEffort = defaultEffortFor(rows, cli);
 
   const roleLines: string[] = [];
   const settingLines: string[] = [];

@@ -793,3 +793,9 @@ test('renderSheet includes opencode escalation rule without repeating header, an
   assert.doesNotMatch(agy, /## Role sheet rows/);
   assert.ok(!agy.includes('synthetic escalation rule'), agy);
 });
+
+test('real models.md yields opencode escalation notes', () => {
+  const dispatchText = readFileSync(join(ROOT, DISPATCH_REL), 'utf8');
+  const { opencodeNotes } = parseModels(realText(), dispatchText);
+  assert.ok(opencodeNotes.length > 0, 'expected non-empty opencodeNotes from prompts/pstack/models.md');
+});

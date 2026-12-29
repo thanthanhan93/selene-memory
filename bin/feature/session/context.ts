@@ -8,7 +8,7 @@ import { load2, clip, cap } from '../../infra/fs.ts';
 import { orcaTerminalHandle, isOrcaDispatched, isValidHandle, readSessionHandle, resolveSessionRole, writeRoleEntry, markWorkerSession, botRoleFromCwd } from '../../entity/role-map.ts';
 import { botContext } from '../../entity/bot.ts';
 import { groupContextBlocks, groupListText, guideText, groupNotebook, groupDir, inboxText, meDroppedSectionsText } from '../../entity/group-memory.ts';
-import { DISPATCH_REL, PSTACK_MODELS_REL, parseModels, renderRoleSheetRows } from '../../entity/pstack-models.ts';
+import { DISPATCH_REL, PSTACK_MODELS_REL, parseModels, renderAgyExtraModelRows, renderRoleSheetRows } from '../../entity/pstack-models.ts';
 import { usageError } from '../../infra/help.ts';
 
 const GROUP_PROTOCOL = new URL('../../../prompts/group-protocol.md', import.meta.url);
@@ -138,11 +138,13 @@ async function roleMain(args: string[]) {
   return 0;
 }
 
-function roleSheetRowsBlock() {
+function leadModelBlocks() {
   const modelsPath = join(ROOT, PSTACK_MODELS_REL);
+  if (!existsSync(modelsPath)) return [];
   const dispatchPath = join(ROOT, DISPATCH_REL);
-  if (!existsSync(modelsPath) || !existsSync(dispatchPath)) return '';
-  return renderRoleSheetRows(parseModels(readFileSync(modelsPath, 'utf8'), readFileSync(dispatchPath, 'utf8')).roles);
+  const dispatchText = existsSync(dispatchPath) ? readFileSync(dispatchPath, 'utf8') : '';
+  const parsed = parseModels(readFileSync(modelsPath, 'utf8'), dispatchText);
+  return [renderRoleSheetRows(parsed.roles), renderAgyExtraModelRows(parsed.models)].filter(Boolean);
 }
 
 async function leadMain() {
@@ -151,10 +153,10 @@ async function leadMain() {
   const sessionId = String(process.env.ORCA_AGENT_SESSION_ID || '').trim();
   const prev = defaultWorkerWhenOrca(await resolveSessionRole({ handle, cwd: process.cwd(), bank: BANK, source: 'context lead', logMiss: false }), handle, process.cwd(), sessionId);
   if (handle && isValidHandle(handle)) writeRoleEntry(handle, 'lead', { bank: BANK });
-  const roleRows = roleSheetRowsBlock();
+  const modelBlocks = leadModelBlocks();
   const parts = prev.mode === 'worker'
-    ? [groupProtocol().trim(), meDroppedSectionsText(BANK), inboxText(process.cwd(), BANK), roleRows].filter(Boolean)
-    : [roleRows].filter(Boolean);
+    ? [groupProtocol().trim(), meDroppedSectionsText(BANK), inboxText(process.cwd(), BANK), ...modelBlocks].filter(Boolean)
+    : modelBlocks;
   if (parts.length) process.stdout.write(parts.join('\n\n') + '\n');
   return 0;
 }
