@@ -757,7 +757,7 @@ test('renderSheet: agy formats display names, panels, passthroughs, and effort q
   assert.match(xhigh, /\(levels: low, medium, high, xhigh; default XHigh\)/);
 });
 
-test('renderSheet includes opencode escalation rules from models.md and role-to-row mapping from dispatch.md for all CLIs', () => {
+test('renderSheet includes opencode escalation rule without repeating header, and omits role rows on agy', () => {
   const modelsText = [
     '## Models',
     'On opencode, synthetic pass rule.',
@@ -781,12 +781,15 @@ test('renderSheet includes opencode escalation rules from models.md and role-to-
   const parsed = parseModels(modelsText, dispatchText);
 
   const oc = renderSheet(parsed, 'opencode');
-  assert.ok(oc.includes('On opencode, synthetic pass rule.'), oc);
+  assert.ok(!oc.includes('On opencode, synthetic pass rule.'), oc);
   assert.ok(oc.includes('When that run also fails its check, synthetic escalation rule with fallback `vendor/fallback#high`.'), oc);
 
-  for (const cli of ['claude', 'opencode', 'agy']) {
+  for (const cli of ['claude', 'opencode']) {
     const sheet = renderSheet(parsed, cli);
     assert.match(sheet, /\n## Role sheet rows\nimplementer: feature, refactoring\nreviewer: reviewer\n$/, cli);
     if (cli !== 'opencode') assert.ok(!sheet.includes('synthetic escalation rule'), cli);
   }
+  const agy = renderSheet(parsed, 'agy');
+  assert.doesNotMatch(agy, /## Role sheet rows/);
+  assert.ok(!agy.includes('synthetic escalation rule'), agy);
 });

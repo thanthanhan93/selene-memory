@@ -577,7 +577,10 @@ test('context lead loads dropped me sections and inbox only for a promoted worke
   writeRoleEntry('term_lead_start', 'lead', { bank });
   const started = spawnBank(['context', 'lead'], { env: { ...env, ORCA_TERMINAL_HANDLE: 'term_lead_start', ORCA_AGENT_LAUNCH: 'launch-lead' }, cwd: repo });
   assert.equal(started.status, 0, started.stderr);
-  assert.equal(started.stdout, '');
+  assert.match(started.stdout, /^## Role sheet rows\n/m);
+  assert.match(started.stdout, /^implementer: feature, refactoring, bug-fix, perf-issue$/m);
+  assert.match(started.stdout, /^reviewer: reviewer$/m);
+  assert.doesNotMatch(started.stdout, /# Group memory protocol|ME_REPLY_LEAD|ME_DECISION_LEAD|INBOX_LEAD|ME_WORK_LEAD|GUIDE_LEAD/);
 
   const promoted = { ...env, ORCA_TERMINAL_HANDLE: 'term_promoted_lead', ORCA_AGENT_LAUNCH: 'launch-worker-first' };
   const promotedRole = spawnBank(['context', 'role'], { env: promoted, cwd: repo });
@@ -589,6 +592,7 @@ test('context lead loads dropped me sections and inbox only for a promoted worke
   assert.match(leadPromo.stdout, /## Replies\n- ME_REPLY_LEAD/);
   assert.match(leadPromo.stdout, /## Decisions\n- ME_DECISION_LEAD/);
   assert.match(leadPromo.stdout, /## Said today\n- INBOX_LEAD/);
+  assert.match(leadPromo.stdout, /## Role sheet rows\n/);
   assert.doesNotMatch(leadPromo.stdout, /ME_WORK_LEAD|GUIDE_LEAD/);
 
   const afterRole = JSON.parse(spawnBank(['context', 'role'], { env: promoted, cwd: repo }).stdout);
@@ -597,7 +601,9 @@ test('context lead loads dropped me sections and inbox only for a promoted worke
   assert.match(spawnBank(['context', 'glossary'], { env: promoted, cwd: repo }).stdout, /ME_REPLY_LEAD/);
   assert.match(spawnBank(['context', 'protocol', '--part', '1'], { env: promoted, cwd: repo }).stdout, /# Group memory protocol/);
   assert.match(spawnBank(['context', 'glossary', '--inbox'], { env: promoted, cwd: repo }).stdout, /INBOX_LEAD/);
-  assert.equal(spawnBank(['context', 'lead'], { env: promoted, cwd: repo }).stdout, '');
+  const secondLead = spawnBank(['context', 'lead'], { env: promoted, cwd: repo });
+  assert.match(secondLead.stdout, /^## Role sheet rows\n/m);
+  assert.doesNotMatch(secondLead.stdout, /# Group memory protocol|ME_REPLY_LEAD|ME_DECISION_LEAD|INBOX_LEAD|ME_WORK_LEAD|GUIDE_LEAD/);
   const orcaLog = join(binDir, 'orca.log');
   assert.ok(existsSync(orcaLog), 'orca calls recorded by fake stub');
   assert.match(readFileSync(orcaLog, 'utf8'), /^orchestration worker-list --limit 100 --full --json$/m);

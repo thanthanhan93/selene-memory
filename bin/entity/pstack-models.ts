@@ -136,7 +136,7 @@ export function parseModels(modelsText: string, dispatchText: string = '') {
   const mLines = mSecs.get('Models') ?? [];
   const opencodeNotes = mLines
     .map(l => l.trim())
-    .filter(l => l.startsWith('On opencode,') || l.startsWith('When that run also fails its check,'));
+    .filter(l => l.startsWith('When that run also fails its check,'));
   const mTab = parseTable(mLines);
   const mIdx = Math.max(0, mTab.header.indexOf('pstack role'));
   const cIdx = mTab.header.includes('claude') ? mTab.header.indexOf('claude') : 1;
@@ -160,6 +160,15 @@ export function parseModels(modelsText: string, dispatchText: string = '') {
   }));
 
   return { roles, presets, models, effort, opencodeNotes };
+}
+
+export function renderRoleSheetRows(roles: { role?: string; needs?: string[] }[]) {
+  const lines = Array.isArray(roles)
+    ? roles
+      .filter(r => r.role && Array.isArray(r.needs) && r.needs.length)
+      .map(r => `${r.role}: ${(r.needs ?? []).join(', ')}`)
+    : [];
+  return lines.length ? ['## Role sheet rows', ...lines].join('\n') : '';
 }
 
 export function renderSheet(models: any, cli: string) {
@@ -196,13 +205,9 @@ export function renderSheet(models: any, cli: string) {
     if (roleLines.length) out.push('');
     out.push(...settingLines);
   }
-  const roleNeedLines = Array.isArray(models.roles)
-    ? models.roles
-      .filter((r: any) => r.role && Array.isArray(r.needs) && r.needs.length)
-      .map((r: any) => `${r.role}: ${r.needs.join(', ')}`)
-    : [];
-  if (roleNeedLines.length) {
-    out.push('', '## Role sheet rows', ...roleNeedLines);
+  if (cli !== 'agy') {
+    const roleRowsBlock = renderRoleSheetRows(models.roles);
+    if (roleRowsBlock) out.push('', roleRowsBlock);
   }
   return out.join('\n') + '\n';
 }
