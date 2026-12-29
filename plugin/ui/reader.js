@@ -134,10 +134,21 @@
     if (head) head.textContent = `Mục lục (${tocItems.length})`;
     if (cur) cur.textContent = active ? `· ${active.text}` : '';
     if (list) {
+      const focused = /** @type {any} */ (document.activeElement);
+      const focusedToc = tocOpen && focused && focused.dataset && typeof focused.dataset.toc === 'string' ? focused.dataset.toc : '';
       list.innerHTML = tocItems.map(h => {
         const on = !!active && h.id === active.id;
         return `<a class="toc-l${h.level}${on ? ' active' : ''}" href="#${esc(h.id)}" data-toc="${esc(h.id)}"${on ? ' aria-current="true"' : ''}>${esc(h.text)}</a>`;
       }).join('');
+      if (focusedToc) {
+        for (const a of Array.from(list.querySelectorAll('a[data-toc]'))) {
+          const link = /** @type {any} */ (a);
+          if (link.dataset && link.dataset.toc === focusedToc && typeof link.focus === 'function') {
+            link.focus();
+            break;
+          }
+        }
+      }
     }
   }
 
@@ -151,9 +162,17 @@
     return null;
   }
 
+  /** @param {any} main */
+  function atScrollBottom(main) {
+    if (typeof main.scrollHeight !== 'number' || typeof main.clientHeight !== 'number' || typeof main.scrollTop !== 'number') return false;
+    const max = main.scrollHeight - main.clientHeight;
+    return max > 0 && main.scrollTop >= max - 1;
+  }
+
   function activeTocId() {
     const main = $('#rmain');
     if (!main || typeof main.getBoundingClientRect !== 'function') return tocItems[0].id;
+    if (atScrollBottom(main)) return tocItems[tocItems.length - 1].id;
     const cutoff = main.getBoundingClientRect().top + 70;
     let cur = tocItems[0].id;
     for (const it of tocItems) {
@@ -181,12 +200,33 @@
   }
 
   /** @param {string} id */
+  function setTocHash(id) {
+    const hash = `#${id}`;
+    const loc = window.location;
+    if (!loc) return;
+    if (window.history && typeof window.history.replaceState === 'function') {
+      try {
+        window.history.replaceState(null, '', hash);
+        return;
+      } catch { /* opaque origin */ }
+    }
+    loc.hash = hash;
+  }
+
+  function focusTocBtn() {
+    const btn = $('#tocbtn');
+    if (btn && typeof btn.focus === 'function') btn.focus();
+  }
+
+  /** @param {string} id */
   function jumpToToc(id) {
     const target = tocHeading(id);
     if (target && typeof target.scrollIntoView === 'function') target.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    setTocHash(id);
     if (tocItems.some(it => it.id === id)) tocActiveId = id;
     tocOpen = false;
     syncTocDom();
+    focusTocBtn();
   }
 
   function toggleToc() {
@@ -768,6 +808,7 @@
     if (!e || e.key !== 'Escape' || !tocOpen) return;
     tocOpen = false;
     syncTocDom();
+    focusTocBtn();
   });
 
   /** @param {any} target */

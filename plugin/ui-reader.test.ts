@@ -15,6 +15,8 @@ interface UiEl {
   disabled: boolean;
   scrollTop: number;
   scrollLeft: number;
+  scrollHeight?: number;
+  clientHeight?: number;
   dataset: Record<string, string>;
   attrs: Record<string, string>;
   listeners: Record<string, Array<(e: any) => void>>;
@@ -38,6 +40,7 @@ function makeDom() {
   const els = new Map<string, UiEl>();
   const headings = new Map<string, UiEl>();
   const offsets = new Map<string, number>();
+  let activeElement: UiEl | null = null;
 
   function headingOf(id: string): UiEl {
     const node = makeNode(id);
@@ -48,7 +51,13 @@ function makeDom() {
       set: (v: number) => { offset = v; offsets.set(id, v); },
     });
     node.getBoundingClientRect = () => ({ top: offset - (el('#rmain').scrollTop || 0) });
-    node.scrollIntoView = () => { el('#rmain').scrollTop = offset; };
+    node.scrollIntoView = () => {
+      const main = el('#rmain');
+      const max = typeof main.scrollHeight === 'number' && typeof main.clientHeight === 'number'
+        ? Math.max(0, main.scrollHeight - main.clientHeight)
+        : Infinity;
+      main.scrollTop = Math.min(offset, max);
+    };
     return node;
   }
 
@@ -58,6 +67,7 @@ function makeDom() {
     const listeners: Record<string, Array<(e: any) => void>> = {};
     let html = '';
     let ownHeadings: UiEl[] = [];
+    let ownAnchors: UiEl[] = [];
     const node: UiEl = {
       id,
       innerHTML: '',
@@ -81,17 +91,23 @@ function makeDom() {
       addEventListener(type: string, fn: (e: any) => void) { (listeners[type] ||= []).push(fn); },
       fireEvent(type: string, e: any = {}) { for (const fn of listeners[type] || []) fn(e); },
       contains(target: unknown) { return target === node; },
-      focus() {},
+      focus() { activeElement = node; },
       getBoundingClientRect: () => ({ top: 0 }),
       scrollIntoView() {},
       querySelector: () => null,
-      querySelectorAll: (s: string) => (s.includes('h2') ? ownHeadings : []),
+      querySelectorAll: (s: string) => (s.includes('h2') ? ownHeadings : s.includes('a[data-toc]') ? ownAnchors : []),
     };
     Object.defineProperty(node, 'innerHTML', {
       get() { return html; },
       set(v: string) {
+        if (activeElement && (ownHeadings.includes(activeElement) || ownAnchors.includes(activeElement))) activeElement = null;
         html = String(v);
         ownHeadings = [...html.matchAll(/<h[23][^>]*\sid="([^"]+)"/g)].map(m => headingOf(m[1]));
+        ownAnchors = [...html.matchAll(/<a\b[^>]*\bdata-toc="([^"]*)"[^>]*>/g)].map(m => {
+          const a = makeNode('');
+          a.dataset.toc = m[1];
+          return a;
+        });
         if (id === '#rmain') {
           headings.clear();
           for (const h of ownHeadings) if (typeof h.id === 'string') headings.set(h.id, h);
@@ -119,9 +135,18 @@ function makeDom() {
   const rmodeButtons = { doc: modeBtn('doc'), raw: modeBtn('raw') };
   const clickListeners: Array<(e: any) => void> = [];
   const docListeners: Record<string, Array<(e: any) => void>> = {};
+  const location = { hash: '' };
+  const history = {
+    replaceState(_state: unknown, _title: string, url?: string) {
+      if (typeof url !== 'string') return;
+      const at = url.indexOf('#');
+      location.hash = at >= 0 ? url.slice(at) : '';
+    },
+  };
   const document = {
     title: '',
-    activeElement: null,
+    get activeElement() { return activeElement; },
+    set activeElement(v: UiEl | null) { activeElement = v; },
     documentElement: { dataset: {} as Record<string, string>, toggleAttribute() {} },
     querySelector: (s: string) => (s === '[data-nav="back"]' ? back
       : s === '[data-nav="forward"]' ? fwd
@@ -136,11 +161,12 @@ function makeDom() {
     },
   };
   const heading = (id: string) => headings.get(id) ?? null;
-  return { document, el, heading, back, fwd, rmodeButtons, clickListeners, docListeners };
+  el('#thmm').hidden = true;
+  return { document, el, heading, back, fwd, rmodeButtons, clickListeners, docListeners, location, history };
 }
 
 function loadReader(docs: Record<string, object> = {}, requestImpl?: (name: string, input: JsonObject) => unknown, extraContext: Record<string, unknown> = {}) {
-  const { document, el, heading, back, fwd, rmodeButtons, clickListeners, docListeners } = makeDom();
+  const { document, el, heading, back, fwd, rmodeButtons, clickListeners, docListeners, location, history } = makeDom();
   const pluginListeners = new Map<string, PluginListener>();
   let storageListener: ((e: { key: string }) => void) | null = null;
   const storageData = new Map<string, unknown>();
@@ -170,7 +196,7 @@ function loadReader(docs: Record<string, object> = {}, requestImpl?: (name: stri
       onDidChange: (fn: (e: { key: string }) => void) => { storageListener = fn; },
     },
   };
-  const window = { orca, setTimeout: () => 0, clearTimeout: () => {} };
+  const window = { orca, location, history, setTimeout: () => 0, clearTimeout: () => {} };
   const context = vm.createContext({ window, document, setTimeout: window.setTimeout, clearTimeout: window.clearTimeout, ...extraContext });
   for (const name of ['base.js', 'state.js', 'theme.js', 'markdown.js', 'learn-reader.js', 'reader.js']) {
     vm.runInContext(readFileSync(new URL(`./ui/${name}`, import.meta.url), 'utf8'), context, { filename: name });
@@ -184,7 +210,7 @@ function loadReader(docs: Record<string, object> = {}, requestImpl?: (name: stri
   const fireKeyDown = (key: string) => {
     for (const fn of docListeners.keydown || []) fn({ key });
   };
-  return { B: (window as any).Bank, document, el, heading, back, fwd, rmodeButtons, clickListeners, fireClick, fireClickAt, fireKeyDown, pluginListeners, storageData, triggerStorage: (key: string) => storageListener?.({ key }) };
+  return { B: (window as any).Bank, document, el, heading, back, fwd, rmodeButtons, clickListeners, fireClick, fireClickAt, fireKeyDown, pluginListeners, storageData, location, triggerStorage: (key: string) => storageListener?.({ key }) };
 }
 
 const DOCS: Record<string, object> = {
@@ -533,6 +559,88 @@ test('reader scroll updates the active TOC heading and link without touching #rm
   assert.equal(el('#tocbtncur').textContent, '· Second');
   assert.ok(el('#toclist').innerHTML.includes('class="toc-l2 active" href="#second"'));
   assert.equal(main.innerHTML, before);
+});
+
+test('reader TOC click updates the URL fragment including duplicate-suffixed ids', async () => {
+  const dup = { ...TOC_DOC, path: 'knowledge/global/dup.md', name: 'dup', body: '## X\na\n## X-2\nb\n## X\nc' };
+  const { B, el, location, fireClick } = loadReader({ ...DOCS, [TOC_DOC.path]: TOC_DOC, [dup.path]: dup });
+  await B.ready;
+  await B.openFile(TOC_DOC.path);
+  fireClick({ tocToggle: '1' });
+  fireClick({ toc: 'second' });
+  assert.equal(location.hash, '#second');
+  assert.equal(el('#tocpop').hidden, true);
+  assert.equal(el('#tocbtn').getAttribute('aria-expanded'), 'false');
+  assert.equal(el('#tocbtncur').textContent, '· Second');
+  assert.ok(el('#toclist').innerHTML.includes('class="toc-l2 active" href="#second" data-toc="second" aria-current="true"'));
+
+  await B.openFile(dup.path);
+  fireClick({ tocToggle: '1' });
+  fireClick({ toc: 'x-3' });
+  assert.equal(location.hash, '#x-3');
+  assert.equal(el('#tocbtncur').textContent, '· X');
+  assert.ok(el('#toclist').innerHTML.includes('class="toc-l2 active" href="#x-3" data-toc="x-3" aria-current="true"'));
+});
+
+test('reader TOC keeps the short last section active at the bottom after jumping to it', async () => {
+  const { B, el, heading, fireClick } = loadReader({ ...DOCS, [TOC_DOC.path]: TOC_DOC });
+  await B.ready;
+  await B.openFile(TOC_DOC.path);
+  const main = el('#rmain');
+  main.clientHeight = 400;
+  main.scrollHeight = 1000;
+  heading('first')!.offsetTop = 10;
+  heading('sub')!.offsetTop = 120;
+  heading('second')!.offsetTop = 700;
+  main.scrollTop = 0;
+  main.fireEvent('scroll');
+  assert.equal(el('#tocbtncur').textContent, '· First');
+
+  fireClick({ tocToggle: '1' });
+  fireClick({ toc: 'second' });
+  assert.equal(main.scrollTop, 600);
+  assert.equal(el('#tocbtncur').textContent, '· Second');
+  main.fireEvent('scroll');
+  assert.equal(el('#tocbtncur').textContent, '· Second');
+  assert.ok(el('#toclist').innerHTML.includes('class="toc-l2 active" href="#second" data-toc="second" aria-current="true"'));
+  assert.equal(el('#toclist').innerHTML.includes('href="#sub" data-toc="sub" aria-current'), false);
+});
+
+test('reader TOC keeps focus on the focused link while open and returns focus to the trigger', async () => {
+  const { B, el, heading, document, fireClick, fireClickAt, fireKeyDown } = loadReader({ ...DOCS, [TOC_DOC.path]: TOC_DOC });
+  await B.ready;
+  await B.openFile(TOC_DOC.path);
+  const main = el('#rmain');
+  heading('first')!.offsetTop = 10;
+  heading('sub')!.offsetTop = 120;
+  heading('second')!.offsetTop = 240;
+  const linkFor = (id: string) => el('#toclist').querySelectorAll('a[data-toc]').find(a => a.dataset.toc === id)!;
+
+  fireClick({ tocToggle: '1' });
+  const subLink = linkFor('sub');
+  subLink.focus();
+  assert.equal(document.activeElement, subLink);
+  main.scrollTop = 200;
+  main.fireEvent('scroll');
+  assert.equal(el('#tocbtncur').textContent, '· Second');
+  assert.equal(document.activeElement?.dataset.toc, 'sub');
+
+  linkFor('second').focus();
+  fireClick({ toc: 'second' });
+  assert.equal(el('#tocpop').hidden, true);
+  assert.equal(document.activeElement, el('#tocbtn'));
+
+  fireClick({ tocToggle: '1' });
+  main.focus();
+  fireKeyDown('Escape');
+  assert.equal(el('#tocpop').hidden, true);
+  assert.equal(document.activeElement, el('#tocbtn'));
+
+  fireClick({ tocToggle: '1' });
+  main.focus();
+  fireClickAt(null);
+  assert.equal(el('#tocpop').hidden, true);
+  assert.equal(document.activeElement, main);
 });
 
 test('reader TOC targets headings inside #rmain when a slug collides with the header button or main ids', async () => {
