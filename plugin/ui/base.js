@@ -98,6 +98,22 @@
   };
   B.hideToast = () => B.$('#toast').classList.remove('on');
 
+  /** @param {any} btn */
+  B.copyCode = btn => {
+    const wrap = btn && typeof btn.closest === 'function' ? btn.closest('.code-wrap') : null;
+    const code = wrap && typeof wrap.querySelector === 'function' ? wrap.querySelector('code') : null;
+    const text = code ? String(code.textContent || '') : '';
+    const nav = typeof navigator !== 'undefined' ? navigator : null;
+    if (nav && nav.clipboard && typeof nav.clipboard.writeText === 'function') {
+      nav.clipboard.writeText(text).then(() => {
+        btn.textContent = 'Đã chép';
+        setTimeout(() => { btn.textContent = 'Chép'; }, 1500);
+      }).catch(() => B.toast('Không chép được'));
+    } else {
+      B.toast('Không chép được');
+    }
+  };
+
   /** @param {() => any[]} getFiles */
   B.fileRefResolver = getFiles => (/** @type {string} */ name, /** @type {string} */ ctx) => {
     const files = getFiles();

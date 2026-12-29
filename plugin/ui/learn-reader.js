@@ -437,7 +437,7 @@
     const resultsHtml = B.learnFileResultsHtml(data, { expanded, busy, q, openMonths: opts.openMonths });
 
     return `<div class="lin">`
-      + `<header class="lh"><h1>${esc(data.target || '')}</h1><span class="soft num">${esc(data.total || 0)} đề xuất</span>${openSrcBtn}</header>`
+      + `<header class="lh"><h1>${esc(data.target || '')}</h1><span class="soft num" data-learn-total>${esc(data.total || 0)} đề xuất</span>${openSrcBtn}</header>`
       + meNote
       + `<section class="lsec"><h2>Đề xuất</h2>`
       + toolbar

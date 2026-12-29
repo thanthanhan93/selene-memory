@@ -184,6 +184,7 @@
     const { push = true, restoring = false, scroll = 0 } = opts;
     clearTimeout(lqTimer);
     lqTimer = 0;
+    lqComposing = false;
     const id = ++reqId;
     fileLoading = false;
     fileOpening = false;
@@ -247,6 +248,7 @@
     const { push = true, restoring = false, scroll = 0, keepExpanded = false, number } = opts;
     clearTimeout(lqTimer);
     lqTimer = 0;
+    lqComposing = false;
     const id = ++reqId;
     fileLoading = true;
     fileOpening = true;
@@ -461,6 +463,8 @@
         }
       }
     }
+    const headerCount = main.querySelector('[data-learn-total]');
+    if (headerCount) headerCount.textContent = `${data.total || 0} đề xuất`;
     return true;
   }
 
@@ -638,18 +642,7 @@
       mode = b.dataset.rmode === 'raw' ? 'raw' : 'doc';
       B.render();
     } else if (b.dataset.copyCode) {
-      const wrap = typeof b.closest === 'function' ? b.closest('.code-wrap') : null;
-      const code = wrap && typeof wrap.querySelector === 'function' ? wrap.querySelector('code') : null;
-      const text = code ? String(code.textContent || '') : '';
-      const nav = typeof navigator !== 'undefined' ? navigator : null;
-      if (nav && nav.clipboard && typeof nav.clipboard.writeText === 'function') {
-        nav.clipboard.writeText(text).then(() => {
-          b.textContent = 'Đã chép';
-          setTimeout(() => { b.textContent = 'Chép'; }, 1500);
-        }).catch(() => B.toast('Không chép được'));
-      } else {
-        B.toast('Không chép được');
-      }
+      B.copyCode(b);
     } else if (b.dataset.f) {
       const path = b.dataset.f;
       B.openFile(path).then((/** @type {boolean} */ ok) => { if (ok) syncSidebar(path); });

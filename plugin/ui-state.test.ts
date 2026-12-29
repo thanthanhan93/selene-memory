@@ -87,7 +87,7 @@ function makeDom() {
   return { document, el, cols, readyIn, listeners };
 }
 
-function boot(scripts: string[], storageApi: unknown, requestImpl: RequestImpl) {
+function boot(scripts: string[], storageApi: unknown, requestImpl: RequestImpl, globals: Record<string, unknown> = {}) {
   const { document, el, cols, readyIn, listeners } = makeDom();
   const window = {
     orca: {
@@ -98,7 +98,7 @@ function boot(scripts: string[], storageApi: unknown, requestImpl: RequestImpl) 
     setTimeout: () => 0,
     clearTimeout: () => {},
   };
-  const context = vm.createContext({ window, document, setTimeout: window.setTimeout, clearTimeout: window.clearTimeout });
+  const context = vm.createContext({ window, document, setTimeout: window.setTimeout, clearTimeout: window.clearTimeout, ...globals });
   for (const name of scripts) {
     vm.runInContext(readFileSync(new URL(`./ui/${name}`, import.meta.url), 'utf8'), context, { filename: name });
   }
@@ -477,4 +477,65 @@ test('kanban still draws board cards and shows the error when reading the saved 
   await B.ready;
   assert.ok(el('#main').innerHTML.includes('Visible Card'));
   assert.ok(el('#err').textContent.includes('made-up read error'));
+});
+
+test('kanban data-copy-code copies code text, toasts on unavailable or rejected clipboard, and tab loads code-wrap styles', async () => {
+  const tabHtml = readFileSync(new URL('./ui/tab.html', import.meta.url), 'utf8');
+  const themeCss = readFileSync(new URL('./ui/theme.css', import.meta.url), 'utf8');
+  const tabCss = readFileSync(new URL('./ui/tab.css', import.meta.url), 'utf8');
+  assert.ok(tabHtml.includes('href="theme.css"'));
+  assert.ok(themeCss.includes('.code-wrap') || tabCss.includes('.code-wrap'), 'Kanban stylesheet styles .code-wrap');
+  assert.ok(themeCss.includes('.code-copy') || tabCss.includes('.code-copy'), 'Kanban stylesheet styles .code-copy');
+
+  const req = async (name: string) => {
+    if (name === 'board') return { rev: '1', pollMs: 60000, cards: [], done: [], groups: [], total: 0, lanes: ['ready'], keys: {}, parentLabel: '' };
+    if (name === 'files') return { rev: '1', files: [] };
+    return {};
+  };
+  const makeBtn = (text: string) => ({
+    textContent: 'Chép',
+    dataset: { copyCode: '1' },
+    matches: () => false,
+    closest: (sel: string) => (sel === '.code-wrap' ? { querySelector: (s: string) => (s === 'code' ? { textContent: text } : null) } : null),
+  });
+
+  const copied: string[] = [];
+  const withClip = boot(
+    ['base.js', 'state.js', 'theme.js', 'markdown.js', 'kanban.js', 'panel.js', 'picker.js', 'tab.js'],
+    makeStorage().api,
+    req,
+    { navigator: { clipboard: { writeText: async (text: string) => { copied.push(text); } } } },
+  );
+  await withClip.B.ready;
+  const okBtn = makeBtn('npm test');
+  for (const fn of withClip.listeners.get('click')) fn({ target: { closest: () => okBtn } });
+  await new Promise(r => setImmediate(r));
+  assert.deepEqual(copied, ['npm test']);
+  assert.equal(okBtn.textContent, 'Đã chép');
+
+  const noClip = boot(
+    ['base.js', 'state.js', 'theme.js', 'markdown.js', 'kanban.js', 'panel.js', 'picker.js', 'tab.js'],
+    makeStorage().api,
+    req,
+    { navigator: {} },
+  );
+  await noClip.B.ready;
+  const noClipToasts: string[] = [];
+  noClip.B.toast = (msg: string) => { noClipToasts.push(msg); };
+  for (const fn of noClip.listeners.get('click')) fn({ target: { closest: () => makeBtn('npm test') } });
+  await new Promise(r => setImmediate(r));
+  assert.deepEqual(noClipToasts, ['Không chép được']);
+
+  const rejectClip = boot(
+    ['base.js', 'state.js', 'theme.js', 'markdown.js', 'kanban.js', 'panel.js', 'picker.js', 'tab.js'],
+    makeStorage().api,
+    req,
+    { navigator: { clipboard: { writeText: async () => { throw new Error('denied'); } } } },
+  );
+  await rejectClip.B.ready;
+  const rejectToasts: string[] = [];
+  rejectClip.B.toast = (msg: string) => { rejectToasts.push(msg); };
+  for (const fn of rejectClip.listeners.get('click')) fn({ target: { closest: () => makeBtn('npm test') } });
+  await new Promise(r => setImmediate(r));
+  assert.deepEqual(rejectToasts, ['Không chép được']);
 });

@@ -667,6 +667,7 @@
         current = '';
         tab = 'learn';
         learnMode = payload.mode === 'file' ? 'files' : 'days';
+        if (payload.mode === 'file') closedSet.delete(`lg:${groupOfTarget(payload.key)}`);
         persist();
         B.render();
         scrollActiveIntoView();
