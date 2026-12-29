@@ -15,7 +15,7 @@ Orca's "no subagents" note is overridden: hiring in-session subagents is this ta
    - First, before any other step: read the `poteto-mode` skill's `SKILL.md` in full (via the skill tool, or the file-read tool where the CLI has none), then record the chosen playbook with `bank backlog comment <id> "Playbook: <name>"`; also Read `~/.config/luna-bank/framework/prompts/pstack/bank.md`.
    - Run `bank context lead` to register this session as lead and load any missing group-memory sections.
    - Run `bank backlog show <id>`; Read `Plan:` if present.
-   - Newest `HANDOFF: <log>` comment on ticket: Read that log's `Handoff:` first; verify leftover commits/edits via git; never redo finished work.
+   - Newest `HANDOFF: <log>` comment on ticket: Read that log's `Handoff:` section and its recorded code state first; verify leftover commits/edits via git; never redo finished work.
    - No `HANDOFF:` comment, but leftover commits or edits on the worktree: read the git log, status, and diffs, rerun the tests, commit finished edits, and redo only the failing or unfinished part.
    - Owner-invoked: run `bank backlog start <id> --assignee <agent>` (`~/.config/luna-bank/framework/prompts/protocol/backlog.md` `Commands` `start`); Read `~/.config/luna-bank/framework/prompts/protocol/kanban.md`.
    - Coordinator-spawned: worktree and claim exist; never run `bank backlog status`; use `bank backlog comment <id>` and `bank backlog todo`.
@@ -73,5 +73,5 @@ Coordinator-spawned: `orca orchestration ask` and wait. Owner-invoked: ask owner
 - Hook `Context <N>k tokens, past the lead limit`: hand over (skip if `worker_done` sent).
 - No new unit; finish current (subagent done, reviewed, committed).
 - Read `~/.config/luna-bank/framework/prompts/protocol/log.md`; write log with `Handoff:` (`~/.config/luna-bank/framework/prompts/protocol/log.md` `Handoff`), incl. PR and pinned head SHA.
-- Run `bank backlog comment <id> "HANDOFF: <log path>"`; no create, claim, release or status.
+- Run `bank handoff <id> <log path>`; no create, claim, release or status.
 - Ask coordinator to replace you (limit reached; `HANDOFF:` comment posted) and wait.

@@ -16,6 +16,7 @@ import { guardProblems, folderProblems } from '../../entity/guard-lint.ts';
 import { runFixtures } from '../guard/guard-check.ts';
 import { isStrictGroupJson, groupsRoot, groupDir, guidePath, inboxPath, casesPath, howtoDir, mePath, groupNotebook } from '../../entity/group-memory.ts';
 import { LEARN_DIR_NAME } from '../../entity/learn-proposals.ts';
+import { LOG_HEADINGS } from '../../entity/log.ts';
 import { registryProblems, versionProblems, PSTACK_MODELS_REL } from '../../entity/pstack-models.ts';
 import { groupProtocol } from '../session/context.ts';
 
@@ -53,7 +54,6 @@ export function protocolProblems(root: string = ROOT): string[] {
   return bad;
 }
 
-const LOG_HEADINGS = ['Done', 'Failures', 'Lessons', 'Facts', 'Open', 'Handoff'];
 const LOG_SHAPES = [['Done', 'Open'], ['Done', 'Failures', 'Lessons', 'Facts', 'Open']];
 const logHeadingAt = (lines: string[], h: string) => lines.findIndex(l => new RegExp(`^(?:#+\\s+)?${h}:`).test(l));
 

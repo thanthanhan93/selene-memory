@@ -1,22 +1,28 @@
 # Memory: bank search, sync and check
 
-### 1. Session log and close
+### 1. Session log, close and handoff
 
-**Trigger/Input**: `/log final` runs `bank log-close <file>`; a session log file `work/<p>/log/<yyyy-mm-dd>-<hhmm>-<slug>.md`.
+**Trigger/Input**: `/log final` runs `bank log-close <file>`; a session log file `work/<p>/log/<yyyy-mm-dd>-<hhmm>-<slug>.md`. `bank handoff <ticket> <log> [--project <name>] [--by <author>]`.
 
 | Input | Condition | Observable result | On failure |
 |---|---|---|---|
 | `log-close <file>` | normal | `closed: <now>` stamped once | - |
 | `log-close` | no file arg, or file missing | stderr usage (`usage: bank log-close <file>`) or `file not found`, naming `bank log-close --help`, exit 2 | not closed |
+| `handoff <ticket> <log>` | valid `Handoff:` with `Settled`, `Pending`, `Next` and all local links resolving | upserts `- **Code state**` (branch, commit, worktree, uncommitted, unpushed) in `Handoff:`, posts `HANDOFF: <log>` comment on ticket, prints `HANDOFF: <log>`, exit 0 | - |
+| `handoff <ticket> <log>` | uncommitted changes or unpushed commits (or no upstream with a remote) | warns on stderr, still records code state and posts comment, exit 0 | - |
+| `handoff <ticket> <log>` | missing/unreadable log, missing `Handoff:`, missing required group, or broken local link | stderr reason(s), exit 2 | log untouched, no comment |
+| `handoff` | bad args, unknown project or ticket, missing bank | stderr usage or missing-bank message, exit 2 | none |
 
 ### 2. Recent
 
-**Trigger/Input**: `bank recent [--days N]`.
+**Trigger/Input**: `bank recent [--days N] [--project <name>]`.
 
 | Input | Condition | Observable result | On failure |
 |---|---|---|---|
 | `--days N` | normal | per project, current first, one line per log, newest open time first: open time, close state (`closed`, `curated, no close time`, or `open <age>`), slug; read-only | - |
-| args | other forms, `--days` below 1 | `usage: bank recent [--days N]; run "bank recent --help"`, exit 2 | none |
+| `--project <name>` | known project | lists only logs under `work/<name>/log`; combinable with `--days N` | - |
+| `--project <name>` | unknown project | `bank: recent: unknown project '<name>'` on stderr, exit 2 | none |
+| args | other forms, `--days` below 1, duplicate flags | `usage: bank recent [--days N] [--project <name>]; run "bank recent --help"`, exit 2 | none |
 | result | empty | `no sessions logged`, exit 0 | none |
 | bank | missing | missing-bank message, exit 2 | none |
 

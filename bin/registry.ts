@@ -70,11 +70,12 @@ export const COMMANDS = [
     name: 'recent',
     section: 'everyday',
     summary: 'recent sessions',
-    description: 'List recent session logs across projects.',
+    description: 'List recent session logs across projects or for one project.',
     flags: [
       { flag: '--days N', description: 'show sessions from the last N days (default 2)' },
+      { flag: '--project <name>', description: 'show sessions for this project only' },
     ],
-    examples: ['bank recent', 'bank recent --days 7'],
+    examples: ['bank recent', 'bank recent --days 7 --project my-proj'],
     load: () => import('./cmd/recent.ts'),
   },
   {
@@ -242,6 +243,18 @@ export const COMMANDS = [
     description: 'Stamp a session log file closed: <file>.',
     examples: ['bank log-close work/demo/log/2026-01-01-0100-task.md'],
     load: () => import('./cmd/log-close.ts'),
+  },
+  {
+    name: 'handoff',
+    section: 'agent',
+    summary: 'check and post a handoff log',
+    description: 'Validate a session log Handoff: section, record git code state, and post HANDOFF on the ticket: <ticket> <log>.',
+    flags: [
+      { flag: '--project <name>', description: 'work on this project instead of the current repo' },
+      { flag: '--by <author>', description: 'comment author' },
+    ],
+    examples: ['bank handoff my-item work/demo/log/2026-01-01-0100-task.md', 'bank handoff SM-1 work/demo/log/2026-01-01-0100-task.md --project demo'],
+    load: () => import('./cmd/handoff.ts'),
   },
   {
     name: 'ledger-hook',

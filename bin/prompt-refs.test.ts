@@ -36,7 +36,7 @@ const RETIRED_COMMANDS = [
 ];
 const BANK_SUBCOMMANDS = new Set([
   'context', 'group', 'check', 'search', 'sync', 'backlog', 'ledger', 'role-register', 'git-guard',
-  'agent-isolation', 'log-close', 'recent', 'context-check', 'guard', 'setup', 'uninstall',
+  'agent-isolation', 'log-close', 'handoff', 'recent', 'context-check', 'guard', 'setup', 'uninstall',
 ]);
 
 const extractHits = (file: string, text: string) => {

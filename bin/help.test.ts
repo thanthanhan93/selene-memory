@@ -8,7 +8,7 @@ import { formatCommandHelp } from './infra/help.ts';
 import { spawnBank, tmp, mkbank, mkrepo, snapshotTree } from './testkit.ts';
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
-const AGENT_HOOK_COMMANDS = ['context', 'group', 'guard', 'ledger', 'role-register', 'log-close', 'ledger-hook', 'context-check', 'git-guard', 'agent-isolation'];
+const AGENT_HOOK_COMMANDS = ['context', 'group', 'guard', 'ledger', 'role-register', 'log-close', 'handoff', 'ledger-hook', 'context-check', 'git-guard', 'agent-isolation'];
 const DEFAULT_COMMANDS = ['search', 'backlog', 'recent', 'check', 'sync', 'setup', 'uninstall'];
 
 const envFor = (home: string, bank: string, extra: Record<string, string> = {}): NodeJS.ProcessEnv => ({ ...process.env, HOME: home, MEMORY_BANK: bank, ...extra });
@@ -18,7 +18,7 @@ const flagName = (form: string): string => form.split(/\s|=/)[0];
 const ACCEPTED_FLAGS: Record<string, string[]> = {
   search: ['--k', '--fts-only', '--sem-only', '--json', '--index'],
   backlog: ['--project', '--kind', '--parent', '--id', '--source', '--intent', '--assignee', '--waits-on', '--cause', '--catchable', '--evidence', '--dispatch', '--comment', '--reason', '--by', '--add', '--done', '--replace', '--branch', '--checkout', '--force', '--bg'],
-  recent: ['--days'],
+  recent: ['--days', '--project'],
   check: [],
   sync: ['--msg', '--bg'],
   setup: ['--dry'],
@@ -29,6 +29,7 @@ const ACCEPTED_FLAGS: Record<string, string[]> = {
   ledger: ['--action', '--item', '--detail', '--branch', '--cli', '--session', '--project', '--actor', '--role', '--since'],
   'role-register': ['--terminal', '--role', '--item'],
   'log-close': [],
+  handoff: ['--project', '--by'],
   'ledger-hook': ['--cli'],
   'context-check': [],
   'git-guard': [],
@@ -259,6 +260,9 @@ test('wrong arguments print a short error naming the command help and exit non-z
     { args: ['guard', 'show', 'nope'], code: 2 },
     { args: ['guard', 'bogus'], code: 2 },
     { args: ['recent', '--days', '0'], code: 2 },
+    { args: ['recent', '--project', '../bad'], code: 2 },
+    { args: ['handoff'], code: 2 },
+    { args: ['handoff', 'only-one'], code: 2 },
     { args: ['role-register'], code: 2 },
     { args: ['search'], code: 2 },
     { args: ['search', 'topic', '--bogus'], code: 2 },

@@ -27,3 +27,5 @@
 - Overwritten on each handoff of the session.
 - Three groups: **Settled** (decisions and finished work, as pointers), **Pending** (open items, running leads, unverified points) and **Next** (immediate actions, hard constraints, skills to use).
 - In **Next**, state the first action, where to look, and what result confirms it is done, so the receiving session can start without reading the old chat.
+- Post through `bank handoff <ticket> <log>`: it refuses unless the file exists, `Handoff:` has `Settled`, `Pending` and `Next`, and every local file link in `Handoff:` opens.
+- It records a `Code state` block (branch, last commit, worktree, uncommitted files, unpushed status) inside `Handoff:` and posts `HANDOFF: <log>` on the ticket; uncommitted or unpushed work prints a warning without refusing.
