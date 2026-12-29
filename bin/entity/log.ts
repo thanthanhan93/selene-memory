@@ -25,8 +25,9 @@ export interface CodeState {
   unpushed: string;
 }
 
+export const LOG_HEADINGS = ['Done', 'Failures', 'Lessons', 'Facts', 'Open', 'Handoff'] as const;
 const REQUIRED_HANDOFF_GROUPS = ['Settled', 'Pending', 'Next'] as const;
-const PLAIN_SECTION_RE = /^(?:Done|Open|Handoff|Failures|Lessons|Facts):\s*$/;
+const PLAIN_SECTION_RE = new RegExp(`^(?:${LOG_HEADINGS.join('|')}):\\s*$`);
 const HANDOFF_HEAD_RE = /^(#+\s+)?Handoff:?(\s|$)/i;
 const MD_HEAD_RE = /^(#+)\s+/;
 const GROUP_LINE_RE = /^(?:[-*]\s+|#+\s+)?(?:\*\*(Settled|Pending|Next):?\*\*|(Settled|Pending|Next)(?::|\s*$))/i;

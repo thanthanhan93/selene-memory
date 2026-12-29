@@ -167,3 +167,36 @@ test('handoff: accepts --project override and keeps bank check clean of heading 
   const chk = run(bank, other, 'check');
   assert.doesNotMatch(chk.stdout + chk.stderr, /\[Log format\]|headings: need Done:/);
 });
+
+test('handoff: resolves repo-relative links inside a linked git worktree', () => {
+  const bank = mkbank(), { repo } = mkPushedRepo('h-worktree');
+  addTicket(bank, repo);
+  const wt = join(tmp('handoff-wt-'), 'linked');
+  execFileSync('git', ['worktree', 'add', '-q', '-b', 'wt-branch', wt, 'HEAD'], { cwd: repo, stdio: 'ignore' });
+  writeFileSync(join(wt, 'wt-only.md'), 'worktree doc\n');
+  const logRel = 'work/h-worktree/log/2026-01-01-1200-wt.md';
+  put(bank, logRel, VALID_HANDOFF('- [wt doc](wt-only.md)'));
+
+  const r = run(bank, wt, 'handoff', 'item-one', logRel);
+  assert.equal(r.status, 0, r.stderr);
+  assert.equal(r.stdout.trim(), `HANDOFF: ${logRel}`);
+  assert.match(run(bank, wt, 'backlog', 'show', 'item-one').stdout, new RegExp(`HANDOFF: ${logRel}`));
+});
+
+test('handoff: strips git status letters from all lines of uncommitted changes', () => {
+  const bank = mkbank(), { repo } = mkPushedRepo('h-multi-dirty');
+  addTicket(bank, repo);
+  writeFileSync(join(repo, 'first.txt'), 'v1\n');
+  writeFileSync(join(repo, 'second.txt'), 'v1\n');
+  execFileSync('git', ['add', 'first.txt', 'second.txt'], { cwd: repo, stdio: 'ignore' });
+  execFileSync('git', ['commit', '-q', '-m', 'add two'], { cwd: repo, stdio: 'ignore' });
+  writeFileSync(join(repo, 'first.txt'), 'v2\n');
+  writeFileSync(join(repo, 'second.txt'), 'v2\n');
+  const logRel = 'work/h-multi-dirty/log/2026-01-01-1200-multi.md';
+  put(bank, logRel, VALID_HANDOFF());
+
+  const r = run(bank, repo, 'handoff', 'item-one', logRel);
+  assert.equal(r.status, 0, r.stderr);
+  assert.match(r.stderr, /warn: handoff has uncommitted changes: first\.txt, second\.txt/);
+  assert.match(readFileSync(join(bank, logRel), 'utf8'), / {2}- uncommitted: first\.txt, second\.txt/);
+});

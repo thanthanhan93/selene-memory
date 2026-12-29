@@ -60,7 +60,7 @@ function collectCodeState(cwd: string = process.cwd()): CodeState {
   const worktree = git('rev-parse', '--show-toplevel', { cwd }) || cwd;
   const statusRes = gitChecked('status', '--porcelain', { cwd });
   const uncommitted = statusRes.ok && statusRes.out
-    ? statusRes.out.split(/\r?\n/).map(l => l.replace(/^[MADRCU?!]{1,2}\s+/, '').trim()).filter(Boolean)
+    ? statusRes.out.split(/\r?\n/).map(l => l.trimStart().replace(/^[MADRCU?!]{1,2}\s+/, '').trim()).filter(Boolean)
     : [];
   const remotes = git('remote', { cwd });
   let unpushed = 'no remote';
@@ -127,10 +127,11 @@ export function handoffMain(args: string[]): number {
   const errors: string[] = [];
   const missing = missingHandoffGroups(sectionLines);
   if (missing.length) errors.push(`missing required Handoff group(s): ${missing.join(', ')}`);
+  const worktreeRoot = git('rev-parse', '--show-toplevel') || repoRoot() || process.cwd();
   const broken = brokenHandoffLinks(sectionLines, {
     logFile,
     bankRoot: BANK,
-    repoRoot: repoRoot() || process.cwd(),
+    repoRoot: worktreeRoot,
   });
   for (const link of broken) errors.push(`broken local link in Handoff: ${link}`);
   if (errors.length) {
