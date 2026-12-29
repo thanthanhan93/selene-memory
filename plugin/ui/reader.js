@@ -18,6 +18,7 @@
   let tocItems = /** @type {Array<{ id: string, level: number, text: string }>} */ ([]);
   let tocActiveId = '';
   let tocJumpId = '';
+  let tocScrollTop = 0;
   let tocFocusReturn = false;
   let tocContext = '';
   let tocOpen = false;
@@ -183,6 +184,13 @@
     return max > 0 && main.scrollTop >= max - 1;
   }
 
+  /** @param {any} main */
+  function noteTocScroll(main) {
+    const top = typeof main.scrollTop === 'number' ? main.scrollTop : 0;
+    if (tocJumpId && top < tocScrollTop - 1) tocJumpId = '';
+    tocScrollTop = top;
+  }
+
   /** @param {number} cutoff */
   function clampedTocId(cutoff) {
     if (!tocJumpId || !tocItems.some(it => it.id === tocJumpId)) return '';
@@ -218,16 +226,36 @@
   function restoreScroll(y) {
     const main = $('#rmain');
     if (main) main.scrollTop = y;
+    tocScrollTop = main && typeof main.scrollTop === 'number' ? main.scrollTop : 0;
     updateTocActiveOnScroll();
   }
 
-  function emitHashChange() {
+  /** @param {string} hash @returns {string} */
+  function tocIdFromHash(hash) {
+    const raw = hash.startsWith('#') ? hash.slice(1) : '';
+    if (!raw) return '';
+    try {
+      return decodeURIComponent(raw);
+    } catch {
+      return raw;
+    }
+  }
+
+  /** @param {string} oldURL @param {string} newURL */
+  function emitHashChange(oldURL, newURL) {
     if (typeof window.dispatchEvent !== 'function') return;
     if (typeof window.HashChangeEvent === 'function') {
-      window.dispatchEvent(new window.HashChangeEvent('hashchange'));
+      window.dispatchEvent(new window.HashChangeEvent('hashchange', { oldURL, newURL }));
       return;
     }
-    if (typeof window.Event === 'function') window.dispatchEvent(new window.Event('hashchange'));
+    if (typeof window.Event === 'function') {
+      const ev = new window.Event('hashchange');
+      try {
+        Object.defineProperty(ev, 'oldURL', { value: oldURL });
+        Object.defineProperty(ev, 'newURL', { value: newURL });
+      } catch { /* non-extensible event */ }
+      window.dispatchEvent(ev);
+    }
   }
 
   /** @param {string} id */
@@ -235,11 +263,12 @@
     const hash = `#${id}`;
     const loc = window.location;
     if (!loc) return;
-    if (loc.hash === hash) return;
+    if (tocIdFromHash(typeof loc.hash === 'string' ? loc.hash : '') === id) return;
+    const oldURL = typeof loc.href === 'string' ? loc.href : '';
     if (window.history && typeof window.history.pushState === 'function') {
       try {
         window.history.pushState(null, '', hash);
-        emitHashChange();
+        emitHashChange(oldURL, typeof loc.href === 'string' ? loc.href : hash);
         return;
       } catch { /* opaque origin */ }
     }
@@ -249,7 +278,7 @@
   function syncTocFromHash() {
     const loc = window.location;
     const hash = loc && typeof loc.hash === 'string' ? loc.hash : '';
-    const id = hash.startsWith('#') ? hash.slice(1) : '';
+    const id = tocIdFromHash(hash);
     if (!id || id === tocActiveId || !tocItems.some(it => it.id === id)) return;
     const target = tocHeading(id);
     if (target && typeof target.scrollIntoView === 'function') target.scrollIntoView({ block: 'start' });
@@ -350,6 +379,7 @@
       tocItems = [];
       tocActiveId = '';
       tocJumpId = '';
+      tocScrollTop = 0;
       tocFocusReturn = false;
       tocContext = '';
       syncTocDom();
@@ -362,6 +392,7 @@
     if (nextContext !== tocContext) {
       tocContext = nextContext;
       tocJumpId = '';
+      tocScrollTop = 0;
       tocFocusReturn = false;
     }
     tocItems = current && mode === 'doc' && current.format === 'md' ? tocItemsOf(current.body) : [];
@@ -909,6 +940,7 @@
   if (rmain && typeof rmain.addEventListener === 'function') {
     rmain.addEventListener('scroll', () => {
       persist(true);
+      noteTocScroll(rmain);
       updateTocActiveOnScroll();
     }, { passive: true });
   }
