@@ -136,11 +136,53 @@ function makeDom() {
   const clickListeners: Array<(e: any) => void> = [];
   const docListeners: Record<string, Array<(e: any) => void>> = {};
   const location = { hash: '' };
+  const historyEntries: string[] = [''];
+  let historyIndex = 0;
+  const winListeners: Record<string, Array<(e: any) => void>> = {};
+  class FakeEvent {
+    type: string;
+    constructor(type: string) { this.type = type; }
+  }
+  const fireHashChange = () => {
+    for (const fn of winListeners.hashchange || []) fn(new FakeEvent('hashchange'));
+  };
+  const hashOf = (url: string) => {
+    const at = url.indexOf('#');
+    return at >= 0 ? url.slice(at) : '';
+  };
   const history = {
+    get length() { return historyEntries.length; },
+    pushState(_state: unknown, _title: string, url?: string) {
+      if (typeof url !== 'string') return;
+      historyEntries.splice(historyIndex + 1);
+      historyEntries.push(hashOf(url));
+      historyIndex = historyEntries.length - 1;
+      location.hash = historyEntries[historyIndex];
+    },
     replaceState(_state: unknown, _title: string, url?: string) {
       if (typeof url !== 'string') return;
-      const at = url.indexOf('#');
-      location.hash = at >= 0 ? url.slice(at) : '';
+      historyEntries[historyIndex] = hashOf(url);
+      location.hash = historyEntries[historyIndex];
+    },
+    back() {
+      if (historyIndex <= 0) return;
+      historyIndex -= 1;
+      location.hash = historyEntries[historyIndex];
+      fireHashChange();
+    },
+    forward() {
+      if (historyIndex >= historyEntries.length - 1) return;
+      historyIndex += 1;
+      location.hash = historyEntries[historyIndex];
+      fireHashChange();
+    },
+  };
+  const windowEvents = {
+    Event: FakeEvent,
+    addEventListener(type: string, fn: (e: any) => void) { (winListeners[type] ||= []).push(fn); },
+    dispatchEvent(ev: { type?: string }) {
+      if (ev && ev.type === 'hashchange') fireHashChange();
+      return true;
     },
   };
   const document = {
@@ -162,11 +204,11 @@ function makeDom() {
   };
   const heading = (id: string) => headings.get(id) ?? null;
   el('#thmm').hidden = true;
-  return { document, el, heading, back, fwd, rmodeButtons, clickListeners, docListeners, location, history };
+  return { document, el, heading, back, fwd, rmodeButtons, clickListeners, docListeners, location, history, historyEntries, windowEvents };
 }
 
 function loadReader(docs: Record<string, object> = {}, requestImpl?: (name: string, input: JsonObject) => unknown, extraContext: Record<string, unknown> = {}) {
-  const { document, el, heading, back, fwd, rmodeButtons, clickListeners, docListeners, location, history } = makeDom();
+  const { document, el, heading, back, fwd, rmodeButtons, clickListeners, docListeners, location, history, historyEntries, windowEvents } = makeDom();
   const pluginListeners = new Map<string, PluginListener>();
   let storageListener: ((e: { key: string }) => void) | null = null;
   const storageData = new Map<string, unknown>();
@@ -196,7 +238,7 @@ function loadReader(docs: Record<string, object> = {}, requestImpl?: (name: stri
       onDidChange: (fn: (e: { key: string }) => void) => { storageListener = fn; },
     },
   };
-  const window = { orca, location, history, setTimeout: () => 0, clearTimeout: () => {} };
+  const window = { ...windowEvents, orca, location, history, setTimeout: () => 0, clearTimeout: () => {} };
   const context = vm.createContext({ window, document, setTimeout: window.setTimeout, clearTimeout: window.clearTimeout, ...extraContext });
   for (const name of ['base.js', 'state.js', 'theme.js', 'markdown.js', 'learn-reader.js', 'reader.js']) {
     vm.runInContext(readFileSync(new URL(`./ui/${name}`, import.meta.url), 'utf8'), context, { filename: name });
@@ -210,7 +252,7 @@ function loadReader(docs: Record<string, object> = {}, requestImpl?: (name: stri
   const fireKeyDown = (key: string) => {
     for (const fn of docListeners.keydown || []) fn({ key });
   };
-  return { B: (window as any).Bank, document, el, heading, back, fwd, rmodeButtons, clickListeners, fireClick, fireClickAt, fireKeyDown, pluginListeners, storageData, location, triggerStorage: (key: string) => storageListener?.({ key }) };
+  return { B: (window as any).Bank, document, el, heading, back, fwd, rmodeButtons, clickListeners, fireClick, fireClickAt, fireKeyDown, pluginListeners, storageData, location, history, historyEntries, window, triggerStorage: (key: string) => storageListener?.({ key }) };
 }
 
 const DOCS: Record<string, object> = {
@@ -582,6 +624,68 @@ test('reader TOC click updates the URL fragment including duplicate-suffixed ids
   assert.ok(el('#toclist').innerHTML.includes('class="toc-l2 active" href="#x-3" data-toc="x-3" aria-current="true"'));
 });
 
+test('reader TOC selections push history entries, emit hashchange, and restore active heading on back/forward', async () => {
+  const dup = { ...TOC_DOC, path: 'knowledge/global/dup.md', name: 'dup', body: '## X\na\n## X-2\nb\n## X\nc' };
+  const { B, el, heading, location, history, historyEntries, window, fireClick } = loadReader({ ...DOCS, [dup.path]: dup });
+  await B.ready;
+  await B.openFile(dup.path);
+  const main = el('#rmain');
+  main.clientHeight = 400;
+  main.scrollHeight = 1000;
+  heading('x')!.offsetTop = 10;
+  heading('x-2')!.offsetTop = 120;
+  heading('x-3')!.offsetTop = 240;
+  const scrolls: string[] = [];
+  for (const id of ['x', 'x-2', 'x-3']) {
+    const node = heading(id)!;
+    const base = node.scrollIntoView;
+    node.scrollIntoView = (opts?: unknown) => { scrolls.push(id); base(opts); };
+  }
+  const events: string[] = [];
+  window.addEventListener('hashchange', () => { events.push(location.hash); });
+  assert.deepEqual([...historyEntries], ['']);
+  assert.equal(history.length, 1);
+
+  fireClick({ tocToggle: '1' });
+  fireClick({ toc: 'x' });
+  assert.deepEqual([...historyEntries], ['', '#x']);
+  assert.equal(history.length, 2);
+  assert.deepEqual(events, ['#x']);
+  assert.equal(location.hash, '#x');
+  assert.equal(el('#tocpop').hidden, true);
+  assert.equal(el('#tocbtncur').textContent, '· X');
+  assert.ok(el('#toclist').innerHTML.includes('class="toc-l2 active" href="#x" data-toc="x" aria-current="true"'));
+  assert.deepEqual(scrolls, ['x']);
+
+  fireClick({ tocToggle: '1' });
+  fireClick({ toc: 'x-2' });
+  assert.deepEqual([...historyEntries], ['', '#x', '#x-2']);
+  assert.deepEqual(events, ['#x', '#x-2']);
+  assert.equal(location.hash, '#x-2');
+  assert.equal(el('#tocpop').hidden, true);
+  assert.equal(el('#tocbtncur').textContent, '· X-2');
+  assert.ok(el('#toclist').innerHTML.includes('class="toc-l2 active" href="#x-2" data-toc="x-2" aria-current="true"'));
+
+  fireClick({ tocToggle: '1' });
+  fireClick({ toc: 'x-3' });
+  assert.deepEqual([...historyEntries], ['', '#x', '#x-2', '#x-3']);
+  assert.deepEqual(events, ['#x', '#x-2', '#x-3']);
+  assert.equal(location.hash, '#x-3');
+  assert.equal(el('#tocbtncur').textContent, '· X');
+  assert.ok(el('#toclist').innerHTML.includes('class="toc-l2 active" href="#x-3" data-toc="x-3" aria-current="true"'));
+
+  history.back();
+  assert.equal(location.hash, '#x-2');
+  assert.equal(el('#tocbtncur').textContent, '· X-2');
+  assert.ok(el('#toclist').innerHTML.includes('class="toc-l2 active" href="#x-2" data-toc="x-2" aria-current="true"'));
+  assert.equal(scrolls[scrolls.length - 1], 'x-2');
+
+  history.forward();
+  assert.equal(location.hash, '#x-3');
+  assert.equal(el('#tocbtncur').textContent, '· X');
+  assert.ok(el('#toclist').innerHTML.includes('class="toc-l2 active" href="#x-3" data-toc="x-3" aria-current="true"'));
+});
+
 test('reader TOC keeps the short last section active at the bottom after jumping to it', async () => {
   const { B, el, heading, fireClick } = loadReader({ ...DOCS, [TOC_DOC.path]: TOC_DOC });
   await B.ready;
@@ -604,6 +708,41 @@ test('reader TOC keeps the short last section active at the bottom after jumping
   assert.equal(el('#tocbtncur').textContent, '· Second');
   assert.ok(el('#toclist').innerHTML.includes('class="toc-l2 active" href="#second" data-toc="second" aria-current="true"'));
   assert.equal(el('#toclist').innerHTML.includes('href="#sub" data-toc="sub" aria-current'), false);
+});
+
+test('reader TOC keeps a clamped middle jump active at the scroll limit while the short last section stays active at the bottom', async () => {
+  const doc = { ...TOC_DOC, path: 'knowledge/global/middle.md', name: 'middle', body: '## First\na\n## Middle\nb\n## Last\nc' };
+  const { B, el, heading, fireClick } = loadReader({ ...DOCS, [doc.path]: doc });
+  await B.ready;
+  await B.openFile(doc.path);
+  const main = el('#rmain');
+  main.clientHeight = 400;
+  main.scrollHeight = 1000;
+  heading('first')!.offsetTop = 10;
+  heading('middle')!.offsetTop = 700;
+  heading('last')!.offsetTop = 760;
+  main.scrollTop = 600;
+  main.fireEvent('scroll');
+  assert.equal(main.scrollTop, 600);
+  assert.equal(el('#tocbtncur').textContent, '· Last');
+  assert.ok(el('#toclist').innerHTML.includes('class="toc-l2 active" href="#last" data-toc="last" aria-current="true"'));
+
+  fireClick({ tocToggle: '1' });
+  fireClick({ toc: 'middle' });
+  assert.equal(main.scrollTop, 600);
+  assert.equal(el('#tocbtncur').textContent, '· Middle');
+  main.fireEvent('scroll');
+  assert.equal(el('#tocbtncur').textContent, '· Middle');
+  assert.ok(el('#toclist').innerHTML.includes('class="toc-l2 active" href="#middle" data-toc="middle" aria-current="true"'));
+  assert.equal(el('#toclist').innerHTML.includes('href="#last" data-toc="last" aria-current'), false);
+
+  fireClick({ tocToggle: '1' });
+  fireClick({ toc: 'last' });
+  assert.equal(main.scrollTop, 600);
+  assert.equal(el('#tocbtncur').textContent, '· Last');
+  main.fireEvent('scroll');
+  assert.equal(el('#tocbtncur').textContent, '· Last');
+  assert.ok(el('#toclist').innerHTML.includes('class="toc-l2 active" href="#last" data-toc="last" aria-current="true"'));
 });
 
 test('reader TOC keeps focus on the focused link while open and returns focus to the trigger', async () => {
@@ -640,6 +779,54 @@ test('reader TOC keeps focus on the focused link while open and returns focus to
   main.focus();
   fireClickAt(null);
   assert.equal(el('#tocpop').hidden, true);
+  assert.equal(document.activeElement, main);
+});
+
+test('reader TOC keeps focus returned to the trigger through post-jump updates and Escape while outside clicks keep their focus', async () => {
+  const { B, el, heading, document, fireClick, fireClickAt, fireKeyDown } = loadReader({ ...DOCS, [TOC_DOC.path]: TOC_DOC });
+  await B.ready;
+  await B.openFile(TOC_DOC.path);
+  const main = el('#rmain');
+  main.clientHeight = 400;
+  main.scrollHeight = 1000;
+  heading('first')!.offsetTop = 10;
+  heading('sub')!.offsetTop = 120;
+  heading('second')!.offsetTop = 240;
+  const linkFor = (id: string) => el('#toclist').querySelectorAll('a[data-toc]').find(a => a.dataset.toc === id)!;
+
+  fireClick({ tocToggle: '1' });
+  linkFor('second').focus();
+  fireClick({ toc: 'second' });
+  assert.equal(el('#tocpop').hidden, true);
+  assert.equal(document.activeElement, el('#tocbtn'));
+
+  document.activeElement = null;
+  main.scrollTop = 100;
+  main.fireEvent('scroll');
+  assert.equal(el('#tocbtncur').textContent, '· Sub');
+  assert.equal(document.activeElement, el('#tocbtn'));
+
+  document.activeElement = null;
+  main.scrollTop = 240;
+  main.fireEvent('scroll');
+  assert.equal(el('#tocbtncur').textContent, '· Second');
+  assert.equal(document.activeElement, el('#tocbtn'));
+
+  fireClick({ tocToggle: '1' });
+  main.focus();
+  fireKeyDown('Escape');
+  assert.equal(document.activeElement, el('#tocbtn'));
+  document.activeElement = null;
+  main.scrollTop = 0;
+  main.fireEvent('scroll');
+  assert.equal(el('#tocbtncur').textContent, '· First');
+  assert.equal(document.activeElement, el('#tocbtn'));
+
+  fireClickAt(null);
+  main.focus();
+  main.scrollTop = 120;
+  main.fireEvent('scroll');
+  assert.equal(el('#tocbtncur').textContent, '· Sub');
   assert.equal(document.activeElement, main);
 });
 

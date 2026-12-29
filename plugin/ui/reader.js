@@ -17,6 +17,9 @@
   let openMonths = new Set();
   let tocItems = /** @type {Array<{ id: string, level: number, text: string }>} */ ([]);
   let tocActiveId = '';
+  let tocJumpId = '';
+  let tocFocusReturn = false;
+  let tocContext = '';
   let tocOpen = false;
   let fileStatus = /** @type {import('../protocol.ts').LearnFileStatus} */ ('accepted');
   let fileQ = '';
@@ -121,6 +124,7 @@
     if (wrap) wrap.hidden = !visible;
     if (!visible) {
       tocOpen = false;
+      tocFocusReturn = false;
       if (btn) btn.setAttribute('aria-expanded', 'false');
       if (pop) pop.hidden = true;
       if (cur) cur.textContent = '';
@@ -150,6 +154,16 @@
         }
       }
     }
+    keepTocBtnFocused();
+  }
+
+  function keepTocBtnFocused() {
+    if (!tocFocusReturn || tocOpen) return;
+    const btn = $('#tocbtn');
+    if (!btn || typeof btn.focus !== 'function') return;
+    const active = document.activeElement;
+    if (active && active !== document.body && active !== document.documentElement) return;
+    btn.focus();
   }
 
   /** @param {string} id */
@@ -169,17 +183,25 @@
     return max > 0 && main.scrollTop >= max - 1;
   }
 
+  /** @param {number} cutoff */
+  function clampedTocId(cutoff) {
+    if (!tocJumpId || !tocItems.some(it => it.id === tocJumpId)) return '';
+    const node = tocHeading(tocJumpId);
+    if (!node || typeof node.getBoundingClientRect !== 'function') return '';
+    return node.getBoundingClientRect().top > cutoff ? tocJumpId : '';
+  }
+
   function activeTocId() {
     const main = $('#rmain');
     if (!main || typeof main.getBoundingClientRect !== 'function') return tocItems[0].id;
-    if (atScrollBottom(main)) return tocItems[tocItems.length - 1].id;
     const cutoff = main.getBoundingClientRect().top + 70;
     let cur = tocItems[0].id;
     for (const it of tocItems) {
       const node = tocHeading(it.id);
       if (node && typeof node.getBoundingClientRect === 'function' && node.getBoundingClientRect().top <= cutoff) cur = it.id;
     }
-    return cur;
+    if (!atScrollBottom(main)) return cur;
+    return clampedTocId(cutoff) || tocItems[tocItems.length - 1].id;
   }
 
   function updateTocActiveOnScroll() {
@@ -199,18 +221,41 @@
     updateTocActiveOnScroll();
   }
 
+  function emitHashChange() {
+    if (typeof window.dispatchEvent !== 'function') return;
+    if (typeof window.HashChangeEvent === 'function') {
+      window.dispatchEvent(new window.HashChangeEvent('hashchange'));
+      return;
+    }
+    if (typeof window.Event === 'function') window.dispatchEvent(new window.Event('hashchange'));
+  }
+
   /** @param {string} id */
   function setTocHash(id) {
     const hash = `#${id}`;
     const loc = window.location;
     if (!loc) return;
-    if (window.history && typeof window.history.replaceState === 'function') {
+    if (loc.hash === hash) return;
+    if (window.history && typeof window.history.pushState === 'function') {
       try {
-        window.history.replaceState(null, '', hash);
+        window.history.pushState(null, '', hash);
+        emitHashChange();
         return;
       } catch { /* opaque origin */ }
     }
     loc.hash = hash;
+  }
+
+  function syncTocFromHash() {
+    const loc = window.location;
+    const hash = loc && typeof loc.hash === 'string' ? loc.hash : '';
+    const id = hash.startsWith('#') ? hash.slice(1) : '';
+    if (!id || id === tocActiveId || !tocItems.some(it => it.id === id)) return;
+    const target = tocHeading(id);
+    if (target && typeof target.scrollIntoView === 'function') target.scrollIntoView({ block: 'start' });
+    tocActiveId = id;
+    tocJumpId = id;
+    syncTocDom();
   }
 
   function focusTocBtn() {
@@ -222,11 +267,15 @@
   function jumpToToc(id) {
     const target = tocHeading(id);
     if (target && typeof target.scrollIntoView === 'function') target.scrollIntoView({ behavior: 'smooth', block: 'start' });
-    setTocHash(id);
-    if (tocItems.some(it => it.id === id)) tocActiveId = id;
+    if (tocItems.some(it => it.id === id)) {
+      tocActiveId = id;
+      tocJumpId = id;
+    }
     tocOpen = false;
+    tocFocusReturn = true;
     syncTocDom();
     focusTocBtn();
+    setTocHash(id);
   }
 
   function toggleToc() {
@@ -242,6 +291,7 @@
     const wrap = $('#tocwrap');
     if (e && e.target && wrap && typeof wrap.contains === 'function' && wrap.contains(e.target)) return;
     tocOpen = false;
+    tocFocusReturn = false;
     syncTocDom();
   }
 
@@ -299,12 +349,21 @@
       tocOpen = false;
       tocItems = [];
       tocActiveId = '';
+      tocJumpId = '';
+      tocFocusReturn = false;
+      tocContext = '';
       syncTocDom();
       return;
     }
     if (label) label.textContent = current ? `Bank / ${current.kind === 'me' ? 'Hồ sơ' : gLabel(current.group || '')} / ${fileBase(current.path)}` : 'Bank';
     if (main) main.innerHTML = current ? (mode === 'raw' ? B.rawHtml(current) : B.fileHtml(current)) : '<p class="rempty">Chọn một file ở thanh Bank bên phải để đọc.</p>';
     tocOpen = false;
+    const nextContext = current && mode === 'doc' && current.format === 'md' ? current.path : '';
+    if (nextContext !== tocContext) {
+      tocContext = nextContext;
+      tocJumpId = '';
+      tocFocusReturn = false;
+    }
     tocItems = current && mode === 'doc' && current.format === 'md' ? tocItemsOf(current.body) : [];
     tocActiveId = tocItems.length ? tocItems[0].id : '';
     syncTocDom();
@@ -339,6 +398,8 @@
       if (id !== reqId) return false;
       current = f;
       currentLearn = null;
+      tocJumpId = '';
+      tocFocusReturn = false;
       pushEntry(path, push);
       B.clearFail();
       persist();
@@ -757,6 +818,7 @@
 
   document.addEventListener('click', (/** @type {any} */ e) => {
     const b = e.target.closest('button,a[href]');
+    if (!b || !(b.dataset.tocToggle || b.dataset.toc)) tocFocusReturn = false;
     if (!b) {
       closeTocOnOutside(e, null);
       return;
@@ -807,6 +869,7 @@
   document.addEventListener('keydown', (/** @type {any} */ e) => {
     if (!e || e.key !== 'Escape' || !tocOpen) return;
     tocOpen = false;
+    tocFocusReturn = true;
     syncTocDom();
     focusTocBtn();
   });
@@ -848,6 +911,10 @@
       persist(true);
       updateTocActiveOnScroll();
     }, { passive: true });
+  }
+
+  if (typeof window.addEventListener === 'function') {
+    window.addEventListener('hashchange', syncTocFromHash);
   }
 
   if (B.bridge && B.bridge.plugin && typeof B.bridge.plugin.on === 'function') {
