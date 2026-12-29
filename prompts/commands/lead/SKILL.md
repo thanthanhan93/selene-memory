@@ -14,7 +14,6 @@ Orca's "no subagents" note is overridden: hiring in-session subagents is this ta
 1. **Set up.**
    - First, before any other step: read the `poteto-mode` skill's `SKILL.md` in full (via the skill tool, or the file-read tool where the CLI has none), then record the chosen playbook with `bank backlog comment <id> "Playbook: <name>"`; also Read `~/.config/luna-bank/framework/prompts/pstack/bank.md`.
    - Run `bank context lead` to register this session as lead and load any missing group-memory sections.
-   - Preset: default `cheap`; Read `~/.config/luna-bank/framework/prompts/protocol/dispatch.md`, `~/.config/luna-bank/framework/prompts/pstack/models.md`.
    - Run `bank backlog show <id>`; Read `Plan:` if present.
    - Newest `HANDOFF: <log>` comment on ticket: Read that log's `Handoff:` first; verify leftover commits/edits via git; never redo finished work.
    - No `HANDOFF:` comment, but leftover commits or edits on the worktree: read the git log, status, and diffs, rerun the tests, commit finished edits, and redo only the failing or unfinished part.
@@ -23,9 +22,10 @@ Orca's "no subagents" note is overridden: hiring in-session subagents is this ta
 
 2. **Delegate.**
    - Run helpers as in-session subagents in `.worktrees/<id>` (no `isolation`), letting `poteto-mode` pick which helper and when, with `reviewer` independent of the author.
-   - `~/.config/luna-bank/framework/prompts/pstack/models.md` is the starting point; a change of model records the reason in a `DEFAULT:` comment.
-   - Subagent prompt prefix: `Read ~/.config/luna-bank/framework/prompts/agents/<role>.md and act as that role.`, naming `.worktrees/<id>`, scope/files, checks; ask each subagent for any new fact about a tool or system we do not build, with the command or source that proves it.
-   - Keep role report formats verbatim; for `reviewer` (`~/.config/luna-bank/framework/prompts/agents/reviewer.md`), keep `VERDICT:` and `REVIEWED:` (ledger hook parses `VERDICT:`).
+   - Call each role by its native agent name (`implementer`, `reviewer`, `researcher`, `thinker`; on Claude `luna-bank:<role>`), overriding pstack's default `poteto-agent`.
+   - When the CLI does not list that agent: prefix the prompt with `Read ~/.config/luna-bank/framework/prompts/agents/<role>.md and act as that role.`
+   - Start from this CLI's model sheet; a change of model records the reason in a `DEFAULT:` comment.
+   - Brief: name `.worktrees/<id>`, scope/files, and checks; ask each subagent for any new fact about a tool or system we do not build, with the command or source that proves it.
    - Subagent reports such a fact: write it per protocol `Knowledge` `Write` and name the note path in the reply; no proof, log it under `Open:` only.
    - Decision in the ticket's `Settled` whose wording later work must keep: have the implementer write it to its repo `docs/` owner in this PR.
 

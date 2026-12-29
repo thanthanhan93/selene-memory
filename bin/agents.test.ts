@@ -20,6 +20,7 @@ test('agents/*.md define the exact role set without pinned models', () => {
   for (const { file, fm } of parsed) {
     assert.ok(fm);
     assert.equal('model' in fm, false, `${file}: must not pin a model`);
+    assert.equal(fm.mode, 'subagent', `${file}: must declare mode: subagent`);
     assert.match(String(fm.disallowedTools ?? ''), /\bAgent\b/, `${file}: disallowedTools must contain Agent`);
   }
 });

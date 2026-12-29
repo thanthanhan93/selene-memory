@@ -13,6 +13,7 @@ const CLIS = ['claude', 'opencode', 'agy'];
 const CLI_SET = new Set(CLIS);
 const SETTING_ROLES = new Set(['default effort', 'session hook', 'orca seats']);
 const AGY_PASSTHROUGH = new Set(['inherit', 'inherit-parent', 'auto', 'flash_lite', 'flash', 'pro']);
+const AGY_EXTRA_ROLES = ['reviewer', 'explore', 'escalation'];
 const AGY_EFFORT_LABELS: Record<string, string> = {
   low: 'Low',
   medium: 'Medium',
@@ -114,10 +115,14 @@ export function parseModels(modelsText: string, dispatchText: string = '') {
   const mSecs = splitSections(modelsText);
   const dSecs = splitSections(dispatchText);
 
+  const needs = needsByRole(dispatchText);
   const rTab = parseTable(dSecs.get('Roles') ?? []);
   const rIdx = Math.max(0, rTab.header.indexOf('role'));
   const fIdx = rTab.header.includes('file') ? rTab.header.indexOf('file') : 1;
-  const roles = rTab.rows.map(c => ({ role: c[rIdx] ?? '', file: c[fIdx] ?? '' }));
+  const roles = rTab.rows.map(c => {
+    const role = c[rIdx] ?? '';
+    return { role, file: c[fIdx] ?? '', needs: needs.get(role) ?? [] };
+  });
 
   const pTab = parseTable(dSecs.get('Presets') ?? []);
   const pIdx = Math.max(0, pTab.header.indexOf('preset'));
@@ -129,7 +134,11 @@ export function parseModels(modelsText: string, dispatchText: string = '') {
     return { preset, cells };
   });
 
-  const mTab = parseTable(mSecs.get('Models') ?? []);
+  const mLines = mSecs.get('Models') ?? [];
+  const opencodeNotes = mLines
+    .map(l => l.trim())
+    .filter(l => l.startsWith('When that run also fails its check,'));
+  const mTab = parseTable(mLines);
   const mIdx = Math.max(0, mTab.header.indexOf('pstack role'));
   const cIdx = mTab.header.includes('claude') ? mTab.header.indexOf('claude') : 1;
   const oIdx = mTab.header.includes('opencode') ? mTab.header.indexOf('opencode') : 2;
@@ -151,7 +160,36 @@ export function parseModels(modelsText: string, dispatchText: string = '') {
     levels: (c[eLevelsIdx] ?? '').split(',').map(s => s.trim()).filter(Boolean),
   }));
 
-  return { roles, presets, models, effort };
+  return { roles, presets, models, effort, opencodeNotes };
+}
+
+export function renderRoleSheetRows(roles: { role?: string; needs?: string[] }[]) {
+  const lines = Array.isArray(roles)
+    ? roles
+      .filter(r => r.role && Array.isArray(r.needs) && r.needs.length)
+      .map(r => `${r.role}: ${(r.needs ?? []).join(', ')}`)
+    : [];
+  return lines.length ? ['## Role sheet rows', ...lines].join('\n') : '';
+}
+
+function defaultEffortFor(models: ModelRow[], cli: string) {
+  const defaultRow = models.find(r => r.pstackRole === 'default effort');
+  const raw = (defaultRow?.[cli as 'claude' | 'opencode' | 'agy'] ?? '').trim();
+  return raw && raw !== '-' ? raw : '';
+}
+
+export function renderAgyExtraModelRows(models: ModelRow[]) {
+  if (!Array.isArray(models)) return '';
+  const defaultEffort = defaultEffortFor(models, 'agy');
+  const byRole = new Map(models.map(r => [r.pstackRole.trim(), r]));
+  const lines: string[] = [];
+  for (const role of AGY_EXTRA_ROLES) {
+    const cell = (byRole.get(role)?.agy ?? '').trim();
+    if (!cell || cell === '-') continue;
+    const rendered = cell.split(',').map(part => agyDisplayName(part.trim(), defaultEffort)).join(', ');
+    lines.push(`${role}: ${rendered}`);
+  }
+  return lines.length ? ['## Agy extra model rows', ...lines].join('\n') : '';
 }
 
 export function renderSheet(models: any, cli: string) {
@@ -163,9 +201,7 @@ export function renderSheet(models: any, cli: string) {
   if (!effortRow) throw new Error(`prompts/pstack/models.md: Effort levels missing row for CLI "${cli}"`);
 
   const rows = models.models;
-  const defaultRow = rows.find((r: any) => r.pstackRole === 'default effort');
-  const rawDefaultEffort = (defaultRow?.[cli] ?? '').trim();
-  const defaultEffort = rawDefaultEffort && rawDefaultEffort !== '-' ? rawDefaultEffort : '';
+  const defaultEffort = defaultEffortFor(rows, cli);
 
   const roleLines: string[] = [];
   const settingLines: string[] = [];
@@ -179,11 +215,18 @@ export function renderSheet(models: any, cli: string) {
     const line = `${row.pstackRole}: ${rendered}`;
     (isSetting ? settingLines : roleLines).push(line);
   }
-  const out = ['# pstack model configuration', '', renderHeader(cli, effortRow.levels, defaultEffort), '', GENERATED_LINE, ''];
+  const ocNotes = cli === 'opencode' && Array.isArray(models.opencodeNotes) && models.opencodeNotes.length
+    ? ' ' + models.opencodeNotes.join(' ')
+    : '';
+  const out = ['# pstack model configuration', '', renderHeader(cli, effortRow.levels, defaultEffort) + ocNotes, '', GENERATED_LINE, ''];
   out.push(...roleLines);
   if (settingLines.length) {
     if (roleLines.length) out.push('');
     out.push(...settingLines);
+  }
+  if (cli !== 'agy') {
+    const roleRowsBlock = renderRoleSheetRows(models.roles);
+    if (roleRowsBlock) out.push('', roleRowsBlock);
   }
   return out.join('\n') + '\n';
 }
