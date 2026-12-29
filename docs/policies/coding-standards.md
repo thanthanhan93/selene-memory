@@ -2,7 +2,7 @@
 Scope: `bin/`, `tools/`, `plugin/`. Reviewers and implementers check code against this file.
 
 ## Global
-- Stack: Node.js ≥24 (`node:path` `matchesGlob`), ESM `.ts`.
+- Stack: Node.js ≥ 26 (`node:path` `matchesGlob`), ESM `.ts`.
 - When code breaks a rule, fix the code or change the rule by decision; never rewrite a rule to describe the code.
 
 ## Structure
