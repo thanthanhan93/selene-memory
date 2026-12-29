@@ -567,6 +567,14 @@ test('reader renders TOC in the header for markdown with 3+ H2/H3 in doc mode an
   assert.equal(el('#tocwrap').hidden, true);
 });
 
+test('reader TOC trigger is a disclosure button with no menu claim', () => {
+  const page = readFileSync(new URL('./ui/reader.html', import.meta.url), 'utf8');
+  const trigger = page.match(/<button id="tocbtn"[^>]*>/)?.[0] ?? '';
+  assert.ok(trigger.includes('data-toc-toggle="1"'));
+  assert.ok(trigger.includes('aria-expanded="false"'));
+  assert.equal(trigger.includes('aria-haspopup'), false);
+});
+
 test('reader TOC dropdown toggles, closes on outside click, Escape and link click, and scrolls to the heading', async () => {
   const { B, el, heading, fireClick, fireClickAt, fireKeyDown } = loadReader({ ...DOCS, [TOC_DOC.path]: TOC_DOC });
   await B.ready;
