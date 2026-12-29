@@ -141,24 +141,48 @@
     }
   }
 
-  function updateTocActiveOnScroll() {
-    if (tocItems.length < 3) return;
+  /** @param {string} id */
+  function tocHeading(id) {
     const main = $('#rmain');
-    if (!main || typeof main.getBoundingClientRect !== 'function' || typeof document.getElementById !== 'function') return;
+    if (!main || typeof main.querySelectorAll !== 'function') return null;
+    for (const h of /** @type {any[]} */ (Array.from(main.querySelectorAll('h2[id],h3[id]')))) {
+      if (h && h.id === id) return /** @type {any} */ (h);
+    }
+    return null;
+  }
+
+  function activeTocId() {
+    const main = $('#rmain');
+    if (!main || typeof main.getBoundingClientRect !== 'function') return tocItems[0].id;
     const cutoff = main.getBoundingClientRect().top + 70;
     let cur = tocItems[0].id;
     for (const it of tocItems) {
-      const node = /** @type {any} */ (document.getElementById(it.id));
+      const node = tocHeading(it.id);
       if (node && typeof node.getBoundingClientRect === 'function' && node.getBoundingClientRect().top <= cutoff) cur = it.id;
     }
+    return cur;
+  }
+
+  function updateTocActiveOnScroll() {
+    if (tocItems.length < 3) return;
+    const main = $('#rmain');
+    if (!main || typeof main.getBoundingClientRect !== 'function') return;
+    const cur = activeTocId();
     if (cur === tocActiveId) return;
     tocActiveId = cur;
     syncTocDom();
   }
 
+  /** @param {number} y */
+  function restoreScroll(y) {
+    const main = $('#rmain');
+    if (main) main.scrollTop = y;
+    updateTocActiveOnScroll();
+  }
+
   /** @param {string} id */
   function jumpToToc(id) {
-    const target = typeof document.getElementById === 'function' ? /** @type {any} */ (document.getElementById(id)) : null;
+    const target = tocHeading(id);
     if (target && typeof target.scrollIntoView === 'function') target.scrollIntoView({ behavior: 'smooth', block: 'start' });
     if (tocItems.some(it => it.id === id)) tocActiveId = id;
     tocOpen = false;
@@ -244,6 +268,7 @@
     tocItems = current && mode === 'doc' && current.format === 'md' ? tocItemsOf(current.body) : [];
     tocActiveId = tocItems.length ? tocItems[0].id : '';
     syncTocDom();
+    updateTocActiveOnScroll();
     document.title = current ? `${fname(current)} | Bank` : 'Bank';
   };
 
@@ -278,7 +303,7 @@
       B.clearFail();
       persist();
       B.render();
-      if ($('#rmain')) $('#rmain').scrollTop = scroll;
+      restoreScroll(scroll);
       return true;
     } catch (e) {
       if (id !== reqId) return false;
@@ -364,7 +389,7 @@
       B.clearFail();
       persist();
       B.render();
-      if ($('#rmain')) $('#rmain').scrollTop = scroll;
+      restoreScroll(scroll);
       if (jumpNum) highlightJump(key, jumpNum);
       return true;
     } catch (e) {
@@ -447,7 +472,7 @@
     } finally {
       learnBusy = false;
       B.render();
-      if ($('#rmain')) $('#rmain').scrollTop = keepScroll;
+      restoreScroll(keepScroll);
     }
   }
 
@@ -469,7 +494,7 @@
     } finally {
       learnBusy = false;
       B.render();
-      if ($('#rmain')) $('#rmain').scrollTop = keepScroll;
+      restoreScroll(keepScroll);
     }
   }
 
@@ -589,12 +614,12 @@
         loadedQ = ctx.q;
         B.clearFail();
         if (opts.resultsOnly && updateFileResultsInPlace(next)) {
-          if ($('#rmain')) $('#rmain').scrollTop = keepScroll;
+          restoreScroll(keepScroll);
           return;
         }
       }
       B.render();
-      if ($('#rmain')) $('#rmain').scrollTop = keepScroll;
+      restoreScroll(keepScroll);
       if (opts.focusSearch) {
         const caret = typeof opts.caret === 'number' ? Math.min(opts.caret, fileQ.length) : undefined;
         focusSearchInput(caret);
@@ -642,7 +667,7 @@
       learnBusy = false;
       if (sameFileQuery(ctx, target) && matchesLoadedQuery(ctx)) {
         B.render();
-        if ($('#rmain')) $('#rmain').scrollTop = keepScroll;
+        restoreScroll(keepScroll);
       } else {
         enableLearnControls();
       }
@@ -683,7 +708,7 @@
       learnBusy = false;
       if (sameFileQuery(ctx, target) && matchesLoadedQuery(ctx)) {
         B.render();
-        if ($('#rmain')) $('#rmain').scrollTop = keepScroll;
+        restoreScroll(keepScroll);
       } else {
         enableLearnControls();
       }

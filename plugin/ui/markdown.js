@@ -47,9 +47,15 @@
       .toLowerCase()
       .replace(/[^\p{L}\p{N}]+/gu, '-')
       .replace(/^-+|-+$/g, '') || 'sec';
-    const n = (seen.get(base) || 0) + 1;
+    let n = (seen.get(base) || 0) + 1;
+    let id = n === 1 ? base : `${base}-${n}`;
+    while (seen.has(id)) {
+      n += 1;
+      id = `${base}-${n}`;
+    }
     seen.set(base, n);
-    return n === 1 ? base : `${base}-${n}`;
+    seen.set(id, 1);
+    return id;
   }
 
   /** @param {string} src */

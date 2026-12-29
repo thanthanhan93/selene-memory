@@ -26,47 +26,89 @@ interface UiEl {
   fireEvent(type: string, e?: any): void;
   contains(target: unknown): boolean;
   focus(): void;
+  getBoundingClientRect(): { top: number };
+  scrollIntoView(opts?: unknown): void;
   querySelector: (s: string) => unknown;
+  querySelectorAll: (s: string) => UiEl[];
+  offsetTop?: number;
   [key: string]: unknown;
 }
 
 function makeDom() {
   const els = new Map<string, UiEl>();
-  const el = (id: string): UiEl => {
-    if (!els.has(id)) {
-      const classes = new Set<string>();
-      const attrs: Record<string, string> = {};
-      const listeners: Record<string, Array<(e: any) => void>> = {};
-      const node: UiEl = {
-        id,
-        innerHTML: '',
-        value: '',
-        textContent: '',
-        hidden: false,
-        disabled: false,
-        scrollTop: 0,
-        scrollLeft: 0,
-        dataset: {},
-        attrs,
-        listeners,
-        classList: {
-          add(c: string) { classes.add(c); },
-          remove(c: string) { classes.delete(c); },
-          toggle(c: string, f?: boolean) { if (f === undefined ? !classes.has(c) : f) classes.add(c); else classes.delete(c); },
-        },
-        setAttribute(k: string, v: unknown) { attrs[k] = String(v); },
-        getAttribute(k: string) { return Object.hasOwn(attrs, k) ? attrs[k] : null; },
-        removeAttribute(k: string) { delete attrs[k]; },
-        addEventListener(type: string, fn: (e: any) => void) { (listeners[type] ||= []).push(fn); },
-        fireEvent(type: string, e: any = {}) { for (const fn of listeners[type] || []) fn(e); },
-        contains(target: unknown) { return target === node; },
-        focus() {},
-        querySelector: () => null,
-      };
+  const headings = new Map<string, UiEl>();
+  const offsets = new Map<string, number>();
+
+  function headingOf(id: string): UiEl {
+    const node = makeNode(id);
+    let offset = offsets.get(id) ?? (60 + offsets.size * 100);
+    offsets.set(id, offset);
+    Object.defineProperty(node, 'offsetTop', {
+      get: () => offset,
+      set: (v: number) => { offset = v; offsets.set(id, v); },
+    });
+    node.getBoundingClientRect = () => ({ top: offset - (el('#rmain').scrollTop || 0) });
+    node.scrollIntoView = () => { el('#rmain').scrollTop = offset; };
+    return node;
+  }
+
+  function makeNode(id: string): UiEl {
+    const classes = new Set<string>();
+    const attrs: Record<string, string> = {};
+    const listeners: Record<string, Array<(e: any) => void>> = {};
+    let html = '';
+    let ownHeadings: UiEl[] = [];
+    const node: UiEl = {
+      id,
+      innerHTML: '',
+      value: '',
+      textContent: '',
+      hidden: false,
+      disabled: false,
+      scrollTop: 0,
+      scrollLeft: 0,
+      dataset: {},
+      attrs,
+      listeners,
+      classList: {
+        add(c: string) { classes.add(c); },
+        remove(c: string) { classes.delete(c); },
+        toggle(c: string, f?: boolean) { if (f === undefined ? !classes.has(c) : f) classes.add(c); else classes.delete(c); },
+      },
+      setAttribute(k: string, v: unknown) { attrs[k] = String(v); },
+      getAttribute(k: string) { return Object.hasOwn(attrs, k) ? attrs[k] : null; },
+      removeAttribute(k: string) { delete attrs[k]; },
+      addEventListener(type: string, fn: (e: any) => void) { (listeners[type] ||= []).push(fn); },
+      fireEvent(type: string, e: any = {}) { for (const fn of listeners[type] || []) fn(e); },
+      contains(target: unknown) { return target === node; },
+      focus() {},
+      getBoundingClientRect: () => ({ top: 0 }),
+      scrollIntoView() {},
+      querySelector: () => null,
+      querySelectorAll: (s: string) => (s.includes('h2') ? ownHeadings : []),
+    };
+    Object.defineProperty(node, 'innerHTML', {
+      get() { return html; },
+      set(v: string) {
+        html = String(v);
+        ownHeadings = [...html.matchAll(/<h[23][^>]*\sid="([^"]+)"/g)].map(m => headingOf(m[1]));
+        if (id === '#rmain') {
+          headings.clear();
+          for (const h of ownHeadings) if (typeof h.id === 'string') headings.set(h.id, h);
+        }
+      },
+    });
+    return node;
+  }
+
+  function el(id: string): UiEl {
+    let node = els.get(id);
+    if (!node) {
+      node = makeNode(id);
       els.set(id, node);
     }
-    return els.get(id)!;
-  };
+    return node;
+  }
   const back = { disabled: true, dataset: { nav: 'back' } };
   const fwd = { disabled: true, dataset: { nav: 'forward' } };
   const modeBtn = (m: 'doc' | 'raw') => {
@@ -87,17 +129,18 @@ function makeDom() {
           : s === '[data-rmode="raw"]' ? rmodeButtons.raw
             : s.startsWith('#') ? el(s) : null),
     querySelectorAll: () => [],
-    getElementById: (id: string) => els.get(id) ?? null,
+    getElementById: (id: string) => els.get(id) ?? els.get(`#${id}`) ?? headings.get(id) ?? null,
     addEventListener: (type: string, fn: (e: any) => void) => {
       (docListeners[type] ||= []).push(fn);
       if (type === 'click') clickListeners.push(fn);
     },
   };
-  return { document, el, back, fwd, rmodeButtons, clickListeners, docListeners };
+  const heading = (id: string) => headings.get(id) ?? null;
+  return { document, el, heading, back, fwd, rmodeButtons, clickListeners, docListeners };
 }
 
 function loadReader(docs: Record<string, object> = {}, requestImpl?: (name: string, input: JsonObject) => unknown, extraContext: Record<string, unknown> = {}) {
-  const { document, el, back, fwd, rmodeButtons, clickListeners, docListeners } = makeDom();
+  const { document, el, heading, back, fwd, rmodeButtons, clickListeners, docListeners } = makeDom();
   const pluginListeners = new Map<string, PluginListener>();
   let storageListener: ((e: { key: string }) => void) | null = null;
   const storageData = new Map<string, unknown>();
@@ -141,7 +184,7 @@ function loadReader(docs: Record<string, object> = {}, requestImpl?: (name: stri
   const fireKeyDown = (key: string) => {
     for (const fn of docListeners.keydown || []) fn({ key });
   };
-  return { B: (window as any).Bank, document, el, back, fwd, rmodeButtons, clickListeners, fireClick, fireClickAt, fireKeyDown, pluginListeners, storageData, triggerStorage: (key: string) => storageListener?.({ key }) };
+  return { B: (window as any).Bank, document, el, heading, back, fwd, rmodeButtons, clickListeners, fireClick, fireClickAt, fireKeyDown, pluginListeners, storageData, triggerStorage: (key: string) => storageListener?.({ key }) };
 }
 
 const DOCS: Record<string, object> = {
@@ -414,6 +457,9 @@ test('reader renders TOC in the header for markdown with 3+ H2/H3 in doc mode an
   assert.ok(html.includes('id="second"'));
 
   fireClick({ rmode: 'raw' });
+  const rawHtml = el('#rmain').innerHTML;
+  assert.equal(rawHtml.includes('Chép path'), false);
+  assert.equal(rawHtml.includes('Chép gốc'), false);
   assert.equal(el('#tocwrap').hidden, true);
   assert.equal(el('#tocpop').hidden, true);
   assert.equal(el('#rmain').innerHTML.includes('class="toc'), false);
@@ -432,7 +478,7 @@ test('reader renders TOC in the header for markdown with 3+ H2/H3 in doc mode an
 });
 
 test('reader TOC dropdown toggles, closes on outside click, Escape and link click, and scrolls to the heading', async () => {
-  const { B, el, fireClick, fireClickAt, fireKeyDown } = loadReader({ ...DOCS, [TOC_DOC.path]: TOC_DOC });
+  const { B, el, heading, fireClick, fireClickAt, fireKeyDown } = loadReader({ ...DOCS, [TOC_DOC.path]: TOC_DOC });
   await B.ready;
   await B.openFile(TOC_DOC.path);
 
@@ -450,7 +496,7 @@ test('reader TOC dropdown toggles, closes on outside click, Escape and link clic
   assert.equal(el('#tocbtn').getAttribute('aria-expanded'), 'false');
 
   const calls: unknown[] = [];
-  el('sub').scrollIntoView = (opts: unknown) => { calls.push(opts); };
+  heading('sub')!.scrollIntoView = (opts: unknown) => { calls.push(opts); };
   fireClick({ tocToggle: '1' });
   fireClick({ toc: 'sub' });
   assert.equal(el('#tocpop').hidden, true);
@@ -462,44 +508,194 @@ test('reader TOC dropdown toggles, closes on outside click, Escape and link clic
 });
 
 test('reader scroll updates the active TOC heading and link without touching #rmain content', async () => {
-  const { B, el } = loadReader({ ...DOCS, [TOC_DOC.path]: TOC_DOC });
+  const { B, el, heading } = loadReader({ ...DOCS, [TOC_DOC.path]: TOC_DOC });
   await B.ready;
   await B.openFile(TOC_DOC.path);
   const main = el('#rmain');
-  main.getBoundingClientRect = () => ({ top: 0 });
-  const first = el('first'), sub = el('sub'), second = el('second');
-  first.getBoundingClientRect = () => ({ top: 10 });
-  sub.getBoundingClientRect = () => ({ top: 120 });
-  second.getBoundingClientRect = () => ({ top: 240 });
+  heading('first')!.offsetTop = 10;
+  heading('sub')!.offsetTop = 120;
+  heading('second')!.offsetTop = 240;
   const before = main.innerHTML;
+  main.scrollTop = 0;
   main.fireEvent('scroll');
   assert.equal(el('#tocbtncur').textContent, '· First');
   assert.equal(main.innerHTML, before);
 
-  first.getBoundingClientRect = () => ({ top: -100 });
-  sub.getBoundingClientRect = () => ({ top: 40 });
+  main.scrollTop = 100;
   main.fireEvent('scroll');
   assert.equal(el('#tocbtncur').textContent, '· Sub');
   assert.ok(el('#toclist').innerHTML.includes('class="toc-l3 active" href="#sub"'));
   assert.equal(el('#toclist').innerHTML.includes('href="#first" data-toc="first" aria-current'), false);
   assert.equal(main.innerHTML, before);
 
-  second.getBoundingClientRect = () => ({ top: 50 });
+  main.scrollTop = 200;
   main.fireEvent('scroll');
   assert.equal(el('#tocbtncur').textContent, '· Second');
   assert.ok(el('#toclist').innerHTML.includes('class="toc-l2 active" href="#second"'));
   assert.equal(main.innerHTML, before);
 });
 
-test('reader.css scopes balanced 860px margins on #rmain documents, removes inner caps, keeps raw at 960px, and offsets heading scroll', () => {
-  const css = readFileSync(new URL('./ui/reader.css', import.meta.url), 'utf8');
-  assert.match(css, /#rmain \.dp:not\(\.raw\)\{[^}]*max-width:860px/);
-  assert.match(css, /#rmain \.dp:not\(\.raw\)\{[^}]*margin:0 auto/);
-  assert.match(css, /#rmain \.dp:not\(\.raw\) \.md\{[^}]*max-width:none/);
-  assert.match(css, /#rmain \.dp:not\(\.raw\) \.sum\{[^}]*max-width:none/);
-  assert.match(css, /#rmain \.dp\.raw\{[^}]*max-width:960px/);
-  assert.match(css, /#rmain \.md h2\[id\]\{[^}]*scroll-margin-top:/);
-  assert.match(css, /#rmain \.md h3\[id\]\{[^}]*scroll-margin-top:/);
+test('reader TOC targets headings inside #rmain when a slug collides with the header button or main ids', async () => {
+  const doc = { ...TOC_DOC, path: 'knowledge/global/collide.md', name: 'collide', body: '## First\na\n## Tocbtn\nb\n## Rmain\nc\n## Last\nd' };
+  const { B, el, heading, fireClick } = loadReader({ ...DOCS, [doc.path]: doc });
+  await B.ready;
+  await B.openFile(doc.path);
+  const main = el('#rmain');
+  heading('first')!.offsetTop = 10;
+  heading('tocbtn')!.offsetTop = 120;
+  heading('rmain')!.offsetTop = 240;
+  heading('last')!.offsetTop = 360;
+  main.scrollTop = 0;
+  main.fireEvent('scroll');
+  assert.equal(el('#tocbtncur').textContent, '· First');
+  assert.ok(el('#toclist').innerHTML.includes('class="toc-l2 active" href="#first" data-toc="first" aria-current="true"'));
+
+  const calls: unknown[] = [];
+  el('#tocbtn').scrollIntoView = () => { calls.push('header-button'); };
+  main.scrollIntoView = () => { calls.push('main'); };
+  heading('tocbtn')!.scrollIntoView = (opts: unknown) => { calls.push(opts); };
+  heading('rmain')!.scrollIntoView = (opts: unknown) => { calls.push(opts); };
+  fireClick({ toc: 'tocbtn' });
+  assert.equal(el('#tocbtncur').textContent, '· Tocbtn');
+  fireClick({ toc: 'rmain' });
+  assert.equal(el('#tocbtncur').textContent, '· Rmain');
+  assert.deepEqual(structuredClone(calls), [{ behavior: 'smooth', block: 'start' }, { behavior: 'smooth', block: 'start' }]);
+});
+
+test('reader re-render keeps the active TOC section from the current scroll position', async () => {
+  const { B, el, heading } = loadReader({ ...DOCS, [TOC_DOC.path]: TOC_DOC });
+  await B.ready;
+  await B.openFile(TOC_DOC.path);
+  const main = el('#rmain');
+  heading('first')!.offsetTop = 10;
+  heading('sub')!.offsetTop = 120;
+  heading('second')!.offsetTop = 240;
+  main.scrollTop = 200;
+  main.fireEvent('scroll');
+  assert.equal(el('#tocbtncur').textContent, '· Second');
+  B.render();
+  assert.equal(el('#tocbtncur').textContent, '· Second');
+  assert.ok(el('#toclist').innerHTML.includes('class="toc-l2 active" href="#second" data-toc="second" aria-current="true"'));
+  assert.equal(el('#toclist').innerHTML.includes('href="#first" data-toc="first" aria-current'), false);
+});
+
+test('reader TOC gives distinct targets when a literal -2 heading collides with a duplicate heading id', async () => {
+  const doc = { ...TOC_DOC, path: 'knowledge/global/dup.md', name: 'dup', body: '## X\na\n## X-2\nb\n## X\nc' };
+  const { B, el, heading } = loadReader({ ...DOCS, [doc.path]: doc });
+  await B.ready;
+  await B.openFile(doc.path);
+  const list = el('#toclist').innerHTML;
+  assert.ok(list.includes('href="#x"'));
+  assert.ok(list.includes('href="#x-2"'));
+  assert.ok(list.includes('href="#x-3"'));
+  const main = el('#rmain');
+  assert.ok(main.innerHTML.includes('<h2 id="x">X</h2>'));
+  assert.ok(main.innerHTML.includes('<h2 id="x-2">X-2</h2>'));
+  assert.ok(main.innerHTML.includes('<h2 id="x-3">X</h2>'));
+  heading('x')!.offsetTop = 10;
+  heading('x-2')!.offsetTop = 120;
+  heading('x-3')!.offsetTop = 240;
+  main.scrollTop = 200;
+  main.fireEvent('scroll');
+  assert.ok(el('#toclist').innerHTML.includes('class="toc-l2 active" href="#x-3" data-toc="x-3" aria-current="true"'));
+  assert.equal(el('#tocbtncur').textContent, '· X');
+});
+
+interface CssRule { selectors: string[]; decls: Record<string, string>; order: number }
+interface CssEl { tag?: string; id?: string; classes?: string[]; attrs?: string[] }
+
+function parseCssRules(sources: string[]): CssRule[] {
+  const rules: CssRule[] = [];
+  let order = 0;
+  for (const css of sources) {
+    for (const m of css.replace(/\/\*[\s\S]*?\*\//g, '').matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
+      const selectors = m[1].trim().split(',').map(s => s.trim()).filter(Boolean);
+      const decls: Record<string, string> = {};
+      for (const d of m[2].split(';')) {
+        const i = d.indexOf(':');
+        if (i < 0) continue;
+        decls[d.slice(0, i).trim()] = d.slice(i + 1).trim();
+      }
+      rules.push({ selectors, decls, order: order++ });
+    }
+  }
+  return rules;
+}
+
+function compoundMatches(compound: string, el: CssEl): boolean {
+  let rest = compound;
+  const nots: string[] = [];
+  rest = rest.replace(/:not\(([^)]+)\)/g, (_, inner: string) => { nots.push(inner); return ''; });
+  for (const inner of nots) if (compoundMatches(inner.trim(), el)) return false;
+  for (const m of rest.matchAll(/\[([\w-]+)\]/g)) if (!(el.attrs || []).includes(m[1])) return false;
+  rest = rest.replace(/\[[^\]]+\]/g, '');
+  for (const m of rest.matchAll(/#([\w-]+)/g)) if (el.id !== m[1]) return false;
+  rest = rest.replace(/#[\w-]+/g, '');
+  for (const m of rest.matchAll(/\.([\w-]+)/g)) if (!(el.classes || []).includes(m[1])) return false;
+  rest = rest.replace(/\.[\w-]+/g, '');
+  const tag = rest.trim();
+  return !tag || tag === '*' || tag === (el.tag || 'div');
+}
+
+function selectorMatches(selector: string, chain: CssEl[]): boolean {
+  const parts = selector.trim().split(/\s+/);
+  if (!compoundMatches(parts[parts.length - 1], chain[chain.length - 1])) return false;
+  let ci = chain.length - 2;
+  for (let pi = parts.length - 2; pi >= 0; pi--) {
+    let found = false;
+    while (ci >= 0) {
+      if (compoundMatches(parts[pi], chain[ci])) { found = true; ci--; break; }
+      ci--;
+    }
+    if (!found) return false;
+  }
+  return true;
+}
+
+function specificityOf(selector: string): [number, number, number] {
+  const s = selector.replace(/:not\(([^)]+)\)/g, ' $1 ');
+  const ids = (s.match(/#[\w-]+/g) || []).length;
+  const classes = (s.match(/\.[\w-]+|\[[^\]]+\]|:[a-z-]+/g) || []).length;
+  const types = s.replace(/#[\w-]+/g, ' ').replace(/\.[\w-]+/g, ' ').replace(/\[[^\]]+\]/g, ' ').replace(/:[a-z-]+/g, ' ')
+    .split(/\s+/).filter(t => t && t !== '*' && /^[a-z]/i.test(t)).length;
+  return [ids, classes, types];
+}
+
+function cascadedProp(chain: CssEl[], rules: CssRule[], prop: string): string | undefined {
+  let best: { spec: [number, number, number]; order: number; value: string } | null = null;
+  for (const rule of rules) {
+    if (!Object.hasOwn(rule.decls, prop)) continue;
+    for (const sel of rule.selectors) {
+      if (!selectorMatches(sel, chain)) continue;
+      const spec = specificityOf(sel);
+      const wins = !best
+        || spec[0] > best.spec[0]
+        || (spec[0] === best.spec[0] && (spec[1] > best.spec[1]
+          || (spec[1] === best.spec[1] && (spec[2] > best.spec[2]
+            || (spec[2] === best.spec[2] && rule.order > best.order)))));
+      if (wins) best = { spec, order: rule.order, value: rule.decls[prop] };
+    }
+  }
+  return best?.value;
+}
+
+test('reader.css cascade inside #rmain yields 860px doc margins, uncapped .md/.sum, 960px raw, and heading scroll offset', () => {
+  const rules = parseCssRules([
+    readFileSync(new URL('./ui/theme.css', import.meta.url), 'utf8'),
+    readFileSync(new URL('./ui/reader.css', import.meta.url), 'utf8'),
+  ]);
+  const rmain: CssEl = { tag: 'main', id: 'rmain' };
+  const docWrap: CssEl[] = [rmain, { tag: 'div', classes: ['dp'] }];
+  const docMd: CssEl[] = [...docWrap, { tag: 'div', classes: ['md'] }];
+  const docSum: CssEl[] = [...docWrap, { tag: 'p', classes: ['sum'] }];
+  const rawWrap: CssEl[] = [rmain, { tag: 'div', classes: ['dp', 'raw'] }];
+  assert.equal(cascadedProp(docWrap, rules, 'max-width'), '860px');
+  assert.equal(cascadedProp(docWrap, rules, 'margin'), '0 auto');
+  assert.equal(cascadedProp(docMd, rules, 'max-width'), 'none');
+  assert.equal(cascadedProp(docSum, rules, 'max-width'), 'none');
+  assert.equal(cascadedProp(rawWrap, rules, 'max-width'), '960px');
+  assert.equal(cascadedProp([...docMd, { tag: 'h2', attrs: ['id'] }], rules, 'scroll-margin-top'), '16px');
+  assert.equal(cascadedProp([...docMd, { tag: 'h3', attrs: ['id'] }], rules, 'scroll-margin-top'), '16px');
 });
 
 test('reader goBack/goForward syncs sidebar via notifyOnly without duplicate reader opens', async () => {
