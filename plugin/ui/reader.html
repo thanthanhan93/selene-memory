@@ -14,6 +14,16 @@
     <button class="btn" data-nav="back" aria-label="Quay lại" title="Quay lại" disabled>←</button>
     <button class="btn" data-nav="forward" aria-label="Tiến tới" title="Tiến tới" disabled>→</button>
     <span id="rlabel" class="el soft"></span>
+    <div id="tocwrap" hidden>
+      <button id="tocbtn" type="button" data-toc-toggle="1" aria-haspopup="true" aria-expanded="false">
+        <span>☰ Mục lục</span>
+        <span id="tocbtncur"></span>
+      </button>
+      <div id="tocpop" hidden>
+        <div id="tocpoph"></div>
+        <nav id="toclist" aria-label="Mục lục"></nav>
+      </div>
+    </div>
     <div id="rmode" role="group" aria-label="Chế độ đọc" hidden>
       <button data-rmode="doc" aria-pressed="true">Đọc</button>
       <button data-rmode="raw" aria-pressed="false">Gốc</button>

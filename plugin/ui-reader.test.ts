@@ -16,9 +16,15 @@ interface UiEl {
   scrollTop: number;
   scrollLeft: number;
   dataset: Record<string, string>;
+  attrs: Record<string, string>;
+  listeners: Record<string, Array<(e: any) => void>>;
   classList: { add(c: string): void; remove(c: string): void; toggle(c: string, f?: boolean): void };
   setAttribute(k: string, v: unknown): void;
-  addEventListener(): void;
+  getAttribute(k: string): string | null;
+  removeAttribute(k: string): void;
+  addEventListener(type: string, fn: (e: any) => void): void;
+  fireEvent(type: string, e?: any): void;
+  contains(target: unknown): boolean;
   focus(): void;
   querySelector: (s: string) => unknown;
   [key: string]: unknown;
@@ -27,7 +33,38 @@ interface UiEl {
 function makeDom() {
   const els = new Map<string, UiEl>();
   const el = (id: string): UiEl => {
-    if (!els.has(id)) els.set(id, { id, innerHTML: '', value: '', textContent: '', hidden: false, disabled: false, scrollTop: 0, scrollLeft: 0, dataset: {}, classList: { add() {}, remove() {}, toggle() {} }, setAttribute() {}, addEventListener() {}, focus() {}, querySelector: () => null });
+    if (!els.has(id)) {
+      const classes = new Set<string>();
+      const attrs: Record<string, string> = {};
+      const listeners: Record<string, Array<(e: any) => void>> = {};
+      const node: UiEl = {
+        id,
+        innerHTML: '',
+        value: '',
+        textContent: '',
+        hidden: false,
+        disabled: false,
+        scrollTop: 0,
+        scrollLeft: 0,
+        dataset: {},
+        attrs,
+        listeners,
+        classList: {
+          add(c: string) { classes.add(c); },
+          remove(c: string) { classes.delete(c); },
+          toggle(c: string, f?: boolean) { if (f === undefined ? !classes.has(c) : f) classes.add(c); else classes.delete(c); },
+        },
+        setAttribute(k: string, v: unknown) { attrs[k] = String(v); },
+        getAttribute(k: string) { return Object.hasOwn(attrs, k) ? attrs[k] : null; },
+        removeAttribute(k: string) { delete attrs[k]; },
+        addEventListener(type: string, fn: (e: any) => void) { (listeners[type] ||= []).push(fn); },
+        fireEvent(type: string, e: any = {}) { for (const fn of listeners[type] || []) fn(e); },
+        contains(target: unknown) { return target === node; },
+        focus() {},
+        querySelector: () => null,
+      };
+      els.set(id, node);
+    }
     return els.get(id)!;
   };
   const back = { disabled: true, dataset: { nav: 'back' } };
@@ -39,6 +76,7 @@ function makeDom() {
   };
   const rmodeButtons = { doc: modeBtn('doc'), raw: modeBtn('raw') };
   const clickListeners: Array<(e: any) => void> = [];
+  const docListeners: Record<string, Array<(e: any) => void>> = {};
   const document = {
     title: '',
     activeElement: null,
@@ -49,13 +87,17 @@ function makeDom() {
           : s === '[data-rmode="raw"]' ? rmodeButtons.raw
             : s.startsWith('#') ? el(s) : null),
     querySelectorAll: () => [],
-    addEventListener: (type: string, fn: (e: any) => void) => { if (type === 'click') clickListeners.push(fn); },
+    getElementById: (id: string) => els.get(id) ?? null,
+    addEventListener: (type: string, fn: (e: any) => void) => {
+      (docListeners[type] ||= []).push(fn);
+      if (type === 'click') clickListeners.push(fn);
+    },
   };
-  return { document, el, back, fwd, rmodeButtons, clickListeners };
+  return { document, el, back, fwd, rmodeButtons, clickListeners, docListeners };
 }
 
 function loadReader(docs: Record<string, object> = {}, requestImpl?: (name: string, input: JsonObject) => unknown, extraContext: Record<string, unknown> = {}) {
-  const { document, el, back, fwd, rmodeButtons, clickListeners } = makeDom();
+  const { document, el, back, fwd, rmodeButtons, clickListeners, docListeners } = makeDom();
   const pluginListeners = new Map<string, PluginListener>();
   let storageListener: ((e: { key: string }) => void) | null = null;
   const storageData = new Map<string, unknown>();
@@ -91,9 +133,15 @@ function loadReader(docs: Record<string, object> = {}, requestImpl?: (name: stri
     vm.runInContext(readFileSync(new URL(`./ui/${name}`, import.meta.url), 'utf8'), context, { filename: name });
   }
   const fireClick = (dataset: Record<string, string>) => {
-    for (const fn of clickListeners) fn({ target: { closest: () => ({ dataset, matches: () => false }) } });
+    for (const fn of clickListeners) fn({ target: { closest: () => ({ dataset, matches: () => false }) }, preventDefault() {} });
   };
-  return { B: (window as any).Bank, document, el, back, fwd, rmodeButtons, clickListeners, fireClick, pluginListeners, storageData, triggerStorage: (key: string) => storageListener?.({ key }) };
+  const fireClickAt = (closestResult: unknown) => {
+    for (const fn of clickListeners) fn({ target: { closest: () => closestResult }, preventDefault() {} });
+  };
+  const fireKeyDown = (key: string) => {
+    for (const fn of docListeners.keydown || []) fn({ key });
+  };
+  return { B: (window as any).Bank, document, el, back, fwd, rmodeButtons, clickListeners, fireClick, fireClickAt, fireKeyDown, pluginListeners, storageData, triggerStorage: (key: string) => storageListener?.({ key }) };
 }
 
 const DOCS: Record<string, object> = {
@@ -101,6 +149,22 @@ const DOCS: Record<string, object> = {
   'knowledge/global/note.md': { path: 'knowledge/global/note.md', kind: 'knowledge', group: '', repo: 'global', name: 'note', date: '2026-01-02', format: 'md', title: 'Note', summary: 'Sum', body: 'Body', truncated: false, raw: '---\nsummary: Sum\n---\n# Note\n\nBody', rawTruncated: false },
   'groups/alpha/group.json': { path: 'groups/alpha/group.json', kind: 'gfile', group: 'alpha', repo: '', name: 'group', date: '2026-01-03', format: 'json', body: '{"repos":["a"],"bots":["b"]}', truncated: false, raw: '{"repos":["a"],"bots":["b"]}', rawTruncated: false },
   'me.md': { path: 'me.md', kind: 'me', group: '', repo: '', name: 'me', date: '2026-01-04', format: 'md', title: 'Me', summary: '', invalidAt: '', body: 'Private preference body', truncated: false, raw: '---\nsummary: Me\n---\n# Me\n\nPrivate preference body', rawTruncated: false },
+};
+
+const TOC_DOC = {
+  path: 'knowledge/global/toc.md',
+  kind: 'knowledge',
+  group: '',
+  repo: 'global',
+  name: 'toc',
+  date: '2026-01-06',
+  format: 'md',
+  title: 'TOC Doc',
+  summary: '',
+  body: '## First\ntext\n### Sub\ntext\n## Second\ntext',
+  truncated: false,
+  raw: '## First\n',
+  rawTruncated: false,
 };
 
 test('reader opens files, navigates back/forward, and handles bank.open events', async () => {
@@ -304,39 +368,138 @@ test('reader renders cases.jsonl as lesson cards with status, count, date, lesso
   assert.ok(inboxHtml.includes('raw inbox note'));
 });
 
-test('reader renders TOC dropdown for markdown with 3+ H2/H3 headings and keeps rawHtml free of copy buttons', async () => {
+test('reader renders TOC in the header for markdown with 3+ H2/H3 in doc mode and hides it otherwise', async () => {
   const docs: Record<string, object> = {
     ...DOCS,
-    'knowledge/global/toc.md': {
-      path: 'knowledge/global/toc.md',
+    [TOC_DOC.path]: TOC_DOC,
+    'knowledge/global/short.md': {
+      path: 'knowledge/global/short.md',
       kind: 'knowledge',
       group: '',
       repo: 'global',
-      name: 'toc',
+      name: 'short',
       date: '2026-01-06',
       format: 'md',
-      title: 'TOC Doc',
+      title: 'Short',
       summary: '',
-      body: '## First\ntext\n### Sub\ntext\n## Second\ntext',
+      body: '## Only\ntext\n### One sub\ntext',
       truncated: false,
-      raw: '## First\n',
+      raw: '## Only\n',
       rawTruncated: false,
     },
   };
-  const { B, el, fireClick } = loadReader(docs);
+  const { B, el, fireClick } = loadReader(docs, (name, input) => {
+    if (name === 'learnDay') return { day: String(input.day), state: 'empty', count: 0, waiting: 0, failed: 0, recommendedCount: 0, lines: [], unapproved: [] };
+    return undefined;
+  });
   await B.ready;
-  await B.openFile('knowledge/global/toc.md');
+  assert.equal(el('#tocwrap').hidden, true);
+
+  await B.openFile(TOC_DOC.path);
+  assert.equal(el('#tocwrap').hidden, false);
+  assert.equal(el('#tocpoph').textContent, 'Mục lục (3)');
+  assert.equal(el('#tocbtncur').textContent, '· First');
+  assert.equal(el('#tocpop').hidden, true);
+  assert.equal(el('#tocbtn').getAttribute('aria-expanded'), 'false');
+  const list = el('#toclist').innerHTML;
+  assert.ok(list.includes('href="#first"'));
+  assert.ok(list.includes('href="#sub"'));
+  assert.ok(list.includes('href="#second"'));
+  assert.ok(list.includes('toc-l3'));
+  assert.ok(list.includes('data-toc="first"'));
+  assert.ok(list.includes('class="toc-l2 active" href="#first" data-toc="first" aria-current="true"'));
   const html = el('#rmain').innerHTML;
-  assert.ok(html.includes('<details class="toc">'));
-  assert.ok(html.includes('Mục lục (3)'));
-  assert.ok(html.includes('href="#first"'));
+  assert.equal(html.includes('<details class="toc"'), false);
   assert.ok(html.includes('id="first"'));
-  assert.ok(html.includes('class="toc-l3" href="#sub"'));
+  assert.ok(html.includes('id="second"'));
 
   fireClick({ rmode: 'raw' });
-  const rawHtml = el('#rmain').innerHTML;
-  assert.equal(rawHtml.includes('Chép path'), false);
-  assert.equal(rawHtml.includes('Chép gốc'), false);
+  assert.equal(el('#tocwrap').hidden, true);
+  assert.equal(el('#tocpop').hidden, true);
+  assert.equal(el('#rmain').innerHTML.includes('class="toc'), false);
+
+  fireClick({ rmode: 'doc' });
+  assert.equal(el('#tocwrap').hidden, false);
+
+  await B.openFile('knowledge/global/short.md');
+  assert.equal(el('#tocwrap').hidden, true);
+  await B.openFile('groups/alpha/guide.md');
+  assert.equal(el('#tocwrap').hidden, true);
+  await B.openFile('groups/alpha/group.json');
+  assert.equal(el('#tocwrap').hidden, true);
+  await B.openLearn('day', '2026-12-25');
+  assert.equal(el('#tocwrap').hidden, true);
+});
+
+test('reader TOC dropdown toggles, closes on outside click, Escape and link click, and scrolls to the heading', async () => {
+  const { B, el, fireClick, fireClickAt, fireKeyDown } = loadReader({ ...DOCS, [TOC_DOC.path]: TOC_DOC });
+  await B.ready;
+  await B.openFile(TOC_DOC.path);
+
+  fireClick({ tocToggle: '1' });
+  assert.equal(el('#tocpop').hidden, false);
+  assert.equal(el('#tocbtn').getAttribute('aria-expanded'), 'true');
+
+  fireClickAt(null);
+  assert.equal(el('#tocpop').hidden, true);
+  assert.equal(el('#tocbtn').getAttribute('aria-expanded'), 'false');
+
+  fireClick({ tocToggle: '1' });
+  fireKeyDown('Escape');
+  assert.equal(el('#tocpop').hidden, true);
+  assert.equal(el('#tocbtn').getAttribute('aria-expanded'), 'false');
+
+  const calls: unknown[] = [];
+  el('sub').scrollIntoView = (opts: unknown) => { calls.push(opts); };
+  fireClick({ tocToggle: '1' });
+  fireClick({ toc: 'sub' });
+  assert.equal(el('#tocpop').hidden, true);
+  assert.equal(el('#tocbtn').getAttribute('aria-expanded'), 'false');
+  assert.equal(calls.length, 1);
+  assert.deepEqual(structuredClone(calls[0]), { behavior: 'smooth', block: 'start' });
+  assert.equal(el('#tocbtncur').textContent, '· Sub');
+  assert.ok(el('#toclist').innerHTML.includes('class="toc-l3 active" href="#sub" data-toc="sub" aria-current="true"'));
+});
+
+test('reader scroll updates the active TOC heading and link without touching #rmain content', async () => {
+  const { B, el } = loadReader({ ...DOCS, [TOC_DOC.path]: TOC_DOC });
+  await B.ready;
+  await B.openFile(TOC_DOC.path);
+  const main = el('#rmain');
+  main.getBoundingClientRect = () => ({ top: 0 });
+  const first = el('first'), sub = el('sub'), second = el('second');
+  first.getBoundingClientRect = () => ({ top: 10 });
+  sub.getBoundingClientRect = () => ({ top: 120 });
+  second.getBoundingClientRect = () => ({ top: 240 });
+  const before = main.innerHTML;
+  main.fireEvent('scroll');
+  assert.equal(el('#tocbtncur').textContent, '· First');
+  assert.equal(main.innerHTML, before);
+
+  first.getBoundingClientRect = () => ({ top: -100 });
+  sub.getBoundingClientRect = () => ({ top: 40 });
+  main.fireEvent('scroll');
+  assert.equal(el('#tocbtncur').textContent, '· Sub');
+  assert.ok(el('#toclist').innerHTML.includes('class="toc-l3 active" href="#sub"'));
+  assert.equal(el('#toclist').innerHTML.includes('href="#first" data-toc="first" aria-current'), false);
+  assert.equal(main.innerHTML, before);
+
+  second.getBoundingClientRect = () => ({ top: 50 });
+  main.fireEvent('scroll');
+  assert.equal(el('#tocbtncur').textContent, '· Second');
+  assert.ok(el('#toclist').innerHTML.includes('class="toc-l2 active" href="#second"'));
+  assert.equal(main.innerHTML, before);
+});
+
+test('reader.css scopes balanced 860px margins on #rmain documents, removes inner caps, keeps raw at 960px, and offsets heading scroll', () => {
+  const css = readFileSync(new URL('./ui/reader.css', import.meta.url), 'utf8');
+  assert.match(css, /#rmain \.dp:not\(\.raw\)\{[^}]*max-width:860px/);
+  assert.match(css, /#rmain \.dp:not\(\.raw\)\{[^}]*margin:0 auto/);
+  assert.match(css, /#rmain \.dp:not\(\.raw\) \.md\{[^}]*max-width:none/);
+  assert.match(css, /#rmain \.dp:not\(\.raw\) \.sum\{[^}]*max-width:none/);
+  assert.match(css, /#rmain \.dp\.raw\{[^}]*max-width:960px/);
+  assert.match(css, /#rmain \.md h2\[id\]\{[^}]*scroll-margin-top:/);
+  assert.match(css, /#rmain \.md h3\[id\]\{[^}]*scroll-margin-top:/);
 });
 
 test('reader goBack/goForward syncs sidebar via notifyOnly without duplicate reader opens', async () => {

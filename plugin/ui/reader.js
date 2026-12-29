@@ -15,6 +15,9 @@
   let expandedSet = new Set();
   let expandedCommits = new Set();
   let openMonths = new Set();
+  let tocItems = /** @type {Array<{ id: string, level: number, text: string }>} */ ([]);
+  let tocActiveId = '';
+  let tocOpen = false;
   let fileStatus = /** @type {import('../protocol.ts').LearnFileStatus} */ ('accepted');
   let fileQ = '';
   let loadedStatus = /** @type {import('../protocol.ts').LearnFileStatus} */ ('accepted');
@@ -101,23 +104,90 @@
   }
 
   /** @param {string} src */
-  function tocHtml(src) {
-    if (typeof B.mdToc !== 'function') return '';
+  function tocItemsOf(src) {
+    if (typeof B.mdToc !== 'function') return [];
     const items = B.mdToc(src);
-    if (!Array.isArray(items) || items.length < 3) return '';
-    const links = items.map(h => `<a class="toc-l${h.level}" href="#${esc(h.id)}">${esc(h.text)}</a>`).join('');
-    return `<details class="toc"><summary>Mục lục (${items.length})</summary><nav class="toc-list">${links}</nav></details>`;
+    return Array.isArray(items) && items.length >= 3 ? items : [];
+  }
+
+  function syncTocDom() {
+    const wrap = $('#tocwrap');
+    const btn = $('#tocbtn');
+    const cur = $('#tocbtncur');
+    const pop = $('#tocpop');
+    const head = $('#tocpoph');
+    const list = $('#toclist');
+    const visible = tocItems.length >= 3;
+    if (wrap) wrap.hidden = !visible;
+    if (!visible) {
+      tocOpen = false;
+      if (btn) btn.setAttribute('aria-expanded', 'false');
+      if (pop) pop.hidden = true;
+      if (cur) cur.textContent = '';
+      if (head) head.textContent = '';
+      if (list) list.innerHTML = '';
+      return;
+    }
+    const active = tocItems.find(it => it.id === tocActiveId) || tocItems[0];
+    if (btn) btn.setAttribute('aria-expanded', String(tocOpen));
+    if (pop) pop.hidden = !tocOpen;
+    if (head) head.textContent = `Mục lục (${tocItems.length})`;
+    if (cur) cur.textContent = active ? `· ${active.text}` : '';
+    if (list) {
+      list.innerHTML = tocItems.map(h => {
+        const on = !!active && h.id === active.id;
+        return `<a class="toc-l${h.level}${on ? ' active' : ''}" href="#${esc(h.id)}" data-toc="${esc(h.id)}"${on ? ' aria-current="true"' : ''}>${esc(h.text)}</a>`;
+      }).join('');
+    }
+  }
+
+  function updateTocActiveOnScroll() {
+    if (tocItems.length < 3) return;
+    const main = $('#rmain');
+    if (!main || typeof main.getBoundingClientRect !== 'function' || typeof document.getElementById !== 'function') return;
+    const cutoff = main.getBoundingClientRect().top + 70;
+    let cur = tocItems[0].id;
+    for (const it of tocItems) {
+      const node = /** @type {any} */ (document.getElementById(it.id));
+      if (node && typeof node.getBoundingClientRect === 'function' && node.getBoundingClientRect().top <= cutoff) cur = it.id;
+    }
+    if (cur === tocActiveId) return;
+    tocActiveId = cur;
+    syncTocDom();
+  }
+
+  /** @param {string} id */
+  function jumpToToc(id) {
+    const target = typeof document.getElementById === 'function' ? /** @type {any} */ (document.getElementById(id)) : null;
+    if (target && typeof target.scrollIntoView === 'function') target.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    if (tocItems.some(it => it.id === id)) tocActiveId = id;
+    tocOpen = false;
+    syncTocDom();
+  }
+
+  function toggleToc() {
+    if (tocItems.length < 3) return;
+    tocOpen = !tocOpen;
+    syncTocDom();
+  }
+
+  /** @param {any} e @param {any} b */
+  function closeTocOnOutside(e, b) {
+    if (!tocOpen) return;
+    if (b && (b.dataset.tocToggle || b.dataset.toc)) return;
+    const wrap = $('#tocwrap');
+    if (e && e.target && wrap && typeof wrap.contains === 'function' && wrap.contains(e.target)) return;
+    tocOpen = false;
+    syncTocDom();
   }
 
   /** @param {import('../protocol.ts').FileResponse} f */
   B.fileHtml = f => {
     const body = f.format === 'md' ? B.md(f.body, f.path) : dataBody(f.body, f.format, f.name);
-    const toc = f.format === 'md' ? tocHtml(f.body) : '';
     const title = f.kind === 'knowledge' && f.title ? B.inline(f.title, f.path) : esc(f.kind === 'guide' ? `Hướng dẫn chung của ${f.group}` : fname(f));
     return `<div class="dp ty-${typeOf(f)}"><h1>${title}</h1><p class="path num">${esc(f.path)}, sửa ${esc(B.dm(f.date))}</p>`
       + (f.invalidAt ? `<p class="wait">Không còn đúng từ ${esc(B.dm(f.invalidAt))}</p>` : '')
       + (f.kind === 'knowledge' && f.summary ? `<p class="sum">${B.inline(f.summary, f.path)}</p>` : '')
-      + toc
       + `<div class="md">${body}</div>${f.truncated ? '<p class="none">File dài, đã cắt bớt.</p>' : ''}</div>`;
   };
 
@@ -162,10 +232,18 @@
           });
       }
       document.title = currentLearn.mode === 'day' ? `Học ${dmy(currentLearn.key)} | Bank` : `${currentLearn.key} | Học | Bank`;
+      tocOpen = false;
+      tocItems = [];
+      tocActiveId = '';
+      syncTocDom();
       return;
     }
     if (label) label.textContent = current ? `Bank / ${current.kind === 'me' ? 'Hồ sơ' : gLabel(current.group || '')} / ${fileBase(current.path)}` : 'Bank';
     if (main) main.innerHTML = current ? (mode === 'raw' ? B.rawHtml(current) : B.fileHtml(current)) : '<p class="rempty">Chọn một file ở thanh Bank bên phải để đọc.</p>';
+    tocOpen = false;
+    tocItems = current && mode === 'doc' && current.format === 'md' ? tocItemsOf(current.body) : [];
+    tocActiveId = tocItems.length ? tocItems[0].id : '';
+    syncTocDom();
     document.title = current ? `${fname(current)} | Bank` : 'Bank';
   };
 
@@ -614,7 +692,10 @@
 
   document.addEventListener('click', (/** @type {any} */ e) => {
     const b = e.target.closest('button,a[href]');
-    if (!b) return;
+    if (!b) {
+      closeTocOnOutside(e, null);
+      return;
+    }
     if (b.dataset.nav === 'back') B.goBack();
     else if (b.dataset.nav === 'forward') B.goForward();
     else if (b.dataset.learnDecide) handleDecide(b.dataset.day, Number(b.dataset.num), b.dataset.learnDecide);
@@ -641,6 +722,11 @@
     else if (b.dataset.rmode) {
       mode = b.dataset.rmode === 'raw' ? 'raw' : 'doc';
       B.render();
+    } else if (b.dataset.tocToggle) {
+      toggleToc();
+    } else if (b.dataset.toc) {
+      if (typeof e.preventDefault === 'function') e.preventDefault();
+      jumpToToc(b.dataset.toc);
     } else if (b.dataset.copyCode) {
       B.copyCode(b);
     } else if (b.dataset.f) {
@@ -650,6 +736,13 @@
     else if (b.matches('a[href^="http"]')) {
       if (B.bridge && B.bridge.shell) { e.preventDefault(); B.bridge.shell.openExternal(b.href).catch(() => {}); }
     }
+    closeTocOnOutside(e, b);
+  });
+
+  document.addEventListener('keydown', (/** @type {any} */ e) => {
+    if (!e || e.key !== 'Escape' || !tocOpen) return;
+    tocOpen = false;
+    syncTocDom();
   });
 
   /** @param {any} target */
@@ -685,7 +778,10 @@
 
   const rmain = $('#rmain');
   if (rmain && typeof rmain.addEventListener === 'function') {
-    rmain.addEventListener('scroll', () => persist(true), { passive: true });
+    rmain.addEventListener('scroll', () => {
+      persist(true);
+      updateTocActiveOnScroll();
+    }, { passive: true });
   }
 
   if (B.bridge && B.bridge.plugin && typeof B.bridge.plugin.on === 'function') {
