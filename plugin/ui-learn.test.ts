@@ -2186,3 +2186,99 @@ test('jumping to a waiting proposal on the already-open day resets an active gro
   assert.deepEqual(jumped, ['[data-learn-key="2026-12-26#1"]']);
   assert.deepEqual(addedClasses, ['jump-hi']);
 });
+
+test('reader resets IME composition state when switching out of Học > Theo file so search works on return', async () => {
+  const hits: string[] = [];
+  const line = { ...makeDay().lines[0], day: '2026-12-27', number: 1, title: 'Matched row', decision: { status: 'accepted' } };
+  const { B, el, listeners, flushTimers } = loadReader(async (name, input) => {
+    if (name === 'files') return { files: [] };
+    if (name === 'currentView') return null;
+    if (name === 'currentFile') return { path: '' };
+    if (name === 'learnDay') return makeDay();
+    if (name === 'learnFile') {
+      hits.push(String(input.q || ''));
+      return {
+        target: String(input.target || 'me.md'),
+        total: 1,
+        offset: 0,
+        limit: 10,
+        statusCounts: { all: 1, accepted: 1, rejected: 0, waiting: 0 },
+        lines: [line],
+        history: [],
+        historyHasMore: false,
+        hasMore: false,
+      };
+    }
+    if (name === 'file') return { path: String(input.path), kind: 'me', group: '', repo: '', name: 'me.md', format: 'md', title: 'Me', summary: '', invalidAt: '', date: '', body: 'hi', truncated: false, raw: 'hi', rawTruncated: false };
+    return {};
+  });
+  await B.ready;
+  await B.openLearn('file', 'me.md');
+
+  listeners.get('compositionstart')[0]({ target: { id: 'lq', value: 'v' } });
+  await B.openLearn('day', makeDay().day);
+  await B.openLearn('file', 'me.md');
+  hits.length = 0;
+
+  const box = { innerHTML: '' };
+  (el('#rmain') as any).querySelector = (sel: string) => (sel === '#lq-results' ? box : null);
+  listeners.get('input').at(-1)!({ target: { id: 'lq', value: 'pid', selectionStart: 3 } });
+  flushTimers();
+  await new Promise(r => setImmediate(r));
+  await new Promise(r => setImmediate(r));
+  assert.deepEqual(hits, ['pid']);
+});
+
+test('reader updates Học > Theo file header proposal count on in-place filter, clear, and zero results', async () => {
+  const line = { ...makeDay().lines[0], day: '2026-12-27', number: 1, title: 'Matched row', decision: { status: 'accepted' } };
+  const { B, el, listeners, flushTimers } = loadReader(async (name, input) => {
+    if (name === 'files') return { files: [] };
+    if (name === 'currentView') return null;
+    if (name === 'currentFile') return { path: '' };
+    if (name === 'learnFile') {
+      const q = String(input.q || '');
+      const count = q === 'none' ? 0 : q === 'one' ? 1 : 3;
+      return {
+        target: 'me.md',
+        total: count,
+        offset: 0,
+        limit: 10,
+        statusCounts: { all: count, accepted: count, rejected: 0, waiting: 0 },
+        lines: count > 0 ? [line] : [],
+        history: [],
+        historyHasMore: false,
+        hasMore: false,
+      };
+    }
+    return {};
+  });
+  await B.ready;
+  await B.openLearn('file', 'me.md');
+  assert.ok(el('#rmain').innerHTML.includes('3 đề xuất'));
+
+  const box = { innerHTML: '' };
+  const headerCount = { textContent: '3 đề xuất' };
+  (el('#rmain') as any).querySelector = (sel: string) => {
+    if (sel === '#lq-results') return box;
+    if (sel === '[data-learn-total]' || sel === '.lh .soft.num') return headerCount;
+    return null;
+  };
+
+  listeners.get('input').at(-1)!({ target: { id: 'lq', value: 'one', selectionStart: 3 } });
+  flushTimers();
+  await new Promise(r => setImmediate(r));
+  await new Promise(r => setImmediate(r));
+  assert.equal(headerCount.textContent, '1 đề xuất');
+
+  listeners.get('input').at(-1)!({ target: { id: 'lq', value: 'none', selectionStart: 4 } });
+  flushTimers();
+  await new Promise(r => setImmediate(r));
+  await new Promise(r => setImmediate(r));
+  assert.equal(headerCount.textContent, '0 đề xuất');
+
+  listeners.get('input').at(-1)!({ target: { id: 'lq', value: '', selectionStart: 0 } });
+  flushTimers();
+  await new Promise(r => setImmediate(r));
+  await new Promise(r => setImmediate(r));
+  assert.equal(headerCount.textContent, '3 đề xuất');
+});

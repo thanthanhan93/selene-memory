@@ -664,3 +664,43 @@ test('sidebar keydown moves focus between #sq and #slist items with ArrowDown an
   assert.deepEqual(focused, ['item0', 'item1', 'item0', 'sq']);
   assert.deepEqual(prevented, [1, 2, 3, 4]);
 });
+
+test('sidebar reopens a manually collapsed Học group on external bank.learn file navigation and reveals item', async () => {
+  const learnData = {
+    rev: '1',
+    days: [],
+    totalWaiting: 0,
+    files: [
+      { target: 'groups/alpha/guide.md', kind: 'guide', count: 2, waiting: 0, unapproved: 0 },
+    ],
+  };
+  const { B, el, listeners, pluginListeners } = loadSidebar(SAMPLE_FILES, async (name) => {
+    if (name === 'files') return { rev: '1', pollMs: 60000, files: SAMPLE_FILES };
+    if (name === 'learnDays') return learnData;
+    return { results: [], total: 0 };
+  });
+  await B.ready;
+
+  const fireClick = (dataset: Record<string, string>) => {
+    const btn = { dataset, matches: () => false };
+    for (const fn of listeners.get('click')) (fn as any)({ target: { closest: () => btn } });
+  };
+
+  fireClick({ stab: 'learn' });
+  fireClick({ lmode: 'files' });
+  assert.ok(el('#slist').innerHTML.includes('groups/alpha/guide.md'));
+
+  fireClick({ ltw: 'lg:alpha' });
+  assert.equal(el('#slist').innerHTML.includes('groups/alpha/guide.md'), false, 'manual collapse hides group');
+
+  let revealed = 0;
+  (el('#slist') as any).querySelector = (sel: string) => (sel === '[aria-current="true"]' ? { scrollIntoView: () => { revealed += 1; } } : null);
+
+  pluginListeners.get('bank.learn')!({ mode: 'file', key: 'groups/alpha/guide.md', id: 'nav-1' });
+  assert.ok(el('#slist').innerHTML.includes('groups/alpha/guide.md'), 'external navigation reopens collapsed group');
+  assert.ok(el('#slist').innerHTML.includes('aria-current="true"'));
+  assert.equal(revealed, 1);
+
+  fireClick({ ltw: 'lg:alpha' });
+  assert.equal(el('#slist').innerHTML.includes('groups/alpha/guide.md'), false, 'manual collapse still works after reopen');
+});

@@ -100,6 +100,9 @@ select,.btn{padding:5px 10px;border:1px solid var(--line);border-radius:7px;back
 code{font:12px/1.45 var(--orca-font-mono,ui-monospace,Menlo,monospace);color:var(--m1);background:color-mix(in srgb,var(--m1) 11%,var(--bg));font-size:.87em;padding:1px 5px;border-radius:5px}
 pre{background:var(--card);border:1px solid var(--line);border-radius:8px;padding:10px;overflow:auto}
 pre code,pre code *{color:var(--fg);background:none;padding:0;font-size:12.5px}
+.code-wrap{position:relative}
+.code-copy{position:absolute;top:6px;right:6px;z-index:2;padding:2px 8px;border:1px solid var(--line);border-radius:6px;background:var(--card);color:var(--soft);font-size:11.5px;font-weight:600;cursor:pointer}
+.code-copy:hover{background:var(--hov);color:var(--fg)}
 .ref code,a code{color:inherit}
 .tb{overflow:auto;border:1px solid var(--line);border-radius:8px;margin:12px 0}
 .tb table{width:100%}

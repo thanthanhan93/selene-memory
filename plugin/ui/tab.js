@@ -246,6 +246,7 @@
     else if ('full' in d) { S.full = !S.full; persist(); B.renderPanel(); }
     else if (b.matches('a[href^="http"]')) { if (B.bridge.shell) { e.preventDefault(); B.bridge.shell.openExternal(b.href).catch(() => {}); } }
     else if ('close' in d) { B.closePanel(); persist(); B.render(); }
+    else if ('copyCode' in d) B.copyCode(b);
     else if ('undo' in d) { if (B.undo) B.undo(); B.hideToast(); }
     else if (b.id === 'fold') { B.collapseAll(); persist(); B.render(); }
   });

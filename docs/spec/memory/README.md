@@ -204,7 +204,7 @@ Every Markdown page under `groups/<group>/howto/` must be named, and every named
 | transcript | Claude assistant `message.usage` or `compact_boundary` `postTokens`; agy `PLANNER_RESPONSE` `input_tokens` + `cache_read_tokens`; records older than the last `PreCompact` (`timestamp`/`created_at`) ignored | warning size read from the record | - |
 | stdin / transcript | invalid JSON or non-object input, missing or unreadable transcript | prints nothing, exit 0 | - |
 
-CLI detection checks explicit `cli` (`opencode`, `claude`, `agy`), then `hook_event_name === 'opencode'`, then transcript record type (`PLANNER_RESPONSE` for `agy`, `assistant` for `claude`), and otherwise uses `fallback`.
+CLI detection checks explicit `cli` (`opencode`, `claude`, `agy`), then `hook_event_name === 'opencode'`, then transcript record type (`PLANNER_RESPONSE` for `agy`, `assistant` or `compact_boundary` for `claude`), and otherwise uses `fallback`.
 Lead limit precedence is `BANK_CTX_LEAD_HANDOFF_TOKENS_<CLI>` > `BANK_CTX_LEAD_HANDOFF_TOKENS` > the per-CLI default (`context.lead_handoff_tokens_claude`, `context.lead_handoff_tokens_agy`, `context.lead_handoff_tokens_opencode`, or `context.lead_handoff_tokens` for `fallback`).
 Ordinary session warn threshold uses `BANK_CTX_WARN_TOKENS` when explicitly set, otherwise `Math.round(leadLimit * context.warn_ratio)` (`BANK_CTX_WARN_RATIO`, default `0.85`).
 
