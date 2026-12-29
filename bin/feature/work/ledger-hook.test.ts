@@ -1040,3 +1040,37 @@ test('subagent model: absent model records inherit; a Claude subagent with a mod
   assert.equal(claudeRows[0].meta?.resolved_model, 'role-strong');
   assert.match(claudeRows[0].detail, /model=sonnet/);
 });
+
+test('named subagent dispatches classify luna-bank:reviewer, agy type_name reviewer and opencode agent reviewer as reviewer', () => {
+  const { bank, wt, proj, env } = makeSandbox();
+  assert.equal(runHook('claude', {
+    hook_event_name: 'PostToolUse',
+    session_id: 'named-claude',
+    cwd: wt,
+    tool_name: 'Agent',
+    tool_input: { subagent_type: 'luna-bank:reviewer', prompt: 'review the diff' },
+    tool_response: { agentId: 'child-named-claude' },
+  }, { cwd: wt, env }).status, 0);
+  assert.equal(runHook('agy', {
+    hook_event_name: 'PostToolUse',
+    session_id: 'named-agy',
+    cwd: wt,
+    tool_name: 'Agent',
+    tool_input: { type_name: 'reviewer', prompt: 'review the diff' },
+  }, { cwd: wt, env }).status, 0);
+  assert.equal(runHook('opencode', {
+    hook_event_name: 'PostToolUse',
+    session_id: 'named-oc',
+    cwd: wt,
+    tool_name: 'Agent',
+    tool_input: { agent: 'reviewer', prompt: 'review the diff' },
+    tool_response: { sessionID: 'ses_named_oc' },
+  }, { cwd: wt, env }).status, 0);
+
+  const dispatches = rowsOf(bank, proj).filter(r => r.action === 'dispatch');
+  assert.deepEqual(dispatches.map(r => [r.cli, r.role]), [
+    ['claude', 'reviewer'],
+    ['agy', 'reviewer'],
+    ['opencode', 'reviewer'],
+  ]);
+});
