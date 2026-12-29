@@ -9,6 +9,7 @@ import { realOrSelf, underDir } from '../../infra/fs.ts';
 import { gitMs, worktrees } from '../../infra/git.ts';
 import { isRecord } from '../../infra/util.ts';
 import { lockPath, lockToken, releaseLock, takeLock } from '../../infra/lock.ts';
+import { AGY_AGENTS_GENERATED_LINE, agyAgentsDir, renderAgyAgent } from '../../entity/agy-agents.ts';
 import { AGY_HOOK_KEY, agyHooksFile, agyHookSpec } from '../../entity/agy-hooks.ts';
 import { readGroups } from '../../entity/group-memory.ts';
 import { check } from '../bank/check.ts';
@@ -398,6 +399,53 @@ function agySkillsStep(skills: Map<string, string>) {
   removeStaleFrameworkLinks(dest, new Set(skills.keys()));
 }
 
+function syncGeneratedFile(dest: string, content: string, marker: string) {
+  let st = null;
+  try { st = lstatSync(dest); } catch {}
+  if (st) {
+    if (st.isSymbolicLink() || !st.isFile()) { conflicts++; return say('conflict', dest); }
+    const current = readFileSync(dest, 'utf8');
+    if (current === content) return say('ok', dest);
+    if (!current.includes(marker)) { conflicts++; return say('conflict', dest); }
+    if (dryMode) return say('would update', dest);
+    writeFileSync(dest, content);
+    return say('updated', dest);
+  }
+  if (dryMode) return say('would create', dest);
+  mkdirSync(dirname(dest), { recursive: true });
+  writeFileSync(dest, content);
+  say('created', dest);
+}
+
+function removeStaleGeneratedFiles(dir: string, live: Set<string>, marker: string) {
+  if (!existsSync(dir)) return;
+  for (const name of readdirSync(dir)) {
+    if (live.has(name)) continue;
+    const p = join(dir, name);
+    let st = null;
+    try { st = lstatSync(p); } catch { continue; }
+    if (!st.isFile() || st.isSymbolicLink()) continue;
+    let current = '';
+    try { current = readFileSync(p, 'utf8'); } catch { continue; }
+    if (!current.includes(marker)) continue;
+    if (dryMode) { say('would remove', p); continue; }
+    unlinkSync(p);
+    say('removed', p);
+  }
+}
+
+function agyAgentsStep() {
+  if (!existsSync(join(HOME, '.gemini'))) return;
+  const srcDir = join(ROOT, 'prompts', 'agents');
+  const destDir = agyAgentsDir(HOME);
+  const files = readdirSync(srcDir).filter(f => f.endsWith('.md')).sort();
+  for (const file of files) {
+    const content = renderAgyAgent(file, readFileSync(join(srcDir, file), 'utf8'));
+    syncGeneratedFile(join(destDir, file), content, AGY_AGENTS_GENERATED_LINE);
+  }
+  removeStaleGeneratedFiles(destDir, new Set(files), AGY_AGENTS_GENERATED_LINE);
+}
+
 function runClaude(list: string[][], ok?: string): boolean {
   for (const c of list) {
     if (dryMode) { say('would run', `claude ${c.join(' ')}`); continue; }
@@ -504,6 +552,7 @@ async function runSetup() {
   agyHooksStep();
   botsStep(pstackCtx);
   agySkillsStep(claude.skills);
+  agyAgentsStep();
   if (existsSync(BANK)) console.log();
   const bad = existsSync(BANK) ? check() : 0;
   return conflicts || bad ? 1 : 0;

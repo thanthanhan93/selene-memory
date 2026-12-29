@@ -5,6 +5,7 @@ import { spawnSync } from 'node:child_process';
 import { BANK, HOME, CFG, ROOT } from '../../infra/roots.ts';
 import { cfg } from '../../infra/config.ts';
 import { isRecord, tryJson } from '../../infra/util.ts';
+import { AGY_AGENTS_GENERATED_LINE, agyAgentsDir } from '../../entity/agy-agents.ts';
 import { AGY_HOOK_KEY, agyHooksFile } from '../../entity/agy-hooks.ts';
 import { GENERATED_LINE } from '../../entity/pstack-models.ts';
 import { discoverManagedBots, orcaBotsDir } from '../../entity/bot.ts';
@@ -83,6 +84,27 @@ function removeOpencodeLinks() {
   removeOpencodeCliPlugin(oc);
   removeLinksIn(join(oc, 'agents'), opencodeAgentLinks(), basename);
   removeLinksIn(join(oc, 'commands'), opencodeCommandLinks(), commandLinkName);
+}
+
+function removeAgyAgents() {
+  const dir = agyAgentsDir(HOME);
+  if (!existsSync(dir)) return;
+  for (const name of readdirSync(dir)) {
+    if (!name.endsWith('.md')) continue;
+    const path = join(dir, name);
+    let st = null;
+    try { st = lstatSync(path); } catch { continue; }
+    let current: string | null = null;
+    try { if (st.isFile() && !st.isSymbolicLink()) current = readFileSync(path, 'utf8'); } catch {}
+    if (current === null || !current.includes(AGY_AGENTS_GENERATED_LINE)) { say('skip', path); continue; }
+    if (dryMode) { say('would remove', path); continue; }
+    try {
+      unlinkSync(path);
+      say('removed', path);
+    } catch (e) {
+      failRemove('remove', path, e);
+    }
+  }
 }
 
 function removeAgyHooks() {
@@ -261,6 +283,7 @@ export function uninstall(args: string[] = []): number {
   removeOpencodeLinks();
   removeAgyHooks();
   removeSkillLinks(join(HOME, '.gemini', 'config', 'skills'));
+  removeAgyAgents();
   const { failed, confirmed } = removePlugin();
   failures += failed;
   if (confirmed) removePluginSource();
