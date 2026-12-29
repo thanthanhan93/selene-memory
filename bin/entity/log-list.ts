@@ -9,11 +9,12 @@ import { logSlug, logOpenMs, closedMs } from './log.ts';
 import { DAY_MS } from '../infra/config.ts';
 
 interface RecentEntry { t: number; f: string; run: string; openMs: number; closedMs: number; mtimeMs: number }
-export function recentData(days: number) {
+export function recentData(days: number, projectFilter?: string) {
   const since = Date.now() - days * DAY_MS;
   const byProj: Record<string, RecentEntry[]> = {};
   const add = (p: string, e: RecentEntry) => (byProj[p] ||= []).push(e);
-  for (const p of dirs(join(BANK, 'work'))) {
+  const projects = projectFilter ? [projectFilter] : dirs(join(BANK, 'work'));
+  for (const p of projects) {
     const logBase = join(BANK, 'work', p, 'log');
     const logFiles = [
       ...mds(logBase).map(f => ({ f, file: join(logBase, f), archived: false })),
@@ -35,9 +36,9 @@ function logLines(e: RecentEntry, now: number) {
   const end = c ? `${day(c) === day(o) ? '' : day(c) + ' '}${clock(c)} closed` : (e.run ? 'curated, no close time' : `open ${ageText(now - e.mtimeMs)}`);
   return [`  ${day(o)} ${clock(o)} -> ${end}  ${logSlug(e.f)}`];
 }
-export function recentLines(days: number, now: number = Date.now()) {
+export function recentLines(days: number, now: number = Date.now(), projectFilter?: string) {
   const lines: string[] = [];
-  for (const { proj, entries } of recentData(days)) {
+  for (const { proj, entries } of recentData(days, projectFilter)) {
     if (entries.length) lines.push(`${proj}:`, ...entries.flatMap(e => logLines(e, now)));
   }
   return { lines };
