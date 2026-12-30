@@ -1250,6 +1250,7 @@ test('file view groups days by month, keeps older months collapsed, expands them
         total: 3,
         offset,
         limit: Number(input.limit) || 10,
+        nextOffset: offset + lines.length,
         statusCounts: { all: 3, accepted: 3, rejected: 0, waiting: 0 },
         lines,
         history: [],
@@ -1299,6 +1300,7 @@ test('Xem thêm names the next page month and row count, and opens that month on
     total: 5,
     offset,
     limit: offset === 0 ? 10 : 20,
+    nextOffset: offset + lines.length,
     statusCounts: { all: 5, accepted: 5, rejected: 0, waiting: 0 },
     lines,
     history: [],
@@ -1348,6 +1350,7 @@ test('Xem thêm does not repeat a row returned again after proposals changed bet
     total: 4,
     offset,
     limit: offset === 0 ? 10 : 20,
+    nextOffset: offset + lines.length,
     statusCounts: { all: 4, accepted: 4, rejected: 0, waiting: 0 },
     lines,
     history: [],
@@ -1394,6 +1397,65 @@ test('Xem thêm does not repeat a row returned again after proposals changed bet
   html = el('#rmain').innerHTML;
   assert.equal(rowCount(html, 2), 1);
   assert.equal(rowCount(html, 3), 1);
+  assert.equal(html.includes('data-learn-more='), false);
+});
+
+test('Xem thêm counts remaining rows from the server offset after a page repeats a row', async () => {
+  const row = (number: number, title: string) => ({ ...makeDay().lines[0], day: '2026-12-27', number, title, decision: { status: 'accepted' } });
+  const r1 = row(1, 'Row one');
+  const r2 = row(2, 'Row two');
+  const r3 = row(3, 'Row three');
+  const page = (offset: number, lines: unknown[], extra: Record<string, unknown> = {}) => ({
+    target: 'me.md',
+    total: 6,
+    offset,
+    limit: offset === 0 ? 10 : 20,
+    nextOffset: offset + lines.length,
+    statusCounts: { all: 6, accepted: 6, rejected: 0, waiting: 0 },
+    lines,
+    history: [],
+    historyHasMore: false,
+    hasMore: false,
+    ...extra,
+  });
+  const second = makeDeferred();
+  const third = makeDeferred();
+  const { B, el, listeners, calls } = loadReader(async (name, input) => {
+    if (name === 'files') return { files: [] };
+    if (name === 'currentView') return null;
+    if (name === 'currentFile') return { path: '' };
+    if (name === 'learnFile') {
+      const offset = Number(input.offset) || 0;
+      if (offset === 0) return page(0, [r1, r2], { hasMore: true });
+      if (offset === 2) return second.promise;
+      if (offset === 4) return third.promise;
+      return page(offset, [], { hasMore: false });
+    }
+    return {};
+  });
+  await B.ready;
+  await B.openLearn('file', 'me.md');
+  const click = (dataset: Record<string, string>) => fireClick(listeners, { target: { closest: () => ({ dataset, matches: () => false }) } });
+  const settle = async () => { for (let i = 0; i < 4; i++) await new Promise(r => setImmediate(r)); };
+  const rowCount = (html: string, number: number) => (html.match(new RegExp(`data-learn-key="2026-12-27#${number}"`, 'g')) || []).length;
+
+  click({ learnMore: 'me.md' });
+  await settle();
+  second.resolve(page(2, [r2, r3], { hasMore: true }));
+  await settle();
+  let html = el('#rmain').innerHTML;
+  assert.equal(rowCount(html, 1), 1);
+  assert.equal(rowCount(html, 2), 1, 'the repeated row is shown once');
+  assert.equal(rowCount(html, 3), 1);
+  assert.ok(html.includes('Xem thêm 2'), 'remaining rows count from the server offset');
+  assert.equal(html.includes('Xem thêm 3'), false);
+
+  click({ learnMore: 'me.md' });
+  await settle();
+  assert.equal(calls.filter(c => c.name === 'learnFile').at(-1)!.input.offset, 4);
+  third.resolve(page(4, [], { hasMore: false }));
+  await settle();
+  html = el('#rmain').innerHTML;
   assert.equal(html.includes('data-learn-more='), false);
 });
 
