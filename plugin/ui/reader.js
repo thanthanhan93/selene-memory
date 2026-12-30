@@ -36,7 +36,7 @@
   let jumpTimer = 0;
   let resetDayFilter = false;
   const FILE_LIMIT = 10;
-  const MORE_LIMIT = 20;
+  const MORE_LIMIT = Number(B.learnMoreLimit);
   const GIT_LIMIT = 10;
   const LQ_DEBOUNCE_MS = 180;
 
@@ -460,7 +460,7 @@
   function newestMonthsOf(data) {
     const lines = data && Array.isArray(data.lines) ? data.lines : [];
     const firstDay = lines.length && lines[0] ? String(lines[0].day || '') : '';
-    const month = firstDay.slice(0, 7);
+    const month = B.learnMonthOf(firstDay);
     return new Set(month ? [month] : []);
   }
 
@@ -797,6 +797,10 @@
         history: curHistory.length ? curHistory : (next.history || []),
         historyHasMore: curHistory.length ? !!curData.historyHasMore : !!next.historyHasMore,
       };
+      for (const p of next.lines || []) {
+        const month = B.learnMonthOf(p && p.day);
+        if (month) openMonths.add(month);
+      }
       B.clearFail();
     } catch (e) {
       if (!sameFileQuery(ctx, target) || !matchesLoadedQuery(ctx)) return;

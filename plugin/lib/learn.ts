@@ -144,6 +144,12 @@ function proposalMatchesQuery(p: LearnLine, q: string): boolean {
   return !q || findQueryField(searchFields(p), q) !== undefined;
 }
 
+function sharedMonth(lines: LearnLine[]): string | null {
+  const months = new Set(lines.map(p => String(p.day || '').slice(0, 7)));
+  if (months.size !== 1) return null;
+  return [...months][0] || null;
+}
+
 function targetFileExists(target: unknown, bank: string): boolean | undefined {
   if (typeof target !== 'string' || !target) return undefined;
   try {
@@ -338,6 +344,7 @@ export function learnFile(input: unknown, { bank = BANK }: { bank?: string } = {
   const filtered = status === 'all' ? matchingQuery : matchingQuery.filter(p => p.decision?.status === status);
   const total = filtered.length;
   const lines = filtered.slice(offset, offset + limit);
+  const nextMonth = sharedMonth(filtered.slice(offset + limit, offset + 2 * limit));
   const historyPage = fileGitHistoryPage(target, { bank, proposals: allProposals, limit: gitLimit, offset: gitOffset, firstDay });
   return {
     target,
@@ -349,6 +356,7 @@ export function learnFile(input: unknown, { bank = BANK }: { bank?: string } = {
     history: historyPage.entries,
     historyHasMore: historyPage.hasMore,
     hasMore: offset + limit < total,
+    nextMonth,
   };
 }
 

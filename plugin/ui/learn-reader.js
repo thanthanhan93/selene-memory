@@ -4,6 +4,8 @@
   const ME_GROUP_KEY = '__me__';
   const ME_GROUP_LABEL = 'Chung cho mọi repo';
   const ALL_FILTER = '__all__';
+  const MORE_LIMIT = 20;
+  B.learnMoreLimit = MORE_LIMIT;
 
   const DAY_TAG = {
     waiting: ['wait', 'Chờ duyệt'],
@@ -370,6 +372,7 @@
   const monthText = month => `Tháng ${Number(month.slice(5, 7))}/${month.slice(0, 4)}`;
   /** @param {string} month */
   const monthNumber = month => Number(month.slice(5, 7));
+  B.learnMonthOf = monthOf;
 
   /** @param {import('../protocol.ts').LearnFileResponse} data @param {import('../protocol.ts').LearnLine[]} lines */
   function fileStatusCounts(data, lines) {
@@ -485,10 +488,11 @@
     if (data.hasMore) {
       const total = Number(data.total) || lines.length;
       const remain = Math.max(0, total - lines.length);
-      const newestMonth = lines.length ? monthOf(lines[0].day) : '';
-      const label = q.trim()
-        ? `Xem thêm 20${remain > 0 ? ` (còn ${remain})` : ''}`
-        : `Xem thêm 20 trong tháng ${monthNumber(newestMonth)}${remain > 0 ? ` (còn ${remain})` : ''}`;
+      const count = Math.max(1, Math.min(MORE_LIMIT, remain));
+      const remainPart = remain > count ? ` (còn ${remain})` : '';
+      const nextMonth = typeof data.nextMonth === 'string' ? data.nextMonth : '';
+      const monthPart = q.trim() || !nextMonth ? '' : ` trong tháng ${monthNumber(nextMonth)}`;
+      const label = `Xem thêm ${count}${monthPart}${remainPart}`;
       moreBtn = `<div class="pager"><button class="more-btn" data-learn-more="${esc(data.target)}"${busy ? ' disabled' : ''}>${esc(label)}</button></div>`;
     }
     return listHtml + moreBtn;
