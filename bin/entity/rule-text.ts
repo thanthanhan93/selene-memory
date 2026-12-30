@@ -29,6 +29,31 @@ export const findLineIndex = (lines: string[], target: string) => {
   return lines.findIndex(l => stripDash(l) === want);
 };
 
+const normSimilar = (s: unknown) => stripDash(s).toLowerCase().replace(/\s+/g, ' ').trim();
+const tokenRe = /[\p{L}\p{N}]+/gu;
+const wordCharRe = /[\p{L}\p{N}]/u;
+
+const wordBoundaryPrefix = (shorter: string, longer: string) => {
+  if (!shorter || shorter.length >= longer.length || !longer.startsWith(shorter)) return false;
+  return !wordCharRe.test(longer[shorter.length]);
+};
+
+const tokensMatch = (a: string, b: string) => {
+  const ta = new Set(a.match(tokenRe) ?? []);
+  const tb = new Set(b.match(tokenRe) ?? []);
+  if (ta.size === 0 || tb.size === 0) return false;
+  let shared = 0;
+  for (const t of ta) if (tb.has(t)) shared += 1;
+  return shared >= 2 && shared / (ta.size + tb.size - shared) >= 0.5;
+};
+
+export const isRewordedLine = (line: unknown, target: unknown) => {
+  const a = normSimilar(line);
+  const b = normSimilar(target);
+  if (!a || !b || a === b) return false;
+  return wordBoundaryPrefix(b, a) || wordBoundaryPrefix(a, b) || tokensMatch(a, b);
+};
+
 function findLearnedSection(lines: string[]) {
   const start = lines.findIndex(l => l.trim() === ME_LEARNED_HEADING);
   if (start < 0) return null;
