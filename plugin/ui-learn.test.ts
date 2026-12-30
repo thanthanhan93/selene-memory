@@ -2884,6 +2884,62 @@ test('a line returned to waiting with a reason shows a neutral note, not Ghi th�
   assert.ok(html.includes('line not found'));
 });
 
+test('card explains a new howto path is created on Nhận instead of opening it', async () => {
+  const { B, el, listeners, calls } = loadReader(async (name) => {
+    if (name === 'files') return { files: [] };
+    if (name === 'currentView') return null;
+    if (name === 'currentFile') return { path: '' };
+    return {};
+  });
+  await B.ready;
+  const day = '2026-12-25';
+  const bankDir = tmp('hoc-l11-');
+  const groupDir = join(bankDir, 'groups', 'alpha');
+  mkdirSync(groupDir, { recursive: true });
+  writeFileSync(join(groupDir, 'group.json'), JSON.stringify({ repos: [], bots: [] }));
+  writeFileSync(join(groupDir, 'guide.md'), '# Guide\n- Existing rule.\n');
+  writeFileSync(join(bankDir, 'me.md'), '# Me\n');
+  const newPath = 'groups/alpha/howto/guide-new.md';
+  const res = applyPoints({
+    points: [{
+      id: 'p1',
+      kind: 'proposal',
+      eventIds: ['1'],
+      evidenceIds: [],
+      reason: 'Lần sau làm đúng.',
+      op: 'add',
+      target: 'howto:guide-new.md',
+      guidePointer: 'Check howto/guide-new.md first.',
+      before: '',
+      text: 'New howto rule.',
+      answers: ['yes', 'yes', 'yes', 'yes'],
+      title: 'Mới',
+      situation: 'S',
+      rule: 'R',
+      recommendation: 'accept',
+    }],
+    events: [{ id: '1', pointIds: ['p1'] }],
+    messages: [{ n: 1, cli: 'claude', msg: 'Write a howto', before: '', sourceId: 'claude:s1' }],
+    inboxItems: [],
+    files: loadFiles('alpha', bankDir),
+    cases: [],
+    name: 'alpha',
+    bank: bankDir,
+  });
+  recordProposalsWithRefs(day, res.proposalItems, { bank: bankDir });
+  const data = learnDay({ day }, { bank: bankDir });
+  assert.equal(data.lines[0].guidePointer, 'Check howto/guide-new.md first.');
+  const html = B.learnDayHtml(data, { expanded: new Set(), busy: false });
+  assert.equal(html.includes(`data-f="${newPath}"`), false);
+  assert.ok(html.includes(`data-learn-newfile="${newPath}"`));
+  assert.ok(html.includes('data-f="groups/alpha/guide.md"'));
+
+  fireClick(listeners, { target: { closest: (sel) => (sel === '[data-learn-newfile]' ? { dataset: { learnNewfile: newPath } } : null) } });
+  assert.equal(calls.some(c => c.name === 'openFile'), false);
+  assert.equal(el('#toast').classList.contains('on'), true);
+  assert.ok(el('#toast').innerHTML.includes(newPath));
+});
+
 test('missing-line edit still shows plain stored text in Ghi vào', async () => {
   const { B } = loadReader();
   await B.ready;
