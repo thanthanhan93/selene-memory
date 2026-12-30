@@ -274,8 +274,8 @@ test('bank setup keeps a hand-edited shared block, reports conflict, and prints 
   const r = run(env, 'setup');
   assert.equal(r.status, 1, r.stdout + r.stderr);
   assert.match(r.stdout, /^conflict ~\/\.orca\/bots\/edited\/SOUL\.md -> shared block was hand-edited$/m);
-  assert.match(r.stdout, /^  - Repo: `\/repos\/one`\.$/m);
-  assert.match(r.stdout, /^  \+ Repo: `\/repos\/hand-edited`\.$/m);
+  assert.match(r.stdout, /^ {2}- Repo: `\/repos\/one`\.$/m);
+  assert.match(r.stdout, /^ {2}\+ Repo: `\/repos\/hand-edited`\.$/m);
   assert.equal(readFileSync(soulPath, 'utf8'), edited);
 });
 
@@ -343,8 +343,8 @@ test('bank setup --dry prints changed block lines without writing and a real rer
   const dry = run(env, 'setup', '--dry');
   assert.equal(dry.status, 0, dry.stdout + dry.stderr);
   assert.match(dry.stdout, /^would update ~\/\.orca\/bots\/drydiff\/SOUL\.md$/m);
-  assert.match(dry.stdout, /^  - Preset: `cheap` /m);
-  assert.match(dry.stdout, /^  \+ Preset: `fast` /m);
+  assert.match(dry.stdout, /^ {2}- Preset: `cheap` /m);
+  assert.match(dry.stdout, /^ {2}\+ Preset: `fast` /m);
   assert.deepEqual(snapshotTree(home), before);
 
   const real = run(env, 'setup');
