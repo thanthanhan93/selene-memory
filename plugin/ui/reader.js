@@ -73,6 +73,74 @@
     return store.save({ path, history: [...history], index, scroll, seenId }, debounce);
   };
 
+  const FOCUS_ATTRS = [
+    ['learnKey', 'data-learn-key'],
+    ['learnDecide', 'data-learn-decide'],
+    ['day', 'data-day'],
+    ['num', 'data-num'],
+    ['learnRecs', 'data-learn-recs'],
+    ['learnToggle', 'data-learn-toggle'],
+    ['learnCommit', 'data-learn-commit'],
+    ['learnMonth', 'data-learn-month'],
+    ['learnStatus', 'data-learn-status'],
+    ['learnFilter', 'data-learn-filter'],
+    ['learnMore', 'data-learn-more'],
+    ['learnMoreCommits', 'data-learn-more-commits'],
+    ['learnOpenDay', 'data-learn-open-day'],
+    ['rmode', 'data-rmode'],
+    ['f', 'data-f'],
+    ['toc', 'data-toc'],
+    ['tocToggle', 'data-toc-toggle'],
+    ['copyCode', 'data-copy-code'],
+  ];
+
+  /** @param {any} node @returns {string} */
+  function focusIdentityOf(node) {
+    const main = $('#rmain');
+    if (!node || node === main || node === document.body || node === document.documentElement) return '';
+    if (main && typeof main.contains === 'function' && !main.contains(node)) return '';
+    const ds = node.dataset;
+    if (!ds) return '';
+    const parts = [];
+    for (const [key, attr] of FOCUS_ATTRS) {
+      const value = ds[key];
+      if (typeof value === 'string' && value && !/["\\]/.test(value)) parts.push(`[${attr}="${value}"]`);
+    }
+    if (typeof node.id === 'string' && node.id && !/["\\\s#]/.test(node.id)) parts.push(`#${node.id}`);
+    return parts.join('');
+  }
+
+  /** @param {any} node @returns {boolean} */
+  function focusNode(node) {
+    if (!node || node.disabled || typeof node.focus !== 'function') return false;
+    node.focus();
+    return true;
+  }
+
+  function focusMain() {
+    const main = $('#rmain');
+    if (main && typeof main.focus === 'function') main.focus();
+  }
+
+  function focusMainWhenOutside() {
+    const main = $('#rmain');
+    if (!main || typeof main.focus !== 'function') return;
+    const active = /** @type {any} */ (document.activeElement);
+    if (active === main) return;
+    if (active && active !== document.body && active !== document.documentElement) {
+      if (typeof main.contains === 'function' && main.contains(active)) return;
+      if (focusIdentityOf(active)) return;
+    }
+    main.focus();
+  }
+
+  /** @param {string} sel @returns {boolean} */
+  function restoreFocus(sel) {
+    if (!sel) return false;
+    const main = $('#rmain');
+    return focusNode(main && typeof main.querySelector === 'function' ? main.querySelector(sel) : null);
+  }
+
   /** @param {string} p */
   const fileBase = p => String(p || '').slice(String(p || '').lastIndexOf('/') + 1);
 
@@ -346,6 +414,13 @@
   B.historyState = () => ({ history: [...history], index, canBack: index > 0, canForward: index >= 0 && index < history.length - 1 });
 
   B.render = () => {
+    const active = /** @type {any} */ (document.activeElement);
+    const focusSel = focusIdentityOf(active);
+    const nothingFocused = !active || active === document.body || active === document.documentElement;
+    const restore = () => {
+      if (restoreFocus(focusSel)) return;
+      if (focusSel || nothingFocused) focusMain();
+    };
     const back = /** @type {HTMLButtonElement | null} */ (document.querySelector('[data-nav="back"]'));
     const fwd = /** @type {HTMLButtonElement | null} */ (document.querySelector('[data-nav="forward"]'));
     if (back) back.disabled = !(index > 0);
@@ -384,6 +459,7 @@
       tocFocusReturn = false;
       tocContext = '';
       syncTocDom();
+      restore();
       return;
     }
     if (label) label.textContent = current ? `Bank / ${current.kind === 'me' ? 'Hồ sơ' : gLabel(current.group || '')} / ${fileBase(current.path)}` : 'Bank';
@@ -401,6 +477,7 @@
     syncTocDom();
     updateTocActiveOnScroll();
     document.title = current ? `${fname(current)} | Bank` : 'Bank';
+    restore();
   };
 
   /** @param {string} entry @param {boolean} push */
@@ -438,6 +515,7 @@
       persist();
       B.render();
       restoreScroll(scroll);
+      focusMainWhenOutside();
       return true;
     } catch (e) {
       if (id !== reqId) return false;
@@ -529,6 +607,7 @@
       B.render();
       restoreScroll(scroll);
       if (jumpNum) highlightJump(key, jumpNum);
+      focusMainWhenOutside();
       return true;
     } catch (e) {
       if (id !== reqId) return false;
@@ -578,39 +657,98 @@
 
   B.goBack = async () => {
     if (index <= 0) return false;
+    const prev = index;
     index -= 1;
     const entry = history[index];
-    const ok = await loadEntry(entry, { push: false, restoring: true, scroll: 0 });
-    if (ok) syncSidebar(entry);
-    return ok;
+    const pending = loadEntry(entry, { push: false, restoring: true, scroll: 0 });
+    const nav = reqId;
+    const ok = await pending;
+    if (ok) {
+      syncSidebar(entry);
+      return true;
+    }
+    if (nav === reqId && history[index] === entry) {
+      index = prev;
+      persist();
+      B.render();
+    }
+    return false;
   };
 
   B.goForward = async () => {
     if (index < 0 || index >= history.length - 1) return false;
+    const prev = index;
     index += 1;
     const entry = history[index];
-    const ok = await loadEntry(entry, { push: false, restoring: true, scroll: 0 });
-    if (ok) syncSidebar(entry);
-    return ok;
+    const pending = loadEntry(entry, { push: false, restoring: true, scroll: 0 });
+    const nav = reqId;
+    const ok = await pending;
+    if (ok) {
+      syncSidebar(entry);
+      return true;
+    }
+    if (nav === reqId && history[index] === entry) {
+      index = prev;
+      persist();
+      B.render();
+    }
+    return false;
   };
+
+  /** @param {string} day @param {number} number @param {'accepted'|'rejected'} status */
+  function focusAfterDecision(day, number, status) {
+    const main = $('#rmain');
+    if (!main || typeof main.querySelector !== 'function') return;
+    if (focusNode(main.querySelector(`button[data-learn-decide="${status}"][data-day="${day}"][data-num="${number}"]`))) return;
+    const buttons = typeof main.querySelectorAll === 'function'
+      ? /** @type {any[]} */ (Array.from(main.querySelectorAll('button[data-learn-decide]'))).filter(/** @param {any} b */ b => b && b.dataset)
+      : [];
+    if (buttons.length) {
+      const next = buttons.find(/** @param {any} b */ b => Number(b.dataset.num) > number) || buttons[0];
+      const same = buttons.find(/** @param {any} b */ b => b.dataset.num === next.dataset.num && b.dataset.learnDecide === status);
+      if (focusNode(same || next)) return;
+    }
+    if (focusNode(main.querySelector('[data-learn-filter][aria-pressed="true"]'))) return;
+    focusMain();
+  }
+
+  /** @param {string} day */
+  function focusAfterApply(day) {
+    const main = $('#rmain');
+    if (!main || typeof main.querySelector !== 'function') return;
+    if (focusNode(main.querySelector(`[data-learn-recs="${day}"]`))) return;
+    if (focusNode(main.querySelector('[data-learn-filter][aria-pressed="true"]'))) return;
+    focusMain();
+  }
 
   /** @param {string} day @param {number} number @param {'accepted'|'rejected'} status */
   async function handleDecide(day, number, status) {
     if (learnBusy) return;
     const keepScroll = ($('#rmain') && $('#rmain').scrollTop) || 0;
+    const nav = reqId;
+    let loadedNav = nav;
     learnBusy = true;
     B.render();
     try {
       const res = /** @type {import('../protocol.ts').LearnDecideResponse} */ (await B.request('learnDecide', { day, number, status }));
-      await loadLearn('day', day, { push: false, keepExpanded: true, scroll: keepScroll });
+      if (reqId === nav) {
+        const pending = loadLearn('day', day, { push: false, keepExpanded: true, scroll: keepScroll });
+        loadedNav = reqId;
+        await pending;
+      }
       if (res && res.ok) B.toast(status === 'accepted' ? `Đã nhận #${number}` : `Đã bỏ #${number}`);
       else B.fail(new Error((res && /** @type {{ message?: string }} */ (res).message) || 'Không thể lưu quyết định'));
     } catch (e) {
       B.fail(e);
     } finally {
       learnBusy = false;
-      B.render();
-      restoreScroll(keepScroll);
+      if (reqId === loadedNav) {
+        B.render();
+        restoreScroll(keepScroll);
+        focusAfterDecision(day, number, status);
+      } else {
+        enableLearnControls();
+      }
     }
   }
 
@@ -624,11 +762,17 @@
   async function handleApplyRecs(day) {
     if (learnBusy) return;
     const keepScroll = ($('#rmain') && $('#rmain').scrollTop) || 0;
+    const nav = reqId;
+    let loadedNav = nav;
     learnBusy = true;
     B.render();
     try {
       const res = /** @type {import('../protocol.ts').LearnApplyRecsResponse} */ (await B.request('learnApplyRecs', { day, numbers: shownRecNumbers(day) }));
-      await loadLearn('day', day, { push: false, keepExpanded: true, scroll: keepScroll });
+      if (reqId === nav) {
+        const pending = loadLearn('day', day, { push: false, keepExpanded: true, scroll: keepScroll });
+        loadedNav = reqId;
+        await pending;
+      }
       const applied = Array.isArray(res && res.applied) ? res.applied.length : 0;
       const errs = Array.isArray(res && res.errors) ? res.errors : [];
       if (errs.length) B.fail(new Error(`${errs.length} dòng lỗi: ${errs.map((/** @type {import('../protocol.ts').LearnApplyError} */ x) => `#${x.number}`).join(', ')}`));
@@ -637,8 +781,13 @@
       B.fail(e);
     } finally {
       learnBusy = false;
-      B.render();
-      restoreScroll(keepScroll);
+      if (reqId === loadedNav) {
+        B.render();
+        restoreScroll(keepScroll);
+        focusAfterApply(day);
+      } else {
+        enableLearnControls();
+      }
     }
   }
 
@@ -775,6 +924,32 @@
     }
   }
 
+  /** @param {any[]} appended */
+  function focusAfterMoreLines(appended) {
+    const main = $('#rmain');
+    if (!main || typeof main.querySelector !== 'function') return;
+    if (currentLearn && focusNode(main.querySelector(`button[data-learn-more="${currentLearn.key}"]`))) return;
+    for (const p of appended) {
+      if (!p || !p.day || typeof p.number !== 'number') continue;
+      const key = `${p.day}#${p.number}`;
+      if (focusNode(main.querySelector(`button[data-learn-toggle="${key}"]`))) return;
+      if (focusNode(main.querySelector(`button[data-learn-open-day="${p.day}"]`))) return;
+    }
+    focusMain();
+  }
+
+  /** @param {any[]} appended */
+  function focusAfterMoreCommits(appended) {
+    const main = $('#rmain');
+    if (!main || typeof main.querySelector !== 'function') return;
+    if (currentLearn && focusNode(main.querySelector(`button[data-learn-more-commits="${currentLearn.key}"]`))) return;
+    for (const c of appended) {
+      if (!c || typeof c.sha !== 'string' || !c.sha || c.root || c.countsOnly) continue;
+      if (focusNode(main.querySelector(`button[data-learn-commit="${c.sha}"]`))) return;
+    }
+    focusMain();
+  }
+
   /** @param {string} target */
   async function handleMoreLines(target) {
     if (learnBusy || fileLoading || !currentLearn || currentLearn.mode !== 'file' || currentLearn.key !== target) return;
@@ -783,6 +958,8 @@
     learnBusy = true;
     B.render();
     const keepScroll = ($('#rmain') && $('#rmain').scrollTop) || 0;
+    /** @type {any[]} */
+    let appended = [];
     try {
       const curData = currentLearn.data || {};
       const offset = fileOffset;
@@ -801,7 +978,6 @@
       if (!sameFileQuery(ctx, target) || !matchesLoadedQuery(ctx)) return;
       const curLines = /** @type {import('../protocol.ts').LearnLine[]} */ (Array.isArray(curData.lines) ? curData.lines : []);
       const seenRows = new Set(curLines.map(p => `${p.day}#${p.number}`));
-      const appended = [];
       for (const p of next.lines || []) {
         const key = `${p.day}#${p.number}`;
         if (seenRows.has(key)) continue;
@@ -829,6 +1005,7 @@
       if (sameFileQuery(ctx, target) && matchesLoadedQuery(ctx)) {
         B.render();
         restoreScroll(keepScroll);
+        focusAfterMoreLines(appended);
       } else {
         enableLearnControls();
       }
@@ -843,6 +1020,8 @@
     learnBusy = true;
     B.render();
     const keepScroll = ($('#rmain') && $('#rmain').scrollTop) || 0;
+    /** @type {any[]} */
+    let appended = [];
     try {
       const curData = currentLearn.data || {};
       const curHistory = Array.isArray(curData.history) ? curData.history : [];
@@ -857,9 +1036,10 @@
         gitLimit: GIT_LIMIT,
       }));
       if (!sameFileQuery(ctx, target) || !matchesLoadedQuery(ctx)) return;
+      appended = Array.isArray(next.history) ? next.history : [];
       currentLearn.data = {
         ...curData,
-        history: [...curHistory, ...(next.history || [])],
+        history: [...curHistory, ...appended],
         historyHasMore: !!next.historyHasMore,
       };
       B.clearFail();
@@ -871,6 +1051,7 @@
       if (sameFileQuery(ctx, target) && matchesLoadedQuery(ctx)) {
         B.render();
         restoreScroll(keepScroll);
+        focusAfterMoreCommits(appended);
       } else {
         enableLearnControls();
       }

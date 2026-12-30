@@ -450,6 +450,38 @@
     return tree + deadToggleHtml(files);
   };
 
+  const FOCUS_ATTRS = [
+    ['learnDay', 'data-learn-day'],
+    ['learnFile', 'data-learn-file'],
+    ['learnNum', 'data-learn-num'],
+    ['learnMoreDays', 'data-learn-more-days'],
+    ['deadToggle', 'data-dead-toggle'],
+    ['ltw', 'data-ltw'],
+    ['tw', 'data-tw'],
+    ['lmode', 'data-lmode'],
+    ['stab', 'data-stab'],
+    ['f', 'data-f'],
+  ];
+
+  /** @param {any} node @returns {string} */
+  function focusIdentityOf(node) {
+    const ds = node && node.dataset;
+    if (!ds) return '';
+    const parts = [];
+    for (const [key, attr] of FOCUS_ATTRS) {
+      const value = ds[key];
+      if (typeof value === 'string' && value && !/["\\]/.test(value)) parts.push(`[${attr}="${value}"]`);
+    }
+    return parts.join('');
+  }
+
+  /** @param {any} list @param {string} sel */
+  function restoreFocus(list, sel) {
+    if (!sel || !list || typeof list.querySelector !== 'function') return;
+    const node = /** @type {any} */ (list.querySelector(sel));
+    if (node && !node.disabled && typeof node.focus === 'function') node.focus();
+  }
+
   B.render = () => {
     renderTabs();
     const sq = $('#sq');
@@ -461,7 +493,11 @@
     }
     renderFilter();
     const list = $('#slist');
-    if (list) list.innerHTML = B.sidebarHtml();
+    if (list) {
+      const focusSel = focusIdentityOf(document.activeElement);
+      list.innerHTML = B.sidebarHtml();
+      restoreFocus(list, focusSel);
+    }
   };
 
   /** @param {string} path */

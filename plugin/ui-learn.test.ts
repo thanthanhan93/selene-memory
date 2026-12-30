@@ -46,6 +46,8 @@ type FakeListener = (event: FakeEvent) => void;
 
 function makeDom() {
   const els = new Map<string, UiEl>();
+  const active: { current: any } = { current: null };
+  const body = { id: 'body', dataset: {}, innerHTML: '', focus() { active.current = body; } };
   const el = (id: string): UiEl => {
     if (!els.has(id)) {
       els.set(id, {
@@ -67,7 +69,7 @@ function makeDom() {
         },
         setAttribute(k, v) { this[k] = v; },
         addEventListener() {},
-        focus() {},
+        focus() { active.current = this; },
         querySelector: () => null,
       });
     }
@@ -83,15 +85,121 @@ function makeDom() {
       listenerMap.get(type)?.push(fn);
     },
   };
+  active.current = body;
   const document = {
     title: '',
-    activeElement: null,
+    body,
+    get activeElement() { return active.current; },
+    set activeElement(v) { active.current = v; },
     documentElement: { dataset: {} as Record<string, string>, toggleAttribute() {} },
     querySelector: (s: string) => (s === '[data-nav="back"]' ? back : s === '[data-nav="forward"]' ? fwd : s.startsWith('#') ? el(s) : null),
     querySelectorAll: () => [],
     addEventListener: (type: string, fn: FakeListener) => { listeners.add(type, fn); },
   };
   return { document, el, back, fwd, listeners };
+}
+
+interface FocusChild {
+  tag: string;
+  id: string;
+  dataset: Record<string, string>;
+  attrs: Record<string, string>;
+  disabled: boolean;
+  textContent: string;
+  setAttribute(k: string, v: unknown): void;
+  focus(): void;
+  closest(selector: string): FocusChild | null;
+  matches(selector?: string): boolean;
+}
+
+function childMatches(sel: string, child: FocusChild): boolean {
+  const matchesOne = (one: string): boolean => {
+    const parts = one.trim().split(/\s+/);
+    let rest = parts[parts.length - 1] ?? '';
+    if (!rest) return false;
+    const classes = (child.attrs.class || '').split(/\s+/);
+    const tag = /^([a-zA-Z][\w-]*)/.exec(rest);
+    if (tag) {
+      if (tag[1].toLowerCase() !== child.tag) return false;
+      rest = rest.slice(tag[0].length);
+    }
+    while (rest.length) {
+      const id = /^#([\w-]+)/.exec(rest);
+      if (id) {
+        if (child.id !== id[1]) return false;
+        rest = rest.slice(id[0].length);
+        continue;
+      }
+      const cls = /^\.([\w-]+)/.exec(rest);
+      if (cls) {
+        if (!classes.includes(cls[1])) return false;
+        rest = rest.slice(cls[0].length);
+        continue;
+      }
+      const attr = /^\[([\w-]+)(?:="([^"]*)")?\]/.exec(rest);
+      if (attr) {
+        if (attr[2] === undefined) { if (!(attr[1] in child.attrs)) return false; }
+        else if (child.attrs[attr[1]] !== attr[2]) return false;
+        rest = rest.slice(attr[0].length);
+        continue;
+      }
+      return false;
+    }
+    return true;
+  };
+  return sel.split(',').some(matchesOne);
+}
+
+function focusChildrenOf(html: string, setActive: (child: FocusChild) => void): FocusChild[] {
+  const out: FocusChild[] = [];
+  for (const m of html.matchAll(/<([a-zA-Z][\w-]*)\b([^>]*)>/g)) {
+    const attrs: Record<string, string> = {};
+    for (const a of m[2].matchAll(/([\w-]+)(?:="([^"]*)")?/g)) attrs[a[1]] = a[2] ?? '';
+    if (!Object.keys(attrs).length) continue;
+    const dataset: Record<string, string> = {};
+    for (const [k, v] of Object.entries(attrs)) {
+      if (k.startsWith('data-')) dataset[k.slice(5).replace(/-([a-z])/g, (_, ch: string) => ch.toUpperCase())] = v;
+    }
+    const child: FocusChild = {
+      tag: m[1].toLowerCase(),
+      id: attrs.id || '',
+      dataset,
+      attrs,
+      disabled: 'disabled' in attrs,
+      textContent: '',
+      setAttribute(k: string, v: unknown) { attrs[k] = String(v); },
+      focus() { setActive(child); },
+      closest(sel: string) { return childMatches(sel, child) ? child : null; },
+      matches(sel?: string) { return childMatches(sel ?? '', child); },
+    };
+    out.push(child);
+  }
+  return out;
+}
+
+function focusableMain(el: (id: string) => UiEl, document: any) {
+  let html = '';
+  let cache: FocusChild[] = [];
+  const main = el('#rmain') as any;
+  let value = main.innerHTML;
+  Object.defineProperty(main, 'innerHTML', {
+    get() { return value; },
+    set(v: string) {
+      value = String(v);
+      if (document.activeElement !== main) document.activeElement = document.body;
+    },
+    configurable: true,
+  });
+  const parse = (): FocusChild[] => {
+    if (main.innerHTML !== html) {
+      html = main.innerHTML;
+      cache = focusChildrenOf(html, child => { document.activeElement = child; });
+    }
+    return cache;
+  };
+  main.querySelector = (sel: string) => parse().find(c => childMatches(sel, c)) ?? null;
+  main.querySelectorAll = (sel: string) => parse().filter(c => childMatches(sel, c));
+  return (sel: string): FocusChild | null => parse().find(c => childMatches(sel, c)) ?? null;
 }
 
 function loadSidebar(requestImpl?: RequestImpl) {
@@ -512,6 +620,288 @@ test('reader preserves scrollTop after Nhận, Bỏ, and Làm theo gợi ý', as
   await fireBtn({ learnDecide: 'accepted', day: '2026-12-25', num: '1' });
   await fireBtn({ learnDecide: 'rejected', day: '2026-12-25', num: '2' });
   await fireBtn({ learnRecs: '2026-12-25' });
+});
+
+const GUIDE_DOC = { path: 'groups/alpha/guide.md', kind: 'guide', group: 'alpha', repo: '', name: 'guide', date: '2026-01-01', format: 'md', body: '# Guide', truncated: false };
+
+const settleTicks = async () => { for (let i = 0; i < 4; i++) await new Promise(r => setImmediate(r)); };
+
+test('reader keeps the owner last navigation when Nhận resolves after clicking away to a file', async () => {
+  const decide = makeDeferred();
+  let dayLoads = 0;
+  const day = makeDay({ day: '2026-12-20' });
+  const { B, el, listeners } = loadReader(async (name, input) => {
+    if (name === 'files') return { files: [GUIDE_DOC] };
+    if (name === 'currentView') return null;
+    if (name === 'currentFile') return { path: '' };
+    if (name === 'file') return input.path === GUIDE_DOC.path ? GUIDE_DOC : undefined;
+    if (name === 'learnDay') { dayLoads += 1; return day; }
+    if (name === 'learnDecide') return decide.promise;
+    return {};
+  });
+  await B.ready;
+  await B.openFile(GUIDE_DOC.path);
+  await B.openLearn('day', day.day);
+  assert.equal(dayLoads, 1);
+
+  fireClick(listeners, { target: { closest: () => ({ dataset: { learnDecide: 'accepted', day: day.day, num: '1' }, matches: () => false }) } });
+  await new Promise(r => setImmediate(r));
+  await B.openFile(GUIDE_DOC.path);
+  decide.resolve({ ok: true });
+  await settleTicks();
+
+  assert.equal(el('#rlabel').textContent, 'Bank / Alpha / guide.md');
+  assert.equal(el('#rmain').innerHTML.includes('Ngày 20/12/2026'), false);
+  assert.equal(dayLoads, 1, 'the decision must not reload the day the owner navigated away from');
+  assert.deepEqual(structuredClone(B.historyState()), { history: [GUIDE_DOC.path, `learn:day:${day.day}`, GUIDE_DOC.path], index: 2, canBack: true, canForward: false });
+
+  assert.equal(await B.goBack(), true);
+  assert.ok(el('#rlabel').textContent.includes('20/12/2026'));
+  assert.equal(await B.goBack(), true);
+  assert.equal(el('#rlabel').textContent, 'Bank / Alpha / guide.md');
+});
+
+test('reader Back during a pending Nhận keeps the guide page, index, and a working Forward', async () => {
+  const decide = makeDeferred();
+  let dayLoads = 0;
+  const day = makeDay({ day: '2026-12-20' });
+  const { B, el, listeners } = loadReader(async (name, input) => {
+    if (name === 'files') return { files: [GUIDE_DOC] };
+    if (name === 'currentView') return null;
+    if (name === 'currentFile') return { path: '' };
+    if (name === 'file') return input.path === GUIDE_DOC.path ? GUIDE_DOC : undefined;
+    if (name === 'learnDay') { dayLoads += 1; return day; }
+    if (name === 'learnDecide') return decide.promise;
+    return {};
+  });
+  await B.ready;
+  await B.openFile(GUIDE_DOC.path);
+  await B.openLearn('day', day.day);
+
+  fireClick(listeners, { target: { closest: () => ({ dataset: { learnDecide: 'accepted', day: day.day, num: '1' }, matches: () => false }) } });
+  await new Promise(r => setImmediate(r));
+  assert.equal(await B.goBack(), true);
+  assert.equal(el('#rlabel').textContent, 'Bank / Alpha / guide.md');
+  decide.resolve({ ok: true });
+  await settleTicks();
+
+  assert.equal(el('#rlabel').textContent, 'Bank / Alpha / guide.md');
+  assert.equal(dayLoads, 1, 'the decision must not reload the day after Back');
+  assert.deepEqual(structuredClone(B.historyState()), { history: [GUIDE_DOC.path, `learn:day:${day.day}`], index: 0, canBack: false, canForward: true });
+  assert.equal(await B.goForward(), true);
+  assert.ok(el('#rlabel').textContent.includes('20/12/2026'));
+  assert.equal(dayLoads, 2);
+});
+
+test('reader restores the history index when a Back load fails so Back stays usable', async () => {
+  let failFile = false;
+  const day = makeDay({ day: '2026-12-20' });
+  const { B, el, back } = loadReader(async (name, input) => {
+    if (name === 'files') return { files: [GUIDE_DOC] };
+    if (name === 'currentView') return null;
+    if (name === 'currentFile') return { path: '' };
+    if (name === 'file') {
+      if (failFile) throw new Error('worker down');
+      return input.path === GUIDE_DOC.path ? GUIDE_DOC : undefined;
+    }
+    if (name === 'learnDay') return day;
+    return {};
+  });
+  await B.ready;
+  await B.openFile(GUIDE_DOC.path);
+  await B.openLearn('day', day.day);
+
+  failFile = true;
+  assert.equal(await B.goBack(), false);
+  assert.equal(el('#rlabel').textContent, 'Học / 20/12/2026');
+  assert.deepEqual(structuredClone(B.historyState()), { history: [GUIDE_DOC.path, `learn:day:${day.day}`], index: 1, canBack: true, canForward: false });
+  assert.equal(back.disabled, false, 'the Back button stays enabled so the owner can retry');
+
+  failFile = false;
+  assert.equal(await B.goBack(), true);
+  assert.equal(el('#rlabel').textContent, 'Bank / Alpha / guide.md');
+});
+
+test('leaving a day during the post-decision reload keeps the new page scroll and focus', async () => {
+  for (const action of ['decide', 'recs']) {
+    const reload = makeDeferred();
+    let dayLoads = 0;
+    const day = makeDay({ day: '2026-12-20' });
+    const { B, el, listeners, document } = loadReader(async (name, input) => {
+      if (name === 'files') return { files: [GUIDE_DOC] };
+      if (name === 'currentView') return null;
+      if (name === 'currentFile') return { path: '' };
+      if (name === 'file') return input.path === GUIDE_DOC.path ? GUIDE_DOC : undefined;
+      if (name === 'learnDay') {
+        dayLoads += 1;
+        return dayLoads === 1 ? day : reload.promise;
+      }
+      if (name === 'learnDecide') return { ok: true, ...input };
+      if (name === 'learnApplyRecs') return { ok: true, applied: [1], skipped: 0, errors: [] };
+      return {};
+    });
+    await B.ready;
+    await B.openLearn('day', day.day);
+    el('#rmain').scrollTop = 345;
+    const dataset: Record<string, string> = action === 'decide'
+      ? { learnDecide: 'accepted', day: day.day, num: '1' }
+      : { learnRecs: day.day };
+    fireClick(listeners, { target: { closest: () => ({ dataset, matches: () => false }) } });
+    await settleTicks();
+    assert.equal(dayLoads, 2, 'the post-decision reload started');
+
+    await B.openFile(GUIDE_DOC.path);
+    el('#rmain').scrollTop = 77;
+    reload.resolve(day);
+    await settleTicks();
+
+    assert.equal(el('#rlabel').textContent, 'Bank / Alpha / guide.md');
+    assert.equal(el('#rmain').scrollTop, 77, 'the old day scroll must not overwrite the new page');
+    assert.equal(document.activeElement, el('#rmain'));
+    assert.equal((document.activeElement as any)?.dataset?.learnDecide, undefined);
+  }
+});
+
+test('reader keeps focus on the next waiting card after Nhận and Bỏ instead of dropping it onto the page', async () => {
+  let day = makeDay();
+  const { B, el, listeners, document } = loadReader(async (name, input) => {
+    if (name === 'files') return { files: [] };
+    if (name === 'currentView') return null;
+    if (name === 'currentFile') return { path: '' };
+    if (name === 'learnDay') return day;
+    if (name === 'learnDecide') {
+      const number = Number(input.number);
+      const status = /** @type {'accepted'|'rejected'} */ (input.status === 'rejected' ? 'rejected' : 'accepted');
+      day = { ...day, lines: day.lines.map(p => (p.number === number ? { ...p, decision: { status } } : p)) };
+      return { ok: true, ...input };
+    }
+    return {};
+  });
+  await B.ready;
+  await B.openLearn('day', day.day);
+  const find = focusableMain(el, document);
+
+  const reject1 = find('[data-learn-decide="rejected"][data-day="2026-12-25"][data-num="1"]');
+  assert.ok(reject1, 'reject button of card #1 exists');
+  reject1.focus();
+  assert.equal(document.activeElement, reject1);
+  fireClick(listeners, { target: { closest: () => reject1 } });
+  await settleTicks();
+
+  const afterFirst = /** @type {any} */ (document.activeElement);
+  assert.ok(afterFirst && afterFirst !== (document.body as any), 'focus stays inside the reader');
+  assert.equal(afterFirst.attrs['data-learn-recs'], undefined, 'focus never lands on the bulk suggestion button');
+  assert.equal(afterFirst.dataset.num, '2');
+  assert.equal(afterFirst.dataset.learnDecide, 'rejected');
+
+  const reject2 = find('[data-learn-decide="rejected"][data-day="2026-12-25"][data-num="2"]');
+  assert.ok(reject2, 'reject button of card #2 exists');
+  reject2.focus();
+  fireClick(listeners, { target: { closest: () => reject2 } });
+  await settleTicks();
+
+  assert.equal(document.activeElement, el('#rmain'), 'no waiting card left: focus moves to the reader pane');
+});
+
+test('a freshly opened Học day focuses #rmain so PageDown and Space scroll without a click first', async () => {
+  const { B, el, document } = loadReader(async (name) => {
+    if (name === 'files') return { files: [] };
+    if (name === 'currentView') return null;
+    if (name === 'currentFile') return { path: '' };
+    if (name === 'learnDay') return makeDay();
+    return {};
+  });
+  await B.ready;
+  await B.openLearn('day', '2026-12-25');
+  assert.equal(document.activeElement, el('#rmain'));
+  const html = readFileSync(new URL('./ui/reader.html', import.meta.url), 'utf8');
+  assert.match(html, /<main id="rmain" tabindex="-1">/);
+});
+
+test('going Back or Forward into a day moves focus into #rmain so PageDown and Space scroll', async () => {
+  const day = makeDay({ day: '2026-12-20' });
+  const run = async (direction: 'back' | 'forward') => {
+    const { B, el, back, fwd, document } = loadReader(async (name, input) => {
+      if (name === 'files') return { files: [GUIDE_DOC] };
+      if (name === 'currentView') return null;
+      if (name === 'currentFile') return { path: '' };
+      if (name === 'file') return input.path === GUIDE_DOC.path ? GUIDE_DOC : undefined;
+      if (name === 'learnDay') return day;
+      return {};
+    });
+    await B.ready;
+    if (direction === 'back') {
+      await B.openLearn('day', day.day);
+      await B.openFile(GUIDE_DOC.path);
+      document.activeElement = back;
+      assert.equal(await B.goBack(), true);
+    } else {
+      await B.openFile(GUIDE_DOC.path);
+      await B.openLearn('day', day.day);
+      assert.equal(await B.goBack(), true);
+      document.activeElement = fwd;
+      assert.equal(await B.goForward(), true);
+    }
+    assert.ok(el('#rlabel').textContent.includes('20/12/2026'));
+    assert.equal(document.activeElement, el('#rmain'));
+  };
+  await run('back');
+  await run('forward');
+});
+
+test('Theo file day rows keep the date once in the day heading instead of repeating it per row', async () => {
+  const { B } = loadReader();
+  await B.ready;
+  const line = { ...makeDay().lines[0], day: '2026-12-25', number: 1, title: 'Alpha rule', decision: { status: 'accepted' } };
+  const html = B.learnFileHtml({
+    target: 'me.md',
+    total: 1,
+    offset: 0,
+    limit: 10,
+    statusCounts: { all: 1, accepted: 1, rejected: 0, waiting: 0 },
+    lines: [line],
+    history: [],
+    historyHasMore: false,
+    hasMore: false,
+  }, { expanded: new Set(), busy: false, status: 'accepted', q: '' });
+  const start = html.indexOf('<div id="lq-results">');
+  const end = html.indexOf('<section class="hist"');
+  assert.ok(start >= 0 && end > start);
+  const results = html.slice(start, end);
+  assert.ok(results.includes('<div class="day-grp num">25/12/2026</div>'), 'day heading keeps the date');
+  assert.equal((results.match(/25\/12\/2026/g) || []).length, 1, 'rows under the day heading drop the repeated date');
+});
+
+test('Lịch sử git commit buttons draw a visible focus outline inside the overflow-hidden row', () => {
+  const themeCss = readFileSync(new URL('./ui/theme.css', import.meta.url), 'utf8');
+  const readerCss = readFileSync(new URL('./ui/reader.css', import.meta.url), 'utf8');
+  const item = /\.hist-item\{([^}]*)\}/.exec(readerCss);
+  assert.ok(item && /overflow:hidden/.test(item[1]), '.hist-item clips its overflow');
+  const weight = (s: string) => (s.match(/\.[\w-]+|\[[^\]]+\]|:[\w-]+/g) || []).length;
+  let winner: { weight: number; order: number; offset: string } | null = null;
+  let order = 0;
+  for (const css of [themeCss, readerCss]) {
+    for (const m of css.replace(/\/\*[\s\S]*?\*\//g, '').matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
+      order += 1;
+      for (const selector of m[1].split(',').map(s => s.trim())) {
+        if (!selector.includes(':focus-visible')) continue;
+        const base = selector.replace(/:focus-visible/g, '').trim();
+        const last = base.split(/\s+/).pop() || '';
+        if (base !== '' && last !== '.hist-btn') continue;
+        const decls: Record<string, string> = {};
+        for (const part of m[2].split(';')) {
+          const i = part.indexOf(':');
+          if (i > 0) decls[part.slice(0, i).trim()] = part.slice(i + 1).trim();
+        }
+        const offset = decls['outline-offset'];
+        if (offset === undefined) continue;
+        const w = weight(selector);
+        if (!winner || w > winner.weight || (w === winner.weight && order > winner.order)) winner = { weight: w, order, offset };
+      }
+    }
+  }
+  assert.ok(winner, 'a focus-visible outline-offset rule applies to .hist-btn');
+  assert.ok(parseFloat(winner.offset) <= 0, `.hist-btn focus outline offset ${winner.offset} must stay inside the clipped row`);
 });
 
 test('Làm theo gợi ý sends only the proposal numbers shown on the page', async () => {
@@ -1308,7 +1698,7 @@ test('Xem thêm names the next page month and row count, and opens that month on
     hasMore: false,
     ...extra,
   });
-  const { B, el, listeners, calls } = loadReader(async (name, input) => {
+  const { B, el, listeners, calls, document } = loadReader(async (name, input) => {
     if (name === 'files') return { files: [] };
     if (name === 'currentView') return null;
     if (name === 'currentFile') return { path: '' };
@@ -1319,6 +1709,7 @@ test('Xem thêm names the next page month and row count, and opens that month on
     }
     return {};
   });
+  focusableMain(el, document);
   await B.ready;
   await B.openLearn('file', 'me.md');
   let html = el('#rmain').innerHTML;
@@ -1334,6 +1725,10 @@ test('Xem thêm names the next page month and row count, and opens that month on
   html = el('#rmain').innerHTML;
   assert.ok(html.includes('Nov one'));
   assert.ok(html.includes('Nov two'));
+  assert.equal(html.includes('data-learn-more='), false);
+  const active = /** @type {any} */ (document.activeElement);
+  assert.notEqual(active, el('#rmain'), 'focus does not fall back to the top of the reader');
+  assert.equal(active.dataset.learnToggle, '2026-11-28#3', 'focus lands on the first newly revealed row');
 
   const mixed = B.learnFileResultsHtml(page(0, [decOne, decTwo], { hasMore: true, nextMonth: null }), { expanded: new Set(), busy: false, q: '' });
   assert.equal(mixed.includes('trong tháng'), false);
@@ -1471,7 +1866,7 @@ test('file view git history rows collapse, show badges and stats, expand diff, a
     removed: 0,
     lines: [{ sign: '+', text: `- line ${i}` }],
   }));
-  const { B, el, listeners, calls, flushTimers } = loadReader(async (name, input) => {
+  const { B, el, listeners, calls, flushTimers, document } = loadReader(async (name, input) => {
     if (name === 'files') return { files: [] };
     if (name === 'currentView') return null;
     if (name === 'currentFile') return { path: '' };
@@ -1493,6 +1888,7 @@ test('file view git history rows collapse, show badges and stats, expand diff, a
     }
     return {};
   });
+  focusableMain(el, document);
   await B.ready;
   await B.openLearn('file', 'me.md');
   let html = el('#rmain').innerHTML;
@@ -1531,6 +1927,9 @@ test('file view git history rows collapse, show badges and stats, expand diff, a
   assert.equal(countButtons(html, 'data-learn-commit='), 12);
   assert.ok(html.includes('Visible line'));
   assert.equal(html.includes('Xem thêm commit'), false);
+  const active = /** @type {any} */ (document.activeElement);
+  assert.notEqual(active, el('#rmain'), 'focus does not fall back to the top of the reader');
+  assert.equal(active.dataset.learnCommit, 'sha10', 'focus lands on the first newly revealed commit');
 });
 
 test('stale pagination responses do not overwrite navigated or refiltered file views', async () => {

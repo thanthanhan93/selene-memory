@@ -11,6 +11,10 @@
 .nv.lr-day,.nv.lr-file{display:block;width:100%;padding:6px 9px;border-radius:7px;text-align:left;margin-bottom:2px}
 .nv.lr-day:hover,.nv.lr-file:hover{background:var(--hov)}
 .nv.lr-day[aria-current=true],.nv.lr-file[aria-current=true]{background:var(--sel)}
+.nv.lr-day[aria-current=true] .lr-meta,.nv.lr-file[aria-current=true] .num{color:var(--fg)}
+.nv.lr-day[aria-current=true] .rstat.ok,.nv.lr-day[aria-current=true] .d1-acc{color:color-mix(in srgb,var(--green) 72%,var(--fg))}
+.nv.lr-day[aria-current=true] .rstat.wait{color:color-mix(in srgb,var(--amb) 72%,var(--fg))}
+.nv.lr-day[aria-current=true] .rstat.err{color:color-mix(in srgb,var(--red) 72%,var(--fg))}
 .nv.lr-day b,.nv.lr-file b{display:flex;align-items:center;gap:8px;font-size:13.5px;font-weight:500;min-width:0}
 .nv.lr-day[aria-current=true] b,.nv.lr-file[aria-current=true] b{font-weight:650}
 .nv.lr-file .num{font-size:12px;font-weight:500;color:var(--soft);white-space:nowrap}

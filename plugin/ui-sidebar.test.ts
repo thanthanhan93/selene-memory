@@ -36,8 +36,10 @@ interface UiEl {
 
 function makeDom() {
   const els = new Map<string, UiEl>();
+  const active: { current: any } = { current: null };
+  const body = { id: 'body', dataset: {}, innerHTML: '', focus() { active.current = body; } };
   const el = (id: string): UiEl => {
-    if (!els.has(id)) els.set(id, { id, innerHTML: '', value: '', textContent: '', hidden: false, scrollTop: 0, scrollLeft: 0, dataset: {}, classList: { add() {}, remove() {}, toggle() {} }, setAttribute() {}, addEventListener() {}, focus() {}, querySelector: () => null });
+    if (!els.has(id)) els.set(id, { id, innerHTML: '', value: '', textContent: '', hidden: false, scrollTop: 0, scrollLeft: 0, dataset: {}, classList: { add() {}, remove() {}, toggle() {} }, setAttribute() {}, addEventListener() {}, focus() { active.current = this; }, querySelector: () => null });
     return els.get(id)!;
   };
   const listenerMap = new Map<string, FakeListener[]>();
@@ -48,15 +50,119 @@ function makeDom() {
       listenerMap.get(type)?.push(fn);
     },
   };
+  active.current = body;
   const document = {
     title: '',
-    activeElement: null,
+    body,
+    get activeElement() { return active.current; },
+    set activeElement(v) { active.current = v; },
     documentElement: { dataset: {} as Record<string, string>, toggleAttribute() {} },
     querySelector: (s: string) => (s.startsWith('#') ? el(s) : null),
     querySelectorAll: () => [],
     addEventListener: (type: string, fn: FakeListener) => { listeners.add(type, fn); },
   };
   return { document, el, listeners };
+}
+
+interface ListChild {
+  tag: string;
+  id: string;
+  dataset: Record<string, string>;
+  attrs: Record<string, string>;
+  focus(): void;
+  closest(selector: string): ListChild | null;
+  matches(selector?: string): boolean;
+}
+
+function childMatches(sel: string, child: ListChild): boolean {
+  const matchesOne = (one: string): boolean => {
+    const parts = one.trim().split(/\s+/);
+    let rest = parts[parts.length - 1] ?? '';
+    if (!rest) return false;
+    const classes = (child.attrs.class || '').split(/\s+/);
+    const tag = /^([a-zA-Z][\w-]*)/.exec(rest);
+    if (tag) {
+      if (tag[1].toLowerCase() !== child.tag) return false;
+      rest = rest.slice(tag[0].length);
+    }
+    while (rest.length) {
+      const id = /^#([\w-]+)/.exec(rest);
+      if (id) {
+        if (child.id !== id[1]) return false;
+        rest = rest.slice(id[0].length);
+        continue;
+      }
+      const cls = /^\.([\w-]+)/.exec(rest);
+      if (cls) {
+        if (!classes.includes(cls[1])) return false;
+        rest = rest.slice(cls[0].length);
+        continue;
+      }
+      const attr = /^\[([\w-]+)(?:="([^"]*)")?\]/.exec(rest);
+      if (attr) {
+        if (attr[2] === undefined) { if (!(attr[1] in child.attrs)) return false; }
+        else if (child.attrs[attr[1]] !== attr[2]) return false;
+        rest = rest.slice(attr[0].length);
+        continue;
+      }
+      return false;
+    }
+    return true;
+  };
+  return sel.split(',').some(matchesOne);
+}
+
+function listChildren(html: string, setActive: (child: ListChild) => void): ListChild[] {
+  const out: ListChild[] = [];
+  for (const m of html.matchAll(/<([a-zA-Z][\w-]*)\b([^>]*)>/g)) {
+    const attrs: Record<string, string> = {};
+    for (const a of m[2].matchAll(/([\w-]+)(?:="([^"]*)")?/g)) attrs[a[1]] = a[2] ?? '';
+    if (!Object.keys(attrs).length) continue;
+    const dataset: Record<string, string> = {};
+    for (const [k, v] of Object.entries(attrs)) {
+      if (k.startsWith('data-')) dataset[k.slice(5).replace(/-([a-z])/g, (_, ch: string) => ch.toUpperCase())] = v;
+    }
+    const child: ListChild = {
+      tag: m[1].toLowerCase(),
+      id: attrs.id || '',
+      dataset,
+      attrs,
+      focus() { setActive(child); },
+      closest(sel: string) { return childMatches(sel, child) ? child : null; },
+      matches(sel?: string) { return childMatches(sel ?? '', child); },
+    };
+    out.push(child);
+  }
+  return out;
+}
+
+function focusableList(el: (id: string) => UiEl, document: any) {
+  let html = '';
+  let cache: ListChild[] = [];
+  const list = el('#slist') as any;
+  let value = list.innerHTML;
+  Object.defineProperty(list, 'innerHTML', {
+    get() { return value; },
+    set(v: string) {
+      value = String(v);
+      if (document.activeElement !== list) document.activeElement = document.body;
+    },
+    configurable: true,
+  });
+  const parse = (): ListChild[] => {
+    if (list.innerHTML !== html) {
+      html = list.innerHTML;
+      cache = listChildren(html, child => { document.activeElement = child; });
+    }
+    return cache;
+  };
+  list.querySelector = (sel: string) => parse().find(c => childMatches(sel, c)) ?? null;
+  list.querySelectorAll = (sel: string) => parse().filter(c => childMatches(sel, c));
+  document.querySelectorAll = (sel: string) => (sel.includes('#slist') ? list.querySelectorAll(sel) : []);
+  return {
+    find: (sel: string): ListChild | null => parse().find(c => childMatches(sel, c)) ?? null,
+    all: (): ListChild[] => parse(),
+  };
 }
 
 function loadSidebar(files: Array<Record<string, unknown>> = [], requestImpl?: RequestImpl, storage: Record<string, unknown> = {}) {
@@ -1027,6 +1133,65 @@ test('sidebar clears old search results immediately when switching group while t
   await new Promise(r => setImmediate(r));
   assert.equal(el('#slist').innerHTML.includes('data-learn-num="1"'), false, 'stale result stays cleared when new search fails');
   assert.match(el('#err').textContent, /search unavailable/);
+});
+
+test('sidebar Enter on a Học day row and a background refresh keep focus on that row so arrow keys keep moving', async () => {
+  const day = (d: string) => ({ day: d, kind: 'learn', count: 1, waiting: 0, failed: 0, accepted: 1, rejected: 0, state: 'done' });
+  const learnDays = {
+    unchanged: false,
+    rev: 'l1',
+    pollMs: 60000,
+    totalWaiting: 0,
+    neverRun: false,
+    days: [day('2026-12-25'), day('2026-12-24'), day('2026-12-23')],
+    files: [],
+  };
+  const { B, document, el, listeners } = loadSidebar([], async (name) => {
+    if (name === 'files') return { rev: '1', pollMs: 60000, files: [] };
+    if (name === 'learnDays') return learnDays;
+    if (name === 'openLearn') return {};
+    return { results: [], total: 0 };
+  });
+  await B.ready;
+  B.setTab('learn');
+  const list = focusableList(el, document);
+
+  const row = list.find('[data-learn-day="2026-12-25"]');
+  assert.ok(row, 'day row rendered');
+  row.focus();
+  assert.equal(document.activeElement, row);
+
+  const click = listeners.get('click')[0] as (e: any) => void;
+  click({ target: { closest: () => row } });
+  assert.equal((document.activeElement as any)?.dataset.learnDay, '2026-12-25', 'Enter on the day row keeps focus on that row');
+
+  B.setLearnData({ ...learnDays, days: [...learnDays.days] });
+  assert.equal((document.activeElement as any)?.dataset.learnDay, '2026-12-25', 'a background refresh keeps focus on the active row');
+
+  const keydown = listeners.get('keydown')[0] as (e: any) => void;
+  keydown({ key: 'ArrowDown', target: document.activeElement, preventDefault() {} });
+  assert.equal((document.activeElement as any)?.dataset.learnDay, '2026-12-24', 'ArrowDown moves from the preserved row');
+
+  const fileDays = {
+    ...learnDays,
+    files: [
+      { target: 'groups/alpha/guide.md', kind: 'guide', count: 2, waiting: 0, unapproved: 0 },
+      { target: 'groups/beta/howto/deploy.md', kind: 'howto', count: 1, waiting: 0, unapproved: 0 },
+    ],
+  };
+  B.setLearnData(fileDays);
+  click({ target: { closest: () => ({ dataset: { lmode: 'files' }, matches: () => false }) } });
+  const fileRow = list.find('[data-learn-file="groups/alpha/guide.md"]');
+  assert.ok(fileRow, 'Theo file row rendered');
+  fileRow.focus();
+  click({ target: { closest: () => fileRow } });
+  assert.equal((document.activeElement as any)?.dataset.learnFile, 'groups/alpha/guide.md', 'Enter on a Theo file row keeps focus on that row');
+
+  const groupToggle = list.find('[data-ltw="lg:beta"]');
+  assert.ok(groupToggle, 'Theo file group toggle rendered');
+  groupToggle.focus();
+  click({ target: { closest: () => groupToggle } });
+  assert.equal((document.activeElement as any)?.dataset.ltw, 'lg:beta', 'Enter on a group toggle keeps focus on that toggle');
 });
 
 test('sidebar still renders fetched Bank files and restores scroll when learnDays fails on startup', async () => {
