@@ -27,6 +27,7 @@
   let loadedStatus = /** @type {import('../protocol.ts').LearnFileStatus} */ ('accepted');
   let loadedQ = '';
   let fileReq = 0;
+  let fileOffset = 0;
   let fileLoading = false;
   let fileOpening = false;
   let learnBusy = false;
@@ -429,6 +430,7 @@
       if (id !== reqId) return false;
       current = f;
       currentLearn = null;
+      fileOffset = 0;
       tocJumpId = '';
       tocFocusReturn = false;
       pushEntry(path, push);
@@ -455,6 +457,9 @@
       return false;
     }
   }
+
+  /** @param {import('../protocol.ts').LearnFileResponse | null | undefined} data */
+  const fileLinesCount = data => (data && Array.isArray(data.lines) ? data.lines.length : 0);
 
   /** @param {import('../protocol.ts').LearnFileResponse} data */
   function newestMonthsOf(data) {
@@ -516,6 +521,7 @@
         loadedStatus = reqStatus;
         loadedQ = reqQ;
         openMonths = newestMonthsOf(/** @type {import('../protocol.ts').LearnFileResponse} */ (data));
+        fileOffset = fileLinesCount(/** @type {import('../protocol.ts').LearnFileResponse} */ (data));
       }
       pushEntry(entry, push);
       B.clearFail();
@@ -747,6 +753,7 @@
         fileQ = loadedQ;
       } else if (next) {
         currentLearn.data = next;
+        fileOffset = fileLinesCount(next);
         openMonths = newestMonthsOf(next);
         loadedStatus = ctx.status;
         loadedQ = ctx.q;
@@ -777,7 +784,7 @@
     const keepScroll = ($('#rmain') && $('#rmain').scrollTop) || 0;
     try {
       const curData = currentLearn.data || {};
-      const offset = Array.isArray(curData.lines) ? curData.lines.length : 0;
+      const offset = fileOffset;
       const curHistory = Array.isArray(curData.history) ? curData.history : [];
       const gitLimit = Math.min(100, Math.max(GIT_LIMIT, curHistory.length));
       const next = /** @type {import('../protocol.ts').LearnFileResponse} */ (await B.request('learnFile', {
@@ -790,14 +797,24 @@
         gitLimit,
       }));
       if (!sameFileQuery(ctx, target) || !matchesLoadedQuery(ctx)) return;
+      const curLines = /** @type {import('../protocol.ts').LearnLine[]} */ (Array.isArray(curData.lines) ? curData.lines : []);
+      const seenRows = new Set(curLines.map(p => `${p.day}#${p.number}`));
+      const appended = [];
+      for (const p of next.lines || []) {
+        const key = `${p.day}#${p.number}`;
+        if (seenRows.has(key)) continue;
+        seenRows.add(key);
+        appended.push(p);
+      }
+      fileOffset = offset + fileLinesCount(next);
       currentLearn.data = {
         ...curData,
         ...next,
-        lines: [...(curData.lines || []), ...(next.lines || [])],
+        lines: [...curLines, ...appended],
         history: curHistory.length ? curHistory : (next.history || []),
         historyHasMore: curHistory.length ? !!curData.historyHasMore : !!next.historyHasMore,
       };
-      for (const p of next.lines || []) {
+      for (const p of appended) {
         const month = B.learnMonthOf(p && p.day);
         if (month) openMonths.add(month);
       }

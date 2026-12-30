@@ -1343,7 +1343,7 @@ test('Xem thêm does not repeat a row returned again after proposals changed bet
   const r1 = row(1, 'Row one');
   const r2 = row(2, 'Row two');
   const r3 = row(3, 'Row three');
-  const page = (offset: number, lines: unknown[], extra: Record<string, unknown>) => ({
+  const page = (offset: number, lines: unknown[], extra: Record<string, unknown> = {}) => ({
     target: 'me.md',
     total: 4,
     offset,
