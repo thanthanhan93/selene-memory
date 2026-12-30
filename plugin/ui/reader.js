@@ -968,6 +968,7 @@
         if (typeof payload.id === 'string' && payload.id) seenId = payload.id;
         if (payload.notifyOnly === true) return;
         const num = typeof payload.number === 'number' && payload.number > 0 ? payload.number : undefined;
+        if (payload.mode === 'file' && currentLearn && currentLearn.mode === 'file' && currentLearn.key === payload.key && num === undefined) return;
         B.openLearn(payload.mode, payload.key, num !== undefined ? { number: num } : {});
       }
     });

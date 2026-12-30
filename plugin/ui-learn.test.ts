@@ -2,6 +2,8 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
+import { fakeOrca } from './testkit.ts';
+import activate, { deactivate } from './worker.ts';
 
 type JsonObject = Record<string, unknown>;
 type RequestImpl = (name: string, input: JsonObject) => unknown;
@@ -547,6 +549,122 @@ test('bank.learn for the already-open day reloads it, a notifyOnly echo does not
   await settle();
   assert.equal(loads(), beforeJump + 1);
   assert.ok(el('#rmain').innerHTML.includes('data-learn-key="2026-12-25#2"'));
+});
+
+test('bank.learn for the already-open file does not reload it or reset its file status and search', async () => {
+  const acceptedLine = { ...makeDay().lines[0], day: '2026-12-27', number: 1, title: 'Accepted needle', decision: { status: 'accepted' } };
+  const rejectedLine = { ...makeDay().lines[1], day: '2026-12-27', number: 2, title: 'Rejected needle', decision: { status: 'rejected' } };
+  const all = [acceptedLine, rejectedLine];
+  const { B, el, listeners, pluginListeners, calls, flushTimers } = loadReader(async (name, input) => {
+    if (name === 'files') return { files: [] };
+    if (name === 'currentView') return null;
+    if (name === 'currentFile') return { path: '' };
+    if (name === 'learnFile') {
+      const status = typeof input.status === 'string' ? input.status : 'all';
+      const q = typeof input.q === 'string' ? input.q.toLowerCase() : '';
+      const queryMatched = all.filter(p => !q || p.title.toLowerCase().includes(q));
+      const filtered = status === 'all' ? queryMatched : queryMatched.filter(p => p.decision.status === status);
+      return {
+        target: 'me.md',
+        total: filtered.length,
+        offset: 0,
+        limit: Number(input.limit) || 10,
+        statusCounts: {
+          all: queryMatched.length,
+          accepted: queryMatched.filter(p => p.decision.status === 'accepted').length,
+          rejected: queryMatched.filter(p => p.decision.status === 'rejected').length,
+          waiting: 0,
+        },
+        lines: filtered,
+        history: [],
+        historyHasMore: false,
+        hasMore: false,
+      };
+    }
+    return {};
+  });
+  await B.ready;
+  await B.openLearn('file', 'me.md');
+  const settle = async () => { for (let i = 0; i < 4; i++) await new Promise(r => setImmediate(r)); };
+  const fileLoads = () => calls.filter(c => c.name === 'learnFile').length;
+
+  fireClick(listeners, { target: { closest: () => ({ dataset: { learnStatus: 'rejected' }, matches: () => false }) } });
+  await settle();
+  listeners.get('input').at(-1)!({ target: { id: 'lq', value: 'needle', selectionStart: 6 } });
+  flushTimers();
+  await settle();
+  const before = fileLoads();
+  assert.ok(el('#rmain').innerHTML.includes('Rejected needle'));
+  assert.equal(el('#rmain').innerHTML.includes('Accepted needle'), false);
+
+  pluginListeners.get('bank.learn')!({ mode: 'file', key: 'me.md', id: 'ev-file' });
+  await settle();
+  assert.equal(fileLoads(), before);
+  const html = el('#rmain').innerHTML;
+  assert.ok(html.includes('data-learn-status="rejected" aria-pressed="true"'));
+  assert.ok(html.includes('value="needle"'));
+  assert.ok(html.includes('Rejected needle'));
+});
+
+test('a sidebar click on the open day reloads it through the worker, while the reader sync echo reloads nothing', async () => {
+  const f = fakeOrca();
+  let currentDay = makeDay({ count: 1, waiting: 1, recommendedCount: 1, lines: [makeDay().lines[0]] });
+  const reader = loadReader(async (name, input) => {
+    if (name === 'files') return { files: [] };
+    if (name === 'currentView') return null;
+    if (name === 'currentFile') return { path: '' };
+    if (name === 'learnDay') return currentDay;
+    if (name === 'learnFile') return { target: 'me.md', total: 0, offset: 0, limit: 10, statusCounts: { all: 0, accepted: 0, rejected: 0, waiting: 0 }, lines: [], history: [], historyHasMore: false, hasMore: false };
+    if (name === 'openLearn') return f.handlers.openLearn(input);
+    return {};
+  });
+  const sidebar = loadSidebar(async (name, input) => {
+    if (name === 'files') return { rev: '1', pollMs: 60000, files: [] };
+    if (name === 'learnDays') return { unchanged: false, rev: 'l1', pollMs: 60000, totalWaiting: 1, neverRun: false, days: [{ day: '2026-12-25', count: 1, waiting: 1, state: 'waiting' }], files: [] };
+    if (name === 'openLearn') return f.handlers.openLearn(input);
+    return {};
+  });
+  const posts: Array<{ event: string; payload: JsonObject }> = [];
+  activate(f.orca);
+  f.orca.panels.post = (event, payload) => {
+    const obj = payload as JsonObject;
+    posts.push({ event, payload: obj });
+    reader.pluginListeners.get(event)?.(obj);
+    sidebar.pluginListeners.get(event)?.(obj);
+  };
+  const settle = async (n = 6) => { for (let i = 0; i < n; i++) await new Promise(r => setImmediate(r)); };
+  const waitFor = async (predicate: () => boolean) => {
+    for (let i = 0; i < 200; i++) {
+      if (predicate()) { await settle(); return; }
+      await new Promise(r => setImmediate(r));
+    }
+    assert.fail('condition not reached');
+  };
+  try {
+    await Promise.all([reader.B.ready, sidebar.B.ready]);
+    await reader.B.openLearn('day', '2026-12-25');
+    const loads = () => reader.calls.filter(c => c.name === 'learnDay').length;
+    assert.equal(loads(), 1);
+
+    sidebar.B.setTab('learn');
+    currentDay = makeDay();
+    fireClick(sidebar.listeners, { target: { closest: () => ({ dataset: { learnDay: '2026-12-25' } }) } });
+    await waitFor(() => posts.length === 1 && loads() === 2);
+    assert.equal(posts[0].event, 'bank.learn');
+    assert.equal(posts[0].payload.mode, 'day');
+    assert.equal(posts[0].payload.key, '2026-12-25');
+    assert.equal(posts[0].payload.notifyOnly, undefined);
+    assert.ok(reader.el('#rmain').innerHTML.includes('Bỏ bước cũ'));
+    assert.equal(loads(), 2);
+
+    await reader.B.openLearn('file', 'me.md');
+    fireClick(reader.listeners, { target: { closest: () => ({ dataset: { learnOpenDay: '2026-12-25' }, matches: () => false }) } });
+    await waitFor(() => posts.length === 2 && posts[1].payload.notifyOnly === true);
+    assert.equal(posts[1].event, 'bank.learn');
+    assert.equal(loads(), 3);
+  } finally {
+    deactivate();
+  }
 });
 
 test('day view groups headings with Chung cho mọi repo last and keeps stored numbers', async () => {
