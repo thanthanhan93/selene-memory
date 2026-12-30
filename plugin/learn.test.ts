@@ -1294,6 +1294,38 @@ test('undo of a duplicate edit without accept history fails when a written line 
   assert.equal(readFileSync(join(bank, 'me.md'), 'utf8'), '# Me\nNew\nReworded\n');
 });
 
+test('undo of a base-version accepted group-scoped case pair removes both written lines', () => {
+  put('groups/alpha/guide.md', '# Alpha\n- Use API\n- Use api\n');
+  writeProposalDay('2026-05-15', [{
+    op: 'add',
+    decision: { status: 'accepted' },
+    writtenDeduped: true,
+    targets: [
+      { group: 'alpha', target: 'groups/alpha/guide.md', text: '- Use API' },
+      { group: 'beta', target: 'groups/alpha/guide.md', text: '- Use api' },
+    ],
+  }]);
+  const res = applyDecisionsBatch('2026-05-15', { numbers: [1], status: 'rejected' }, { bank });
+  assert.equal(res.ok, true);
+  assert.equal(readFileSync(join(bank, 'groups/alpha/guide.md'), 'utf8'), '# Alpha\n');
+});
+
+test('undo of a base-version accepted me-only case pair still removes the folded line', () => {
+  put('me.md', '# Me\n## Newly learned\n- Use API\n');
+  writeProposalDay('2026-05-16', [{
+    op: 'add',
+    decision: { status: 'accepted' },
+    writtenDeduped: true,
+    targets: [
+      { group: 'alpha', target: 'me.md', text: '- Use API' },
+      { group: 'beta', target: 'me.md', text: '- Use api' },
+    ],
+  }]);
+  const res = applyDecisionsBatch('2026-05-16', { numbers: [1], status: 'rejected' }, { bank });
+  assert.equal(res.ok, true);
+  assert.equal(readFileSync(join(bank, 'me.md'), 'utf8'), '# Me\n');
+});
+
 test('undo of a duplicate edit still fails on a partial change when the re-accept wrote nothing', () => {
   initGit(bank);
   put('me.md', '# Me\n');
