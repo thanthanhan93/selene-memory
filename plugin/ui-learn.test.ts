@@ -480,6 +480,39 @@ test('reader preserves scrollTop after Nhận, Bỏ, and Làm theo gợi ý', as
   await fireBtn({ learnRecs: '2026-12-25' });
 });
 
+test('Làm theo gợi ý sends only the proposal numbers shown on the page', async () => {
+  const base = makeDay().lines[0];
+  const day = makeDay({
+    count: 4,
+    waiting: 3,
+    recommendedCount: 2,
+    lines: [
+      { ...base, number: 1 },
+      { ...base, number: 2, recommendation: null },
+      { ...base, number: 3, recommendation: 'reject' },
+      { ...base, number: 4, decision: { status: 'accepted' } },
+    ],
+  });
+  const { B, listeners, calls } = loadReader(async (name, input) => {
+    if (name === 'files') return { files: [] };
+    if (name === 'currentView') return null;
+    if (name === 'currentFile') return { path: '' };
+    if (name === 'learnDay') return day;
+    if (name === 'learnApplyRecs') return { ok: true, day: input.day, applied: [1, 3], skipped: 0, errors: [] };
+    return {};
+  });
+  await B.ready;
+  await B.openLearn('day', day.day);
+
+  calls.length = 0;
+  fireClick(listeners, { target: { closest: () => ({ dataset: { learnRecs: day.day }, matches: () => false }) } });
+  await new Promise(r => setImmediate(r));
+  await new Promise(r => setImmediate(r));
+  const apply = calls.find(c => c.name === 'learnApplyRecs');
+  assert.ok(apply);
+  assert.deepEqual(apply.input, { day: day.day, numbers: [1, 3] });
+});
+
 test('day view groups headings with Chung cho mọi repo last and keeps stored numbers', async () => {
   const { B } = loadReader();
   await B.ready;
