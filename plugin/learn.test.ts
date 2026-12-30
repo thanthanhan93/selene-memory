@@ -953,7 +953,7 @@ test('learnDay edits dedupe adds by normalized text and shared undo reverts once
   assert.equal(readFileSync(join(bank, 'me.md'), 'utf8'), before);
 });
 
-test('learnDay edits keep dash-differentiated edits distinct and undo restores both', async () => {
+test('learnDay edits treat bullet and plain spellings as one edit of the first matching line', async () => {
   put('me.md', '# Me\n- Old\nOld\n');
   writeProposalDay('2026-04-23', [{
     op: 'edit',
@@ -967,10 +967,10 @@ test('learnDay edits keep dash-differentiated edits distinct and undo restores b
   const before = readFileSync(join(bank, 'me.md'), 'utf8');
   const day = await f.handlers.learnDay({ day: '2026-04-23' });
   assert.equal(day.lines[0].targets.length, 3);
-  assert.deepEqual(day.lines[0].edits.map((e: any) => [e.before, e.text]), [['Old', 'New'], ['- Old', '- New']]);
+  assert.deepEqual(day.lines[0].edits.map((e: any) => [e.before, e.text]), [['Old', 'New']]);
 
   applyDecisionsBatch('2026-04-23', { numbers: [1], status: 'accepted' }, { bank });
-  assert.equal(readFileSync(join(bank, 'me.md'), 'utf8'), '# Me\n- New\nNew\n');
+  assert.equal(readFileSync(join(bank, 'me.md'), 'utf8'), '# Me\n- Old\nNew\n');
 
   applyDecisionsBatch('2026-04-23', { numbers: [1], status: 'rejected' }, { bank });
   assert.equal(readFileSync(join(bank, 'me.md'), 'utf8'), before);
@@ -1262,6 +1262,34 @@ test('accepting a merged case-only edit pair writes once instead of failing line
   const res = applyDecisionsBatch('2026-05-17', { numbers: [1], status: 'accepted' }, { bank });
   assert.equal(res.ok, true);
   assert.equal(readFileSync(join(bank, 'groups/alpha/guide.md'), 'utf8'), '# Alpha\n- Use API\n');
+});
+
+test('bullet and plain variants of one edit are one edit on the card and the writer', async () => {
+  const day = '2026-05-22';
+  const guide = 'groups/alpha/guide.md';
+  const extra = 'groups/beta/guide.md';
+  const start0 = { [guide]: '# Alpha\n- Old line\n', [extra]: '# Beta\n- Old line\n', 'me.md': '# Me\n- Old line\n' };
+  for (const [path, content] of Object.entries(start0)) put(path, content);
+  const variants = (op: string, target: string, group: string, [before, text]: string[], [before2, text2]: string[]) => [
+    { op, group, target, before, text },
+    { op, group: 'gamma', target, before: before2, text: text2 },
+  ];
+  recordProposalsWithRefs(day, [
+    ...variants('edit', guide, 'alpha', ['- Old line', '- Use API'], ['Old line', 'Use api']),
+    ...variants('edit', extra, 'beta', ['- Old line', '- Use API'], ['Old line', 'Use API']),
+    ...variants('edit', 'me.md', 'alpha', ['- Old line', '- Use API'], ['Old line', 'Use api']),
+  ], { bank });
+  const f = start();
+  const card = await f.handlers.learnDay({ day });
+  assert.deepEqual(card.lines.map((l: LearnLine) => [l.targets.length, l.edits?.length]), [[2, 1], [2, 1], [2, 1]]);
+
+  const read = () => Object.fromEntries(Object.keys(start0).map(path => [path, readFileSync(join(bank, path), 'utf8')]));
+  const accepted = applyDecisionsBatch(day, { numbers: [1, 2, 3], status: 'accepted' }, { bank });
+  assert.deepEqual(accepted.results.map(r => r.message), [undefined, undefined, undefined]);
+  assert.deepEqual(read(), { [guide]: '# Alpha\n- Use API\n', [extra]: '# Beta\n- Use API\n', 'me.md': '# Me\n- Use API\n' });
+
+  assert.equal(applyDecisionsBatch(day, { numbers: [1, 2, 3], status: 'rejected' }, { bank }).ok, true);
+  assert.deepEqual(read(), start0);
 });
 
 test('case-only delete variants share one edit on the card and the writer', async () => {

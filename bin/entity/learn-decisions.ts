@@ -195,7 +195,7 @@ function editKey(op: unknown, entry: Record<string, any>, foldCase: boolean) {
   if (op === 'edit') {
     const before = matchNeedle(entryBefore(entry));
     const after = entryText(entry);
-    return `edit\0${target}\0${foldCase ? foldLine(before) : before}\0${foldCase ? foldLine(after) : after}`;
+    return `edit\0${target}\0${foldCase ? foldLine(stripDash(before)) : before}\0${foldCase ? foldLine(stripDash(after)) : after}`;
   }
   if (op === 'delete') {
     const line = matchNeedle(deleteLineText(entry));
@@ -213,7 +213,7 @@ function collapseKeys(op: unknown, entries: Array<Record<string, any>>, foldCase
   return [...byKey.values()];
 }
 
-function collapseCaseVariants(op: unknown, entries: Array<Record<string, any>>) {
+function collapseVariants(op: unknown, entries: Array<Record<string, any>>) {
   const firstExact = new Map<string, string>();
   const kept: Array<Record<string, any>> = [];
   for (const entry of entries) {
@@ -247,7 +247,7 @@ export function proposalEdits(proposal: Record<string, any>, writer: ProposalEdi
     return everyEntryWritten ? entries : collapseKeys(op, entries, writer === 'base' && op === 'add' && meOnly);
   }
   if (op === 'add' || meOnly) return collapseKeys(op, entries, true);
-  return collapseCaseVariants(op, entries);
+  return collapseVariants(op, entries);
 }
 
 function applyOp(op: string, entry: Record<string, any>, content: string, info: { target: string; kind: string }): { content: string; changed: boolean; alreadyApplied: boolean } {
