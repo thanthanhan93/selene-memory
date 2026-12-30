@@ -125,10 +125,15 @@
     }).join('')}</div>`;
   }
 
+  /** @param {import('../protocol.ts').LearnLine} p @returns {import('../protocol.ts').LearnTarget[]} */
+  function renderedTargets(p) {
+    const targets = Array.isArray(p.targets) ? p.targets : [];
+    return Array.isArray(p.edits) ? p.edits : targets;
+  }
+
   /** @param {import('../protocol.ts').LearnLine} p */
   function kvHtml(p) {
     const words = ownerWordsOf(p);
-    const targets = Array.isArray(p.targets) ? p.targets : [];
     const meOnly = isMeOnly(p);
     const rows = [];
     if (meOnly) {
@@ -162,8 +167,7 @@
       const refs = Array.isArray(p.missingEvidenceRefs) && p.missingEvidenceRefs.length ? ` (${esc(p.missingEvidenceRefs.join(', '))})` : '';
       rows.push(`<dt>Dữ liệu gốc</dt><dd class="soft">Thiếu dữ liệu gốc cục bộ${refs}</dd>`);
     }
-    const edits = Array.isArray(p.edits) ? p.edits : targets;
-    const shownTargets = meOnly ? edits : targets;
+    const shownTargets = renderedTargets(p);
     if (shownTargets.length) rows.push(`<dt>Ghi vào</dt><dd>${shownTargets.map(t => targetDiffHtml(t, createsOnAccept(p, t))).join('')}</dd>`);
     return rows.length ? `<dl class="kv">${rows.join('')}</dl>` : '';
   }
@@ -238,8 +242,7 @@
   function decidedRowHtml(p, expanded, showDay = false) {
     const status = (p.decision && p.decision.status) || 'waiting';
     const dayPrefix = showDay && p.day ? `<span class="num soft">${esc(dmy(p.day))}</span>` : '';
-    const pTargets = Array.isArray(p.targets) ? p.targets : [];
-    const tCount = isMeOnly(p) ? destinationCount(pTargets) : pTargets.length;
+    const tCount = destinationCount(renderedTargets(p));
     if (showDay && status === 'waiting' && p.day) {
       return `<div class="lr-wrap">`
         + `<button class="lr" data-learn-open-day="${esc(p.day)}" title="Mở ngày ${esc(dmy(p.day))}">`
