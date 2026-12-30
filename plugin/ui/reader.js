@@ -505,7 +505,7 @@
     try {
       const data = /** @type {import('../protocol.ts').LearnDayResponse | import('../protocol.ts').LearnFileResponse} */ (mode === 'day'
         ? await B.request('learnDay', { day: key })
-        : await B.request('learnFile', { target: key, status: reqStatus, q: reqQ, offset: 0, limit: FILE_LIMIT, gitOffset: 0, gitLimit: GIT_LIMIT }));
+        : await B.request('learnFile', { target: key, status: reqStatus, q: reqQ, offset: 0, limit: FILE_LIMIT, nextLimit: MORE_LIMIT, gitOffset: 0, gitLimit: GIT_LIMIT }));
       if (id !== reqId) return false;
       current = null;
       currentLearn = { mode, key, data };
@@ -739,6 +739,7 @@
           q: fileQ,
           offset: 0,
           limit: FILE_LIMIT,
+          nextLimit: MORE_LIMIT,
           gitOffset: 0,
           gitLimit,
         }));
@@ -793,6 +794,7 @@
         q: fileQ,
         offset,
         limit: MORE_LIMIT,
+        nextLimit: MORE_LIMIT,
         gitOffset: 0,
         gitLimit,
       }));
@@ -850,6 +852,7 @@
         q: fileQ,
         offset: 0,
         limit: 1,
+        nextLimit: MORE_LIMIT,
         gitOffset: curHistory.length,
         gitLimit: GIT_LIMIT,
       }));

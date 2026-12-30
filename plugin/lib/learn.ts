@@ -336,6 +336,8 @@ export function learnFile(input: unknown, { bank = BANK }: { bank?: string } = {
   const firstDay = firstProposalDayFromIndex(idx);
   const offset = Math.max(0, Number(a.offset) || 0);
   const limit = Math.min(100, Math.max(1, Number(a.limit) || 20));
+  const rawNextLimit = a.nextLimit === undefined || a.nextLimit === null ? limit : Number(a.nextLimit);
+  const nextLimit = Number.isInteger(rawNextLimit) && rawNextLimit > 0 ? rawNextLimit : limit;
   const status = normalizeFileStatus(a.status);
   const q = typeof a.q === 'string' ? a.q.trim().toLowerCase() : '';
   const gitOffset = Math.max(0, Number(a.gitOffset) || 0);
@@ -353,7 +355,7 @@ export function learnFile(input: unknown, { bank = BANK }: { bank?: string } = {
   const filtered = status === 'all' ? matchingQuery : matchingQuery.filter(p => p.decision?.status === status);
   const total = filtered.length;
   const lines = filtered.slice(offset, offset + limit);
-  const nextMonth = sharedMonth(filtered.slice(offset + limit, offset + 2 * limit));
+  const nextMonth = sharedMonth(filtered.slice(offset + limit, offset + limit + nextLimit));
   const historyPage = fileGitHistoryPage(target, { bank, proposals: allProposals, limit: gitLimit, offset: gitOffset, firstDay });
   return {
     target,

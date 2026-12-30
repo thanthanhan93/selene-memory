@@ -474,6 +474,7 @@ export interface LearnFileRequest {
   q?: string;
   offset?: number;
   limit?: number;
+  nextLimit?: number;
   gitOffset?: number;
   gitLimit?: number;
 }
