@@ -46,21 +46,29 @@
   }
 
   /** @param {import('../protocol.ts').LearnLine} p @param {import('../protocol.ts').LearnTarget} t */
-  function createsOnAccept(p, t) {
+  function newFileState(p, t) {
     const path = t && t.target;
-    return Boolean(p.guidePointer) && typeof path === 'string' && path.split('/').includes('howto');
+    const isNewHowto = Boolean(p.guidePointer) && typeof path === 'string' && path.split('/').includes('howto');
+    if (!isNewHowto) return '';
+    if (t.exists === true) return 'created';
+    const status = (p.decision && p.decision.status) || 'waiting';
+    if (status === 'accepted') return t.exists === false ? 'missing' : 'created';
+    if (status === 'waiting') return 'pending';
+    return 'missing';
   }
 
-  /** @param {import('../protocol.ts').LearnTarget} t @param {boolean} [creates] */
-  function targetDiffHtml(t, creates) {
+  /** @param {import('../protocol.ts').LearnTarget} t @param {string} [newFile] */
+  function targetDiffHtml(t, newFile) {
     /** @type {import('../protocol.ts').LearnDiffLine[]} */
     const diffs = [];
     if (t.before) diffs.push({ sign: '-', text: t.before });
     if (t.text) diffs.push({ sign: '+', text: t.text });
     const label = t.target
-      ? (creates
+      ? (newFile === 'pending'
         ? `<button class="ref num" data-learn-newfile="${esc(t.target)}" title="File mới, tạo khi bấm Nhận">${esc(t.target)}</button>`
-        : `<button class="ref num" data-f="${esc(t.target)}">${esc(t.target)}</button>`)
+        : newFile === 'missing'
+          ? `<button class="ref num" data-learn-missing-file="${esc(t.target)}" title="File mới, chưa được tạo">${esc(t.target)}</button>`
+          : `<button class="ref num" data-f="${esc(t.target)}">${esc(t.target)}</button>`)
       : '';
     return `<div class="tgt">${label}${diffLinesHtml(diffs)}</div>`;
   }
@@ -168,7 +176,7 @@
       rows.push(`<dt>Dữ liệu gốc</dt><dd class="soft">Thiếu dữ liệu gốc cục bộ${refs}</dd>`);
     }
     const shownTargets = renderedTargets(p);
-    if (shownTargets.length) rows.push(`<dt>Ghi vào</dt><dd>${shownTargets.map(t => targetDiffHtml(t, createsOnAccept(p, t))).join('')}</dd>`);
+    if (shownTargets.length) rows.push(`<dt>Ghi vào</dt><dd>${shownTargets.map(t => targetDiffHtml(t, newFileState(p, t))).join('')}</dd>`);
     return rows.length ? `<dl class="kv">${rows.join('')}</dl>` : '';
   }
 
@@ -528,6 +536,12 @@
   document.addEventListener('click', (/** @type {any} */ e) => {
     const t = e && e.target;
     if (!t || typeof t.closest !== 'function') return;
+    const missingFile = t.closest('[data-learn-missing-file]');
+    const missingPath = missingFile && missingFile.dataset ? missingFile.dataset.learnMissingFile : '';
+    if (typeof missingPath === 'string' && missingPath) {
+      if (typeof B.toast === 'function') B.toast(`File mới chưa được tạo: ${missingPath}`);
+      return;
+    }
     const newFile = t.closest('[data-learn-newfile]');
     const newPath = newFile && newFile.dataset ? newFile.dataset.learnNewfile : '';
     if (typeof newPath === 'string' && newPath) {

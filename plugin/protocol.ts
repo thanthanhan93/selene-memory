@@ -393,6 +393,7 @@ export interface LearnTarget {
   text?: string;
   ownerWords?: string;
   agentReply?: string;
+  exists?: boolean;
 }
 
 export interface LearnSource {

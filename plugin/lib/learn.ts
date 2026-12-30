@@ -134,6 +134,23 @@ function proposalMatchesQuery(p: LearnLine, q: string): boolean {
   return fields.some(v => typeof v === 'string' && v.toLowerCase().includes(q));
 }
 
+function targetFileExists(target: unknown, bank: string): boolean | undefined {
+  if (typeof target !== 'string' || !target) return undefined;
+  try {
+    return existsSync(validateWriteTarget(target, bank).fullPath);
+  } catch {
+    return false;
+  }
+}
+
+function withFileState(entries: LearnTarget[], bank: string): LearnTarget[] {
+  return entries.map(entry => {
+    if (!entry || typeof entry !== 'object' || Array.isArray(entry)) return entry;
+    const exists = targetFileExists(entry.target, bank);
+    return exists === undefined ? entry : { ...entry, exists };
+  });
+}
+
 function mapProposal(raw: Record<string, any>, bank: string = BANK): LearnLine {
   const p = hydrateProposal(raw, bank);
   const rawTargets = Array.isArray(p.targets) ? p.targets : [];
@@ -155,8 +172,8 @@ function mapProposal(raw: Record<string, any>, bank: string = BANK): LearnLine {
     ...(p.priorDecision && typeof p.priorDecision === 'object' ? { priorDecision: p.priorDecision } : {}),
     ...(typeof p.guidePointer === 'string' && p.guidePointer ? { guidePointer: p.guidePointer } : {}),
     decision: p.decision ?? { status: 'waiting' },
-    targets: rawTargets as LearnTarget[],
-    edits: proposalEdits(p) as LearnTarget[],
+    targets: withFileState(rawTargets as LearnTarget[], bank),
+    edits: withFileState(proposalEdits(p) as LearnTarget[], bank),
   };
 }
 
