@@ -48,9 +48,13 @@
   /** @param {import('../protocol.ts').LearnTarget} t */
   function targetDiffHtml(t) {
     /** @type {import('../protocol.ts').LearnDiffLine[]} */
-    const diffs = [];
-    if (t.before) diffs.push({ sign: '-', text: t.before });
-    if (t.text) diffs.push({ sign: '+', text: t.text });
+    let diffs;
+    if (Array.isArray(t.preview)) diffs = t.preview;
+    else {
+      diffs = [];
+      if (t.before) diffs.push({ sign: '-', text: t.before });
+      if (t.text) diffs.push({ sign: '+', text: t.text });
+    }
     const label = t.target
       ? `<button class="ref num" data-f="${esc(t.target)}">${esc(t.target)}</button>`
       : '';

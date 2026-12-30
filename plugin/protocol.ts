@@ -393,6 +393,7 @@ export interface LearnTarget {
   ownerWords?: string;
   agentReply?: string;
   editKey?: string;
+  preview?: LearnDiffLine[];
 }
 
 export interface LearnSource {

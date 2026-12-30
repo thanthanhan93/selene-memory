@@ -860,3 +860,25 @@ test('delete preview keys follow the writer text selection and keep distinct del
   applyDecisionsBatch('2026-04-24', { numbers: [1], status: 'accepted' }, { bank });
   assert.equal(readFileSync(join(bank, 'me.md'), 'utf8'), '# Me\n');
 });
+
+test('delete preview shows the writer-selected text when before and text differ', async () => {
+  put('me.md', '# Me\n- Same\n- Before only\n');
+  writeProposalDay('2026-04-25', [
+    {
+      op: 'delete',
+      targets: [
+        { group: 'alpha', target: 'me.md', before: 'unused', text: '- Same' },
+        { group: 'beta', target: 'me.md', before: '- Before only' },
+      ],
+    },
+  ]);
+
+  const f = start();
+  const day = await f.handlers.learnDay({ day: '2026-04-25' });
+  const [fromText, fromBefore] = day.lines[0].targets;
+  assert.deepEqual(fromText.preview, [{ sign: '-', text: '- Same' }]);
+  assert.deepEqual(fromBefore.preview, [{ sign: '-', text: '- Before only' }]);
+
+  applyDecisionsBatch('2026-04-25', { numbers: [1], status: 'accepted' }, { bank });
+  assert.equal(readFileSync(join(bank, 'me.md'), 'utf8'), '# Me\n');
+});

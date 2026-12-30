@@ -192,6 +192,13 @@ export function writeEntryKey(op: unknown, entry: unknown): string | null {
   return null;
 }
 
+export function writeEntryPreview(op: unknown, entry: unknown): Array<{ sign: '+' | '-'; text: string }> | null {
+  if (!entry || typeof entry !== 'object' || Array.isArray(entry)) return null;
+  if (op !== 'delete') return null;
+  const lineText = deleteLineText(entry as Record<string, any>);
+  return matchNeedle(lineText) ? [{ sign: '-', text: lineText }] : [];
+}
+
 function applyOp(op: string, entry: Record<string, any>, content: string, info: { target: string; kind: string }): { content: string; changed: boolean; alreadyApplied: boolean } {
   if (op === 'add') {
     const raw = entryText(entry);

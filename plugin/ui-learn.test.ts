@@ -2465,3 +2465,21 @@ test('Nhóm đề xuất keeps colliding pretty group labels distinguishable by 
 
   assert.ok(html.includes('<dt>Nhóm đề xuất</dt><dd>alpha-one, alpha_one</dd>'));
 });
+
+test('delete preview renders exactly the writer-selected line and ignores stray before text', async () => {
+  const { B } = loadReader();
+  await B.ready;
+  const line = makeGlobalLine(1, [{
+    group: 'alpha',
+    target: 'me.md',
+    before: 'unused',
+    text: '- Same',
+    editKey: '["delete","me.md","- Same"]',
+    preview: [{ sign: '-', text: '- Same' }],
+  }], { op: 'delete' });
+  const html = B.learnDayHtml(makeDay({ count: 1, waiting: 1, recommendedCount: 0, lines: [line] }), { expanded: new Set(), busy: false });
+
+  assert.ok(html.includes('<div class="dl d">- - Same</div>'));
+  assert.equal(html.includes('unused'), false);
+  assert.equal(html.includes('<div class="dl a">'), false);
+});

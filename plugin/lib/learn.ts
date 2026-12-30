@@ -8,6 +8,7 @@ import {
   totalWaitingProposals,
   validateWriteTarget,
   writeEntryKey,
+  writeEntryPreview,
 } from '../../bin/entity/learn-decisions.ts';
 import {
   hydrateProposal,
@@ -127,11 +128,16 @@ function proposalMatchesQuery(p: LearnLine, q: string): boolean {
   return fields.some(v => typeof v === 'string' && v.toLowerCase().includes(q));
 }
 
-function withEditKey(op: unknown, rawTarget: unknown): LearnTarget {
+function withWriteMeta(op: unknown, rawTarget: unknown): LearnTarget {
   if (!rawTarget || typeof rawTarget !== 'object' || Array.isArray(rawTarget)) return rawTarget as LearnTarget;
   const target = rawTarget as Record<string, any>;
   const editKey = writeEntryKey(op, target);
-  return editKey ? { ...target, editKey } : target;
+  const preview = writeEntryPreview(op, target);
+  return {
+    ...target,
+    ...(editKey ? { editKey } : {}),
+    ...(preview ? { preview } : {}),
+  };
 }
 
 function mapProposal(raw: Record<string, any>, bank: string = BANK): LearnLine {
@@ -154,7 +160,7 @@ function mapProposal(raw: Record<string, any>, bank: string = BANK): LearnLine {
     ...(p.priorDecision && typeof p.priorDecision === 'object' ? { priorDecision: p.priorDecision } : {}),
     ...(typeof p.guidePointer === 'string' && p.guidePointer ? { guidePointer: p.guidePointer } : {}),
     decision: p.decision ?? { status: 'waiting' },
-    targets: Array.isArray(p.targets) ? p.targets.map((t: unknown) => withEditKey(p.op, t)) : [],
+    targets: Array.isArray(p.targets) ? p.targets.map((t: unknown) => withWriteMeta(p.op, t)) : [],
   };
 }
 
