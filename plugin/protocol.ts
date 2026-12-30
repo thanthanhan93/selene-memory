@@ -21,6 +21,7 @@ export interface BankLearnEvent {
   key: string;
   id: string;
   number?: number;
+  notifyOnly?: boolean;
 }
 
 export interface FileView {
@@ -540,6 +541,7 @@ export type LearnDecideResponse =
 
 export interface LearnApplyRecsRequest {
   day: string;
+  numbers: number[];
 }
 
 export interface LearnApplyError {
