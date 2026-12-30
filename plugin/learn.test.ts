@@ -1186,7 +1186,7 @@ test('undo of a legacy accepted duplicate edit restores every line the old write
   assert.equal(legacy('2026-05-05', [same, { group: 'beta', target: 'me.md', before: '- Old', text: '- New' }]), '# Me\nOld\n- Old\n');
 });
 
-test('group-scoped case-distinct adds are all written, matching the raw card', async () => {
+test('group-scoped case-distinct adds are written once with the first spelling and undo removes it', async () => {
   put('groups/alpha/guide.md', '# Alpha\n');
   recordProposalsWithRefs('2026-05-07', [{
     op: 'add',
@@ -1197,10 +1197,11 @@ test('group-scoped case-distinct adds are all written, matching the raw card', a
   }], { bank });
   const f = start();
   const day = await f.handlers.learnDay({ day: '2026-05-07' });
-  assert.equal(day.lines[0].edits.length, 2);
+  assert.equal(day.lines[0].edits.length, 1);
+  assert.equal(day.lines[0].edits[0].text, '- Use API');
 
   applyDecisionsBatch('2026-05-07', { numbers: [1], status: 'accepted' }, { bank });
-  assert.equal(readFileSync(join(bank, 'groups/alpha/guide.md'), 'utf8'), '# Alpha\n- Use API\n- Use api\n');
+  assert.equal(readFileSync(join(bank, 'groups/alpha/guide.md'), 'utf8'), '# Alpha\n- Use API\n');
 
   const undone = applyDecisionsBatch('2026-05-07', { numbers: [1], status: 'rejected' }, { bank });
   assert.equal(undone.ok, true);
