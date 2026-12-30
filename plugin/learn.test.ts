@@ -1389,6 +1389,67 @@ test('undo of a base-version accepted me-only case pair still removes the folded
   assert.equal(readFileSync(join(bank, 'me.md'), 'utf8'), '# Me\n');
 });
 
+test('accepted card shows every line the recorded writer version wrote', async () => {
+  const day = '2026-05-19';
+  const guide = 'groups/alpha/guide.md';
+  const pair = (op: string, target: string, first: string, second: string) => ({
+    op,
+    targets: [{ group: 'alpha', target, text: first }, { group: 'beta', target, text: second }],
+  });
+  recordProposalsWithRefs(day, [
+    pair('add', guide, '- Use API', '- Use api'),
+    pair('delete', guide, '- Drop API', '- Drop api'),
+    pair('add', 'me.md', '- Use API', '- Use api'),
+    pair('delete', 'me.md', '- Gone API', '- Gone api'),
+  ], { bank });
+  const stored = readDayProposals(day, { bank });
+  const f = start();
+  const shown = async () => (await f.handlers.learnDay({ day })).lines.map((l: LearnLine) => l.edits?.map(e => e.text));
+  const acceptedAs = (flags: Record<string, boolean>) => writeProposalDay(day, stored.map(p => ({ ...p, ...flags, decision: { status: 'accepted' } })));
+  const both = [['- Use API', '- Use api'], ['- Drop API', '- Drop api']];
+  const gone = ['- Gone API', '- Gone api'];
+
+  acceptedAs({ writtenDeduped: true });
+  assert.deepEqual(await shown(), [...both, ['- Use API'], gone]);
+
+  acceptedAs({});
+  assert.deepEqual(await shown(), [...both, ['- Use API', '- Use api'], gone]);
+
+  acceptedAs({ writtenDeduped: true, writtenCaseFold: true });
+  assert.deepEqual(await shown(), [['- Use API'], ['- Drop API'], ['- Use API'], ['- Gone API']]);
+});
+
+test('undo of a base-version accepted me-only case delete pair restores both lines', () => {
+  const day = '2026-05-21';
+  recordProposalsWithRefs(day, [{
+    op: 'delete',
+    targets: [{ group: 'alpha', target: 'me.md', text: '- Gone API' }, { group: 'beta', target: 'me.md', text: '- Gone api' }],
+  }], { bank });
+  put('me.md', '# Me\n');
+  writeProposalDay(day, readDayProposals(day, { bank }).map(p => ({ ...p, writtenDeduped: true, decision: { status: 'accepted' } })));
+
+  assert.equal(applyDecisionsBatch(day, { numbers: [1], status: 'rejected' }, { bank }).ok, true);
+  assert.equal(readFileSync(join(bank, 'me.md'), 'utf8'), '# Me\n\n## Newly learned\n- Gone API\n- Gone api\n');
+});
+
+test('accepted add from before deduped writes shows a dash-only duplicate once and undo removes it', async () => {
+  const day = '2026-05-20';
+  const guide = 'groups/alpha/guide.md';
+  recordProposalsWithRefs(day, [{
+    op: 'add',
+    targets: [{ group: 'alpha', target: guide, text: '- Use API' }, { group: 'beta', target: guide, text: 'Use API' }],
+  }], { bank });
+  put(guide, '# Alpha\n- Use API\n');
+  writeProposalDay(day, readDayProposals(day, { bank }).map(p => ({ ...p, decision: { status: 'accepted' } })));
+  const f = start();
+  const card = await f.handlers.learnDay({ day });
+  assert.deepEqual(card.lines[0].edits.map((e: any) => e.text), ['- Use API']);
+
+  const undone = applyDecisionsBatch(day, { numbers: [1], status: 'rejected' }, { bank });
+  assert.equal(undone.results[0].message, undefined);
+  assert.equal(readFileSync(join(bank, guide), 'utf8'), '# Alpha\n');
+});
+
 test('undo of a duplicate edit still fails on a partial change when the re-accept wrote nothing', () => {
   initGit(bank);
   put('me.md', '# Me\n');
