@@ -18,6 +18,7 @@ const {
   recordProposalsWithRefs,
 } = await import('../bin/entity/learn-proposals.ts');
 const { applyDecisionsBatch } = await import('../bin/entity/learn-decisions.ts');
+const { storeEvidence } = await import('../bin/entity/owner-events.ts');
 const { fileGitHistory, gitHead, listUnapprovedFiles, resetLearnGitCache } = await import('./lib/learn-git.ts');
 const { default: activate, deactivate } = await import('./worker.ts');
 
@@ -285,6 +286,23 @@ test('learnSearch with __me__ keeps only proposals targeting me.md and preserves
 
   const alphaOnly = await f.handlers.learnSearch({ q: 'alpha rule', group: '__me__' });
   assert.equal(alphaOnly.total, 0);
+});
+
+test('learnSearch finds a quote that only evidence hydration supplies, the same fields the file search uses', async () => {
+  const ev = storeEvidence(bank, 'claude:s1:e1', { msg: 'please stop using pineapples', before: '' });
+  recordProposalsWithRefs('2026-12-20', [{
+    op: 'add',
+    targets: [{ group: 'alpha', target: 'groups/alpha/guide.md', before: '', text: '- Prefer seasonal fruit', ownerWords: '', agentReply: '' }],
+    sources: [{ sourceId: 'claude:s1:e1', evidenceRef: ev }],
+  }], { bank });
+
+  const f = start();
+  const fileHit = await f.handlers.learnFile({ target: 'groups/alpha/guide.md', q: 'pineapples' });
+  assert.equal(fileHit.total, 1);
+  const search = await f.handlers.learnSearch({ q: 'pineapples' });
+  assert.equal(search.total, 1);
+  assert.equal(search.results[0].target, 'groups/alpha/guide.md');
+  assert.ok(search.results[0].snippet.includes('pineapples'));
 });
 
 test('learnDecide enforces strict input guard and reverts failed writes to waiting with reason', async () => {
