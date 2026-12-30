@@ -558,6 +558,56 @@ test('Học sidebar prioritizes the lỗi badge for a failed day with waiting li
   assert.ok(waitingRow.includes('2 chờ'));
 });
 
+const learnDayList = (count: number, pendingAt: number[]): Array<Record<string, unknown>> =>
+  Array.from({ length: count }, (_, i) => {
+    const day = new Date(Date.UTC(2026, 11, 31) - i * 86400000).toISOString().slice(0, 10);
+    return pendingAt.includes(i)
+      ? { day, kind: 'learn', count: 2, waiting: 2, failed: 0, accepted: 0, rejected: 0, state: 'waiting' }
+      : { day, kind: 'learn', count: 1, waiting: 0, failed: 0, accepted: 1, rejected: 0, state: 'done' };
+  });
+const dayButtonCount = (html: string) => (html.match(/data-learn-day="/g) || []).length;
+
+test('Học sidebar always lists a pending day older than the newest page and keeps Xem thêm counts coherent', async () => {
+  const days = learnDayList(35, [33]);
+  const { B, listeners } = loadSidebar();
+  await B.ready;
+  B.setTab('learn');
+  B.setLearnData({ totalWaiting: 2, neverRun: false, days, files: [] });
+  let html = B.sidebarHtml();
+  const oldDay = String(days[33].day);
+  assert.ok(html.includes(`data-learn-day="${oldDay}"`));
+  assert.ok(html.includes('data-learn-day="' + String(days[0].day) + '"'));
+  const oldAt = html.indexOf(`data-learn-day="${oldDay}"`);
+  const oldRow = html.slice(html.lastIndexOf('<button', oldAt), html.indexOf('</button>', oldAt));
+  assert.ok(oldRow.includes('2 chờ'));
+  assert.ok(html.includes('<div class="sec-lbl">Chờ xử lý (1)</div>'));
+  assert.ok(html.includes('<div class="sec-lbl">Đã xong (30)</div>'));
+  assert.ok(html.includes('Xem thêm (4)'));
+  assert.equal(dayButtonCount(html), 31);
+
+  listeners.get('click')[0]({ target: { closest: () => ({ dataset: { learnMoreDays: '1' } }) } });
+  html = B.sidebarHtml();
+  const shownDays = [...html.matchAll(/data-learn-day="([^"]+)"/g)].map(m => m[1]);
+  assert.equal(new Set(shownDays).size, shownDays.length);
+  assert.equal(shownDays.length, 35);
+  assert.ok(html.includes('<div class="sec-lbl">Chờ xử lý (1)</div>'));
+  assert.ok(html.includes('<div class="sec-lbl">Đã xong (34)</div>'));
+  assert.equal(html.includes('Xem thêm'), false);
+});
+
+test('Học sidebar keeps 30 day buttons and Xem thêm (5) when the newest of 35 days is pending', async () => {
+  const days = learnDayList(35, [0]);
+  const { B } = loadSidebar();
+  await B.ready;
+  B.setTab('learn');
+  B.setLearnData({ totalWaiting: 2, neverRun: false, days, files: [] });
+  const html = B.sidebarHtml();
+  assert.equal(dayButtonCount(html), 30);
+  assert.ok(html.includes('<div class="sec-lbl">Chờ xử lý (1)</div>'));
+  assert.ok(html.includes('<div class="sec-lbl">Đã xong (29)</div>'));
+  assert.ok(html.includes('Xem thêm (5)'));
+});
+
 test('Học sidebar Theo file pins me.md, groups guide first with flattened howto names, hides empty files, and filters by group', async () => {
   const learnFiles = [
     { target: 'me.md', kind: 'me', count: 16, unapproved: 3 },
@@ -643,6 +693,248 @@ test('sidebar updates #sq placeholder per tab, expands parents on bank.open, and
   assert.equal(B.getState().current, 'knowledge/api/overview.md');
 });
 
+test('sidebar surfaces a learnDays failure in the error banner instead of showing no Học days', async () => {
+  const { B, el } = loadSidebar(SAMPLE_FILES, async (name) => {
+    if (name === 'files') return { rev: '1', pollMs: 60000, files: SAMPLE_FILES };
+    if (name === 'learnDays') throw Object.assign(new Error('learn index unreadable'), { code: 'unknown_error' });
+    return { results: [], total: 0 };
+  });
+  await B.ready;
+  assert.match(el('#err').textContent, /learn index unreadable/);
+  B.setTab('learn');
+  assert.equal(B.sidebarHtml().includes('Chưa có lần học nào.'), true);
+});
+
+test('Học sidebar renders healthy days, the waiting badge and a damaged day marked lỗi', async () => {
+  const learnData = {
+    unchanged: false,
+    rev: 'l2',
+    pollMs: 60000,
+    totalWaiting: 2,
+    neverRun: false,
+    days: [
+      { day: '2026-12-29', kind: 'learn', count: 2, waiting: 2, failed: 0, accepted: 0, rejected: 0, state: 'waiting' },
+      { day: '2026-12-27', kind: 'learn', count: 1, waiting: 0, failed: 0, accepted: 1, rejected: 0, state: 'done' },
+      { day: '2026-12-19', kind: 'learn', count: 0, waiting: 0, failed: 1, accepted: 0, rejected: 0, state: 'failed' },
+    ],
+    files: [],
+  };
+  const { B, el } = loadSidebar(SAMPLE_FILES, async (name) => {
+    if (name === 'files') return { rev: '1', pollMs: 60000, files: SAMPLE_FILES };
+    if (name === 'learnDays') return learnData;
+    return { results: [], total: 0 };
+  });
+  await B.ready;
+  B.setTab('learn');
+  const html = B.sidebarHtml();
+  assert.ok(html.includes('data-learn-day="2026-12-29"'));
+  assert.ok(html.includes('data-learn-day="2026-12-27"'));
+  const at = html.indexOf('data-learn-day="2026-12-19"');
+  assert.notEqual(at, -1);
+  assert.ok(html.slice(html.lastIndexOf('<button', at), html.indexOf('</button>', at)).includes('>lỗi<'));
+  assert.equal(html.includes('Chưa có lần học nào'), false);
+  assert.equal(el('#lbdg').textContent, '2');
+  assert.equal(el('#lbdg').hidden, false);
+});
+
+const MIX_FILES = [
+  { path: 'me.md', kind: 'me', group: '', repo: '', name: 'me', date: '2026-01-06', summary: '', dead: false },
+  { path: 'groups/alpha/guide.md', kind: 'guide', group: 'alpha', repo: '', name: 'guide', date: '2026-01-01', summary: '', dead: false },
+  { path: 'knowledge/global/conventions.md', kind: 'knowledge', group: '', repo: 'global', name: 'conventions', date: '2026-01-05', summary: '', dead: false },
+];
+const MIX_LEARN_DAYS = {
+  unchanged: false,
+  rev: 'l1',
+  pollMs: 60000,
+  totalWaiting: 1,
+  neverRun: false,
+  days: [{ day: '2026-12-25', kind: 'learn', count: 1, waiting: 1, failed: 0, accepted: 0, rejected: 0, state: 'waiting' }],
+  files: [
+    { target: 'me.md', kind: 'me', count: 2, unapproved: 0 },
+    { target: 'groups/alpha/guide.md', kind: 'guide', count: 1, unapproved: 0 },
+  ],
+};
+const mixRequest = (calls: Array<{ name: string; input: JsonObject }>): RequestImpl => async (name, input) => {
+  calls.push({ name, input });
+  if (name === 'files') return { rev: '1', pollMs: 60000, files: MIX_FILES };
+  if (name === 'learnDays') return MIX_LEARN_DAYS;
+  if (name === 'learnSearch') return { total: 1, results: [{ day: '2026-12-25', number: 1, op: 'add', status: 'waiting', title: 'Learn alpha', target: 'groups/alpha/guide.md', group: 'alpha', snippet: 'alpha' }] };
+  if (name === 'bankSearch') return { total: 1, results: [{ path: 'groups/alpha/guide.md', kind: 'guide', group: 'alpha', repo: '', name: 'guide', before: '', hit: 'alpha', after: '' }] };
+  return { results: [], total: 0 };
+};
+const switchTab = (click: FakeListener, stab: 'bank' | 'learn') => click({ target: { closest: () => ({ dataset: { stab } }) } });
+
+test('a Học __me__ filter does not carry into Bank files or bank search', async () => {
+  const calls: Array<{ name: string; input: JsonObject }> = [];
+  const { B, el, listeners } = loadSidebar([], mixRequest(calls));
+  await B.ready;
+  const click = listeners.get('click')[0];
+  const change = listeners.get('change')[0];
+  switchTab(click, 'learn');
+  click({ target: { closest: () => ({ dataset: { lmode: 'files' } }) } });
+  change({ target: { id: 'sg', value: '__me__' } });
+  assert.equal(B.getState().learnGroup, '__me__');
+  assert.equal(B.sidebarHtml().includes('data-learn-file="groups/alpha/guide.md"'), false);
+
+  listeners.get('input')[0]({ target: { id: 'sq', value: 'alpha' } });
+  switchTab(click, 'bank');
+  await new Promise(r => setImmediate(r));
+  assert.equal(B.getState().tab, 'bank');
+  assert.equal(B.getState().bankGroup, '');
+  assert.equal(B.getState().group, '');
+  const bankCall = calls.filter(c => c.name === 'bankSearch').pop();
+  assert.equal(bankCall?.input.q, 'alpha');
+  assert.equal(bankCall?.input.group, '');
+  assert.ok(B.sidebarHtml().includes('data-f="groups/alpha/guide.md"'));
+
+  listeners.get('input')[0]({ target: { id: 'sq', value: '' } });
+  await B.refresh(true);
+  const html = B.sidebarHtml();
+  assert.ok(html.includes('data-tw="g:alpha"'));
+  assert.ok(html.includes('data-tw="g:global"'));
+  assert.ok(el('#sg').innerHTML.includes('<option value="" selected>Tất cả nhóm</option>'));
+  assert.equal(el('#sg').innerHTML.includes('selected>Hồ sơ'), false);
+});
+
+test('a Bank global filter does not hide Học files or filter Học search', async () => {
+  const calls: Array<{ name: string; input: JsonObject }> = [];
+  const { B, el, listeners } = loadSidebar([], mixRequest(calls));
+  await B.ready;
+  const click = listeners.get('click')[0];
+  const change = listeners.get('change')[0];
+  change({ target: { id: 'sg', value: 'global' } });
+  assert.equal(B.getState().bankGroup, 'global');
+  switchTab(click, 'learn');
+  click({ target: { closest: () => ({ dataset: { lmode: 'files' } }) } });
+  const html = B.sidebarHtml();
+  assert.ok(html.includes('data-learn-file="me.md"'));
+  assert.ok(html.includes('data-learn-file="groups/alpha/guide.md"'));
+  assert.equal(el('#sg').innerHTML.includes('<option value="global"'), false);
+  assert.equal(B.getState().learnGroup, '');
+
+  listeners.get('input')[0]({ target: { id: 'sq', value: 'alpha' } });
+  await B.refresh(true);
+  const learnCall = calls.filter(c => c.name === 'learnSearch').pop();
+  assert.equal(learnCall?.input.q, 'alpha');
+  assert.equal(learnCall?.input.group, '');
+  assert.ok(B.sidebarHtml().includes('data-learn-num="1"'));
+});
+
+test('each tab keeps its own group filter, both are persisted, and a legacy group restores for the saved tab only', async () => {
+  const calls: Array<{ name: string; input: JsonObject }> = [];
+  const { B, listeners, storageData } = loadSidebar([], mixRequest(calls));
+  await B.ready;
+  const click = listeners.get('click')[0];
+  const change = listeners.get('change')[0];
+  change({ target: { id: 'sg', value: 'global' } });
+  switchTab(click, 'learn');
+  click({ target: { closest: () => ({ dataset: { lmode: 'files' } }) } });
+  change({ target: { id: 'sg', value: '__me__' } });
+  assert.equal(B.getState().bankGroup, 'global');
+  assert.equal(B.getState().learnGroup, '__me__');
+  assert.equal(B.getState().group, '__me__');
+  const saved = storageData.get('state:sidebar') as JsonObject;
+  assert.equal(saved.bankGroup, 'global');
+  assert.equal(saved.learnGroup, '__me__');
+
+  switchTab(click, 'bank');
+  assert.equal(B.getState().group, 'global');
+  const html = B.sidebarHtml();
+  assert.ok(html.includes('data-tw="k:global:global"'));
+  assert.equal(html.includes('data-tw="g:alpha"'), false);
+
+  const reloaded = loadSidebar([], mixRequest([]), { 'state:sidebar': saved });
+  await reloaded.B.ready;
+  assert.equal(reloaded.B.getState().bankGroup, 'global');
+  assert.equal(reloaded.B.getState().learnGroup, '__me__');
+
+  const legacy = loadSidebar([], mixRequest([]), { 'state:sidebar': { tab: 'learn', group: '__me__' } });
+  await legacy.B.ready;
+  assert.equal(legacy.B.getState().learnGroup, '__me__');
+  assert.equal(legacy.B.getState().bankGroup, '');
+});
+
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  const promise = new Promise<T>(r => { resolve = r; });
+  return { promise, resolve };
+}
+
+test('sidebar discards a stale learn search response after the group changes and runs the new group search', async () => {
+  const calls: Array<{ q: string; group: string }> = [];
+  const pending: Array<(value: unknown) => void> = [];
+  const { B, listeners } = loadSidebar([], async (name, input) => {
+    if (name === 'files') return { rev: '1', pollMs: 60000, files: MIX_FILES };
+    if (name === 'learnDays') return MIX_LEARN_DAYS;
+    if (name === 'learnSearch') {
+      calls.push({ q: String(input.q ?? ''), group: String(input.group ?? '') });
+      const d = deferred<unknown>();
+      pending.push(d.resolve);
+      return d.promise;
+    }
+    return { results: [], total: 0 };
+  });
+  await B.ready;
+  const click = listeners.get('click')[0];
+  const change = listeners.get('change')[0];
+  switchTab(click, 'learn');
+  listeners.get('input')[0]({ target: { id: 'sq', value: 'needle' } });
+  const first = B.refresh(true);
+  await new Promise(r => setImmediate(r));
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].group, '');
+
+  change({ target: { id: 'sg', value: '__me__' } });
+  assert.equal(B.getState().learnGroup, '__me__');
+  pending[0]({ total: 1, results: [{ day: '2026-12-25', number: 9, op: 'add', status: 'waiting', title: 'Old alpha hit', target: 'groups/alpha/guide.md', group: 'alpha', snippet: 'stale' }] });
+  await new Promise(r => setImmediate(r));
+  assert.equal(B.sidebarHtml().includes('data-learn-num="9"'), false);
+  assert.equal(calls.length, 2);
+  assert.equal(calls[1].q, 'needle');
+  assert.equal(calls[1].group, '__me__');
+
+  pending[1]({ total: 1, results: [{ day: '2026-12-25', number: 7, op: 'add', status: 'waiting', title: 'Me hit', target: 'me.md', group: 'me', snippet: 'needle' }] });
+  await first;
+  const html = B.sidebarHtml();
+  assert.ok(html.includes('data-learn-num="7"'));
+  assert.equal(html.includes('data-learn-num="9"'), false);
+});
+
+test('sidebar discards a stale bank search response after switching tab and runs the learn search', async () => {
+  const calls: Array<{ name: string; q: string; group: string }> = [];
+  const pending: Array<(value: unknown) => void> = [];
+  const { B, listeners } = loadSidebar([], async (name, input) => {
+    if (name === 'files') return { rev: '1', pollMs: 60000, files: MIX_FILES };
+    if (name === 'learnDays') return MIX_LEARN_DAYS;
+    if (name === 'bankSearch' || name === 'learnSearch') {
+      calls.push({ name, q: String(input.q ?? ''), group: String(input.group ?? '') });
+      const d = deferred<unknown>();
+      pending.push(d.resolve);
+      return d.promise;
+    }
+    return { results: [], total: 0 };
+  });
+  await B.ready;
+  const click = listeners.get('click')[0];
+  listeners.get('input')[0]({ target: { id: 'sq', value: 'needle' } });
+  const first = B.refresh(true);
+  await new Promise(r => setImmediate(r));
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].name, 'bankSearch');
+
+  switchTab(click, 'learn');
+  pending[0]({ total: 1, results: [{ path: 'groups/alpha/guide.md', kind: 'guide', group: 'alpha', repo: '', name: 'guide', before: '', hit: 'needle', after: '' }] });
+  await new Promise(r => setImmediate(r));
+  assert.equal(B.sidebarHtml().includes('data-f="groups/alpha/guide.md"'), false);
+  assert.equal(calls.length, 2);
+  assert.equal(calls[1].name, 'learnSearch');
+  assert.equal(calls[1].group, '');
+
+  pending[1]({ total: 1, results: [{ day: '2026-12-25', number: 3, op: 'add', status: 'waiting', title: 'Learn needle', target: 'groups/alpha/guide.md', group: 'alpha', snippet: 'needle' }] });
+  await first;
+  assert.ok(B.sidebarHtml().includes('data-learn-num="3"'));
+});
+
 test('sidebar keydown moves focus between #sq and #slist items with ArrowDown and ArrowUp', async () => {
   const { B, document, el, listeners } = loadSidebar(SAMPLE_FILES);
   await B.ready;
@@ -703,4 +995,48 @@ test('sidebar reopens a manually collapsed Học group on external bank.learn fi
 
   fireClick({ ltw: 'lg:alpha' });
   assert.equal(el('#slist').innerHTML.includes('groups/alpha/guide.md'), false, 'manual collapse still works after reopen');
+});
+
+test('sidebar clears old search results immediately when switching group while the new search is pending or fails', async () => {
+  const pending: Array<{ reject: (e: Error) => void; resolve: (v: unknown) => void }> = [];
+  const { B, el, listeners } = loadSidebar([], async (name) => {
+    if (name === 'files') return { rev: '1', pollMs: 60000, files: MIX_FILES };
+    if (name === 'learnDays') return MIX_LEARN_DAYS;
+    if (name === 'learnSearch') {
+      if (pending.length === 0) {
+        pending.push({ resolve: () => {}, reject: () => {} });
+        return { total: 1, results: [{ day: '2026-12-25', number: 1, op: 'add', status: 'waiting', title: 'Alpha hit', target: 'groups/alpha/guide.md', group: 'alpha', snippet: 'needle' }] };
+      }
+      return new Promise((resolve, reject) => { pending.push({ resolve, reject }); });
+    }
+    return { results: [], total: 0 };
+  });
+  await B.ready;
+  const click = listeners.get('click')[0];
+  const change = listeners.get('change')[0];
+  switchTab(click, 'learn');
+  listeners.get('input')[0]({ target: { id: 'sq', value: 'needle' } });
+  await B.refresh(true);
+  assert.ok(el('#slist').innerHTML.includes('data-learn-num="1"'));
+
+  change({ target: { id: 'sg', value: '__me__' } });
+  assert.equal(el('#slist').innerHTML.includes('data-learn-num="1"'), false, 'stale result cleared while new search is pending');
+
+  await new Promise(r => setImmediate(r));
+  pending[1].reject(new Error('search unavailable'));
+  await new Promise(r => setImmediate(r));
+  assert.equal(el('#slist').innerHTML.includes('data-learn-num="1"'), false, 'stale result stays cleared when new search fails');
+  assert.match(el('#err').textContent, /search unavailable/);
+});
+
+test('sidebar still renders fetched Bank files and restores scroll when learnDays fails on startup', async () => {
+  const { B, el } = loadSidebar([], async (name) => {
+    if (name === 'files') return { rev: '1', pollMs: 60000, files: SAMPLE_FILES };
+    if (name === 'learnDays') throw new Error('learn index unreadable');
+    return { results: [], total: 0 };
+  }, { 'state:sidebar': { tab: 'bank', scroll: 120 } });
+  await B.ready;
+  assert.match(el('#err').textContent, /learn index unreadable/);
+  assert.ok(el('#slist').innerHTML.includes('data-tw="g:alpha"'), 'fetched Bank files should render despite learnDays failure');
+  assert.equal(el('#slist').scrollTop, 120);
 });

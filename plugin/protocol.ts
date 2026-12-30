@@ -474,6 +474,7 @@ export interface LearnFileRequest {
   q?: string;
   offset?: number;
   limit?: number;
+  nextLimit?: number;
   gitOffset?: number;
   gitLimit?: number;
 }
@@ -504,11 +505,14 @@ export interface LearnFileResponse {
   total: number;
   offset: number;
   limit: number;
+  nextOffset?: number;
   lines: LearnLine[];
   statusCounts: LearnFileStatusCounts;
   history: LearnFileHistoryEntry[];
   historyHasMore: boolean;
   hasMore: boolean;
+  nextMonth?: string | null;
+  fileTotal?: number;
 }
 
 export interface LearnSearchRequest {

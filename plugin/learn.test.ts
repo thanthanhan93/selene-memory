@@ -18,6 +18,7 @@ const {
   recordProposalsWithRefs,
 } = await import('../bin/entity/learn-proposals.ts');
 const { applyDecisionsBatch } = await import('../bin/entity/learn-decisions.ts');
+const { storeEvidence } = await import('../bin/entity/owner-events.ts');
 const { fileGitHistory, gitHead, listUnapprovedFiles, resetLearnGitCache } = await import('./lib/learn-git.ts');
 const { default: activate, deactivate } = await import('./worker.ts');
 
@@ -285,6 +286,38 @@ test('learnSearch with __me__ keeps only proposals targeting me.md and preserves
 
   const alphaOnly = await f.handlers.learnSearch({ q: 'alpha rule', group: '__me__' });
   assert.equal(alphaOnly.total, 0);
+});
+
+test('learnSearch finds a quote that only evidence hydration supplies, the same fields the file search uses', async () => {
+  const ev = storeEvidence(bank, 'claude:s1:e1', { msg: 'please stop using pineapples', before: '' });
+  recordProposalsWithRefs('2026-12-20', [{
+    op: 'add',
+    targets: [{ group: 'alpha', target: 'groups/alpha/guide.md', before: '', text: '- Prefer seasonal fruit', ownerWords: '', agentReply: '' }],
+    sources: [{ sourceId: 'claude:s1:e1', evidenceRef: ev }],
+  }], { bank });
+
+  const f = start();
+  const fileHit = await f.handlers.learnFile({ target: 'groups/alpha/guide.md', q: 'pineapples' });
+  assert.equal(fileHit.total, 1);
+  const search = await f.handlers.learnSearch({ q: 'pineapples' });
+  assert.equal(search.total, 1);
+  assert.equal(search.results[0].target, 'groups/alpha/guide.md');
+  assert.ok(search.results[0].snippet.includes('pineapples'));
+});
+
+test('learnSearch matches a target path in the sidebar while file search stays on quote fields', async () => {
+  recordProposalsWithRefs('2026-12-21', [
+    { op: 'add', group: 'alpha', target: 'groups/alpha/guide.md', text: '- Prefer short replies' },
+    { op: 'add', group: 'beta', target: 'groups/beta/guide.md', text: '- Other note' },
+  ], { bank });
+
+  const f = start();
+  const hit = await f.handlers.learnSearch({ q: 'groups/alpha/guide.md' });
+  assert.equal(hit.total, 1);
+  assert.equal(hit.results[0].target, 'groups/alpha/guide.md');
+  assert.equal(hit.results[0].group, 'alpha');
+  const fileHit = await f.handlers.learnFile({ target: 'groups/alpha/guide.md', q: 'groups/alpha/guide.md' });
+  assert.equal(fileHit.total, 0);
 });
 
 test('learnDecide enforces strict input guard and reverts failed writes to waiting with reason', async () => {
@@ -852,6 +885,51 @@ test('learnDays reads kind and accepted/rejected from index or proposals, hides 
   assert.deepEqual(onlyMe.files.map((x: LearnFileSummary) => x.target), ['me.md']);
 });
 
+test('one damaged day file keeps healthy days usable across learnDays, learnSearch, learnFile, learnDay and learnDecide', async () => {
+  put('groups/alpha/guide.md', '# Alpha\n');
+  recordProposalsWithRefs('2026-04-20', [
+    { op: 'add', group: 'alpha', target: 'groups/alpha/guide.md', text: '- Healthy needle rule', title: 'Healthy needle' },
+    { op: 'add', group: 'alpha', target: 'groups/alpha/guide.md', text: '- Healthy second rule', title: 'Healthy second' },
+  ], { bank });
+  const damagedDay = '2026-04-19';
+  const damagedFile = join(bank, 'groups', 'learn', `${damagedDay}.jsonl`);
+  mkdirSync(dirname(damagedFile), { recursive: true });
+  writeFileSync(damagedFile, '{"day":"2026-04-19"}\n{oops\n');
+
+  const f = start();
+  const view = await f.handlers.learnDays({});
+  assert.equal(view.neverRun, false);
+  const summary = (day: string) => view.days.find((d: LearnDaySummary) => d.day === day);
+  assert.deepEqual(
+    [summary('2026-04-20').state, summary('2026-04-20').count, summary('2026-04-20').waiting],
+    ['waiting', 2, 2]
+  );
+  const damaged = summary(damagedDay);
+  assert.equal(damaged.state, 'failed');
+  assert.ok(damaged.failed >= 1);
+  assert.equal(damaged.count, 0);
+  assert.equal(damaged.waiting, 0);
+  assert.equal(view.totalWaiting, 2);
+  assert.deepEqual(view.files.map((x: LearnFileSummary) => x.target), ['groups/alpha/guide.md']);
+
+  const search = await f.handlers.learnSearch({ q: 'needle' });
+  assert.equal(search.total, 1);
+  assert.equal(search.results[0].day, '2026-04-20');
+
+  const file = await f.handlers.learnFile({ target: 'groups/alpha/guide.md' });
+  assert.equal(file.total, 2);
+
+  await assert.rejects(() => f.handlers.learnDay({ day: damagedDay }), /invalid JSON/);
+
+  rmSync(learnIndexPath(bank), { force: true });
+  const decided = await f.handlers.learnDecide({ day: '2026-04-20', number: 1, status: 'accepted' });
+  assert.deepEqual(decided, { ok: true, day: '2026-04-20', number: 1, status: 'accepted' });
+  assert.match(readFileSync(join(bank, 'groups/alpha/guide.md'), 'utf8'), /- Healthy needle rule/);
+  const day = await f.handlers.learnDay({ day: '2026-04-20' });
+  const p1 = day.lines.find((l: LearnLine) => l.number === 1);
+  assert.equal(p1.decision.status, 'accepted');
+});
+
 test('learnFile filters status and q, returns statusCounts, and paginates git history with historyHasMore', async () => {
   initGit(bank);
   put('groups/alpha/guide.md', '# Alpha\n');
@@ -873,6 +951,7 @@ test('learnFile filters status and q, returns statusCounts, and paginates git hi
   const f = start();
   const all = await f.handlers.learnFile({ target: 'groups/alpha/guide.md' });
   assert.equal(all.total, 4);
+  assert.equal(all.fileTotal, 4);
   assert.deepEqual(all.statusCounts, { all: 4, accepted: 2, rejected: 1, waiting: 1 });
   assert.deepEqual(all.lines.map((p: LearnLine) => p.number), [1, 2, 3, 4]);
 
@@ -887,6 +966,7 @@ test('learnFile filters status and q, returns statusCounts, and paginates git hi
 
   const byTitle = await f.handlers.learnFile({ target: 'groups/alpha/guide.md', q: 'deploy' });
   assert.deepEqual(byTitle.lines.map((p: LearnLine) => p.number), [1]);
+  assert.equal(byTitle.fileTotal, 4);
   const byOwner = await f.handlers.learnFile({ target: 'groups/alpha/guide.md', q: 'OWNERWORD' });
   assert.deepEqual(byOwner.lines.map((p: LearnLine) => p.number), [1]);
   const byBefore = await f.handlers.learnFile({ target: 'groups/alpha/guide.md', q: 'OLD NEEDLE' });
@@ -923,6 +1003,51 @@ test('learnFile filters status and q, returns statusCounts, and paginates git hi
   const gitAll = await f.handlers.learnFile({ target: 'groups/alpha/guide.md', gitOffset: 0, gitLimit: 999 });
   assert.equal(gitAll.history.length, 7);
   assert.equal(gitAll.historyHasMore, false);
+});
+
+test('learnFile nextMonth names the month of the next page only when that whole page shares one month', async () => {
+  initGit(bank);
+  put('groups/alpha/guide.md', '# Alpha\n');
+  commitAll(bank, 'init');
+  for (const day of ['2026-12-20', '2026-12-19', '2026-12-18', '2026-11-28', '2026-11-27']) {
+    recordProposalsWithRefs(day, [
+      { op: 'add', group: 'alpha', target: 'groups/alpha/guide.md', text: `- Rule ${day}` },
+    ], { bank });
+  }
+
+  const f = start();
+  const spansMonths = await f.handlers.learnFile({ target: 'groups/alpha/guide.md', offset: 0, limit: 2 });
+  assert.equal(spansMonths.hasMore, true);
+  assert.equal(spansMonths.nextMonth, null);
+  const oneMonth = await f.handlers.learnFile({ target: 'groups/alpha/guide.md', offset: 0, limit: 3 });
+  assert.equal(oneMonth.hasMore, true);
+  assert.equal(oneMonth.nextMonth, '2026-11');
+  const lastPage = await f.handlers.learnFile({ target: 'groups/alpha/guide.md', offset: 0, limit: 5 });
+  assert.equal(lastPage.hasMore, false);
+  assert.equal(lastPage.nextMonth, null);
+});
+
+test('learnFile nextMonth measures the next page by nextLimit when the UI asks for a larger page', async () => {
+  initGit(bank);
+  put('groups/alpha/guide.md', '# Alpha\n');
+  commitAll(bank, 'init');
+  const days: string[] = [];
+  for (let i = 20; i >= 1; i--) days.push(`2026-12-${String(i).padStart(2, '0')}`);
+  for (let i = 30; i >= 21; i--) days.push(`2026-11-${String(i).padStart(2, '0')}`);
+  for (const day of days) {
+    recordProposalsWithRefs(day, [
+      { op: 'add', group: 'alpha', target: 'groups/alpha/guide.md', text: `- Rule ${day}` },
+    ], { bank });
+  }
+
+  const f = start();
+  const spansMonths = await f.handlers.learnFile({ target: 'groups/alpha/guide.md', offset: 0, limit: 10, nextLimit: 20 });
+  assert.equal(spansMonths.hasMore, true);
+  assert.equal(spansMonths.nextMonth, null);
+  const oneMonth = await f.handlers.learnFile({ target: 'groups/alpha/guide.md', offset: 0, limit: 25, nextLimit: 20 });
+  assert.equal(oneMonth.nextMonth, '2026-11');
+  const fallback = await f.handlers.learnFile({ target: 'groups/alpha/guide.md', offset: 0, limit: 10, nextLimit: 0 });
+  assert.equal(fallback.nextMonth, '2026-12');
 });
 
 test('learnDay edits dedupe adds by normalized text and shared undo reverts once', async () => {

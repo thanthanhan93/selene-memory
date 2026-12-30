@@ -1123,6 +1123,7 @@ test('file view opens accepted with 10 lines and 10 commits, chips, q search, an
       return {
         target: 'me.md',
         total: filtered.length,
+        fileTotal: all.length,
         offset: Number(input.offset) || 0,
         limit: Number(input.limit) || 20,
         statusCounts,
@@ -1185,8 +1186,52 @@ test('file view opens accepted with 10 lines and 10 commits, chips, q search, an
   assert.deepEqual(selection, [6]);
   html = el('#rmain').innerHTML;
   assert.ok(html.includes('value="needle"'));
-  assert.ok(html.includes('Chưa có đề xuất nào cho file này.'));
+  assert.ok(html.includes('Không có đề xuất nào khớp bộ lọc này.'));
+  assert.equal(html.includes('Chưa có đề xuất nào cho file này.'), false);
   assert.equal(el('#rmain').scrollTop, 210);
+});
+
+test('file view says nothing matches the filter only when the file has proposals, and keeps the no-proposals message for an empty file', async () => {
+  const { B, el } = loadReader(async (name) => {
+    if (name === 'files') return { files: [] };
+    if (name === 'currentView') return null;
+    if (name === 'currentFile') return { path: '' };
+    if (name === 'learnFile') {
+      return {
+        target: 'me.md',
+        total: 0,
+        fileTotal: 0,
+        offset: 0,
+        limit: 10,
+        statusCounts: { all: 0, accepted: 0, rejected: 0, waiting: 0 },
+        lines: [],
+        history: [],
+        historyHasMore: false,
+        hasMore: false,
+      };
+    }
+    return {};
+  });
+  await B.ready;
+  await B.openLearn('file', 'me.md');
+  const emptyHtml = el('#rmain').innerHTML;
+  assert.ok(emptyHtml.includes('Chưa có đề xuất nào cho file này.'));
+  assert.equal(emptyHtml.includes('khớp bộ lọc'), false);
+
+  const filteredHtml = B.learnFileHtml({
+    target: 'me.md',
+    total: 0,
+    fileTotal: 3,
+    offset: 0,
+    limit: 10,
+    statusCounts: { all: 3, accepted: 0, rejected: 0, waiting: 3 },
+    lines: [],
+    history: [],
+    historyHasMore: false,
+    hasMore: false,
+  }, { status: 'accepted' });
+  assert.ok(filteredHtml.includes('Không có đề xuất nào khớp bộ lọc này.'));
+  assert.equal(filteredHtml.includes('Chưa có đề xuất nào cho file này.'), false);
 });
 
 test('file view groups days by month, keeps older months collapsed, expands them, and appends 20 lines', async () => {
@@ -1205,11 +1250,13 @@ test('file view groups days by month, keeps older months collapsed, expands them
         total: 3,
         offset,
         limit: Number(input.limit) || 10,
+        nextOffset: offset + lines.length,
         statusCounts: { all: 3, accepted: 3, rejected: 0, waiting: 0 },
         lines,
         history: [],
         historyHasMore: false,
         hasMore: offset === 0,
+        nextMonth: offset === 0 ? '2026-12' : null,
       };
     }
     return {};
@@ -1222,7 +1269,7 @@ test('file view groups days by month, keeps older months collapsed, expands them
   assert.ok(html.includes('Dec one'));
   assert.equal(html.includes('Nov one'), false);
   assert.ok(html.includes('data-learn-month="2026-11" aria-expanded="false"'));
-  assert.match(html, /Xem thêm 20 trong tháng \d+/);
+  assert.ok(html.includes('Xem thêm 1 trong tháng 12'));
 
   const click = (dataset: Record<string, string>) => fireClick(listeners, { target: { closest: () => ({ dataset, matches: () => false }) } });
   click({ learnMonth: '2026-11' });
@@ -1240,6 +1287,175 @@ test('file view groups days by month, keeps older months collapsed, expands them
   assert.equal(moreCall.input.q, '');
   html = el('#rmain').innerHTML;
   assert.ok(html.includes('Extra line'));
+  assert.equal(html.includes('data-learn-more='), false);
+});
+
+test('Xem thêm names the next page month and row count, and opens that month once loaded', async () => {
+  const decOne = { ...makeDay().lines[0], day: '2026-12-27', number: 1, title: 'Dec one', decision: { status: 'accepted' } };
+  const decTwo = { ...makeDay().lines[0], day: '2026-12-26', number: 2, title: 'Dec two', decision: { status: 'accepted' } };
+  const novOne = { ...makeDay().lines[0], day: '2026-11-28', number: 3, title: 'Nov one', decision: { status: 'accepted' } };
+  const novTwo = { ...makeDay().lines[0], day: '2026-11-27', number: 4, title: 'Nov two', decision: { status: 'accepted' } };
+  const page = (offset: number, lines: unknown[], extra: Record<string, unknown> = {}) => ({
+    target: 'me.md',
+    total: 5,
+    offset,
+    limit: offset === 0 ? 10 : 20,
+    nextOffset: offset + lines.length,
+    statusCounts: { all: 5, accepted: 5, rejected: 0, waiting: 0 },
+    lines,
+    history: [],
+    historyHasMore: false,
+    hasMore: false,
+    ...extra,
+  });
+  const { B, el, listeners, calls } = loadReader(async (name, input) => {
+    if (name === 'files') return { files: [] };
+    if (name === 'currentView') return null;
+    if (name === 'currentFile') return { path: '' };
+    if (name === 'learnFile') {
+      const offset = Number(input.offset) || 0;
+      if (offset === 0) return page(0, [decOne, decTwo], { hasMore: true, nextMonth: '2026-11' });
+      return page(offset, [novOne, novTwo]);
+    }
+    return {};
+  });
+  await B.ready;
+  await B.openLearn('file', 'me.md');
+  let html = el('#rmain').innerHTML;
+  assert.ok(html.includes('Xem thêm 3 trong tháng 11'));
+  assert.equal(html.includes('Nov one'), false);
+
+  const click = (dataset: Record<string, string>) => fireClick(listeners, { target: { closest: () => ({ dataset, matches: () => false }) } });
+  click({ learnMore: 'me.md' });
+  await new Promise(r => setImmediate(r));
+  await new Promise(r => setImmediate(r));
+  const moreCall = calls.filter(c => c.name === 'learnFile').at(-1)!;
+  assert.equal(moreCall.input.offset, 2);
+  html = el('#rmain').innerHTML;
+  assert.ok(html.includes('Nov one'));
+  assert.ok(html.includes('Nov two'));
+
+  const mixed = B.learnFileResultsHtml(page(0, [decOne, decTwo], { hasMore: true, nextMonth: null }), { expanded: new Set(), busy: false, q: '' });
+  assert.equal(mixed.includes('trong tháng'), false);
+  assert.ok(mixed.includes('Xem thêm 3'));
+});
+
+test('Xem thêm does not repeat a row returned again after proposals changed between pages', async () => {
+  const row = (number: number, title: string) => ({ ...makeDay().lines[0], day: '2026-12-27', number, title, decision: { status: 'accepted' } });
+  const r1 = row(1, 'Row one');
+  const r2 = row(2, 'Row two');
+  const r3 = row(3, 'Row three');
+  const page = (offset: number, lines: unknown[], extra: Record<string, unknown> = {}) => ({
+    target: 'me.md',
+    total: 4,
+    offset,
+    limit: offset === 0 ? 10 : 20,
+    nextOffset: offset + lines.length,
+    statusCounts: { all: 4, accepted: 4, rejected: 0, waiting: 0 },
+    lines,
+    history: [],
+    historyHasMore: false,
+    hasMore: false,
+    ...extra,
+  });
+  const second = makeDeferred();
+  const third = makeDeferred();
+  const { B, el, listeners, calls } = loadReader(async (name, input) => {
+    if (name === 'files') return { files: [] };
+    if (name === 'currentView') return null;
+    if (name === 'currentFile') return { path: '' };
+    if (name === 'learnFile') {
+      const offset = Number(input.offset) || 0;
+      if (offset === 0) return page(0, [r1, r2], { hasMore: true, nextMonth: '2026-12' });
+      if (offset === 2) return second.promise;
+      if (offset === 4) return third.promise;
+      return page(offset, []);
+    }
+    return {};
+  });
+  await B.ready;
+  await B.openLearn('file', 'me.md');
+  const click = (dataset: Record<string, string>) => fireClick(listeners, { target: { closest: () => ({ dataset, matches: () => false }) } });
+  const settle = async () => { for (let i = 0; i < 4; i++) await new Promise(r => setImmediate(r)); };
+  const rowCount = (html: string, number: number) => (html.match(new RegExp(`data-learn-key="2026-12-27#${number}"`, 'g')) || []).length;
+
+  click({ learnMore: 'me.md' });
+  await settle();
+  assert.equal(calls.filter(c => c.name === 'learnFile').at(-1)!.input.offset, 2);
+  second.resolve(page(2, [r2, r3], { hasMore: true, nextMonth: '2026-12' }));
+  await settle();
+  let html = el('#rmain').innerHTML;
+  assert.equal(rowCount(html, 2), 1, 'the repeated row is shown once');
+  assert.equal(rowCount(html, 3), 1);
+  assert.ok(html.includes('data-learn-more="me.md"'));
+
+  click({ learnMore: 'me.md' });
+  await settle();
+  assert.equal(calls.filter(c => c.name === 'learnFile').at(-1)!.input.offset, 4, 'the next page starts after the rows the server returned');
+  third.resolve(page(4, [], { hasMore: false }));
+  await settle();
+  html = el('#rmain').innerHTML;
+  assert.equal(rowCount(html, 2), 1);
+  assert.equal(rowCount(html, 3), 1);
+  assert.equal(html.includes('data-learn-more='), false);
+});
+
+test('Xem thêm counts remaining rows from the server offset after a page repeats a row', async () => {
+  const row = (number: number, title: string) => ({ ...makeDay().lines[0], day: '2026-12-27', number, title, decision: { status: 'accepted' } });
+  const r1 = row(1, 'Row one');
+  const r2 = row(2, 'Row two');
+  const r3 = row(3, 'Row three');
+  const page = (offset: number, lines: unknown[], extra: Record<string, unknown> = {}) => ({
+    target: 'me.md',
+    total: 6,
+    offset,
+    limit: offset === 0 ? 10 : 20,
+    nextOffset: offset + lines.length,
+    statusCounts: { all: 6, accepted: 6, rejected: 0, waiting: 0 },
+    lines,
+    history: [],
+    historyHasMore: false,
+    hasMore: false,
+    ...extra,
+  });
+  const second = makeDeferred();
+  const third = makeDeferred();
+  const { B, el, listeners, calls } = loadReader(async (name, input) => {
+    if (name === 'files') return { files: [] };
+    if (name === 'currentView') return null;
+    if (name === 'currentFile') return { path: '' };
+    if (name === 'learnFile') {
+      const offset = Number(input.offset) || 0;
+      if (offset === 0) return page(0, [r1, r2], { hasMore: true });
+      if (offset === 2) return second.promise;
+      if (offset === 4) return third.promise;
+      return page(offset, [], { hasMore: false });
+    }
+    return {};
+  });
+  await B.ready;
+  await B.openLearn('file', 'me.md');
+  const click = (dataset: Record<string, string>) => fireClick(listeners, { target: { closest: () => ({ dataset, matches: () => false }) } });
+  const settle = async () => { for (let i = 0; i < 4; i++) await new Promise(r => setImmediate(r)); };
+  const rowCount = (html: string, number: number) => (html.match(new RegExp(`data-learn-key="2026-12-27#${number}"`, 'g')) || []).length;
+
+  click({ learnMore: 'me.md' });
+  await settle();
+  second.resolve(page(2, [r2, r3], { hasMore: true }));
+  await settle();
+  let html = el('#rmain').innerHTML;
+  assert.equal(rowCount(html, 1), 1);
+  assert.equal(rowCount(html, 2), 1, 'the repeated row is shown once');
+  assert.equal(rowCount(html, 3), 1);
+  assert.ok(html.includes('Xem thêm 2'), 'remaining rows count from the server offset');
+  assert.equal(html.includes('Xem thêm 3'), false);
+
+  click({ learnMore: 'me.md' });
+  await settle();
+  assert.equal(calls.filter(c => c.name === 'learnFile').at(-1)!.input.offset, 4);
+  third.resolve(page(4, [], { hasMore: false }));
+  await settle();
+  html = el('#rmain').innerHTML;
   assert.equal(html.includes('data-learn-more='), false);
 });
 

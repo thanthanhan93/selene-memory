@@ -124,14 +124,35 @@ function normalizeFileStatus(v: unknown): LearnFileStatus {
   return v === 'accepted' || v === 'rejected' || v === 'waiting' ? v : 'all';
 }
 
+function targetSearchFields(t: unknown): unknown[] {
+  if (!t || typeof t !== 'object') return [];
+  const entry = t as Record<string, unknown>;
+  return [entry.text, entry.before, entry.ownerWords];
+}
+
+function sidebarTargetSearchFields(t: unknown): unknown[] {
+  if (!t || typeof t !== 'object') return [];
+  return [...targetSearchFields(t), (t as Record<string, unknown>).target];
+}
+
+function searchFields(p: Record<string, any>): unknown[] {
+  const fields: unknown[] = [p.title, p.situation, p.rule, p.reason, p.ownerWords];
+  for (const t of Array.isArray(p.targets) ? p.targets : []) fields.push(...targetSearchFields(t));
+  return fields;
+}
+
+function findQueryField(fields: unknown[], q: string): string | undefined {
+  return fields.find(v => typeof v === 'string' && v.toLowerCase().includes(q)) as string | undefined;
+}
+
 function proposalMatchesQuery(p: LearnLine, q: string): boolean {
-  if (!q) return true;
-  const fields: Array<unknown> = [p.title, p.situation, p.rule, p.reason, p.ownerWords];
-  for (const t of p.targets ?? []) {
-    if (!t) continue;
-    fields.push(t.text, t.before, t.ownerWords);
-  }
-  return fields.some(v => typeof v === 'string' && v.toLowerCase().includes(q));
+  return !q || findQueryField(searchFields(p), q) !== undefined;
+}
+
+function sharedMonth(lines: LearnLine[]): string | null {
+  const months = new Set(lines.map(p => String(p.day || '').slice(0, 7)));
+  if (months.size !== 1) return null;
+  return [...months][0] || null;
 }
 
 function targetFileExists(target: unknown, bank: string): boolean | undefined {
@@ -211,6 +232,10 @@ export function learnDays(input: unknown, { bank = BANK }: { bank?: string } = {
   const dayMap = new Map<string, LearnDaySummary>();
   for (const [day, info] of Object.entries(idx.days)) {
     const raw = asObj(info);
+    if (typeof raw.error === 'string' && raw.error) {
+      dayMap.set(day, { day, kind: 'learn', count: 0, waiting: 0, failed: 1, accepted: 0, rejected: 0, state: 'failed' });
+      continue;
+    }
     const count = Number(raw.count) || 0;
     const waiting = Number(raw.waiting) || 0;
     const failed = Number(raw.failed) || 0;
@@ -311,6 +336,8 @@ export function learnFile(input: unknown, { bank = BANK }: { bank?: string } = {
   const firstDay = firstProposalDayFromIndex(idx);
   const offset = Math.max(0, Number(a.offset) || 0);
   const limit = Math.min(100, Math.max(1, Number(a.limit) || 20));
+  const rawNextLimit = a.nextLimit === undefined || a.nextLimit === null ? limit : Number(a.nextLimit);
+  const nextLimit = Number.isInteger(rawNextLimit) && rawNextLimit > 0 ? rawNextLimit : limit;
   const status = normalizeFileStatus(a.status);
   const q = typeof a.q === 'string' ? a.q.trim().toLowerCase() : '';
   const gitOffset = Math.max(0, Number(a.gitOffset) || 0);
@@ -328,17 +355,21 @@ export function learnFile(input: unknown, { bank = BANK }: { bank?: string } = {
   const filtered = status === 'all' ? matchingQuery : matchingQuery.filter(p => p.decision?.status === status);
   const total = filtered.length;
   const lines = filtered.slice(offset, offset + limit);
+  const nextMonth = sharedMonth(filtered.slice(offset + limit, offset + limit + nextLimit));
   const historyPage = fileGitHistoryPage(target, { bank, proposals: allProposals, limit: gitLimit, offset: gitOffset, firstDay });
   return {
     target,
     total,
     offset,
     limit,
+    nextOffset: offset + lines.length,
     lines,
     statusCounts,
     history: historyPage.entries,
     historyHasMore: historyPage.hasMore,
     hasMore: offset + limit < total,
+    nextMonth,
+    fileTotal: allProposals.length,
   };
 }
 
@@ -352,8 +383,14 @@ export function learnSearch(input: unknown, { bank = BANK }: { bank?: string } =
   const results: LearnSearchHit[] = [];
   for (const { day } of days) {
     if (!existsSync(proposalDayPath(day, bank))) continue;
-    const proposals = readDayProposals(day, { bank });
-    for (const p of proposals) {
+    let proposals: Array<Record<string, any>>;
+    try {
+      proposals = readDayProposals(day, { bank });
+    } catch {
+      continue;
+    }
+    for (const raw of proposals) {
+      const p = hydrateProposal(raw, bank);
       const targets = Array.isArray(p.targets) ? p.targets : [];
       const matchingTargets = group === '__me__'
         ? targets.filter(t => t?.target === 'me.md')
@@ -362,14 +399,12 @@ export function learnSearch(input: unknown, { bank = BANK }: { bank?: string } =
           : targets;
       if (group && matchingTargets.length === 0) continue;
 
-      const metaFields = [p.title, p.situation, p.rule, p.reason];
-      const metaHit = metaFields.find(v => typeof v === 'string' && v.toLowerCase().includes(q));
+      const metaHit = findQueryField(searchFields({ ...p, targets: [] }), q);
 
       let targetHitEntry: any = null;
       let targetHitText = '';
       for (const t of matchingTargets) {
-        const tFields = [t?.target, t?.before, t?.text, t?.ownerWords];
-        const found = tFields.find(v => typeof v === 'string' && v.toLowerCase().includes(q));
+        const found = findQueryField(sidebarTargetSearchFields(t), q);
         if (found) {
           targetHitEntry = t;
           targetHitText = found;

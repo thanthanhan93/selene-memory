@@ -26,7 +26,8 @@
   const DEFAULTS = {
     tab: 'bank',
     learnMode: 'days',
-    group: '',
+    bankGroup: '',
+    learnGroup: '',
     q: '',
     open: /** @type {string[]} */ ([]),
     current: '',
@@ -48,7 +49,14 @@
   let learnRev = '';
   let learnDaysShown = DAY_PAGE;
   let currentLearn = /** @type {{ mode: string, key: string } | null} */ (null);
-  let rev = '', lastQ = '', lastGroup = '', lastTab = 'bank', group = '', q = '', current = '', pollMs = 0, timer = 0, busy = false, restoredScroll = false, showDead = false;
+  let rev = '', lastQ = '', lastGroup = '', lastTab = 'bank', bankGroup = '', learnGroup = '', q = '', current = '', pollMs = 0, timer = 0, busy = false, pendingRefresh = false, pendingForce = false, restoredScroll = false, showDead = false;
+
+  const curGroup = () => (tab === 'learn' ? learnGroup : bankGroup);
+  /** @param {string} value */
+  const setCurGroup = value => {
+    if (tab === 'learn') learnGroup = value;
+    else bankGroup = value;
+  };
 
   /** @param {string} n */
   const pretty = n => n.replace(/[-_]+/g, ' ').replace(/^./, c => c.toUpperCase());
@@ -75,11 +83,20 @@
   /** @param {string} target */
   const groupOfTarget = target => (typeof target === 'string' && target.startsWith('groups/') ? target.split('/')[1] || '' : '');
 
+  /** @param {string} g */
+  const validLearnGroup = g => {
+    const list = learnData && Array.isArray(learnData.files) ? learnData.files : [];
+    if (g === '__me__') return list.some(f => f.target === 'me.md');
+    return list.some(f => groupOfTarget(f.target) === g);
+  };
+
   /** @param {boolean} [debounce] */
   const persist = (debounce = false) => store.save({
     tab,
     learnMode,
-    group,
+    bankGroup,
+    learnGroup,
+    group: '',
     q,
     open: [...openSet],
     current,
@@ -158,10 +175,10 @@
   /** @param {string} g @param {{ guides: import('../protocol.ts').BankFileRow[], howtos: import('../protocol.ts').BankFileRow[], gfiles: import('../protocol.ts').BankFileRow[], knowledgeByRepo: Map<string, import('../protocol.ts').BankFileRow[]> }} node */
   function groupHtml(g, node) {
     const key = `g:${g}`;
-    const on = !!group || openSet.has(key);
+    const on = !!bankGroup || openSet.has(key);
     const knCount = [...node.knowledgeByRepo.values()].reduce((n, l) => n + l.length, 0);
     const total = node.guides.length + node.howtos.length + node.gfiles.length + knCount;
-    const head = group ? '' : `<button class="tg1" data-tw="${esc(key)}" aria-expanded="${on}">${B.car(on)}<span class="el">${esc(gLabel(g))}</span><span class="num">${total}</span></button>`;
+    const head = bankGroup ? '' : `<button class="tg1" data-tw="${esc(key)}" aria-expanded="${on}">${B.car(on)}<span class="el">${esc(gLabel(g))}</span><span class="num">${total}</span></button>`;
     if (!on) return head;
     const system = [...node.guides, ...node.gfiles]
       .filter(f => defaultOf(f))
@@ -183,8 +200,8 @@
     const total = [...shared.knowledgeByRepo.values()].reduce((n, l) => n + l.length, 0);
     if (!total) return '';
     const key = `g:${GLOBAL}`;
-    const on = !!group || openSet.has(key);
-    const head = group ? '' : `<button class="tg1" data-tw="${esc(key)}" aria-expanded="${on}">${B.car(on)}<span class="el">${esc(gLabel(GLOBAL))}</span><span class="num">${total}</span></button>`;
+    const on = !!bankGroup || openSet.has(key);
+    const head = bankGroup ? '' : `<button class="tg1" data-tw="${esc(key)}" aria-expanded="${on}">${B.car(on)}<span class="el">${esc(gLabel(GLOBAL))}</span><span class="num">${total}</span></button>`;
     if (!on) return head;
     return `${head}<div class="tgb">${repoHtml(GLOBAL, shared.knowledgeByRepo, repos)}</div>`;
   }
@@ -192,9 +209,9 @@
   /** @param {import('../protocol.ts').BankFileRow[]} list */
   function deadToggleHtml(list) {
     const dead = list.filter(f => f.dead && (
-      !group ? true
-        : group === GLOBAL ? f.kind === 'knowledge' && (f.repo === GLOBAL || !f.group)
-          : f.group === group
+      !bankGroup ? true
+        : bankGroup === GLOBAL ? f.kind === 'knowledge' && (f.repo === GLOBAL || !f.group)
+          : f.group === bankGroup
     )).length;
     if (!dead) return '';
     return `<button class="more-btn" data-dead-toggle="1" aria-pressed="${showDead}">${showDead ? `Ẩn note đã bỏ (${dead})` : `Hiện note đã bỏ (${dead})`}</button>`;
@@ -314,7 +331,11 @@
     if (!learnData || learnData.neverRun) return '<p class="none">Chưa có lần học nào.</p>';
     const allDays = Array.isArray(learnData.days) ? learnData.days : [];
     if (!allDays.length) return '<p class="none">Chưa có lần học nào.</p>';
-    const shown = allDays.slice(0, learnDaysShown);
+    /** @param {import('../protocol.ts').LearnDaySummary} d */
+    const isPending = d => (Number(d.waiting) || 0) > 0 || (Number(d.failed) || 0) > 0 || d.state === 'failed';
+    const page = allDays.slice(0, learnDaysShown);
+    const pageSet = new Set(page.map(d => d.day));
+    const shown = [...page, ...allDays.filter(d => !pageSet.has(d.day) && isPending(d))];
     const remain = allDays.length - shown.length;
     const multiMonth = new Set(allDays.map(d => d.day.slice(0, 7))).size > 1;
     /** @param {import('../protocol.ts').LearnDaySummary[]} list */
@@ -331,8 +352,8 @@
       }
       return html;
     };
-    const pending = shown.filter(d => (Number(d.waiting) || 0) > 0 || (Number(d.failed) || 0) > 0 || d.state === 'failed');
-    const done = shown.filter(d => (Number(d.waiting) || 0) === 0 && (Number(d.failed) || 0) === 0 && d.state !== 'failed');
+    const pending = shown.filter(isPending);
+    const done = shown.filter(d => !isPending(d));
     let html = '';
     if (pending.length) html += `<div class="sec-lbl">Chờ xử lý (${pending.length})</div>${rowsHtml(pending)}`;
     if (done.length) html += `<div class="sec-lbl">Đã xong (${done.length})</div>${rowsHtml(done)}`;
@@ -343,7 +364,7 @@
     const allFiles = learnData && Array.isArray(learnData.files) ? learnData.files : [];
     const visible = allFiles.filter(f => (Number(f.count) || 0) > 0 || (Number(f.unapproved) || 0) > 0);
     const me = visible.find(f => f.target === 'me.md' || learnKindOf(f) === 'me') || null;
-    if (group === '__me__') return me ? learnFileRow(me) : '<p class="none">Chưa có file nào.</p>';
+    if (learnGroup === '__me__') return me ? learnFileRow(me) : '<p class="none">Chưa có file nào.</p>';
     /** @type {Map<string, import('../protocol.ts').LearnFileSummary[]>} */
     const byGroup = new Map();
     for (const f of visible) {
@@ -355,8 +376,8 @@
     }
     const parts = [];
     if (me) parts.push(learnFileRow(me));
-    if (group) {
-      const items = [...(byGroup.get(group) || [])].sort(learnFileSort);
+    if (learnGroup) {
+      const items = [...(byGroup.get(learnGroup) || [])].sort(learnFileSort);
       if (parts.length && items.length) parts.push('<div class="pin-sep"></div>');
       for (const f of items) parts.push(learnFileRow(f));
       return parts.length ? parts.join('') : '<p class="none">Chưa có file nào.</p>';
@@ -394,7 +415,7 @@
       const allFiles = learnData && Array.isArray(learnData.files) ? learnData.files : [];
       const names = [...new Set(allFiles.map((/** @type {import('../protocol.ts').LearnFileSummary} */ f) => groupOfTarget(f.target)).filter(Boolean))].sort();
       const opts = [['', 'Tất cả nhóm'], ['__me__', 'Hồ sơ (me.md)'], ...names.map(g => [g, gLabel(g)])];
-      sel.innerHTML = opts.map(([v, label]) => `<option value="${esc(v)}"${v === group ? ' selected' : ''}>${esc(label)}</option>`).join('');
+      sel.innerHTML = opts.map(([v, label]) => `<option value="${esc(v)}"${v === learnGroup ? ' selected' : ''}>${esc(label)}</option>`).join('');
       return;
     }
     sel.hidden = false;
@@ -403,7 +424,7 @@
     const names = [...groups.keys()].sort();
     const sharedCount = [...shared.knowledgeByRepo.values()].reduce((n, l) => n + l.length, 0);
     const opts = [['', 'Tất cả nhóm'], ...names.map(g => [g, gLabel(g)]), ...(sharedCount ? [[GLOBAL, gLabel(GLOBAL)]] : [])];
-    sel.innerHTML = opts.map(([v, label]) => `<option value="${esc(v)}"${v === group ? ' selected' : ''}>${esc(label)}</option>`).join('');
+    sel.innerHTML = opts.map(([v, label]) => `<option value="${esc(v)}"${v === bankGroup ? ' selected' : ''}>${esc(label)}</option>`).join('');
   }
 
   B.sidebarHtml = () => {
@@ -420,11 +441,11 @@
     const parts = [];
     if (me) parts.push(fileRow(me));
     for (const g of names) {
-      if (group && group !== g) continue;
+      if (bankGroup && bankGroup !== g) continue;
       parts.push(groupHtml(g, /** @type {any} */ (groups.get(g))));
     }
     const sharedBlock = sharedHtml(shared);
-    if ((!group || group === GLOBAL) && sharedBlock) parts.push(sharedBlock);
+    if ((!bankGroup || bankGroup === GLOBAL) && sharedBlock) parts.push(sharedBlock);
     const tree = parts.join('') || `<p class="none">${visible.length ? 'Chưa có file nào ở đây.' : 'Bank chưa có file nào.'}</p>`;
     return tree + deadToggleHtml(files);
   };
@@ -467,59 +488,97 @@
   B.setLearnData = (/** @type {import('../protocol.ts').LearnDaysView} */ next) => { learnData = next; B.render(); };
   B.setLearnResults = (/** @type {import('../protocol.ts').LearnSearchResponse | null} */ next) => { learnResults = next; B.render(); };
   B.setTab = (/** @type {string} */ next) => { tab = next === 'learn' ? 'learn' : 'bank'; persist(); B.render(); };
-  B.getState = () => ({ tab, learnMode, group, q, open: [...openSet], current, currentLearn, scroll: ($('#slist') && $('#slist').scrollTop) || 0, showDead, lclosed: [...closedSet] });
+  B.getState = () => ({ tab, learnMode, group: curGroup(), bankGroup, learnGroup, q, open: [...openSet], current, currentLearn, scroll: ($('#slist') && $('#slist').scrollTop) || 0, showDead, lclosed: [...closedSet] });
+
+  const refreshKey = () => `${tab}|${curGroup()}|${q.trim()}`;
 
   B.refresh = async (force = false) => {
-    if (busy) return;
+    if (busy) {
+      pendingRefresh = true;
+      pendingForce = force || pendingForce;
+      return;
+    }
     busy = true;
+    const key = refreshKey();
+    const stale = () => refreshKey() !== key;
+    let changed = false;
+    const flushRender = () => {
+      if (!changed) return;
+      B.render();
+      if (!restoredScroll) {
+        const savedScroll = store.get().scroll;
+        if (savedScroll && $('#slist')) $('#slist').scrollTop = savedScroll;
+        restoredScroll = true;
+      }
+    };
+    const staleAbort = () => {
+      if (!stale()) return false;
+      pendingRefresh = true;
+      if (changed) B.render();
+      return true;
+    };
     try {
       const out = /** @type {import('../protocol.ts').FilesResponse} */ (await B.request('files', { rev: force ? '' : rev }));
-      let changed = false;
+      if (staleAbort()) return;
       if (out && !out.unchanged) {
         rev = /** @type {import('../protocol.ts').FilesView} */ (out).rev || '';
         pollMs = /** @type {import('../protocol.ts').FilesView} */ (out).pollMs || 0;
         files = /** @type {import('../protocol.ts').FilesView} */ (out).files || [];
         changed = true;
-        if (tab === 'bank' && group && group !== GLOBAL && !files.some(f => f.group === group)) {
-          group = '';
+        if (bankGroup && bankGroup !== GLOBAL && !files.some(f => f.group === bankGroup)) {
+          bankGroup = '';
+          results = null;
           persist();
         }
       }
-      const lOut = /** @type {import('../protocol.ts').LearnDaysResponse | null} */ (await B.request('learnDays', { rev: force ? '' : learnRev }).catch(() => null));
-      if (lOut && !lOut.unchanged) {
+      const lOut = /** @type {import('../protocol.ts').LearnDaysResponse} */ (await B.request('learnDays', { rev: force ? '' : learnRev }));
+      if (staleAbort()) return;
+      if (!lOut.unchanged) {
         learnRev = /** @type {import('../protocol.ts').LearnDaysView} */ (lOut).rev || '';
         if (/** @type {import('../protocol.ts').LearnDaysView} */ (lOut).pollMs) pollMs = /** @type {import('../protocol.ts').LearnDaysView} */ (lOut).pollMs;
         learnData = /** @type {import('../protocol.ts').LearnDaysView} */ (lOut);
         changed = true;
+        if (learnGroup && !validLearnGroup(learnGroup)) {
+          learnGroup = '';
+          learnResults = null;
+          persist();
+        }
       }
       const trimmed = q.trim();
+      const searchGroup = curGroup();
+      const searchTab = tab;
       if (!trimmed) {
         if (results) { results = null; changed = true; }
         if (learnResults) { learnResults = null; changed = true; }
         lastQ = '';
-        lastGroup = group;
-        lastTab = tab;
-      } else if (force || changed || trimmed !== lastQ || group !== lastGroup || tab !== lastTab) {
-        if (tab === 'learn') {
-          learnResults = /** @type {import('../protocol.ts').LearnSearchResponse} */ (await B.request('learnSearch', { q: trimmed, group }));
-        } else {
-          results = /** @type {import('../protocol.ts').BankSearchResponse} */ (await B.request('bankSearch', { q: trimmed, group }));
-        }
+        lastGroup = searchGroup;
+        lastTab = searchTab;
+      } else if (force || changed || trimmed !== lastQ || searchGroup !== lastGroup || searchTab !== lastTab) {
+        const searchRes = searchTab === 'learn'
+          ? /** @type {import('../protocol.ts').LearnSearchResponse} */ (await B.request('learnSearch', { q: trimmed, group: searchGroup }))
+          : /** @type {import('../protocol.ts').BankSearchResponse} */ (await B.request('bankSearch', { q: trimmed, group: searchGroup }));
+        if (staleAbort()) return;
+        if (searchTab === 'learn') learnResults = /** @type {import('../protocol.ts').LearnSearchResponse} */ (searchRes);
+        else results = /** @type {import('../protocol.ts').BankSearchResponse} */ (searchRes);
         lastQ = trimmed;
-        lastGroup = group;
-        lastTab = tab;
+        lastGroup = searchGroup;
+        lastTab = searchTab;
         changed = true;
       }
-      if (changed) {
-        B.render();
-        if (!restoredScroll) {
-          const savedScroll = store.get().scroll;
-          if (savedScroll && $('#slist')) $('#slist').scrollTop = savedScroll;
-          restoredScroll = true;
-        }
-      }
+      flushRender();
       B.clearFail();
-    } catch (e) { B.fail(e); } finally { busy = false; }
+    } catch (e) {
+      flushRender();
+      B.fail(e);
+    } finally {
+      busy = false;
+      if (pendingRefresh) {
+        const nextForce = pendingForce;
+        pendingRefresh = false;
+        pendingForce = false;
+        return B.refresh(nextForce);
+      }
+    }
     schedule();
   };
 
@@ -540,10 +599,14 @@
 
   document.addEventListener('change', (/** @type {any} */ e) => {
     if (e.target.id === 'sg') {
-      group = e.target.value;
+      setCurGroup(e.target.value);
       persist();
-      if (q.trim()) B.refresh(true);
-      else B.render();
+      if (q.trim()) {
+        if (tab === 'learn') learnResults = null;
+        else results = null;
+        B.render();
+        B.refresh(true);
+      } else B.render();
     }
   });
 
@@ -582,8 +645,12 @@
       if (next !== tab) {
         tab = next;
         persist();
-        if (q.trim()) B.refresh(true);
-        else B.render();
+        if (q.trim()) {
+          if (tab === 'learn') learnResults = null;
+          else results = null;
+          B.render();
+          B.refresh(true);
+        } else B.render();
       }
     } else if (b.dataset.lmode) {
       learnMode = b.dataset.lmode === 'files' ? 'files' : 'days';
@@ -678,7 +745,13 @@
   B.ready = Promise.all([B.initTheme(() => B.render()), store.load()]).then(([, saved]) => {
     tab = saved.tab === 'learn' ? 'learn' : 'bank';
     learnMode = saved.learnMode === 'files' ? 'files' : 'days';
-    group = typeof saved.group === 'string' ? saved.group : '';
+    bankGroup = typeof saved.bankGroup === 'string' ? saved.bankGroup : '';
+    learnGroup = typeof saved.learnGroup === 'string' ? saved.learnGroup : '';
+    const legacyGroup = typeof saved.group === 'string' ? saved.group : '';
+    if (legacyGroup && !bankGroup && !learnGroup) {
+      if (tab === 'learn') learnGroup = legacyGroup;
+      else bankGroup = legacyGroup;
+    }
     q = typeof saved.q === 'string' ? saved.q : '';
     current = typeof saved.current === 'string' ? saved.current : '';
     showDead = saved.showDead === true;
