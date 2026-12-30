@@ -660,12 +660,14 @@
     const prev = index;
     index -= 1;
     const entry = history[index];
-    const ok = await loadEntry(entry, { push: false, restoring: true, scroll: 0 });
+    const pending = loadEntry(entry, { push: false, restoring: true, scroll: 0 });
+    const nav = reqId;
+    const ok = await pending;
     if (ok) {
       syncSidebar(entry);
       return true;
     }
-    if (history[index] === entry) {
+    if (nav === reqId && history[index] === entry) {
       index = prev;
       persist();
       B.render();
@@ -678,12 +680,14 @@
     const prev = index;
     index += 1;
     const entry = history[index];
-    const ok = await loadEntry(entry, { push: false, restoring: true, scroll: 0 });
+    const pending = loadEntry(entry, { push: false, restoring: true, scroll: 0 });
+    const nav = reqId;
+    const ok = await pending;
     if (ok) {
       syncSidebar(entry);
       return true;
     }
-    if (history[index] === entry) {
+    if (nav === reqId && history[index] === entry) {
       index = prev;
       persist();
       B.render();
