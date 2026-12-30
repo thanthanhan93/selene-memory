@@ -692,7 +692,7 @@ test('reader Back during a pending Nhận keeps the guide page, index, and a wor
 test('reader restores the history index when a Back load fails so Back stays usable', async () => {
   let failFile = false;
   const day = makeDay({ day: '2026-12-20' });
-  const { B, el } = loadReader(async (name, input) => {
+  const { B, el, back } = loadReader(async (name, input) => {
     if (name === 'files') return { files: [GUIDE_DOC] };
     if (name === 'currentView') return null;
     if (name === 'currentFile') return { path: '' };
@@ -711,10 +711,51 @@ test('reader restores the history index when a Back load fails so Back stays usa
   assert.equal(await B.goBack(), false);
   assert.equal(el('#rlabel').textContent, 'Học / 20/12/2026');
   assert.deepEqual(structuredClone(B.historyState()), { history: [GUIDE_DOC.path, `learn:day:${day.day}`], index: 1, canBack: true, canForward: false });
+  assert.equal(back.disabled, false, 'the Back button stays enabled so the owner can retry');
 
   failFile = false;
   assert.equal(await B.goBack(), true);
   assert.equal(el('#rlabel').textContent, 'Bank / Alpha / guide.md');
+});
+
+test('leaving a day during the post-decision reload keeps the new page scroll and focus', async () => {
+  for (const action of ['decide', 'recs']) {
+    const reload = makeDeferred();
+    let dayLoads = 0;
+    const day = makeDay({ day: '2026-12-20' });
+    const { B, el, listeners, document } = loadReader(async (name, input) => {
+      if (name === 'files') return { files: [GUIDE_DOC] };
+      if (name === 'currentView') return null;
+      if (name === 'currentFile') return { path: '' };
+      if (name === 'file') return input.path === GUIDE_DOC.path ? GUIDE_DOC : undefined;
+      if (name === 'learnDay') {
+        dayLoads += 1;
+        return dayLoads === 1 ? day : reload.promise;
+      }
+      if (name === 'learnDecide') return { ok: true, ...input };
+      if (name === 'learnApplyRecs') return { ok: true, applied: [1], skipped: 0, errors: [] };
+      return {};
+    });
+    await B.ready;
+    await B.openLearn('day', day.day);
+    el('#rmain').scrollTop = 345;
+    const dataset = action === 'decide'
+      ? { learnDecide: 'accepted', day: day.day, num: '1' }
+      : { learnRecs: day.day };
+    fireClick(listeners, { target: { closest: () => ({ dataset, matches: () => false }) } });
+    await settleTicks();
+    assert.equal(dayLoads, 2, 'the post-decision reload started');
+
+    await B.openFile(GUIDE_DOC.path);
+    el('#rmain').scrollTop = 77;
+    reload.resolve(day);
+    await settleTicks();
+
+    assert.equal(el('#rlabel').textContent, 'Bank / Alpha / guide.md');
+    assert.equal(el('#rmain').scrollTop, 77, 'the old day scroll must not overwrite the new page');
+    assert.equal(document.activeElement, el('#rmain'));
+    assert.equal((document.activeElement as any)?.dataset?.learnDecide, undefined);
+  }
 });
 
 test('reader keeps focus on the next waiting card after Nhận and Bỏ instead of dropping it onto the page', async () => {
@@ -771,6 +812,37 @@ test('a freshly opened Học day focuses #rmain so PageDown and Space scroll wit
   assert.equal(document.activeElement, el('#rmain'));
   const html = readFileSync(new URL('./ui/reader.html', import.meta.url), 'utf8');
   assert.match(html, /<main id="rmain" tabindex="-1">/);
+});
+
+test('going Back or Forward into a day moves focus into #rmain so PageDown and Space scroll', async () => {
+  const day = makeDay({ day: '2026-12-20' });
+  const run = async (direction: 'back' | 'forward') => {
+    const { B, el, back, fwd, document } = loadReader(async (name, input) => {
+      if (name === 'files') return { files: [GUIDE_DOC] };
+      if (name === 'currentView') return null;
+      if (name === 'currentFile') return { path: '' };
+      if (name === 'file') return input.path === GUIDE_DOC.path ? GUIDE_DOC : undefined;
+      if (name === 'learnDay') return day;
+      return {};
+    });
+    await B.ready;
+    if (direction === 'back') {
+      await B.openLearn('day', day.day);
+      await B.openFile(GUIDE_DOC.path);
+      document.activeElement = back;
+      assert.equal(await B.goBack(), true);
+    } else {
+      await B.openFile(GUIDE_DOC.path);
+      await B.openLearn('day', day.day);
+      assert.equal(await B.goBack(), true);
+      document.activeElement = fwd;
+      assert.equal(await B.goForward(), true);
+    }
+    assert.ok(el('#rlabel').textContent.includes('20/12/2026'));
+    assert.equal(document.activeElement, el('#rmain'));
+  };
+  await run('back');
+  await run('forward');
 });
 
 test('Theo file day rows keep the date once in the day heading instead of repeating it per row', async () => {
@@ -1622,7 +1694,7 @@ test('Xem thêm names the next page month and row count, and opens that month on
     hasMore: false,
     ...extra,
   });
-  const { B, el, listeners, calls } = loadReader(async (name, input) => {
+  const { B, el, listeners, calls, document } = loadReader(async (name, input) => {
     if (name === 'files') return { files: [] };
     if (name === 'currentView') return null;
     if (name === 'currentFile') return { path: '' };
@@ -1633,6 +1705,7 @@ test('Xem thêm names the next page month and row count, and opens that month on
     }
     return {};
   });
+  focusableMain(el, document);
   await B.ready;
   await B.openLearn('file', 'me.md');
   let html = el('#rmain').innerHTML;
@@ -1648,6 +1721,10 @@ test('Xem thêm names the next page month and row count, and opens that month on
   html = el('#rmain').innerHTML;
   assert.ok(html.includes('Nov one'));
   assert.ok(html.includes('Nov two'));
+  assert.equal(html.includes('data-learn-more='), false);
+  const active = /** @type {any} */ (document.activeElement);
+  assert.notEqual(active, el('#rmain'), 'focus does not fall back to the top of the reader');
+  assert.equal(active.dataset.learnToggle, '2026-11-28#3', 'focus lands on the first newly revealed row');
 
   const mixed = B.learnFileResultsHtml(page(0, [decOne, decTwo], { hasMore: true, nextMonth: null }), { expanded: new Set(), busy: false, q: '' });
   assert.equal(mixed.includes('trong tháng'), false);
@@ -1785,7 +1862,7 @@ test('file view git history rows collapse, show badges and stats, expand diff, a
     removed: 0,
     lines: [{ sign: '+', text: `- line ${i}` }],
   }));
-  const { B, el, listeners, calls, flushTimers } = loadReader(async (name, input) => {
+  const { B, el, listeners, calls, flushTimers, document } = loadReader(async (name, input) => {
     if (name === 'files') return { files: [] };
     if (name === 'currentView') return null;
     if (name === 'currentFile') return { path: '' };
@@ -1807,6 +1884,7 @@ test('file view git history rows collapse, show badges and stats, expand diff, a
     }
     return {};
   });
+  focusableMain(el, document);
   await B.ready;
   await B.openLearn('file', 'me.md');
   let html = el('#rmain').innerHTML;
@@ -1845,6 +1923,9 @@ test('file view git history rows collapse, show badges and stats, expand diff, a
   assert.equal(countButtons(html, 'data-learn-commit='), 12);
   assert.ok(html.includes('Visible line'));
   assert.equal(html.includes('Xem thêm commit'), false);
+  const active = /** @type {any} */ (document.activeElement);
+  assert.notEqual(active, el('#rmain'), 'focus does not fall back to the top of the reader');
+  assert.equal(active.dataset.learnCommit, 'sha10', 'focus lands on the first newly revealed commit');
 });
 
 test('stale pagination responses do not overwrite navigated or refiltered file views', async () => {
