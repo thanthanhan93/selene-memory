@@ -4,7 +4,18 @@ import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmp } from '../testkit.ts';
 import { HOME } from '../infra/roots.ts';
-import { BOT_CONFIG_FILE, BOT_SOUL_GENERATED_LINE, discoverManagedBots, orcaBotsDir, readBotConfig, renderBotSoul } from './bot.ts';
+import {
+  BOT_CONFIG_FILE,
+  BOT_SOUL_BLOCK_NOTE,
+  BOT_SOUL_END,
+  BOT_SOUL_GENERATED_LINE,
+  BOT_SOUL_START,
+  discoverManagedBots,
+  orcaBotsDir,
+  parseSoulBlock,
+  readBotConfig,
+  renderBotSoul,
+} from './bot.ts';
 
 function withEnv(vars: Record<string, string | undefined>, fn: () => void) {
   const saved: Record<string, string | undefined> = {};
@@ -126,13 +137,38 @@ test('orcaBotsDir: keeps ~/.orca/bots when ORCA_USER_DATA_PATH is set but has no
   });
 });
 
-test('renderBotSoul: includes generated line naming sources, and legacy option omits it', () => {
+test('parseSoulBlock: parses none, ok with byte preservation, missing, repeated, and reversed markers', () => {
+  assert.deepEqual(parseSoulBlock('# plain\nno markers\n'), { kind: 'none' });
+  const text = `before  \r\n${BOT_SOUL_START}\nline\n${BOT_SOUL_END}\r\nafter   \n`;
+  assert.deepEqual(parseSoulBlock(text), {
+    kind: 'ok',
+    before: 'before  \r\n',
+    block: `${BOT_SOUL_START}\nline\n${BOT_SOUL_END}`,
+    after: '\r\nafter   \n',
+  });
+  assert.deepEqual(parseSoulBlock(`${BOT_SOUL_START}\nbody`), { kind: 'invalid', reason: `missing ${BOT_SOUL_END}` });
+  assert.deepEqual(parseSoulBlock(`body\n${BOT_SOUL_END}`), { kind: 'invalid', reason: `missing ${BOT_SOUL_START}` });
+  assert.deepEqual(parseSoulBlock(`${BOT_SOUL_START}\n${BOT_SOUL_START}\n${BOT_SOUL_END}`), { kind: 'invalid', reason: `repeated marker (${BOT_SOUL_START})` });
+  assert.deepEqual(parseSoulBlock(`${BOT_SOUL_START}\n${BOT_SOUL_END}\n${BOT_SOUL_END}`), { kind: 'invalid', reason: `repeated marker (${BOT_SOUL_END})` });
+  assert.deepEqual(parseSoulBlock(`${BOT_SOUL_END}\n${BOT_SOUL_START}`), { kind: 'invalid', reason: 'reversed markers' });
+});
+
+test('renderBotSoul: wraps shared block with note, keeps heading/intro outside, and supports legacy/preBlock', () => {
   const current = renderBotSoul({ name: 'Demo', repos: ['/repos/one'], preset: 'cheap' });
   const legacy = renderBotSoul({ name: 'Demo', repos: ['/repos/one'], preset: 'cheap' }, { legacy: true });
-  assert.match(BOT_SOUL_GENERATED_LINE, /bank setup/);
-  assert.match(BOT_SOUL_GENERATED_LINE, /prompts\/bots\/bot\.md/);
-  assert.match(BOT_SOUL_GENERATED_LINE, /bank-bot\.json/);
-  assert.ok(current.includes(BOT_SOUL_GENERATED_LINE));
+  const preBlock = renderBotSoul({ name: 'Demo', repos: ['/repos/one'], preset: 'cheap' }, { preBlock: true });
+  const parsed = parseSoulBlock(current);
+  assert.equal(parsed.kind, 'ok');
+  assert.match(parsed.before, /^# Demo\n\nI look after the repos below/);
+  assert.ok(!parsed.before.includes(BOT_SOUL_BLOCK_NOTE));
+  assert.ok(parsed.block.includes(BOT_SOUL_BLOCK_NOTE));
+  assert.ok(parsed.block.includes('## Never'));
   assert.ok(!legacy.includes(BOT_SOUL_GENERATED_LINE));
-  assert.equal(current, `${BOT_SOUL_GENERATED_LINE}\n\n${legacy}`);
+  assert.ok(!legacy.includes(BOT_SOUL_START));
+  assert.ok(!legacy.includes(BOT_SOUL_END));
+  assert.ok(!legacy.includes(BOT_SOUL_BLOCK_NOTE));
+  assert.ok(preBlock.includes(BOT_SOUL_GENERATED_LINE));
+  assert.ok(!preBlock.includes(BOT_SOUL_START));
+  assert.ok(!preBlock.includes(BOT_SOUL_END));
+  assert.equal(preBlock, `${BOT_SOUL_GENERATED_LINE}\n\n${legacy}`);
 });
