@@ -505,6 +505,7 @@ export interface LearnFileResponse {
   total: number;
   offset: number;
   limit: number;
+  nextOffset?: number;
   lines: LearnLine[];
   statusCounts: LearnFileStatusCounts;
   history: LearnFileHistoryEntry[];

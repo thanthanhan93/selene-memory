@@ -362,6 +362,7 @@ export function learnFile(input: unknown, { bank = BANK }: { bank?: string } = {
     total,
     offset,
     limit,
+    nextOffset: offset + lines.length,
     lines,
     statusCounts,
     history: historyPage.entries,

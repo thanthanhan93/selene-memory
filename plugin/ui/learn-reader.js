@@ -490,7 +490,8 @@
     let moreBtn = '';
     if (data.hasMore) {
       const total = Number(data.total) || lines.length;
-      const remain = Math.max(0, total - lines.length);
+      const consumed = typeof data.nextOffset === 'number' && Number.isFinite(data.nextOffset) ? data.nextOffset : lines.length;
+      const remain = Math.max(0, total - consumed);
       const count = Math.max(1, Math.min(MORE_LIMIT, remain));
       const remainPart = remain > count ? ` (còn ${remain})` : '';
       const nextMonth = typeof data.nextMonth === 'string' ? data.nextMonth : '';
