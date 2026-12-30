@@ -1027,6 +1027,29 @@ test('learnFile nextMonth names the month of the next page only when that whole 
   assert.equal(lastPage.nextMonth, null);
 });
 
+test('learnFile nextMonth measures the next page by nextLimit when the UI asks for a larger page', async () => {
+  initGit(bank);
+  put('groups/alpha/guide.md', '# Alpha\n');
+  commitAll(bank, 'init');
+  const days: string[] = [];
+  for (let i = 20; i >= 1; i--) days.push(`2026-12-${String(i).padStart(2, '0')}`);
+  for (let i = 30; i >= 21; i--) days.push(`2026-11-${String(i).padStart(2, '0')}`);
+  for (const day of days) {
+    recordProposalsWithRefs(day, [
+      { op: 'add', group: 'alpha', target: 'groups/alpha/guide.md', text: `- Rule ${day}` },
+    ], { bank });
+  }
+
+  const f = start();
+  const spansMonths = await f.handlers.learnFile({ target: 'groups/alpha/guide.md', offset: 0, limit: 10, nextLimit: 20 });
+  assert.equal(spansMonths.hasMore, true);
+  assert.equal(spansMonths.nextMonth, null);
+  const oneMonth = await f.handlers.learnFile({ target: 'groups/alpha/guide.md', offset: 0, limit: 25, nextLimit: 20 });
+  assert.equal(oneMonth.nextMonth, '2026-11');
+  const fallback = await f.handlers.learnFile({ target: 'groups/alpha/guide.md', offset: 0, limit: 10, nextLimit: 0 });
+  assert.equal(fallback.nextMonth, '2026-12');
+});
+
 test('learnDay edits dedupe adds by normalized text and shared undo reverts once', async () => {
   put('me.md', '# Me\n## Newly learned\n- Existing\n');
   recordProposalsWithRefs('2026-04-22', [{
