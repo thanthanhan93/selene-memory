@@ -8,7 +8,7 @@ import { isRecord, tryJson } from '../../infra/util.ts';
 import { AGY_AGENTS_GENERATED_LINE, agyAgentsDir } from '../../entity/agy-agents.ts';
 import { AGY_HOOK_KEY, agyHooksFile } from '../../entity/agy-hooks.ts';
 import { GENERATED_LINE } from '../../entity/pstack-models.ts';
-import { discoverManagedBots, orcaBotsDir } from '../../entity/bot.ts';
+import { BOT_SHARED_SKILLS, discoverManagedBots, orcaBotsDir } from '../../entity/bot.ts';
 import { soulStateFile } from './setup-bots.ts';
 import { pluginSourceDir } from './setup-plugin.ts';
 import { claudeRulesSheet, opencodeJson, opencodeSheet, pstackSheets, orcaClaudeProfileHomes, ORCA_PROFILE_SHEET_TARGET, PSTACK_RULES_LINK_TARGET } from './setup-pstack.ts';
@@ -222,6 +222,10 @@ function reportKeptBots() {
     if (entry.kind !== 'template') continue;
     const soul = join(entry.dir, 'SOUL.md');
     if (existsSync(soul)) say('kept', `bot SOUL.md: ${soul}`);
+    for (const skill of BOT_SHARED_SKILLS) {
+      const skillDir = join(entry.dir, 'skills', skill);
+      if (existsSync(skillDir)) say('kept', `bot skill: ${skillDir}`);
+    }
   }
 }
 

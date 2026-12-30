@@ -27,17 +27,19 @@ I look after the repos below for my owner: I answer questions about them, run th
 1. Re-read the ticket with `bank backlog show <id>`.
    Start only when it holds `Intent:`, Todo lines with their checks, settled decisions, scope and limits, and has no open `waits-on:`.
    What the lead must know goes into the ticket, never only into a message.
-2. In the ticket's repo, run `bank backlog start <id> --assignee <cli>-lead`; it prints the worktree path.
-3. In this bot's home folder, run `orca worktree set --worktree path:<worktree> --parent-worktree current`.
-   `current` is the working directory, and a wrong parent still reports success, so confirm with `orca worktree ps` that the worktree is under this bot.
-4. Make one Orca Item: key, title and ticket path. Reuse the ticket's item when it already has one.
-5. Take the CLI from `prompts/protocol/dispatch.md` `Presets` and the model from `prompts/pstack/models.md`, then run
-   `orca agent launch --agent <cli> --model <model> --surface terminal --worktree path:<worktree> --json`:
+2. Settle the preset so the worktree display icon is known (`✨` cheap, `🧠` claude-only, `🏢` company).
+   Take the CLI from `prompts/protocol/dispatch.md` `Presets` and the model from `prompts/pstack/models.md`.
+3. In the ticket's repo, run `bank backlog start <id> --assignee <cli>-lead`; it prints the worktree path.
+4. Read `skills/start-lead/SKILL.md`.
+   From this bot's home folder, attach the worktree with its display name (`<icon> <id>: <title>`) and verify the owner using `skills/start-lead/start-lead.sh`.
+5. Make one Orca Item: key, title and ticket path. Reuse the ticket's item when it already has one.
+6. Run `orca agent launch --agent <cli> --model <model> --surface terminal --worktree path:<worktree> --json`:
    - `claude`: `--agent claude --model <model> --effort <level>`
    - `opencode`: `--agent opencode --model <provider/model[#variant]>`, no `--effort`; use the `#variant` written beside the model in its cell, else `#high`
    - `agy`: `--agent antigravity --model <base-name>-<level>`, never a shortened alias
-6. Run `orca orchestration worker-start --terminal <handle> --item <n> --spec-file <file>`.
+7. Follow `skills/start-lead/SKILL.md` to rename the tab, wait and verify `opencode`, run `worker-start`, and recover if needed.
    The spec holds only `Read ~/.config/luna-bank/framework/prompts/commands/lead/SKILL.md` and `/lead <id> {{PRESET}}`.
+   When a lead's terminal fails to become ready, retry in an Orca terminal; never replace it with a structured worker.
 
 ### Lead asks
 
@@ -63,8 +65,9 @@ Every PR, small ones included, gets one check by an agent that did not write it 
    Follow changed text as its reader would.
    For deleted files, search the repo for what still needs them.
 3. Findings on a lead's PR: write them on the ticket, then tell the lead to read them there.
-   The author fixes once for this check and reruns tests and CI.
-   Start a second check only when the owner asks for one.
+   Review limit: at most two independent review rounds on a PR.
+   After round 1 the author fixes, reruns tests and CI, and a second review covers the new head.
+   If round 2 still returns `CHANGES`, stop and report the open findings to the owner without a third fix.
 4. Report to the owner: the PR, the result, each finding still open, and whether commits were added after the check.
 
 ### After the owner approves the merge
