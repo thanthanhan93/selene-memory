@@ -827,125 +827,113 @@ test('learnFile filters status and q, returns statusCounts, and paginates git hi
   assert.equal(gitAll.historyHasMore, false);
 });
 
-test('learnDay previews adds from the writer plan and hides duplicate normalized writes', async () => {
+test('learnDay edits dedupe adds by normalized text and shared undo reverts once', async () => {
   put('me.md', '# Me\n## Newly learned\n- Existing\n');
-  writeProposalDay('2026-04-22', [
-    {
-      op: 'add',
-      targets: [
-        { group: 'alpha', target: 'me.md', text: '- Same rule' },
-        { group: 'beta', target: 'me.md', text: 'Same rule' },
-        { group: 'gamma', target: 'me.md', text: '- Other rule' },
-      ],
-    },
-  ]);
-
+  recordProposalsWithRefs('2026-04-22', [{
+    op: 'add',
+    targets: [
+      { group: 'alpha', target: 'me.md', text: '- Same rule' },
+      { group: 'beta', target: 'me.md', text: 'Same rule' },
+      { group: 'gamma', target: 'me.md', text: '- same   RULE' },
+    ],
+  }], { bank });
   const f = start();
+  const before = readFileSync(join(bank, 'me.md'), 'utf8');
   const day = await f.handlers.learnDay({ day: '2026-04-22' });
-  const [alpha, beta, gamma] = day.lines[0].targets;
-  assert.deepEqual(alpha.preview, [{ sign: '+', text: '- Same rule' }]);
-  assert.deepEqual(beta.preview, []);
-  assert.deepEqual(gamma.preview, [{ sign: '+', text: '- Other rule' }]);
+  assert.equal(day.lines[0].targets.length, 3);
+  assert.equal(day.lines[0].edits.length, 1);
+  assert.equal(day.lines[0].edits[0].group, 'alpha');
+  assert.equal(day.lines[0].edits[0].text, '- Same rule');
 
   applyDecisionsBatch('2026-04-22', { numbers: [1], status: 'accepted' }, { bank });
-  assert.equal(readFileSync(join(bank, 'me.md'), 'utf8'), '# Me\n## Newly learned\n- Existing\n- Same rule\n- Other rule\n');
+  assert.equal(readFileSync(join(bank, 'me.md'), 'utf8'), '# Me\n## Newly learned\n- Existing\n- Same rule\n');
+  const accepted = await f.handlers.learnDay({ day: '2026-04-22' });
+  assert.equal(accepted.lines[0].edits.length, 1);
+  assert.equal(accepted.lines[0].edits[0].group, 'alpha');
+
+  applyDecisionsBatch('2026-04-22', { numbers: [1], status: 'rejected' }, { bank });
+  assert.equal(readFileSync(join(bank, 'me.md'), 'utf8'), before);
 });
 
-test('learnDay previews resolve edit lines and keep dash-differentiated edits distinct', async () => {
+test('learnDay edits keep dash-differentiated edits distinct and undo restores both', async () => {
   put('me.md', '# Me\n- Old\nOld\n');
-  writeProposalDay('2026-04-23', [
-    {
-      op: 'edit',
-      targets: [
-        { group: 'alpha', target: 'me.md', before: 'Old', text: 'New' },
-        { group: 'beta', target: 'me.md', before: '- Old', text: '- New' },
-        { group: 'gamma', target: 'me.md', before: '- Old', text: '- New' },
-      ],
-    },
-  ]);
-
+  writeProposalDay('2026-04-23', [{
+    op: 'edit',
+    targets: [
+      { group: 'alpha', target: 'me.md', before: 'Old', text: 'New' },
+      { group: 'beta', target: 'me.md', before: '- Old', text: '- New' },
+      { group: 'gamma', target: 'me.md', before: '- Old', text: '- New' },
+    ],
+  }]);
   const f = start();
+  const before = readFileSync(join(bank, 'me.md'), 'utf8');
   const day = await f.handlers.learnDay({ day: '2026-04-23' });
-  const [alpha, beta, gamma] = day.lines[0].targets;
-  assert.deepEqual(alpha.preview, [{ sign: '-', text: 'Old' }, { sign: '+', text: 'New' }]);
-  assert.deepEqual(beta.preview, [{ sign: '-', text: '- Old' }, { sign: '+', text: '- New' }]);
-  assert.deepEqual(gamma.preview, []);
+  assert.equal(day.lines[0].targets.length, 3);
+  assert.deepEqual(day.lines[0].edits.map((e: any) => [e.before, e.text]), [['Old', 'New'], ['- Old', '- New']]);
 
   applyDecisionsBatch('2026-04-23', { numbers: [1], status: 'accepted' }, { bank });
   assert.equal(readFileSync(join(bank, 'me.md'), 'utf8'), '# Me\n- New\nNew\n');
+
+  applyDecisionsBatch('2026-04-23', { numbers: [1], status: 'rejected' }, { bank });
+  assert.equal(readFileSync(join(bank, 'me.md'), 'utf8'), before);
 });
 
-test('learnDay previews resolve deleted file lines and keep repeated deletions', async () => {
-  put('me.md', '# Me\n- Same\n- Rule\n- Same\n');
-  writeProposalDay('2026-04-24', [
-    {
-      op: 'delete',
-      targets: [
-        { group: 'alpha', target: 'me.md', text: '- Same' },
-        { group: 'beta', target: 'me.md', text: '- Same' },
-        { group: 'gamma', target: 'me.md', text: 'Rule' },
-        { group: 'delta', target: 'me.md', before: 'unused', text: '- Same' },
-      ],
-    },
-  ]);
-
+test('learnDay edits dedupe identical deletes and undo succeeds on the shared list', async () => {
+  put('me.md', '# Me\n- Same\n- Same\n- Rule\n');
+  writeProposalDay('2026-04-24', [{
+    op: 'delete',
+    targets: [
+      { group: 'alpha', target: 'me.md', text: '- Same' },
+      { group: 'beta', target: 'me.md', text: '- Same' },
+      { group: 'gamma', target: 'me.md', text: 'Rule' },
+    ],
+  }]);
   const f = start();
   const day = await f.handlers.learnDay({ day: '2026-04-24' });
-  const [alpha, beta, gamma, delta] = day.lines[0].targets;
-  assert.deepEqual(alpha.preview, [{ sign: '-', text: '- Same' }]);
-  assert.deepEqual(beta.preview, [{ sign: '-', text: '- Same' }]);
-  assert.deepEqual(gamma.preview, [{ sign: '-', text: '- Rule' }]);
-  assert.deepEqual(delta.preview, []);
+  assert.equal(day.lines[0].targets.length, 3);
+  assert.deepEqual(day.lines[0].edits.map((e: any) => e.text), ['- Same', 'Rule']);
 
   applyDecisionsBatch('2026-04-24', { numbers: [1], status: 'accepted' }, { bank });
-  assert.equal(readFileSync(join(bank, 'me.md'), 'utf8'), '# Me\n');
+  assert.equal(readFileSync(join(bank, 'me.md'), 'utf8'), '# Me\n- Same\n');
+
+  const undone = applyDecisionsBatch('2026-04-24', { numbers: [1], status: 'rejected' }, { bank });
+  assert.equal(undone.ok, true);
+  const restored = readFileSync(join(bank, 'me.md'), 'utf8');
+  assert.ok(restored.includes('- Same'));
+  assert.ok(restored.includes('- Rule'));
 });
 
-test('learnDay delete previews follow writer text selection over before', async () => {
-  put('me.md', '# Me\n- Before only\n- Same\n');
+test('learnDay edits expose stored rejected adds and missing-line edits without predicting file content', async () => {
+  put('me.md', '# Me\n- Existing\n');
   writeProposalDay('2026-04-25', [
-    {
-      op: 'delete',
-      targets: [
-        { group: 'alpha', target: 'me.md', before: 'unused', text: '- Same' },
-        { group: 'beta', target: 'me.md', before: '- Before only' },
-      ],
-    },
+    { op: 'add', decision: { status: 'rejected' }, targets: [{ group: 'alpha', target: 'me.md', text: '- Existing' }] },
+    { op: 'edit', targets: [{ group: 'alpha', target: 'me.md', before: 'Missing', text: 'New' }] },
   ]);
-
   const f = start();
   const day = await f.handlers.learnDay({ day: '2026-04-25' });
-  const [fromText, fromBefore] = day.lines[0].targets;
-  assert.deepEqual(fromText.preview, [{ sign: '-', text: '- Same' }]);
-  assert.deepEqual(fromBefore.preview, [{ sign: '-', text: '- Before only' }]);
-
-  applyDecisionsBatch('2026-04-25', { numbers: [1], status: 'accepted' }, { bank });
-  assert.equal(readFileSync(join(bank, 'me.md'), 'utf8'), '# Me\n');
+  assert.equal(day.lines[0].edits.length, 1);
+  assert.equal(day.lines[0].edits[0].text, '- Existing');
+  assert.equal(day.lines[1].edits.length, 1);
+  assert.equal(day.lines[1].edits[0].before, 'Missing');
+  assert.equal(day.lines[1].edits[0].text, 'New');
+  const res = applyDecisionsBatch('2026-04-25', { numbers: [2], status: 'accepted' }, { bank });
+  assert.equal(res.ok, false);
+  assert.equal(res.results[0].ok, false);
+  assert.ok(res.results[0].message);
 });
 
-test('learnDay leaves group-scoped targets without previews and skips previews when the writer plan fails', async () => {
-  put('me.md', '# Me\n');
+test('learnDay edits for group-scoped proposals dedupe the writer list while keeping raw targets', async () => {
   put('groups/alpha/guide.md', '# Guide\n- Old\n');
-  writeProposalDay('2026-04-26', [
-    {
-      op: 'edit',
-      targets: [
-        { group: 'alpha', target: 'me.md', before: 'Missing', text: 'New' },
-      ],
-    },
-    {
-      op: 'delete',
-      targets: [
-        { group: 'alpha', target: 'groups/alpha/guide.md', before: 'unused', text: '- Old' },
-      ],
-    },
-  ]);
-
+  writeProposalDay('2026-04-26', [{
+    op: 'edit',
+    targets: [
+      { group: 'alpha', target: 'groups/alpha/guide.md', before: '- Old', text: '- New' },
+      { group: 'beta', target: 'groups/alpha/guide.md', before: '- Old', text: '- New' },
+    ],
+  }]);
   const f = start();
   const day = await f.handlers.learnDay({ day: '2026-04-26' });
-  assert.equal(day.lines[0].targets[0].preview, undefined);
-  assert.equal(day.lines[0].targets[0].text, 'New');
-  assert.equal(day.lines[1].targets[0].preview, undefined);
-  assert.equal(day.lines[1].targets[0].before, 'unused');
-  assert.equal(day.lines[1].targets[0].text, '- Old');
+  assert.equal(day.lines[0].targets.length, 2);
+  assert.equal(day.lines[0].edits.length, 1);
 });
+

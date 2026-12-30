@@ -45,16 +45,12 @@
     return `<div class="dif">${lines.map(l => `<div class="dl ${l.sign === '+' ? 'a' : 'd'}">${esc(l.sign)} ${esc(l.text)}</div>`).join('')}</div>`;
   }
 
-  /** @param {import('../protocol.ts').LearnTarget} t @param {boolean} usePreview */
-  function targetDiffHtml(t, usePreview) {
+  /** @param {import('../protocol.ts').LearnTarget} t */
+  function targetDiffHtml(t) {
     /** @type {import('../protocol.ts').LearnDiffLine[]} */
-    let diffs;
-    if (usePreview && Array.isArray(t.preview)) diffs = t.preview;
-    else {
-      diffs = [];
-      if (t.before) diffs.push({ sign: '-', text: t.before });
-      if (t.text) diffs.push({ sign: '+', text: t.text });
-    }
+    const diffs = [];
+    if (t.before) diffs.push({ sign: '-', text: t.before });
+    if (t.text) diffs.push({ sign: '+', text: t.text });
     const label = t.target
       ? `<button class="ref num" data-f="${esc(t.target)}">${esc(t.target)}</button>`
       : '';
@@ -79,11 +75,6 @@
     const counts = new Map();
     for (const label of pretty) counts.set(label, (counts.get(label) || 0) + 1);
     return groups.map((g, i) => ((counts.get(pretty[i]) || 0) > 1 ? g : pretty[i]));
-  }
-
-  /** @param {import('../protocol.ts').LearnTarget[]} targets */
-  function visibleGlobalTargets(targets) {
-    return targets.filter(t => t && (!Array.isArray(t.preview) || t.preview.length > 0));
   }
 
   /** @param {import('../protocol.ts').LearnTarget[]} targets */
@@ -152,8 +143,9 @@
       const refs = Array.isArray(p.missingEvidenceRefs) && p.missingEvidenceRefs.length ? ` (${esc(p.missingEvidenceRefs.join(', '))})` : '';
       rows.push(`<dt>Dữ liệu gốc</dt><dd class="soft">Thiếu dữ liệu gốc cục bộ${refs}</dd>`);
     }
-    const shownTargets = meOnly ? visibleGlobalTargets(targets) : targets;
-    if (shownTargets.length) rows.push(`<dt>Ghi vào</dt><dd>${shownTargets.map(t => targetDiffHtml(t, meOnly)).join('')}</dd>`);
+    const edits = Array.isArray(p.edits) ? p.edits : targets;
+    const shownTargets = meOnly ? edits : targets;
+    if (shownTargets.length) rows.push(`<dt>Ghi vào</dt><dd>${shownTargets.map(targetDiffHtml).join('')}</dd>`);
     return rows.length ? `<dl class="kv">${rows.join('')}</dl>` : '';
   }
 

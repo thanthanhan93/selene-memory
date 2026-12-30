@@ -182,18 +182,22 @@ function matchLineIndex(lines: string[], needle: string) {
   return findLineIndex(lines, exact);
 }
 
-function lineDiff(before: string, after: string): Array<{ sign: '+' | '-'; text: string }> {
-  if (before === after) return [];
-  const a = splitLines(before).lines;
-  const b = splitLines(after).lines;
-  let start = 0;
-  while (start < a.length && start < b.length && a[start] === b[start]) start++;
-  let endA = a.length;
-  let endB = b.length;
-  while (endA > start && endB > start && a[endA - 1] === b[endB - 1]) { endA--; endB--; }
-  const out: Array<{ sign: '+' | '-'; text: string }> = [];
-  for (let i = start; i < endA; i++) out.push({ sign: '-', text: a[i] });
-  for (let i = start; i < endB; i++) out.push({ sign: '+', text: b[i] });
+export function proposalEdits(proposal: Record<string, any>): Array<Record<string, any>> {
+  const op = proposal?.op;
+  const seen = new Set<string>();
+  const out: Array<Record<string, any>> = [];
+  for (const entry of proposal?.targets ?? []) {
+    if (!entry || typeof entry !== 'object' || Array.isArray(entry)) continue;
+    const target = String(entry.target ?? '');
+    let key: string;
+    if (op === 'add') key = `add\0${target}\0${stripDash(entryText(entry)).replace(/\s+/g, ' ').toLowerCase()}`;
+    else if (op === 'edit') key = `edit\0${target}\0${matchNeedle(entryBefore(entry))}\0${entryText(entry)}`;
+    else if (op === 'delete') key = `delete\0${target}\0${matchNeedle(deleteLineText(entry))}`;
+    else key = JSON.stringify([op, target, entryText(entry), entryBefore(entry)]);
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push(entry);
+  }
   return out;
 }
 
@@ -430,8 +434,8 @@ function planCasesWrites(proposal: Record<string, any>, action: 'add' | 'remove'
   }));
 }
 
-function runTargetPlan(proposal: Record<string, any>, mode: 'apply' | 'revert', bank: string) {
-  const targets = proposal.targets ?? [];
+function planTargetWrites(proposal: Record<string, any>, mode: 'apply' | 'revert', bank: string) {
+  const targets = proposalEdits(proposal);
   const validated = targets.map((entry: Record<string, any>) => {
     const info = validateWriteTarget(entry?.target, bank);
     assertNoSecrets(entry?.text ?? '', `${entry.target} (text)`);
@@ -452,7 +456,6 @@ function runTargetPlan(proposal: Record<string, any>, mode: 'apply' | 'revert', 
     }
   }
 
-  const steps: Array<{ before: string; after: string }> = [];
   for (const { entry, info } of validated) {
     const before = workingContents.get(info.fullPath) ?? '';
     const res = mode === 'apply'
@@ -462,7 +465,6 @@ function runTargetPlan(proposal: Record<string, any>, mode: 'apply' | 'revert', 
       workingContents.set(info.fullPath, res.content);
       dirtyPaths.add(info.fullPath);
     }
-    steps.push({ before, after: res.changed ? res.content : before });
   }
 
   const writes: { path: string; content: string }[] = [];
@@ -472,15 +474,7 @@ function runTargetPlan(proposal: Record<string, any>, mode: 'apply' | 'revert', 
       writes.push({ path: fullPath, content: next });
     }
   }
-  return { steps, writes };
-}
-
-function planTargetWrites(proposal: Record<string, any>, mode: 'apply' | 'revert', bank: string) {
-  return runTargetPlan(proposal, mode, bank).writes;
-}
-
-export function previewProposalWrites(proposal: Record<string, any>, { bank = BANK }: { bank?: string } = {}): Array<Array<{ sign: '+' | '-'; text: string }>> {
-  return runTargetPlan(proposal, 'apply', bank).steps.map(step => lineDiff(step.before, step.after));
+  return writes;
 }
 
 function lockNamesForProposal(proposal: Record<string, any>) {
