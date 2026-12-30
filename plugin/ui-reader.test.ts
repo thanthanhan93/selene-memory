@@ -1197,3 +1197,72 @@ test('reader in-Reader data-f and data-learn-open-day clicks sync sidebar with n
   await new Promise(r => setImmediate(r));
   assert.ok(calls.some(c => c.name === 'openLearn' && c.input.mode === 'day' && c.input.key === '2026-12-25' && c.input.notifyOnly === true));
 });
+
+test('reader goBack does not roll back history when reopening the prior file supersedes pending Back', async () => {
+  let deferNextFile = false;
+  let releaseBack!: (v: unknown) => void;
+  const dayRes = { day: '2026-12-25', state: 'empty', count: 0, waiting: 0, failed: 0, recommendedCount: 0, lines: [], unapproved: [] };
+  const { B, el, back, fwd } = loadReader(DOCS, (name, input) => {
+    if (name === 'learnDay') return dayRes;
+    if (name === 'file' && input.path === 'groups/alpha/guide.md' && deferNextFile) {
+      deferNextFile = false;
+      return new Promise(resolve => { releaseBack = resolve; });
+    }
+    return undefined;
+  });
+  await B.ready;
+  await B.openFile('groups/alpha/guide.md');
+  await B.openLearn('day', '2026-12-25');
+
+  deferNextFile = true;
+  const backPromise = B.goBack();
+  await B.openFile('groups/alpha/guide.md');
+  releaseBack(DOCS['groups/alpha/guide.md']);
+  assert.equal(await backPromise, false);
+
+  assert.equal(el('#rlabel').textContent, 'Bank / Alpha / guide.md');
+  assert.deepEqual(structuredClone(B.historyState()), {
+    history: ['groups/alpha/guide.md', 'learn:day:2026-12-25'],
+    index: 0,
+    canBack: false,
+    canForward: true,
+  });
+  assert.equal(back.disabled, true);
+  assert.equal(fwd.disabled, false);
+});
+
+test('reader goForward does not roll back history when reopening the target entry supersedes pending Forward', async () => {
+  let deferNextDay = false;
+  let releaseFwd!: (v: unknown) => void;
+  const dayRes = { day: '2026-12-25', state: 'empty', count: 0, waiting: 0, failed: 0, recommendedCount: 0, lines: [], unapproved: [] };
+  const { B, document, back, fwd } = loadReader(DOCS, (name) => {
+    if (name === 'learnDay') {
+      if (deferNextDay) {
+        deferNextDay = false;
+        return new Promise(resolve => { releaseFwd = resolve; });
+      }
+      return dayRes;
+    }
+    return undefined;
+  });
+  await B.ready;
+  await B.openFile('groups/alpha/guide.md');
+  await B.openLearn('day', '2026-12-25');
+  await B.goBack();
+
+  deferNextDay = true;
+  const fwdPromise = B.goForward();
+  await B.openLearn('day', '2026-12-25');
+  releaseFwd(dayRes);
+  assert.equal(await fwdPromise, false);
+
+  assert.ok(document.title.includes('Học'));
+  assert.deepEqual(structuredClone(B.historyState()), {
+    history: ['groups/alpha/guide.md', 'learn:day:2026-12-25'],
+    index: 1,
+    canBack: true,
+    canForward: false,
+  });
+  assert.equal(back.disabled, false);
+  assert.equal(fwd.disabled, true);
+});
