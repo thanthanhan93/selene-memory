@@ -5,10 +5,9 @@ import { BANK } from '../../bin/infra/roots.ts';
 import { DATE_RE } from '../../bin/infra/time.ts';
 import {
   applyDecisionsBatch,
+  previewProposalWrites,
   totalWaitingProposals,
   validateWriteTarget,
-  writeEntryKey,
-  writeEntryPreview,
 } from '../../bin/entity/learn-decisions.ts';
 import {
   hydrateProposal,
@@ -128,20 +127,27 @@ function proposalMatchesQuery(p: LearnLine, q: string): boolean {
   return fields.some(v => typeof v === 'string' && v.toLowerCase().includes(q));
 }
 
-function withWriteMeta(op: unknown, rawTarget: unknown): LearnTarget {
-  if (!rawTarget || typeof rawTarget !== 'object' || Array.isArray(rawTarget)) return rawTarget as LearnTarget;
-  const target = rawTarget as Record<string, any>;
-  const editKey = writeEntryKey(op, target);
-  const preview = writeEntryPreview(op, target);
-  return {
-    ...target,
-    ...(editKey ? { editKey } : {}),
-    ...(preview ? { preview } : {}),
-  };
+function targetsWithPreviews(rawTargets: unknown[], proposal: Record<string, any>, bank: string): LearnTarget[] {
+  if (rawTargets.length === 0) return [];
+  const global = rawTargets.every(t => t && typeof t === 'object' && !Array.isArray(t) && (t as Record<string, any>).target === 'me.md');
+  if (!global || proposal?.decision?.status === 'accepted') return rawTargets as LearnTarget[];
+  let previews: Array<Array<{ sign: '+' | '-'; text: string }>> | null = null;
+  try {
+    previews = previewProposalWrites(proposal, { bank });
+  } catch {
+    previews = null;
+  }
+  if (!previews) return rawTargets as LearnTarget[];
+  return rawTargets.map((t, i) => {
+    const preview = previews[i];
+    if (!t || typeof t !== 'object' || Array.isArray(t) || !Array.isArray(preview)) return t as LearnTarget;
+    return { ...(t as Record<string, any>), preview };
+  });
 }
 
 function mapProposal(raw: Record<string, any>, bank: string = BANK): LearnLine {
   const p = hydrateProposal(raw, bank);
+  const rawTargets = Array.isArray(p.targets) ? p.targets : [];
   return {
     day: p.day,
     number: p.number,
@@ -160,7 +166,7 @@ function mapProposal(raw: Record<string, any>, bank: string = BANK): LearnLine {
     ...(p.priorDecision && typeof p.priorDecision === 'object' ? { priorDecision: p.priorDecision } : {}),
     ...(typeof p.guidePointer === 'string' && p.guidePointer ? { guidePointer: p.guidePointer } : {}),
     decision: p.decision ?? { status: 'waiting' },
-    targets: Array.isArray(p.targets) ? p.targets.map((t: unknown) => withWriteMeta(p.op, t)) : [],
+    targets: targetsWithPreviews(rawTargets, p, bank),
   };
 }
 
