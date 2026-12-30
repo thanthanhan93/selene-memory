@@ -81,8 +81,10 @@ Merge that PR, then run `bank backlog sync` and `git worktree remove`.
 
 ### Replace a worker that hands over
 
-1. On a handoff message from a dispatched worker with a path: confirm the old worker has stopped.
-2. On a handoff message from a dispatched worker with a path: start a new worker in the same worktree with the handoff path in its spec, without asking the owner.
+On a handoff message from a dispatched worker with a path:
+
+1. Confirm the old worker has stopped.
+2. Start a new worker in the same worktree with the handoff path in its spec, without asking the owner.
 
 ### Report ticket state
 

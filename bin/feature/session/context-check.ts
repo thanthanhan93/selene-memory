@@ -36,6 +36,9 @@ const COMPACT_NOTE = 'Leave out of the summary any context size or token count a
 const leadMessage = (k: number) => `Context ${k}k tokens, past the lead limit. HANDOFF REQUIRED. Do not start a new unit or compact. Finish only the unit already in progress, if any. Then follow "Handoff at context limit" in prompts/commands/lead/SKILL.md and wait for the coordinator to replace you.`;
 const workerMessage = (k: number) => `Context ${k}k tokens, past the worker limit. HANDOFF REQUIRED. Do not start a new unit or compact. Finish only the unit already in progress, if any. Write a handoff file .bank-handoff.md in the current directory with Settled, Pending and Next sections, then send its absolute path to the coordinator: orca orchestration send --type handoff --subject 'Worker handoff' --body '<path>'. Wait for a fresh worker to take over. Skip the handoff if worker_done was already sent.`;
 const dispatchMarker = (san: string) => join(tmpdir(), `bank-ctx-dispatch-${san}`);
+function clearDispatchCache(san: string) {
+  if (san) rmSync(dispatchMarker(san), { force: true });
+}
 function orcaWorkerActive(handle: string, sessionId: string, san: string): boolean {
   const file = san ? dispatchMarker(san) : '';
   if (file && existsSync(file)) return readFileSync(file, 'utf8').trim() === '1';
@@ -44,6 +47,16 @@ function orcaWorkerActive(handle: string, sessionId: string, san: string): boole
   if (file) writeFileSync(file, active ? '1' : '0');
   return active;
 }
+const markKind = (mark: string): string | null => {
+  try { return existsSync(mark) ? readFileSync(mark, 'utf8').trim() : null; } catch { return null; }
+};
+const markSeen = (mark: string, kind: string) => {
+  const k = markKind(mark);
+  return k !== null && (k === '' || k === kind);
+};
+const markClear = (mark: string, kind: string) => {
+  if (markSeen(mark, kind)) rmSync(mark, { force: true });
+};
 function turnNudge(h: Record<string, unknown>, san: string, out: string[]) {
   const f = join(tmpdir(), `bank-turns-${san}`);
   let n = 0, born = Date.now();
@@ -67,15 +80,23 @@ function contextCheck(input: string) {
 }
 function collect(h: Record<string, unknown>, out: string[]) {
   const san = String(h.session_id || '').replace(/\W/g, '');
-  const stop = h.hook_event_name === 'Stop', post = h.hook_event_name === 'PostToolUse', open = h.hook_event_name === 'opencode', mark = join(tmpdir(), `bank-ctx-guard-${san}`);
+  const mark = join(tmpdir(), `bank-ctx-guard-${san}`);
   const stamp = join(tmpdir(), `bank-ctx-compact-${san}`);
   // PreCompact stdout (exit 0) is the summary instruction (Claude Code hooks doc, "PreCompact output").
-  if (h.hook_event_name === 'PreCompact') { if (h.session_id) { rmSync(mark, { force: true }); rmSync(dispatchMarker(san), { force: true }); writeFileSync(stamp, String(Date.now())); } process.stdout.write(COMPACT_NOTE); return; }
+  if (h.hook_event_name === 'PreCompact') { if (h.session_id) { rmSync(mark, { force: true }); clearDispatchCache(san); writeFileSync(stamp, String(Date.now())); } process.stdout.write(COMPACT_NOTE); return; }
+  try {
+    collectEvent(h, out, san, mark, stamp);
+  } finally {
+    if (h.hook_event_name === 'Stop' || h.hook_event_name === 'opencode') clearDispatchCache(san);
+  }
+}
+function collectEvent(h: Record<string, unknown>, out: string[], san: string, mark: string, stamp: string) {
+  const stop = h.hook_event_name === 'Stop', post = h.hook_event_name === 'PostToolUse', open = h.hook_event_name === 'opencode';
   if (h.agent_id) return;
+  if (h.hook_event_name === 'UserPromptSubmit') clearDispatchCache(san);
   const handle = orcaTerminalHandle();
   const entry = handle ? readRoleEntry(handle, BANK) : null;
   const roleWorker = handle ? entry?.mode === 'worker' : isWorkerRole(botRoleFromCwd(typeof h.cwd === 'string' && h.cwd ? h.cwd : process.cwd()));
-  if (!handle && roleWorker) return;
   const turn = typeof h.hook_event_name === 'string' && TURN_EVENTS.has(h.hook_event_name);
   const sessionRole = typeof h.session_id === 'string' && h.session_id ? readSessionRoles(BANK).get(h.session_id) : undefined;
   let lead = entry?.role === 'lead' || sessionRole === 'lead';
@@ -84,41 +105,45 @@ function collect(h: Record<string, unknown>, out: string[]) {
     if (typeof h.session_id === 'string' && h.session_id) markWorkerSession(h.session_id, BANK, 'lead');
     if (handle && !entry && isValidHandle(handle) && existsSync(BANK)) writeRoleEntry(handle, 'lead', { bank: BANK });
   }
+  if (!handle && roleWorker && !lead) return;
   const orcaHandle = handle && isValidHandle(handle) ? handle : '';
   const orcaSessionId = String(process.env.ORCA_AGENT_SESSION_ID || '').trim();
   const potentialWorker = !lead && entry?.mode !== 'main' && Boolean(orcaHandle || orcaSessionId);
   if (post && !lead && !potentialWorker) return;
-  if (post && (!h.session_id || existsSync(mark))) return;
-  if (turn && san && !roleWorker) turnNudge(h, san, out);
+  if (post && (!h.session_id || (lead ? markSeen(mark, 'lead') : !potentialWorker && markSeen(mark, 'ordinary')))) return;
+  if (turn && san && (!roleWorker || lead)) turnNudge(h, san, out);
   const tokens = h.tokens;
   const hasTok = typeof tokens === 'number';
   const transcriptPath = typeof h.transcript_path === 'string' ? h.transcript_path : '';
-  if ((!hasTok && (!transcriptPath || !h.session_id)) || (stop && (!h.session_id || existsSync(mark) || (!lead && !potentialWorker && !h.stop_hook_active)))) return;
+  if ((!hasTok && (!transcriptPath || !h.session_id)) || (stop && (!h.session_id || (lead && markSeen(mark, 'lead')) || (!lead && !potentialWorker && (!h.stop_hook_active || markSeen(mark, 'ordinary')))))) return;
   const warn = (t: number, transcriptType?: string) => {
     const cli = detectCli(h, transcriptType);
     const limit = threshold(cli, true);
     const k = Math.round(t / 1000);
     if (lead) {
-      if (t < limit) return;
-      if (open && existsSync(mark)) return;
-      if (stop || post || open) writeFileSync(mark, '');
+      if (t < limit) { markClear(mark, 'lead'); return; }
+      if (open && markSeen(mark, 'lead')) return;
+      if (stop || post || open) writeFileSync(mark, 'lead');
       const msg = (open ? 'context-check: ' : '') + leadMessage(k);
       if (stop) stopBlock(msg); else out.push(msg);
       return;
     }
-    if (potentialWorker && t >= limit && orcaWorkerActive(orcaHandle, orcaSessionId, san)) {
-      if (san && existsSync(mark)) return;
-      if (san) writeFileSync(mark, '');
-      const msg = (open ? 'context-check: ' : '') + workerMessage(k);
-      if (stop) stopBlock(msg); else out.push(msg);
-      return;
+    if (potentialWorker && t >= limit) {
+      if (orcaWorkerActive(orcaHandle, orcaSessionId, san)) {
+        if (markSeen(mark, 'worker')) return;
+        writeFileSync(mark, 'worker');
+        const msg = (open ? 'context-check: ' : '') + workerMessage(k);
+        if (stop) stopBlock(msg); else out.push(msg);
+        return;
+      }
+      markClear(mark, 'worker');
     }
-    if (potentialWorker && t < limit) return;
+    if (potentialWorker && t < limit) markClear(mark, 'worker');
     if (post) return;
-    if (t < threshold(cli, false)) return;
+    if (t < threshold(cli, false)) { markClear(mark, 'ordinary'); return; }
     if (stop && !h.stop_hook_active) return;
-    if (open && existsSync(mark)) return;
-    if (stop || post || open) writeFileSync(mark, '');
+    if (open && markSeen(mark, 'ordinary')) return;
+    if (stop || post || open) writeFileSync(mark, 'ordinary');
     out.push((open ? 'context-check: ' : '') + `Context ${k}k tokens. Write bank log, then ask user to run /handoff and /compact.`);
   };
   if (hasTok) return warn(tokens);

@@ -1,4 +1,4 @@
-import { test } from 'node:test';
+import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { rmSync, mkdirSync, writeFileSync, existsSync, utimesSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -15,7 +15,9 @@ writeFileSync(join(ORCA_STUB, 'orca'), `#!/bin/sh
 [ -n "$FAKE_ORCA_FAIL" ] && exit 1
 printf '%s\\n' "$FAKE_ORCA_WORKERS"
 `, { mode: 0o755 });
+const ORIGINAL_PATH = process.env.PATH;
 process.env.PATH = `${ORCA_STUB}:${process.env.PATH}`;
+after(() => { process.env.PATH = ORIGINAL_PATH; });
 const orcaWorkers = (workers: unknown[]) => JSON.stringify({ ok: true, result: { workers } });
 const activeWorker = (handle: string) => ({ dispatchStatus: 'dispatched', agentTerminalHandle: handle });
 const ccRun = (bank: string, h: Record<string, unknown>, env: Record<string, string> = {}) =>
@@ -686,9 +688,15 @@ test('context-check: a worker at the lead limit gets a self-contained worker han
   const run = (tag: string, h: Record<string, unknown>, extra: Record<string, string> = {}) => ccRun(bank, { hook_event_name: 'UserPromptSubmit', cwd: repo, ...h }, { ...env, ...extra });
   const ctxOf = (r: import('node:child_process').SpawnSyncReturns<string>) => JSON.parse(r.stdout).hookSpecificOutput.additionalContext;
   try {
-    assert.equal(run('claude-low', { session_id: nextSid('claude-low'), transcript_path: fClaudeLow }).stdout, '', 'claude below the lead limit stays silent');
-    assert.equal(run('agy-low', { session_id: nextSid('agy-low'), transcript_path: fAgyLow }).stdout, '', 'agy below the lead limit stays silent');
-    assert.equal(run('oc-low', { session_id: nextSid('oc-low'), hook_event_name: 'opencode', tokens: 299999 }).stdout, '', 'opencode below the lead limit stays silent');
+    const claudeLow = ctxOf(run('claude-low', { session_id: nextSid('claude-low'), transcript_path: fClaudeLow }));
+    assert.match(claudeLow, /^Context 220k tokens\. Write bank log/);
+    assert.doesNotMatch(claudeLow, /HANDOFF REQUIRED/, 'claude candidate below the lead limit stays ordinary');
+    const agyLow = ctxOf(run('agy-low', { session_id: nextSid('agy-low'), transcript_path: fAgyLow }));
+    assert.match(agyLow, /^Context 220k tokens\. Write bank log/);
+    assert.doesNotMatch(agyLow, /HANDOFF REQUIRED/, 'agy candidate below the lead limit stays ordinary');
+    const ocLow = ctxOf(run('oc-low', { session_id: nextSid('oc-low'), hook_event_name: 'opencode', tokens: 299999 }));
+    assert.match(ocLow, /^context-check: Context 300k tokens\. Write bank log/);
+    assert.doesNotMatch(ocLow, /HANDOFF REQUIRED/, 'opencode candidate below the lead limit stays ordinary');
 
     const claudeR = run('claude', { session_id: nextSid('claude'), transcript_path: fClaude });
     const claudeMsg = ctxOf(claudeR);
@@ -720,7 +728,9 @@ test('context-check: a worker at the lead limit gets a self-contained worker han
 
     const warnSid = nextSid('warnhigh');
     assert.match(ctxOf(run('warnhigh', { session_id: warnSid, tokens: 225000 }, { BANK_CTX_WARN_TOKENS: '1000000000' })), /past the worker limit/, 'BANK_CTX_WARN_TOKENS does not disable the worker handoff');
-    assert.equal(run('warnhigh', { session_id: warnSid, tokens: 190000 }, { BANK_CTX_WARN_TOKENS: '1000' }).stdout, '', 'worker below the lead limit stays silent even with a low ordinary warn threshold');
+    const warnLow = ctxOf(run('warnhigh', { session_id: warnSid, tokens: 190000 }, { BANK_CTX_WARN_TOKENS: '1000' }));
+    assert.match(warnLow, /^Context 190k tokens\. Write bank log/, 'below the lead limit an Orca session gets the ordinary warning');
+    assert.doesNotMatch(warnLow, /past the worker limit/, 'below the lead limit no worker handoff');
 
     assert.match(ctxOf(run('override', { session_id: nextSid('override'), tokens: 5000 }, { BANK_CTX_LEAD_HANDOFF_TOKENS: '1000' })), /past the worker limit/, 'generic lead override applies to workers');
 
@@ -748,7 +758,8 @@ test('context-check: Orca is asked only at or over the lead limit, once per sess
   };
   try {
     const logLow = join(tmp(), 'orca-low.log');
-    assert.equal(run(logLow, nextSid('low'), { hook_event_name: 'UserPromptSubmit', tokens: 205000 }).stdout, '', 'potential worker below the lead limit is silent');
+    const lowOut = run(logLow, nextSid('low'), { hook_event_name: 'UserPromptSubmit', tokens: 205000 });
+    assert.match(JSON.parse(lowOut.stdout).hookSpecificOutput.additionalContext, /^Context 205k tokens\. Write bank log/, 'potential worker below the lead limit keeps the ordinary warning');
     assert.equal(orcaCallCount(logLow), 0, 'no Orca call below the lead limit');
 
     const logInactive = join(tmp(), 'orca-inactive.log');
@@ -765,7 +776,8 @@ test('context-check: Orca is asked only at or over the lead limit, once per sess
 
     const logActive = join(tmp(), 'orca-active.log');
     const activeSid = nextSid('active');
-    assert.equal(run(logActive, activeSid, { hook_event_name: 'UserPromptSubmit', tokens: 205000 }, { ORCA_TERMINAL_HANDLE: activeH }).stdout, '', 'active worker below the lead limit is silent');
+    const activeLow = run(logActive, activeSid, { hook_event_name: 'UserPromptSubmit', tokens: 205000 }, { ORCA_TERMINAL_HANDLE: activeH });
+    assert.match(JSON.parse(activeLow.stdout).hookSpecificOutput.additionalContext, /^Context 205k tokens\. Write bank log/, 'active worker below the lead limit keeps the ordinary warning');
     assert.equal(orcaCallCount(logActive), 0, 'active worker below the limit asks Orca nothing');
     assert.match(JSON.parse(run(logActive, activeSid, { hook_event_name: 'UserPromptSubmit', tokens: 225000 }, { ORCA_TERMINAL_HANDLE: activeH }).stdout).hookSpecificOutput.additionalContext, /past the worker limit/);
     for (let i = 0; i < 3; i++) assert.equal(run(logActive, activeSid, { hook_event_name: 'PostToolUse', tokens: 225000 }, { ORCA_TERMINAL_HANDLE: activeH }).stdout, '', `worker PostToolUse ${i + 1} repeats nothing`);
@@ -784,10 +796,61 @@ test('context-check: Orca is asked only at or over the lead limit, once per sess
     const slow = run(logSlow, slowSid, { hook_event_name: 'UserPromptSubmit', tokens: 225000 }, { FAKE_ORCA_SLEEP: '1', BANK_ORCA_TIMEOUT_MS: '100' });
     assert.equal(slow.status, 0);
     assert.match(JSON.parse(slow.stdout).hookSpecificOutput.additionalContext, /Context 225k tokens\. Write bank log/);
-    const after = run(logSlow, slowSid, { hook_event_name: 'UserPromptSubmit', tokens: 225000 }, { FAKE_ORCA_SLEEP: '1', BANK_ORCA_TIMEOUT_MS: '100' });
+    const after = run(logSlow, slowSid, { hook_event_name: 'PostToolUse', tokens: 225000 }, { FAKE_ORCA_SLEEP: '1', BANK_ORCA_TIMEOUT_MS: '100' });
     assert.equal(after.status, 0);
-    assert.equal(orcaCallCount(logSlow), 1, 'cached timeout is not asked again');
+    assert.equal(after.stdout, '', 'cached inactive timeout stays ordinary mid-turn');
+    assert.equal(orcaCallCount(logSlow), 1, 'cached timeout is not asked again in the same turn');
   } finally {
     for (const id of ids) cleanup(id);
+  }
+});
+
+test('context-check: dispatch results are re-checked at turn boundaries, so a completed dispatch turns ordinary and a later dispatch turns worker again', () => {
+  const bank = tmp(), repo = mkrepo('cc-orca-life'), log = join(tmp(), 'orca-life.log');
+  const handle = `term_orca_life_${process.pid}`;
+  const sid = `life-${process.pid}`;
+  const run = (h: Record<string, unknown>, status: string) => ccRun(bank, { session_id: sid, cwd: repo, ...h }, {
+    FAKE_ORCA_LOG: log,
+    FAKE_ORCA_WORKERS: orcaWorkers([{ dispatchStatus: status, agentTerminalHandle: handle }]),
+    ORCA_TERMINAL_HANDLE: handle,
+  });
+  const ctx = (r: import('node:child_process').SpawnSyncReturns<string>) => JSON.parse(r.stdout).hookSpecificOutput.additionalContext;
+  try {
+    assert.match(ctx(run({ hook_event_name: 'UserPromptSubmit', tokens: 225000 }, 'dispatched')), /past the worker limit/, 'active dispatch gets the worker handoff');
+    assert.equal(orcaCallCount(log), 1);
+    assert.equal(run({ hook_event_name: 'PostToolUse', tokens: 225000 }, 'dispatched').stdout, '', 'a warned worker repeats nothing mid-turn');
+    assert.equal(orcaCallCount(log), 1, 'repeated tool calls reuse the cached dispatch');
+    assert.equal(run({ hook_event_name: 'Stop', tokens: 225000 }, 'dispatched').stdout, '', 'a warned worker repeats nothing on Stop');
+    assert.equal(orcaCallCount(log), 1, 'Stop uses the same turn lookup');
+    assert.match(ctx(run({ hook_event_name: 'UserPromptSubmit', tokens: 225000 }, 'completed')), /^Context 225k tokens\. Write bank log/, 'a completed dispatch is ordinary on the next turn');
+    assert.equal(orcaCallCount(log), 2, 'the next turn asks Orca again');
+    for (let i = 0; i < 2; i++) assert.equal(run({ hook_event_name: 'PostToolUse', tokens: 225000 }, 'completed').stdout, '', `ordinary PostToolUse ${i + 1} stays silent`);
+    assert.equal(orcaCallCount(log), 2, 'ordinary tool calls reuse the cached inactive dispatch');
+    assert.match(ctx(run({ hook_event_name: 'UserPromptSubmit', tokens: 225000 }, 'dispatched')), /past the worker limit/, 'a later dispatch on the same session turns it worker again');
+    assert.equal(orcaCallCount(log), 3);
+  } finally {
+    cleanup(sid);
+  }
+});
+
+test('context-check: an agy worker warns again after compaction drops its transcript below the limit', () => {
+  const bank = tmp(), repo = mkrepo('cc-agy-compact'), f = join(tmp(), 'agy-compact.jsonl'), log = join(tmp(), 'orca-agy-compact.log');
+  const handle = `term_agy_comp_${process.pid}`, sid = `agycomp-${process.pid}`;
+  const planner = (tok: number) => JSON.stringify({ type: 'PLANNER_RESPONSE', input_tokens: 1000, cache_read_tokens: tok - 1000 });
+  const run = (tok: number) => {
+    writeFileSync(f, planner(tok) + '\n');
+    return ccRun(bank, { hook_event_name: 'PostToolUse', session_id: sid, cwd: repo, transcript_path: f }, {
+      FAKE_ORCA_LOG: log,
+      FAKE_ORCA_WORKERS: orcaWorkers([activeWorker(handle)]),
+      ORCA_TERMINAL_HANDLE: handle,
+    });
+  };
+  const ctx = (r: import('node:child_process').SpawnSyncReturns<string>) => JSON.parse(r.stdout).hookSpecificOutput.additionalContext;
+  try {
+    assert.match(ctx(run(225000)), /past the worker limit/);
+    assert.equal(run(60000).stdout, '', 'after compaction the transcript is below the limit and silent');
+    assert.match(ctx(run(225000)), /past the worker limit/, 'warns again once it passes the limit after compaction');
+  } finally {
+    cleanup(sid);
   }
 });

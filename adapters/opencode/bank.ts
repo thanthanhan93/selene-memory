@@ -57,13 +57,13 @@ const leadTokenLimit = (): number | undefined =>
 
 const dispatched = () => process.env.BANK_DISPATCH === '1';
 const isServer = () => process.argv.includes('serve');
-const serverEnv = (handle?: string): NodeJS.ProcessEnv | undefined => {
+const serverEnv = (handle?: string, structured = false): NodeJS.ProcessEnv | undefined => {
   if (!isServer()) return undefined;
   const env = { ...process.env };
   delete env.ORCA_TERMINAL_HANDLE;
   delete env.ORCA_AGENT_SESSION_ID;
   if (handle) env.ORCA_TERMINAL_HANDLE = handle;
-  if (process.env.ORCA_AGENT_SESSION_ID) env.ORCA_AGENT_SESSION_ID = process.env.ORCA_AGENT_SESSION_ID;
+  if (!handle && structured && process.env.ORCA_AGENT_SESSION_ID) env.ORCA_AGENT_SESSION_ID = process.env.ORCA_AGENT_SESSION_ID;
   return env;
 };
 
@@ -193,6 +193,7 @@ interface World {
   bank: (sid: string, cwd: string, input: unknown, ...a: string[]) => Promise<string | undefined>;
   session: (sid: string) => Promise<SessionState>;
   who: (sid: string, s: SessionState) => JsonObject;
+  ownsStructured: (sid: string) => boolean;
   end: () => void;
 }
 
@@ -205,10 +206,17 @@ function newWorld(ctx: PluginCtx): World {
   const warned = new Set<string>();
   const verdicts = new Map<string, StoredVerdict>();
   const subStarted = new Set<string>();
-  const bankFor = (sid: string, cwd: string, input: unknown, ...a: string[]) => bankEnv(serverEnv(sessionHandle(sid)), cwd, input, ...a);
+  let structuredSession: string | undefined;
+  const ownsStructured = (sid: string): boolean => {
+    if (!process.env.ORCA_AGENT_SESSION_ID) return false;
+    if (!isServer()) return true;
+    if (!structuredSession) structuredSession = sid;
+    return structuredSession === sid;
+  };
+  const bankFor = (sid: string, cwd: string, input: unknown, ...a: string[]) => bankEnv(serverEnv(sessionHandle(sid), ownsStructured(sid)), cwd, input, ...a);
   const resolveRole = async (cwd: string, sid: string): Promise<JsonObject | null> => {
     const handle = sessionHandle(sid);
-    if (!handle && !process.env.ORCA_AGENT_SESSION_ID) return null;
+    if (!handle && !ownsStructured(sid)) return null;
     try {
       const out = await bankFor(sid, cwd, undefined, 'context', 'role', '--session', sid);
       if (!out) return null;
@@ -240,7 +248,7 @@ function newWorld(ctx: PluginCtx): World {
           let s: SessionState;
           if (res.parentID) {
             s = { dir: d, child: true, topLevel: false, subagent: true, agent: res.agent };
-          } else if (handle || (!isServer() && sessionHandle(sid)) || process.env.ORCA_AGENT_SESSION_ID) {
+          } else if (handle || (!isServer() && sessionHandle(sid)) || ownsStructured(sid)) {
             const r = await resolveRole(d, sid);
             const worker = r?.mode === 'worker' ? true : (r?.hit ? false : (!sessionHandle(sid) && dispatched()));
             s = { dir: d, child: worker, topLevel: worker, subagent: false, agent: worker ? (r?.role || res.agent) : res.agent, context: Array.isArray(r?.context) ? r.context : null, ...(isServer() ? { handle } : {}) };
@@ -264,12 +272,12 @@ function newWorld(ctx: PluginCtx): World {
       detachBg('node', [SCRIPT, 'sync', '--bg'], { ...(env ? { env } : {}), onError: err => reportError('bank: sync:', err.message, { event: 'location.shutdown' }) });
     } catch (err) { reportError('bank: sync:', errorMessage(err), { event: 'location.shutdown' }); }
   };
-  return { ctx, sessions, pendingSessions, sys, guards, lastTokens, warned, verdicts, subStarted, tell: text => console.error('bank: guard:', text), bank: bankFor, session, who, end };
+  return { ctx, sessions, pendingSessions, sys, guards, lastTokens, warned, verdicts, subStarted, tell: text => console.error('bank: guard:', text), bank: bankFor, session, who, ownsStructured, end };
 }
 
 function startBackground(W: World, sid: string, cwd: string) {
   if (!cwd || !W.sessions.has(sid) || adapterMs() === null) return;
-  const env = serverEnv(sessionHandle(sid));
+  const env = serverEnv(sessionHandle(sid), W.ownsStructured(sid));
   detach('bank: backlog sync:', [SCRIPT, 'backlog', 'sync', '--bg'], env ? { cwd, env } : { cwd });
 }
 
@@ -424,9 +432,20 @@ function hookAfterTool(W: World) {
       const status = typeof e.status === 'string' ? e.status : (typeof metaStatus === 'string' ? metaStatus : '');
       const isErr = isErrorResult(e) || status === 'error';
       const base = { hook_event_name: 'PostToolUse', session_id: sessionID, cwd, tool_name: tool, tool_input: canonInput(input), ...W.who(sessionID, s) };
+      const appendText = (text: string | undefined) => {
+        if (!text) return;
+        const item = { type: 'text', text };
+        if (content) { content.push(item); return; }
+        if (isRecord(e.result)) e.result = { ...e.result, content: [item] };
+        else e.result = { content: [item] };
+      };
       const runGuards = !isErr && hasContent && !(tool === 'Bash' && (typeof input.command !== 'string' || !input.command));
       if (!runGuards) {
-        if (isErr && tool === 'Bash') await W.bank(sessionID, cwd, { ...base, hook_event_name: 'PostToolUseFailure', error: tool_response }, 'ledger-hook', '--cli', 'opencode');
+        const [handoff] = await Promise.all([
+          claimLeadWarning(W, sessionID, s),
+          isErr && tool === 'Bash' ? W.bank(sessionID, cwd, { ...base, hook_event_name: 'PostToolUseFailure', error: tool_response }, 'ledger-hook', '--cli', 'opencode') : '',
+        ]);
+        appendText(handoff);
         return;
       }
       const payload = { ...base, tool_response };
@@ -446,8 +465,8 @@ function hookAfterTool(W: World) {
       ]);
       const v = verdictOf(guardOut);
       if (v.systemMessage) W.tell(v.systemMessage);
-      if (v.context) content?.push({ type: 'text', text: v.context });
-      if (handoff) content?.push({ type: 'text', text: handoff });
+      if (v.context) appendText(v.context);
+      appendText(handoff);
     } catch (err) { reportError('bank: guard:', errorMessage(err), { event: 'PostToolUse', sid: typeof e.sessionID === 'string' ? e.sessionID : '' }); }
   });
 }

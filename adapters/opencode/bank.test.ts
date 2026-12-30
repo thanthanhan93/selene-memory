@@ -724,3 +724,106 @@ test('context: an opencode top-level worker gets the context-check handoff mid-t
     clean(sid);
   }
 });
+
+test('context: an opencode worker gets the mid-turn handoff on a failed tool and on a result with no content', async () => {
+  const markerFiles = (sid: string) => {
+    const san = sid.replace(/\W/g, '');
+    return [join(tmpdir(), `bank-ctx-guard-${san}`), join(tmpdir(), `bank-ctx-dispatch-${san}`), join(tmpdir(), `bank-turns-${san}`)];
+  };
+  const { bank, wt, env } = ledgerSandbox('oc-worker-outcome-');
+  const handle = `term_oc_outcome_${process.pid}`;
+  const log = join(tmp('oc-outcome-log-'), 'orca.log');
+  const bin = join(tmp('oc-outcome-bin-'), 'bin');
+  mkdirSync(bin, { recursive: true });
+  writeFileSync(join(bin, 'orca'), `#!/bin/sh\nprintf '%s\\n' "$*" >> "${log}"\nprintf '%s\\n' '${JSON.stringify({ ok: true, result: { workers: [{ dispatchStatus: 'dispatched', agentTerminalHandle: handle }] } })}'\n`, { mode: 0o755 });
+  writeFileSync(join(bin, 'gh'), '#!/bin/sh\nexit 1\n', { mode: 0o755 });
+  const sids = [`ses_oc_outcome_fail_${process.pid}`, `ses_oc_outcome_nocontent_${process.pid}`];
+  try {
+    await withEnv({
+      ...env, MEMORY_BANK: bank, PATH: `${bin}:${process.env.PATH}`, ORCA_TERMINAL_HANDLE: handle, BANK_DISPATCH: '',
+      BANK_CTX_LEAD_HANDOFF_TOKENS: undefined, BANK_CTX_LEAD_HANDOFF_TOKENS_OPENCODE: undefined,
+    }, async () => {
+      const p = await loadPlugin({ directory: wt, get: async () => ({ ...fx('session.get'), location: { directory: wt }, agent: 'build' }) });
+      await p.emit({ type: 'session.step.ended', data: { sessionID: sids[0], tokens: { input: 300000 } } });
+      await p.emit({ type: 'session.step.ended', data: { sessionID: sids[1], tokens: { input: 300000 } } });
+      await new Promise(r => setTimeout(r, 30));
+      const failed = {
+        tool: 'read',
+        sessionID: sids[0],
+        input: { path: 'README.md' },
+        status: 'error',
+        result: { content: [{ type: 'text', text: 'boom' }] },
+      };
+      await p.tools['execute.after'](failed);
+      const failedText = (failed.result.content as Array<{ text?: string }>).map(c => c.text ?? '').join('\n');
+      assert.match(failedText, /past the worker limit\. HANDOFF REQUIRED/, 'failed tool still carries the worker handoff');
+      const noContent = {
+        tool: 'read',
+        sessionID: sids[1],
+        input: { path: 'README.md' },
+        status: 'completed',
+        result: { output: 'plain' },
+      };
+      await p.tools['execute.after'](noContent);
+      const result = noContent.result as { content?: Array<{ text?: string }> };
+      assert.ok(Array.isArray(result.content), 'result without content gets a content array');
+      const noContentText = (result.content ?? []).map(c => c.text ?? '').join('\n');
+      assert.match(noContentText, /past the worker limit\. HANDOFF REQUIRED/, 'result without content still carries the worker handoff');
+      await p.dispose();
+    });
+  } finally {
+    for (const sid of sids) for (const f of markerFiles(sid)) rmSync(f, { force: true });
+  }
+});
+
+test('role: a structured worker server keeps ORCA_AGENT_SESSION_ID for its own session and not for an owner session on the same server', () => {
+  const repo = mkrepo('oc-structured-share');
+  const bank = groupBank(repo, 'oc-structured-share-');
+  const bin = fakeBin([{ agentTerminalHandle: 'structworker_share', dispatchStatus: 'dispatched', resource: { endpointIncarnation: 'structured:share-123' } }]);
+  const adapterUrl = new URL('./bank.js', import.meta.url).href;
+  const child = `
+import plugin from ${JSON.stringify(adapterUrl)};
+const repo = process.env.OC_TEST_REPO;
+const hooks = {};
+const ctx = {
+  location: { directory: repo },
+  session: {
+    hook: (n, f) => { hooks[n] = f; },
+    get: async () => ({ location: { directory: repo }, agent: 'build' }),
+    context: async () => ({ data: [] }),
+  },
+  tool: { hook: () => {} },
+  permission: { hook: () => {} },
+  event: { subscribe: () => ({ async *[Symbol.asyncIterator]() {} }) },
+};
+const dispose = await plugin.setup(ctx);
+const out = [];
+for (const sid of process.env.OC_TEST_SIDS.split(',')) {
+  const e = { sessionID: sid, system: [] };
+  await hooks.context(e);
+  out.push(e.system.map(x => x.text).join('\\n'));
+}
+await dispose();
+process.stdout.write(JSON.stringify(out));
+`;
+  const env: NodeJS.ProcessEnv = {
+    ...process.env,
+    HOME: join(tmp('oc-structured-share-home-'), 'home'),
+    MEMORY_BANK: bank,
+    PATH: `${bin}:${process.env.PATH}`,
+    ORCA_TERMINAL_HANDLE: '',
+    ORCA_AGENT_LAUNCH: '',
+    ORCA_AGENT_SESSION_ID: 'share-123',
+    ORCA_STRUCTURED_SESSION: '1',
+    BANK_DISPATCH: '',
+    OC_TEST_REPO: repo,
+    OC_TEST_SIDS: 'ses_oc_share_worker,ses_oc_share_owner',
+  };
+  const r = spawnSync(process.execPath, ['--input-type=module', '-e', child, 'serve'], { cwd: repo, env, encoding: 'utf8', timeout: 15000 });
+  assert.equal(r.status, 0, r.stderr);
+  const [worker, owner] = JSON.parse(r.stdout) as string[];
+  assert.match(worker, /BEFORE_ACTING_WORD/);
+  assert.doesNotMatch(worker, /REPLIES_WORD|# Group memory protocol/);
+  assert.match(owner, /REPLIES_WORD/);
+  assert.match(owner, /# Group memory protocol/);
+});
