@@ -943,6 +943,28 @@ test('learnFile filters status and q, returns statusCounts, and paginates git hi
   assert.equal(gitAll.historyHasMore, false);
 });
 
+test('learnFile nextMonth names the month of the next page only when that whole page shares one month', async () => {
+  initGit(bank);
+  put('groups/alpha/guide.md', '# Alpha\n');
+  commitAll(bank, 'init');
+  for (const day of ['2026-12-20', '2026-12-19', '2026-12-18', '2026-11-28', '2026-11-27']) {
+    recordProposalsWithRefs(day, [
+      { op: 'add', group: 'alpha', target: 'groups/alpha/guide.md', text: `- Rule ${day}` },
+    ], { bank });
+  }
+
+  const f = start();
+  const spansMonths = await f.handlers.learnFile({ target: 'groups/alpha/guide.md', offset: 0, limit: 2 });
+  assert.equal(spansMonths.hasMore, true);
+  assert.equal(spansMonths.nextMonth, null);
+  const oneMonth = await f.handlers.learnFile({ target: 'groups/alpha/guide.md', offset: 0, limit: 3 });
+  assert.equal(oneMonth.hasMore, true);
+  assert.equal(oneMonth.nextMonth, '2026-11');
+  const lastPage = await f.handlers.learnFile({ target: 'groups/alpha/guide.md', offset: 0, limit: 5 });
+  assert.equal(lastPage.hasMore, false);
+  assert.equal(lastPage.nextMonth, null);
+});
+
 test('learnDay edits dedupe adds by normalized text and shared undo reverts once', async () => {
   put('me.md', '# Me\n## Newly learned\n- Existing\n');
   recordProposalsWithRefs('2026-04-22', [{

@@ -1210,6 +1210,7 @@ test('file view groups days by month, keeps older months collapsed, expands them
         history: [],
         historyHasMore: false,
         hasMore: offset === 0,
+        nextMonth: offset === 0 ? '2026-12' : null,
       };
     }
     return {};
@@ -1222,7 +1223,7 @@ test('file view groups days by month, keeps older months collapsed, expands them
   assert.ok(html.includes('Dec one'));
   assert.equal(html.includes('Nov one'), false);
   assert.ok(html.includes('data-learn-month="2026-11" aria-expanded="false"'));
-  assert.match(html, /Xem thêm 20 trong tháng \d+/);
+  assert.ok(html.includes('Xem thêm 1 trong tháng 12'));
 
   const click = (dataset: Record<string, string>) => fireClick(listeners, { target: { closest: () => ({ dataset, matches: () => false }) } });
   click({ learnMonth: '2026-11' });
@@ -1241,6 +1242,55 @@ test('file view groups days by month, keeps older months collapsed, expands them
   html = el('#rmain').innerHTML;
   assert.ok(html.includes('Extra line'));
   assert.equal(html.includes('data-learn-more='), false);
+});
+
+test('Xem thêm names the next page month and row count, and opens that month once loaded', async () => {
+  const decOne = { ...makeDay().lines[0], day: '2026-12-27', number: 1, title: 'Dec one', decision: { status: 'accepted' } };
+  const decTwo = { ...makeDay().lines[0], day: '2026-12-26', number: 2, title: 'Dec two', decision: { status: 'accepted' } };
+  const novOne = { ...makeDay().lines[0], day: '2026-11-28', number: 3, title: 'Nov one', decision: { status: 'accepted' } };
+  const novTwo = { ...makeDay().lines[0], day: '2026-11-27', number: 4, title: 'Nov two', decision: { status: 'accepted' } };
+  const page = (offset: number, lines: unknown[], extra: Record<string, unknown> = {}) => ({
+    target: 'me.md',
+    total: 5,
+    offset,
+    limit: offset === 0 ? 10 : 20,
+    statusCounts: { all: 5, accepted: 5, rejected: 0, waiting: 0 },
+    lines,
+    history: [],
+    historyHasMore: false,
+    hasMore: false,
+    ...extra,
+  });
+  const { B, el, listeners, calls } = loadReader(async (name, input) => {
+    if (name === 'files') return { files: [] };
+    if (name === 'currentView') return null;
+    if (name === 'currentFile') return { path: '' };
+    if (name === 'learnFile') {
+      const offset = Number(input.offset) || 0;
+      if (offset === 0) return page(0, [decOne, decTwo], { hasMore: true, nextMonth: '2026-11' });
+      return page(offset, [novOne, novTwo]);
+    }
+    return {};
+  });
+  await B.ready;
+  await B.openLearn('file', 'me.md');
+  let html = el('#rmain').innerHTML;
+  assert.ok(html.includes('Xem thêm 3 trong tháng 11'));
+  assert.equal(html.includes('Nov one'), false);
+
+  const click = (dataset: Record<string, string>) => fireClick(listeners, { target: { closest: () => ({ dataset, matches: () => false }) } });
+  click({ learnMore: 'me.md' });
+  await new Promise(r => setImmediate(r));
+  await new Promise(r => setImmediate(r));
+  const moreCall = calls.filter(c => c.name === 'learnFile').at(-1)!;
+  assert.equal(moreCall.input.offset, 2);
+  html = el('#rmain').innerHTML;
+  assert.ok(html.includes('Nov one'));
+  assert.ok(html.includes('Nov two'));
+
+  const mixed = B.learnFileResultsHtml(page(0, [decOne, decTwo], { hasMore: true, nextMonth: null }), { expanded: new Set(), busy: false, q: '' });
+  assert.equal(mixed.includes('trong tháng'), false);
+  assert.ok(mixed.includes('Xem thêm 3'));
 });
 
 test('file view git history rows collapse, show badges and stats, expand diff, and paginate commits while preserving state', async () => {
