@@ -2671,7 +2671,7 @@ test('global card renders deduped edits so a leading-dash pair shows once and di
   assert.ok(html.includes('<dt>Nhóm đề xuất</dt><dd>Alpha, Beta, Gamma</dd>'));
 });
 
-test('group-scoped card ignores edits and keeps raw targets and target-based file count', async () => {
+test('group-scoped card renders the deduplicated edits so the card matches what Nhận writes', async () => {
   const { B } = loadReader();
   await B.ready;
   const targets = [
@@ -2686,10 +2686,29 @@ test('group-scoped card ignores edits and keeps raw targets and target-based fil
   };
   const html = B.learnDayHtml(makeDay({ state: 'done', count: 1, waiting: 0, recommendedCount: 0, lines: [scoped] }), { expanded: new Set(['2026-12-25#1']), busy: false });
 
+  assert.equal(countButtons(html, '<div class="tgt">'), 1);
+  assert.equal(html.split('<div class="dl d">- unused</div>').length - 1, 1);
+  assert.equal(html.split('<div class="dl a">+ - Same rule</div>').length - 1, 1);
+  assert.ok(html.includes('<span class="num soft">1 file</span>'));
+});
+
+test('group-scoped card counts distinct destination files of the rendered edits', async () => {
+  const { B } = loadReader();
+  await B.ready;
+  const targets = [
+    { target: 'groups/alpha/guide.md', group: 'alpha', before: '', text: '- One' },
+    { target: 'groups/alpha/guide.md', group: 'beta', before: '', text: '- Two' },
+  ];
+  const scoped = {
+    ...makeScopedLine(1, 'groups/alpha/guide.md', 'alpha', '- One'),
+    decision: { status: 'accepted' },
+    targets,
+    edits: targets,
+  };
+  const html = B.learnDayHtml(makeDay({ state: 'done', count: 1, waiting: 0, recommendedCount: 0, lines: [scoped] }), { expanded: new Set(['2026-12-25#1']), busy: false });
+
   assert.equal(countButtons(html, '<div class="tgt">'), 2);
-  assert.equal(html.split('<div class="dl d">- unused</div>').length - 1, 2);
-  assert.equal(html.split('<div class="dl a">+ - Same rule</div>').length - 1, 2);
-  assert.ok(html.includes('<span class="num soft">2 file</span>'));
+  assert.ok(html.includes('<span class="num soft">1 file</span>'));
 });
 
 test('Nhóm đề xuất keeps colliding pretty group labels distinguishable by raw group id', async () => {
