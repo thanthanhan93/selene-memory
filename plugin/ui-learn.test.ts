@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import vm from 'node:vm';
 import { tmp } from '../bin/testkit.ts';
@@ -3001,6 +3001,98 @@ test('card explains a new howto path is created on Nhận instead of opening it'
   assert.equal(calls.some(c => c.name === 'openFile'), false);
   assert.equal(el('#toast').classList.contains('on'), true);
   assert.ok(el('#toast').innerHTML.includes(newPath));
+});
+
+function recordNewHowtoProposal(bankDir: string, day: string) {
+  const groupDir = join(bankDir, 'groups', 'alpha');
+  mkdirSync(groupDir, { recursive: true });
+  writeFileSync(join(groupDir, 'group.json'), JSON.stringify({ repos: [], bots: [] }));
+  writeFileSync(join(groupDir, 'guide.md'), '# Guide\n- Existing rule.\n');
+  writeFileSync(join(bankDir, 'me.md'), '# Me\n');
+  const res = applyPoints({
+    points: [{
+      id: 'p1',
+      kind: 'proposal',
+      eventIds: ['1'],
+      evidenceIds: [],
+      reason: 'Lần sau làm đúng.',
+      op: 'add',
+      target: 'howto:guide-new.md',
+      guidePointer: 'Check howto/guide-new.md first.',
+      before: '',
+      text: 'New howto rule.',
+      answers: ['yes', 'yes', 'yes', 'yes'],
+      title: 'Mới',
+      situation: 'S',
+      rule: 'R',
+      recommendation: 'accept',
+    }],
+    events: [{ id: '1', pointIds: ['p1'] }],
+    messages: [{ n: 1, cli: 'claude', msg: 'Write a howto', before: '', sourceId: 'claude:s1' }],
+    inboxItems: [],
+    files: loadFiles('alpha', bankDir),
+    cases: [],
+    name: 'alpha',
+    bank: bankDir,
+  });
+  recordProposalsWithRefs(day, res.proposalItems, { bank: bankDir });
+}
+
+test('accepted new howto card opens the created file instead of hinting creation', async () => {
+  const day = '2026-12-25';
+  const newPath = 'groups/alpha/howto/guide-new.md';
+  const docs: Record<string, object> = {
+    [newPath]: { path: newPath, kind: 'howto', group: 'alpha', repo: '', name: 'guide-new.md', date: '2026-01-01', format: 'md', body: '# Howto', truncated: false },
+  };
+  const { B, listeners, calls } = loadReader(async (name, input) => {
+    if (name === 'files') return { files: Object.values(docs) };
+    if (name === 'currentView') return null;
+    if (name === 'currentFile') return { path: '' };
+    if (name === 'file') { const p = input.path; return typeof p === 'string' ? docs[p] : undefined; }
+    return {};
+  });
+  await B.ready;
+  const bankDir = tmp('hoc-l11-accepted-');
+  recordNewHowtoProposal(bankDir, day);
+  const res = applyDecisionsBatch(day, { numbers: [1], status: 'accepted' }, { bank: bankDir });
+  assert.equal(res.ok, true);
+  assert.equal(existsSync(join(bankDir, newPath)), true);
+
+  const data = learnDay({ day }, { bank: bankDir });
+  const html = B.learnDayHtml(data, { expanded: new Set([`${day}#1`]), busy: false });
+  assert.ok(html.includes(`data-f="${newPath}"`));
+  assert.equal(html.includes(`data-learn-newfile="${newPath}"`), false);
+
+  fireClick(listeners, { target: { closest: (sel: string) => (sel === 'button,a[href]' ? { dataset: { f: newPath }, matches: () => false } : null) } });
+  await new Promise(r => setImmediate(r));
+  await new Promise(r => setImmediate(r));
+  assert.ok(calls.some(c => c.name === 'openFile' && c.input.path === newPath));
+});
+
+test('rejected or failed new howto card does not open a missing file and says it was not created', async () => {
+  for (const status of ['rejected', 'failed']) {
+    const { B, listeners, calls, el } = loadReader();
+    await B.ready;
+    const day = '2026-12-25';
+    const newPath = 'groups/alpha/howto/guide-new.md';
+    const bankDir = tmp(`hoc-l11-${status}-`);
+    recordNewHowtoProposal(bankDir, day);
+    const decided = applyDecisionsBatch(day, { numbers: [1], status, reason: 'not created' }, { bank: bankDir });
+    assert.equal(decided.ok, true);
+    assert.equal(existsSync(join(bankDir, newPath)), false);
+
+    const data = learnDay({ day }, { bank: bankDir });
+    const html = B.learnDayHtml(data, { expanded: new Set([`${day}#1`]), busy: false });
+    assert.equal(html.includes(`data-f="${newPath}"`), false);
+    assert.ok(html.includes(`data-learn-missing-file="${newPath}"`));
+
+    fireClick(listeners, { target: { closest: (sel: string) => (sel === '[data-learn-missing-file]' ? { dataset: { learnMissingFile: newPath } } : null) } });
+    await new Promise(r => setImmediate(r));
+    assert.equal(calls.some(c => c.name === 'openFile'), false);
+    assert.equal(el('#toast').classList.contains('on'), true);
+    assert.ok(el('#toast').innerHTML.includes(newPath));
+    assert.ok(el('#toast').innerHTML.includes('chưa được tạo'));
+  }
 });
 
 test('missing-line edit still shows plain stored text in Ghi vào', async () => {
