@@ -643,6 +643,50 @@ test('sidebar updates #sq placeholder per tab, expands parents on bank.open, and
   assert.equal(B.getState().current, 'knowledge/api/overview.md');
 });
 
+test('sidebar surfaces a learnDays failure in the error banner instead of showing no Học days', async () => {
+  const { B, el } = loadSidebar(SAMPLE_FILES, async (name) => {
+    if (name === 'files') return { rev: '1', pollMs: 60000, files: SAMPLE_FILES };
+    if (name === 'learnDays') throw Object.assign(new Error('learn index unreadable'), { code: 'unknown_error' });
+    return { results: [], total: 0 };
+  });
+  await B.ready;
+  assert.match(el('#err').textContent, /learn index unreadable/);
+  B.setTab('learn');
+  assert.equal(B.sidebarHtml().includes('Chưa có lần học nào.'), true);
+});
+
+test('Học sidebar renders healthy days, the waiting badge and a damaged day marked lỗi', async () => {
+  const learnData = {
+    unchanged: false,
+    rev: 'l2',
+    pollMs: 60000,
+    totalWaiting: 2,
+    neverRun: false,
+    days: [
+      { day: '2026-12-29', kind: 'learn', count: 2, waiting: 2, failed: 0, accepted: 0, rejected: 0, state: 'waiting' },
+      { day: '2026-12-27', kind: 'learn', count: 1, waiting: 0, failed: 0, accepted: 1, rejected: 0, state: 'done' },
+      { day: '2026-12-19', kind: 'learn', count: 0, waiting: 0, failed: 1, accepted: 0, rejected: 0, state: 'failed' },
+    ],
+    files: [],
+  };
+  const { B, el } = loadSidebar(SAMPLE_FILES, async (name) => {
+    if (name === 'files') return { rev: '1', pollMs: 60000, files: SAMPLE_FILES };
+    if (name === 'learnDays') return learnData;
+    return { results: [], total: 0 };
+  });
+  await B.ready;
+  B.setTab('learn');
+  const html = B.sidebarHtml();
+  assert.ok(html.includes('data-learn-day="2026-12-29"'));
+  assert.ok(html.includes('data-learn-day="2026-12-27"'));
+  const at = html.indexOf('data-learn-day="2026-12-19"');
+  assert.notEqual(at, -1);
+  assert.ok(html.slice(html.lastIndexOf('<button', at), html.indexOf('</button>', at)).includes('>lỗi<'));
+  assert.equal(html.includes('Chưa có lần học nào'), false);
+  assert.equal(el('#lbdg').textContent, '2');
+  assert.equal(el('#lbdg').hidden, false);
+});
+
 test('sidebar keydown moves focus between #sq and #slist items with ArrowDown and ArrowUp', async () => {
   const { B, document, el, listeners } = loadSidebar(SAMPLE_FILES);
   await B.ready;

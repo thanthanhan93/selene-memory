@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { chmodSync, existsSync, mkdirSync, readFileSync, unlinkSync, utimesSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, readFileSync, statSync, unlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmp } from '../testkit.ts';
 import { today } from '../infra/time.ts';
@@ -563,6 +563,62 @@ test('index rereads only day files whose size or mtimeMs changed', () => {
   writeFileSync(file, rows.map(r => JSON.stringify(r)).join('\n') + '\n');
 
   assert.deepEqual(listProposalDays({ bank }), [{ day: DAY, count: 1, waiting: 0 }]);
+});
+
+test('a damaged day file is marked failed in the index and never blocks healthy days', () => {
+  const bank = makeBank();
+  recordProposalsWithRefs(DAY, [
+    { group: 'alpha', op: 'add', target: 'groups/alpha/guide.md', before: '', text: '- Healthy rule.', ownerWords: 'healthy', agentReply: '' },
+  ], { bank, now: AT });
+  const damagedDay = addDays(DAY, 1);
+  const damagedFile = proposalDayPath(damagedDay, bank);
+  writeFileSync(damagedFile, '{"day":"2026-12-21"}\nnot json\n');
+
+  const idx = readLearnIndex({ bank });
+  assert.equal(idx.days[DAY].count, 1);
+  assert.equal(idx.days[DAY].error, undefined);
+  assert.equal(idx.days[damagedDay].count, 0);
+  assert.equal(idx.days[damagedDay].waiting, 0);
+  assert.equal(idx.days[damagedDay].failed, 1);
+  assert.match(idx.days[damagedDay].error, /invalid JSON/);
+  assert.equal((idx.byFile['groups/alpha/guide.md'] || []).some(r => r.day === damagedDay), false);
+  assert.deepEqual(listProposalsByFile('groups/alpha/guide.md', { bank }).map(p => p.day), [DAY]);
+
+  const stored = JSON.parse(readFileSync(learnIndexPath(bank), 'utf8'));
+  assert.equal(stored.days[damagedDay].size, statSync(damagedFile).size);
+  assert.equal(stored.days[damagedDay].mtimeMs, statSync(damagedFile).mtimeMs);
+
+  const again = readLearnIndex({ bank });
+  assert.match(again.days[damagedDay].error, /invalid JSON/);
+
+  writeFileSync(damagedFile, `${JSON.stringify({ day: damagedDay, number: 1, op: 'add', targets: [], decision: { status: 'waiting' } })}\n`);
+  const recovered = readLearnIndex({ bank });
+  assert.equal(recovered.days[damagedDay].error, undefined);
+  assert.equal(recovered.days[damagedDay].count, 1);
+  assert.equal(recovered.days[damagedDay].waiting, 1);
+});
+
+test('updateIndexForDay succeeds for a healthy day next to a damaged day, with or without the index file', () => {
+  const bank = makeBank();
+  recordProposalsWithRefs(DAY, [
+    { group: 'alpha', op: 'add', target: 'groups/alpha/guide.md', before: '', text: '- One.', ownerWords: 'w1', agentReply: '' },
+  ], { bank, now: AT });
+  const damagedDay = addDays(DAY, 1);
+  writeFileSync(proposalDayPath(damagedDay, bank), '{not json\n');
+
+  readLearnIndex({ bank });
+  const keptIdx = applyDecisionsBatch(DAY, { numbers: [1], status: 'accepted', at: AT2 }, { bank });
+  assert.equal(keptIdx.results[0].ok, true);
+  assert.equal(readLearnIndex({ bank }).days[DAY].accepted, 1);
+  assert.match(readLearnIndex({ bank }).days[damagedDay].error, /invalid JSON/);
+
+  unlinkSync(learnIndexPath(bank));
+  const rebuilt = applyDecisionsBatch(DAY, { numbers: [1], status: 'rejected', at: AT2 }, { bank });
+  assert.equal(rebuilt.results[0].ok, true);
+  const idx = readLearnIndex({ bank });
+  assert.equal(idx.days[DAY].rejected, 1);
+  assert.equal(idx.days[DAY].error, undefined);
+  assert.match(idx.days[damagedDay].error, /invalid JSON/);
 });
 
 test('recordProposalsWithRefs persists explanations and merges sources idempotently on retry', () => {

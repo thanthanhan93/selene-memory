@@ -870,6 +870,51 @@ test('learnDays reads kind and accepted/rejected from index or proposals, hides 
   assert.deepEqual(onlyMe.files.map((x: LearnFileSummary) => x.target), ['me.md']);
 });
 
+test('one damaged day file keeps healthy days usable across learnDays, learnSearch, learnFile, learnDay and learnDecide', async () => {
+  put('groups/alpha/guide.md', '# Alpha\n');
+  recordProposalsWithRefs('2026-04-20', [
+    { op: 'add', group: 'alpha', target: 'groups/alpha/guide.md', text: '- Healthy needle rule', title: 'Healthy needle' },
+    { op: 'add', group: 'alpha', target: 'groups/alpha/guide.md', text: '- Healthy second rule', title: 'Healthy second' },
+  ], { bank });
+  const damagedDay = '2026-04-19';
+  const damagedFile = join(bank, 'groups', 'learn', `${damagedDay}.jsonl`);
+  mkdirSync(dirname(damagedFile), { recursive: true });
+  writeFileSync(damagedFile, '{"day":"2026-04-19"}\n{oops\n');
+
+  const f = start();
+  const view = await f.handlers.learnDays({});
+  assert.equal(view.neverRun, false);
+  const summary = (day: string) => view.days.find((d: LearnDaySummary) => d.day === day);
+  assert.deepEqual(
+    [summary('2026-04-20').state, summary('2026-04-20').count, summary('2026-04-20').waiting],
+    ['waiting', 2, 2]
+  );
+  const damaged = summary(damagedDay);
+  assert.equal(damaged.state, 'failed');
+  assert.ok(damaged.failed >= 1);
+  assert.equal(damaged.count, 0);
+  assert.equal(damaged.waiting, 0);
+  assert.equal(view.totalWaiting, 2);
+  assert.deepEqual(view.files.map((x: LearnFileSummary) => x.target), ['groups/alpha/guide.md']);
+
+  const search = await f.handlers.learnSearch({ q: 'needle' });
+  assert.equal(search.total, 1);
+  assert.equal(search.results[0].day, '2026-04-20');
+
+  const file = await f.handlers.learnFile({ target: 'groups/alpha/guide.md' });
+  assert.equal(file.total, 2);
+
+  await assert.rejects(() => f.handlers.learnDay({ day: damagedDay }), /invalid JSON/);
+
+  rmSync(learnIndexPath(bank), { force: true });
+  const decided = await f.handlers.learnDecide({ day: '2026-04-20', number: 1, status: 'accepted' });
+  assert.deepEqual(decided, { ok: true, day: '2026-04-20', number: 1, status: 'accepted' });
+  assert.match(readFileSync(join(bank, 'groups/alpha/guide.md'), 'utf8'), /- Healthy needle rule/);
+  const day = await f.handlers.learnDay({ day: '2026-04-20' });
+  const p1 = day.lines.find((l: LearnLine) => l.number === 1);
+  assert.equal(p1.decision.status, 'accepted');
+});
+
 test('learnFile filters status and q, returns statusCounts, and paginates git history with historyHasMore', async () => {
   initGit(bank);
   put('groups/alpha/guide.md', '# Alpha\n');
