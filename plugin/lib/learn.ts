@@ -5,6 +5,7 @@ import { BANK } from '../../bin/infra/roots.ts';
 import { DATE_RE } from '../../bin/infra/time.ts';
 import {
   applyDecisionsBatch,
+  proposalEdits,
   totalWaitingProposals,
   validateWriteTarget,
 } from '../../bin/entity/learn-decisions.ts';
@@ -36,6 +37,7 @@ import type {
   LearnRecommendation,
   LearnSearchHit,
   LearnSearchResponse,
+  LearnTarget,
 } from '../protocol.ts';
 
 const FORBIDDEN_DECIDE_FIELDS = ['text', 'before', 'path', 'target', 'content'];
@@ -134,6 +136,7 @@ function proposalMatchesQuery(p: LearnLine, q: string): boolean {
 
 function mapProposal(raw: Record<string, any>, bank: string = BANK): LearnLine {
   const p = hydrateProposal(raw, bank);
+  const rawTargets = Array.isArray(p.targets) ? p.targets : [];
   return {
     day: p.day,
     number: p.number,
@@ -152,7 +155,8 @@ function mapProposal(raw: Record<string, any>, bank: string = BANK): LearnLine {
     ...(p.priorDecision && typeof p.priorDecision === 'object' ? { priorDecision: p.priorDecision } : {}),
     ...(typeof p.guidePointer === 'string' && p.guidePointer ? { guidePointer: p.guidePointer } : {}),
     decision: p.decision ?? { status: 'waiting' },
-    targets: Array.isArray(p.targets) ? p.targets : [],
+    targets: rawTargets as LearnTarget[],
+    edits: proposalEdits(p) as LearnTarget[],
   };
 }
 

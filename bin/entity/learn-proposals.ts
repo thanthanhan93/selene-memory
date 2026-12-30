@@ -55,8 +55,8 @@ function isPinned(proposal: Record<string, any>) {
   return EXPLAIN_FIELDS.some(f => proposal[f] !== null && proposal[f] !== undefined);
 }
 
-function isMeOnly(proposal: Record<string, any>) {
-  return Array.isArray(proposal.targets) && proposal.targets.length > 0 && proposal.targets.every(t => t.target === 'me.md');
+export function isMeOnly(proposal: Record<string, any>) {
+  return Array.isArray(proposal.targets) && proposal.targets.length > 0 && proposal.targets.every(t => t?.target === 'me.md');
 }
 
 function statDay(day: string, bank: string) {

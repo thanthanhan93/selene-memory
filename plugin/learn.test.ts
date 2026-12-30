@@ -12,6 +12,7 @@ import type { LearnDaySummary, LearnFileSummary, LearnLine, LearnSearchHit } fro
 const {
   explainProposals,
   listProposalsByFile,
+  readDayProposals,
   readLearnIndex,
   recordProposalsWithRefs,
 } = await import('../bin/entity/learn-proposals.ts');
@@ -882,6 +883,143 @@ test('learnFile filters status and q, returns statusCounts, and paginates git hi
   assert.equal(gitAll.historyHasMore, false);
 });
 
+test('learnDay edits dedupe adds by normalized text and shared undo reverts once', async () => {
+  put('me.md', '# Me\n## Newly learned\n- Existing\n');
+  recordProposalsWithRefs('2026-04-22', [{
+    op: 'add',
+    targets: [
+      { group: 'alpha', target: 'me.md', text: '- Same rule' },
+      { group: 'beta', target: 'me.md', text: 'Same rule' },
+      { group: 'gamma', target: 'me.md', text: '- same   RULE' },
+    ],
+  }], { bank });
+  const f = start();
+  const before = readFileSync(join(bank, 'me.md'), 'utf8');
+  const day = await f.handlers.learnDay({ day: '2026-04-22' });
+  assert.equal(day.lines[0].targets.length, 3);
+  assert.equal(day.lines[0].edits.length, 1);
+  assert.equal(day.lines[0].edits[0].group, 'alpha');
+  assert.equal(day.lines[0].edits[0].text, '- Same rule');
+
+  applyDecisionsBatch('2026-04-22', { numbers: [1], status: 'accepted' }, { bank });
+  assert.equal(readFileSync(join(bank, 'me.md'), 'utf8'), '# Me\n## Newly learned\n- Existing\n- Same rule\n');
+  const accepted = await f.handlers.learnDay({ day: '2026-04-22' });
+  assert.equal(accepted.lines[0].edits.length, 1);
+  assert.equal(accepted.lines[0].edits[0].group, 'alpha');
+
+  applyDecisionsBatch('2026-04-22', { numbers: [1], status: 'rejected' }, { bank });
+  assert.equal(readFileSync(join(bank, 'me.md'), 'utf8'), before);
+});
+
+test('learnDay edits keep dash-differentiated edits distinct and undo restores both', async () => {
+  put('me.md', '# Me\n- Old\nOld\n');
+  writeProposalDay('2026-04-23', [{
+    op: 'edit',
+    targets: [
+      { group: 'alpha', target: 'me.md', before: 'Old', text: 'New' },
+      { group: 'beta', target: 'me.md', before: '- Old', text: '- New' },
+      { group: 'gamma', target: 'me.md', before: '- Old', text: '- New' },
+    ],
+  }]);
+  const f = start();
+  const before = readFileSync(join(bank, 'me.md'), 'utf8');
+  const day = await f.handlers.learnDay({ day: '2026-04-23' });
+  assert.equal(day.lines[0].targets.length, 3);
+  assert.deepEqual(day.lines[0].edits.map((e: any) => [e.before, e.text]), [['Old', 'New'], ['- Old', '- New']]);
+
+  applyDecisionsBatch('2026-04-23', { numbers: [1], status: 'accepted' }, { bank });
+  assert.equal(readFileSync(join(bank, 'me.md'), 'utf8'), '# Me\n- New\nNew\n');
+
+  applyDecisionsBatch('2026-04-23', { numbers: [1], status: 'rejected' }, { bank });
+  assert.equal(readFileSync(join(bank, 'me.md'), 'utf8'), before);
+});
+
+test('learnDay edits dedupe identical deletes and undo succeeds on the shared list', async () => {
+  put('me.md', '# Me\n- Same\n- Same\n- Rule\n');
+  writeProposalDay('2026-04-24', [{
+    op: 'delete',
+    targets: [
+      { group: 'alpha', target: 'me.md', text: '- Same' },
+      { group: 'beta', target: 'me.md', text: '- Same' },
+      { group: 'gamma', target: 'me.md', text: 'Rule' },
+    ],
+  }]);
+  const f = start();
+  const day = await f.handlers.learnDay({ day: '2026-04-24' });
+  assert.equal(day.lines[0].targets.length, 3);
+  assert.deepEqual(day.lines[0].edits.map((e: any) => e.text), ['- Same', 'Rule']);
+
+  applyDecisionsBatch('2026-04-24', { numbers: [1], status: 'accepted' }, { bank });
+  assert.equal(readFileSync(join(bank, 'me.md'), 'utf8'), '# Me\n- Same\n');
+
+  const undone = applyDecisionsBatch('2026-04-24', { numbers: [1], status: 'rejected' }, { bank });
+  assert.equal(undone.ok, true);
+  const restored = readFileSync(join(bank, 'me.md'), 'utf8');
+  assert.ok(restored.includes('- Same'));
+  assert.ok(restored.includes('- Rule'));
+});
+
+test('learnDay edits expose stored rejected adds and missing-line edits without predicting file content', async () => {
+  put('me.md', '# Me\n- Existing\n');
+  writeProposalDay('2026-04-25', [
+    { op: 'add', decision: { status: 'rejected' }, targets: [{ group: 'alpha', target: 'me.md', text: '- Existing' }] },
+    { op: 'edit', targets: [{ group: 'alpha', target: 'me.md', before: 'Missing', text: 'New' }] },
+  ]);
+  const f = start();
+  const day = await f.handlers.learnDay({ day: '2026-04-25' });
+  assert.equal(day.lines[0].edits.length, 1);
+  assert.equal(day.lines[0].edits[0].text, '- Existing');
+  assert.equal(day.lines[1].edits.length, 1);
+  assert.equal(day.lines[1].edits[0].before, 'Missing');
+  assert.equal(day.lines[1].edits[0].text, 'New');
+  const res = applyDecisionsBatch('2026-04-25', { numbers: [2], status: 'accepted' }, { bank });
+  assert.equal(res.ok, false);
+  assert.equal(res.results[0].ok, false);
+  assert.ok(res.results[0].message);
+});
+
+test('learnDay edits for group-scoped proposals keep every duplicate the writer applies', async () => {
+  put('groups/alpha/guide.md', '# Guide\n- Old\n');
+  writeProposalDay('2026-04-26', [{
+    op: 'edit',
+    targets: [
+      { group: 'alpha', target: 'groups/alpha/guide.md', before: '- Old', text: '- New' },
+      { group: 'beta', target: 'groups/alpha/guide.md', before: '- Old', text: '- New' },
+    ],
+  }]);
+  const f = start();
+  const day = await f.handlers.learnDay({ day: '2026-04-26' });
+  assert.equal(day.lines[0].targets.length, 2);
+  assert.equal(day.lines[0].edits.length, 2);
+});
+
+test('rejected legacy accepted adds remove every case-distinct spelling the old writer wrote', () => {
+  put('me.md', '# Me\n## Newly learned\n- Use API\n- Use api\n');
+  writeProposalDay('2026-04-27', [{
+    op: 'add',
+    decision: { status: 'accepted' },
+    targets: [
+      { group: 'alpha', target: 'me.md', text: '- Use API' },
+      { group: 'beta', target: 'me.md', text: '- Use api' },
+    ],
+  }]);
+  const res = applyDecisionsBatch('2026-04-27', { numbers: [1], status: 'rejected' }, { bank });
+  assert.equal(res.ok, true);
+  assert.equal(readFileSync(join(bank, 'me.md'), 'utf8'), '# Me\n');
+});
+
+test('invalid stored proposal targets are rejected instead of accepted as a no-op', () => {
+  put('me.md', '# Me\n');
+  writeProposalDay('2026-04-28', [{
+    op: 'add',
+    targets: [null],
+  }]);
+  const res = applyDecisionsBatch('2026-04-28', { numbers: [1], status: 'accepted' }, { bank });
+  assert.equal(res.ok, false);
+  assert.equal(res.results[0].ok, false);
+  assert.match(res.results[0].message || '', /invalid proposal target/);
+});
+
 test('outside edits stay reported after more than 30 newer learn commits', async () => {
   initGit(bank);
   put('groups/alpha/guide.md', '# Alpha\n');
@@ -989,4 +1127,180 @@ test('a failed git history read is reported and not cached as an empty result', 
   assert.throws(readUnapproved, /git log failed/);
   assert.throws(readUnapproved, /git log failed/);
   assert.throws(() => fileGitHistory('groups/alpha/guide.md', { bank, firstDay: '2026-04-01', proposals: [] }), /git log failed/);
+});
+
+test('undo of a deduplicated add keeps a case variant the user added afterwards', () => {
+  put('me.md', '# Me\n## Newly learned\n- Existing\n');
+  recordProposalsWithRefs('2026-05-02', [{
+    op: 'add',
+    targets: [
+      { group: 'alpha', target: 'me.md', text: '- Use API' },
+      { group: 'beta', target: 'me.md', text: '- Use api' },
+    ],
+  }], { bank });
+  applyDecisionsBatch('2026-05-02', { numbers: [1], status: 'accepted' }, { bank });
+  applyDecisionsBatch('2026-05-02', { numbers: [1], status: 'accepted' }, { bank });
+  assert.equal(readFileSync(join(bank, 'me.md'), 'utf8'), '# Me\n## Newly learned\n- Existing\n- Use API\n');
+
+  put('me.md', '# Me\n## Newly learned\n- Existing\n- Use API\n- Use api\n');
+  const res = applyDecisionsBatch('2026-05-02', { numbers: [1], status: 'rejected' }, { bank });
+  assert.equal(res.ok, true);
+  assert.equal(readFileSync(join(bank, 'me.md'), 'utf8'), '# Me\n## Newly learned\n- Existing\n- Use api\n');
+});
+
+test('multi-target add undo fails and changes nothing when one written line was edited by hand', () => {
+  put('groups/alpha/guide.md', '# Alpha\n');
+  put('groups/beta/guide.md', '# Beta\n');
+  recordProposalsWithRefs('2026-05-03', [{
+    op: 'add',
+    targets: [
+      { group: 'alpha', target: 'groups/alpha/guide.md', text: '- Shared rule' },
+      { group: 'beta', target: 'groups/beta/guide.md', text: '- Shared rule' },
+    ],
+  }], { bank });
+  applyDecisionsBatch('2026-05-03', { numbers: [1], status: 'accepted' }, { bank });
+  put('groups/beta/guide.md', '# Beta\n- Shared rule, reworded\n');
+
+  const res = applyDecisionsBatch('2026-05-03', { numbers: [1], status: 'waiting' }, { bank });
+  assert.equal(res.ok, false);
+  assert.match(res.results[0].message || '', /cannot revert/);
+  assert.equal(res.results[0].status, 'accepted');
+  assert.equal(readDayProposals('2026-05-03', { bank })[0].decision.status, 'accepted');
+  assert.equal(readFileSync(join(bank, 'groups/alpha/guide.md'), 'utf8'), '# Alpha\n- Shared rule\n');
+  assert.equal(readFileSync(join(bank, 'groups/beta/guide.md'), 'utf8'), '# Beta\n- Shared rule, reworded\n');
+});
+
+test('undo of a legacy accepted duplicate edit restores every line the old writer replaced', () => {
+  const legacy = (day: string, targets: Array<Record<string, string>>) => {
+    writeProposalDay(day, [{ op: 'edit', decision: { status: 'accepted' }, targets }]);
+    const res = applyDecisionsBatch(day, { numbers: [1], status: 'rejected' }, { bank });
+    assert.equal(res.ok, true);
+    return readFileSync(join(bank, 'me.md'), 'utf8');
+  };
+  const same = { group: 'alpha', target: 'me.md', before: 'Old', text: 'New' };
+
+  put('me.md', '# Me\nNew\nNew\n');
+  assert.equal(legacy('2026-05-04', [same, { ...same, group: 'beta' }]), '# Me\nOld\nOld\n');
+
+  put('me.md', '# Me\nNew\n- New\n');
+  assert.equal(legacy('2026-05-05', [same, { group: 'beta', target: 'me.md', before: '- Old', text: '- New' }]), '# Me\nOld\n- Old\n');
+});
+
+test('group-scoped case-distinct adds are all written, matching the raw card', async () => {
+  put('groups/alpha/guide.md', '# Alpha\n');
+  recordProposalsWithRefs('2026-05-07', [{
+    op: 'add',
+    targets: [
+      { group: 'alpha', target: 'groups/alpha/guide.md', text: '- Use API' },
+      { group: 'beta', target: 'groups/alpha/guide.md', text: '- Use api' },
+    ],
+  }], { bank });
+  const f = start();
+  const day = await f.handlers.learnDay({ day: '2026-05-07' });
+  assert.equal(day.lines[0].edits.length, 2);
+
+  applyDecisionsBatch('2026-05-07', { numbers: [1], status: 'accepted' }, { bank });
+  assert.equal(readFileSync(join(bank, 'groups/alpha/guide.md'), 'utf8'), '# Alpha\n- Use API\n- Use api\n');
+
+  const undone = applyDecisionsBatch('2026-05-07', { numbers: [1], status: 'rejected' }, { bank });
+  assert.equal(undone.ok, true);
+  assert.equal(readFileSync(join(bank, 'groups/alpha/guide.md'), 'utf8'), '# Alpha\n');
+});
+
+test('undo of a legacy duplicate edit fails and changes nothing when one written line was edited by hand', () => {
+  initGit(bank);
+  const same = { group: 'alpha', target: 'me.md', before: 'Old', text: 'New' };
+  const legacyAccept = (day: string, before: string, after: string) => {
+    writeProposalDay(day, [{ op: 'edit', decision: { status: 'accepted' }, targets: [same, { ...same, group: 'beta' }] }]);
+    put('me.md', before);
+    commitAll(bank, `baseline ${day}`);
+    put('me.md', after);
+    commitAll(bank, `bank: learn decision ${day}#1\n\nBank-Learn: ${day}#1`);
+  };
+
+  legacyAccept('2026-05-08', '# Me\nOld\nOld\n', '# Me\nNew\nNew\n');
+  put('me.md', '# Me\nNew\nNew, reworded\n');
+  const head = gitExec(bank, 'rev-parse', 'HEAD');
+  for (const status of ['waiting', 'rejected']) {
+    const res = applyDecisionsBatch('2026-05-08', { numbers: [1], status }, { bank });
+    assert.equal(res.ok, false);
+    assert.match(res.results[0].message || '', /cannot revert/);
+    assert.equal(res.results[0].status, 'accepted');
+    assert.equal(readDayProposals('2026-05-08', { bank })[0].decision.status, 'accepted');
+    assert.equal(readFileSync(join(bank, 'me.md'), 'utf8'), '# Me\nNew\nNew, reworded\n');
+    assert.equal(gitExec(bank, 'rev-parse', 'HEAD'), head);
+  }
+
+  legacyAccept('2026-05-09', '# Me\nOld\n', '# Me\nNew\n');
+  assert.equal(applyDecisionsBatch('2026-05-09', { numbers: [1], status: 'rejected' }, { bank }).ok, true);
+  assert.equal(readFileSync(join(bank, 'me.md'), 'utf8'), '# Me\nOld\n');
+});
+
+test('group-scoped duplicate edits replace and restore every matching line', () => {
+  initGit(bank);
+  put('groups/alpha/guide.md', '# Alpha\n- Old\n- Old\n');
+  commitAll(bank, 'init');
+  const same = { group: 'alpha', target: 'groups/alpha/guide.md', before: '- Old', text: '- New' };
+  writeProposalDay('2026-05-10', [{ op: 'edit', targets: [same, { ...same, group: 'beta' }] }]);
+  const guide = () => readFileSync(join(bank, 'groups/alpha/guide.md'), 'utf8');
+
+  applyDecisionsBatch('2026-05-10', { numbers: [1], status: 'accepted' }, { bank });
+  assert.equal(guide(), '# Alpha\n- New\n- New\n');
+
+  put('groups/alpha/guide.md', '# Alpha\n- New\n- Reworded\n');
+  const partial = applyDecisionsBatch('2026-05-10', { numbers: [1], status: 'waiting' }, { bank });
+  assert.equal(partial.ok, false);
+  assert.match(partial.results[0].message || '', /cannot revert/);
+  assert.equal(guide(), '# Alpha\n- New\n- Reworded\n');
+
+  put('groups/alpha/guide.md', '# Alpha\n- New\n- New\n');
+  assert.equal(applyDecisionsBatch('2026-05-10', { numbers: [1], status: 'waiting' }, { bank }).ok, true);
+  assert.equal(guide(), '# Alpha\n- Old\n- Old\n');
+});
+
+test('group-scoped duplicate deletes remove every matching line', () => {
+  put('groups/alpha/guide.md', '# Alpha\n- Same\n- Same\n- Keep\n');
+  const same = { group: 'alpha', target: 'groups/alpha/guide.md', before: '- Same', text: '- Same' };
+  writeProposalDay('2026-05-11', [{ op: 'delete', targets: [same, { ...same, group: 'beta' }] }]);
+  applyDecisionsBatch('2026-05-11', { numbers: [1], status: 'accepted' }, { bank });
+  assert.equal(readFileSync(join(bank, 'groups/alpha/guide.md'), 'utf8'), '# Alpha\n- Keep\n');
+});
+
+test('learnDay shows proposals whose stored targets are not a list', async () => {
+  writeProposalDay('2026-05-12', [{ targets: {} }, { targets: 'me.md' }, { targets: 5 }]);
+  const f = start();
+  const day = await f.handlers.learnDay({ day: '2026-05-12' });
+  assert.deepEqual(day.lines.map((l: LearnLine) => [l.targets, l.edits]), [[[], []], [[], []], [[], []]]);
+});
+
+test('undo of a duplicate edit without accept history fails when a written line cannot be accounted for', () => {
+  const same = { group: 'alpha', target: 'me.md', before: 'Old', text: 'New' };
+  writeProposalDay('2026-05-13', [{ op: 'edit', decision: { status: 'accepted' }, targets: [same, { ...same, group: 'beta' }] }]);
+  put('me.md', '# Me\nNew\nReworded\n');
+  const res = applyDecisionsBatch('2026-05-13', { numbers: [1], status: 'waiting' }, { bank });
+  assert.equal(res.ok, false);
+  assert.match(res.results[0].message || '', /cannot revert/);
+  assert.equal(readDayProposals('2026-05-13', { bank })[0].decision.status, 'accepted');
+  assert.equal(readFileSync(join(bank, 'me.md'), 'utf8'), '# Me\nNew\nReworded\n');
+});
+
+test('undo of a duplicate edit still fails on a partial change when the re-accept wrote nothing', () => {
+  initGit(bank);
+  put('me.md', '# Me\n');
+  put('groups/alpha/guide.md', '# Alpha\n- Old\n- Old\n');
+  commitAll(bank, 'init');
+  const same = { group: 'alpha', target: 'groups/alpha/guide.md', before: '- Old', text: '- New' };
+  writeProposalDay('2026-05-14', [{ op: 'edit', targets: [same, { ...same, group: 'beta' }] }]);
+  const decide = (status: string) => applyDecisionsBatch('2026-05-14', { numbers: [1], status }, { bank });
+  decide('accepted');
+  decide('waiting');
+  put('groups/alpha/guide.md', '# Alpha\n- New\n- New\n');
+  commitAll(bank, 'manual');
+  decide('accepted');
+  put('groups/alpha/guide.md', '# Alpha\n- New\n- Reworded\n');
+
+  const res = decide('waiting');
+  assert.equal(res.ok, false);
+  assert.match(res.results[0].message || '', /cannot revert/);
+  assert.equal(readFileSync(join(bank, 'groups/alpha/guide.md'), 'utf8'), '# Alpha\n- New\n- Reworded\n');
 });

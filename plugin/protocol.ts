@@ -439,6 +439,7 @@ export interface LearnLine {
   guidePointer?: string;
   decision: LearnDecision;
   targets: LearnTarget[];
+  edits?: LearnTarget[];
   ownerWords?: string;
 }
 
