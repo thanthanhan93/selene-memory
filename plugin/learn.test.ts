@@ -305,6 +305,21 @@ test('learnSearch finds a quote that only evidence hydration supplies, the same 
   assert.ok(search.results[0].snippet.includes('pineapples'));
 });
 
+test('learnSearch matches a target path in the sidebar while file search stays on quote fields', async () => {
+  recordProposalsWithRefs('2026-12-21', [
+    { op: 'add', group: 'alpha', target: 'groups/alpha/guide.md', text: '- Prefer short replies' },
+    { op: 'add', group: 'beta', target: 'groups/beta/guide.md', text: '- Other note' },
+  ], { bank });
+
+  const f = start();
+  const hit = await f.handlers.learnSearch({ q: 'groups/alpha/guide.md' });
+  assert.equal(hit.total, 1);
+  assert.equal(hit.results[0].target, 'groups/alpha/guide.md');
+  assert.equal(hit.results[0].group, 'alpha');
+  const fileHit = await f.handlers.learnFile({ target: 'groups/alpha/guide.md', q: 'groups/alpha/guide.md' });
+  assert.equal(fileHit.total, 0);
+});
+
 test('learnDecide enforces strict input guard and reverts failed writes to waiting with reason', async () => {
   put('groups/alpha/guide.md', '# Alpha\n- Original line\n');
   recordProposalsWithRefs('2026-04-13', [
