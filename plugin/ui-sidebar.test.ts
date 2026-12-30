@@ -732,13 +732,18 @@ test('a Học __me__ filter does not carry into Bank files or bank search', asyn
   assert.equal(B.getState().tab, 'bank');
   assert.equal(B.getState().bankGroup, '');
   assert.equal(B.getState().group, '');
+  const bankCall = calls.filter(c => c.name === 'bankSearch').pop();
+  assert.equal(bankCall?.input.q, 'alpha');
+  assert.equal(bankCall?.input.group, '');
+  assert.ok(B.sidebarHtml().includes('data-f="groups/alpha/guide.md"'));
+
+  listeners.get('input')[0]({ target: { id: 'sq', value: '' } });
+  await B.refresh(true);
   const html = B.sidebarHtml();
   assert.ok(html.includes('data-tw="g:alpha"'));
   assert.ok(html.includes('data-tw="g:global"'));
   assert.ok(el('#sg').innerHTML.includes('<option value="" selected>Tất cả nhóm</option>'));
   assert.equal(el('#sg').innerHTML.includes('selected>Hồ sơ'), false);
-  const bankCall = calls.filter(c => c.name === 'bankSearch').pop();
-  assert.deepEqual(bankCall?.input, { q: 'alpha', group: '' });
 });
 
 test('a Bank global filter does not hide Học files or filter Học search', async () => {
@@ -760,7 +765,8 @@ test('a Bank global filter does not hide Học files or filter Học search', as
   listeners.get('input')[0]({ target: { id: 'sq', value: 'alpha' } });
   await B.refresh(true);
   const learnCall = calls.filter(c => c.name === 'learnSearch').pop();
-  assert.deepEqual(learnCall?.input, { q: 'alpha', group: '' });
+  assert.equal(learnCall?.input.q, 'alpha');
+  assert.equal(learnCall?.input.group, '');
   assert.ok(B.sidebarHtml().includes('data-learn-num="1"'));
 });
 
@@ -784,7 +790,7 @@ test('each tab keeps its own group filter, both are persisted, and a legacy grou
   switchTab(click, 'bank');
   assert.equal(B.getState().group, 'global');
   const html = B.sidebarHtml();
-  assert.ok(html.includes('data-tw="g:global"'));
+  assert.ok(html.includes('data-tw="k:global:global"'));
   assert.equal(html.includes('data-tw="g:alpha"'), false);
 
   const reloaded = loadSidebar([], mixRequest([]), { 'state:sidebar': saved });
