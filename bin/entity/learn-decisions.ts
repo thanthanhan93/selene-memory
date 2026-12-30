@@ -276,6 +276,7 @@ function splitEditByMatchedLine(variants: Array<Record<string, any>>, lines: str
   if (lineIndices.size <= 1) return [variants];
   const byLine = new Map<number, Array<Record<string, any>>>();
   for (const { entry, idx } of matched) {
+    if (idx === -1) continue;
     const bucket = byLine.get(idx);
     if (bucket) bucket.push(entry);
     else byLine.set(idx, [entry]);

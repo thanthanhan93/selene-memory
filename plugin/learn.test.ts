@@ -976,6 +976,31 @@ test('learnDay edits keep dash-differentiated edits distinct and undo restores b
   assert.equal(readFileSync(join(bank, 'me.md'), 'utf8'), before);
 });
 
+test('learnDay edits skip unmatched case-variants when >=2 distinct lines match', async () => {
+  put('me.md', '# Me\n- Old\nOld\n');
+  writeProposalDay('2026-04-29', [{
+    op: 'edit',
+    targets: [
+      { group: 'alpha', target: 'me.md', before: 'Old', text: 'New' },
+      { group: 'beta', target: 'me.md', before: '- Old', text: '- New' },
+      { group: 'gamma', target: 'me.md', before: 'OLD', text: 'NEW' },
+    ],
+  }]);
+  const f = start();
+  const before = readFileSync(join(bank, 'me.md'), 'utf8');
+  const day = await f.handlers.learnDay({ day: '2026-04-29' });
+  assert.deepEqual(day.lines[0].edits.map((e: any) => [e.before, e.text]), [['Old', 'New'], ['- Old', '- New']]);
+
+  const accepted = applyDecisionsBatch('2026-04-29', { numbers: [1], status: 'accepted' }, { bank });
+  assert.equal(accepted.ok, true);
+  assert.equal(accepted.results[0].message, undefined);
+  assert.equal(readFileSync(join(bank, 'me.md'), 'utf8'), '# Me\n- New\nNew\n');
+
+  const undone = applyDecisionsBatch('2026-04-29', { numbers: [1], status: 'rejected' }, { bank });
+  assert.equal(undone.ok, true);
+  assert.equal(readFileSync(join(bank, 'me.md'), 'utf8'), before);
+});
+
 test('undo of a collapsed bullet and plain edit restores the original bullet line', async () => {
   const day = '2026-05-23';
   const guide = 'groups/alpha/guide.md';
