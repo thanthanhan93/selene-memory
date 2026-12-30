@@ -996,3 +996,46 @@ test('sidebar reopens a manually collapsed Học group on external bank.learn fi
   fireClick({ ltw: 'lg:alpha' });
   assert.equal(el('#slist').innerHTML.includes('groups/alpha/guide.md'), false, 'manual collapse still works after reopen');
 });
+
+test('sidebar clears old search results immediately when switching group while the new search is pending or fails', async () => {
+  const pending: Array<{ reject: (e: Error) => void; resolve: (v: unknown) => void }> = [];
+  const { B, el, listeners } = loadSidebar([], async (name) => {
+    if (name === 'files') return { rev: '1', pollMs: 60000, files: MIX_FILES };
+    if (name === 'learnDays') return MIX_LEARN_DAYS;
+    if (name === 'learnSearch') {
+      if (pending.length === 0) {
+        pending.push({ resolve: () => {}, reject: () => {} });
+        return { total: 1, results: [{ day: '2026-12-25', number: 1, op: 'add', status: 'waiting', title: 'Alpha hit', target: 'groups/alpha/guide.md', group: 'alpha', snippet: 'needle' }] };
+      }
+      return new Promise((resolve, reject) => { pending.push({ resolve, reject }); });
+    }
+    return { results: [], total: 0 };
+  });
+  await B.ready;
+  const click = listeners.get('click')[0];
+  const change = listeners.get('change')[0];
+  switchTab(click, 'learn');
+  listeners.get('input')[0]({ target: { id: 'sq', value: 'needle' } });
+  await B.refresh(true);
+  assert.ok(el('#slist').innerHTML.includes('data-learn-num="1"'));
+
+  change({ target: { id: 'sg', value: '__me__' } });
+  assert.equal(el('#slist').innerHTML.includes('data-learn-num="1"'), false, 'stale result cleared while new search is pending');
+
+  pending[1].reject(new Error('search unavailable'));
+  await new Promise(r => setImmediate(r));
+  assert.equal(el('#slist').innerHTML.includes('data-learn-num="1"'), false, 'stale result stays cleared when new search fails');
+  assert.match(el('#err').textContent, /search unavailable/);
+});
+
+test('sidebar still renders fetched Bank files and restores scroll when learnDays fails on startup', async () => {
+  const { B, el } = loadSidebar([], async (name) => {
+    if (name === 'files') return { rev: '1', pollMs: 60000, files: SAMPLE_FILES };
+    if (name === 'learnDays') throw new Error('learn index unreadable');
+    return { results: [], total: 0 };
+  }, { 'state:sidebar': { tab: 'bank', scroll: 120 } });
+  await B.ready;
+  assert.match(el('#err').textContent, /learn index unreadable/);
+  assert.ok(el('#slist').innerHTML.includes('data-tw="g:alpha"'), 'fetched Bank files should render despite learnDays failure');
+  assert.equal(el('#slist').scrollTop, 120);
+});

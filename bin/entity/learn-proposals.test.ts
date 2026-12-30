@@ -861,3 +861,39 @@ test('hydrateProposal collects evidence quotes from both sources and proposal.ev
 
   assert.equal(hydrated.ownerWords, 'quote from source · quote from evidenceIds');
 });
+
+test('transiently unreadable day recovers when permissions are restored without changing size or mtimeMs', () => {
+  if (process.getuid?.() === 0) return;
+  const bank = makeBank();
+  recordProposalsWithRefs(DAY, [
+    { group: 'alpha', op: 'add', target: 'groups/alpha/guide.md', before: '', text: '- Waiting rule.', ownerWords: 'waiting', agentReply: '' },
+  ], { bank, now: AT });
+
+  const file = proposalDayPath(DAY, bank);
+  const idxFile = learnIndexPath(bank);
+  const beforeStat = statSync(file);
+  unlinkSync(idxFile);
+  chmodSync(file, 0o000);
+  try {
+    const failedIdx = readLearnIndex({ bank });
+    assert.equal(failedIdx.days[DAY].failed, 1);
+    assert.match(String(failedIdx.days[DAY].error), /EACCES|permission denied/i);
+
+    const failedMtime = statSync(idxFile).mtimeMs;
+    const stillFailedIdx = readLearnIndex({ bank });
+    assert.equal(stillFailedIdx.days[DAY].failed, 1);
+    assert.equal(statSync(idxFile).mtimeMs, failedMtime);
+  } finally {
+    chmodSync(file, 0o644);
+  }
+
+  assert.equal(statSync(file).size, beforeStat.size);
+  assert.equal(statSync(file).mtimeMs, beforeStat.mtimeMs);
+
+  const recoveredIdx = readLearnIndex({ bank });
+  assert.equal(recoveredIdx.days[DAY].error, undefined);
+  assert.equal(recoveredIdx.days[DAY].count, 1);
+  assert.equal(recoveredIdx.days[DAY].waiting, 1);
+  assert.equal(recoveredIdx.days[DAY].failed, 0);
+  assert.deepEqual(listProposalsByFile('groups/alpha/guide.md', { bank }).map(p => p.day), [DAY]);
+});
