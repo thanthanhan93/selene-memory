@@ -169,7 +169,12 @@
   /** @param {import('../protocol.ts').LearnLine} p @param {string} day @param {boolean} busy */
   function waitingCardHtml(p, day, busy) {
     const rec = p.recommendation === 'accept' ? 'Gợi ý: Nhận' : p.recommendation === 'reject' ? 'Gợi ý: Bỏ' : '';
-    const errReason = p.decision && p.decision.reason ? `<div class="bad"><b>Ghi thất bại:</b> ${esc(p.decision.reason)}</div>` : '';
+    const failed = p.decision && p.decision.status === 'failed';
+    const errReason = p.decision && p.decision.reason
+      ? (failed
+        ? `<div class="bad"><b>Ghi thất bại:</b> ${esc(p.decision.reason)}</div>`
+        : `<div class="soft">${esc(p.decision.reason)}</div>`)
+      : '';
     return `<article class="wl" data-learn-key="${esc(day)}#${esc(p.number)}">`
       + `<header class="wh">`
       + `<span class="num soft">#${esc(p.number)}</span>`

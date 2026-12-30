@@ -80,7 +80,7 @@ function firstProposalDayFromIndex(idx: { days?: Record<string, unknown> }): str
   return keys.length > 0 ? keys[0] : '';
 }
 
-const isFailedLine = (p: LearnLine): boolean => (p.decision?.status as string | undefined) === 'failed' || ((p.decision?.status as string | undefined) === 'waiting' && Boolean(p.decision?.reason));
+const isFailedLine = (p: LearnLine): boolean => (p.decision?.status as string | undefined) === 'failed';
 
 function dayState(count: number, waiting: number, failed: number): LearnDayState {
   if (count === 0) return 'empty';

@@ -64,7 +64,7 @@ function statDay(day: string, bank: string) {
   return { size: s.size, mtimeMs: s.mtimeMs };
 }
 
-const isFailedProposal = (p: Record<string, any>) => p.decision?.status === 'failed' || (p.decision?.status === 'waiting' && Boolean(p.decision?.reason));
+const isFailedProposal = (p: Record<string, any>) => p.decision?.status === 'failed';
 
 function buildDayEntry(proposals: Array<Record<string, any>>, stat: { size: number; mtimeMs: number }) {
   return {
