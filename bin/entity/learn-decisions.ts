@@ -201,7 +201,7 @@ export function proposalEdits(proposal: Record<string, any>, writer: 'deduped' |
   const entries = targets.filter((e): e is Record<string, any> => Boolean(e) && typeof e === 'object' && !Array.isArray(e));
   const everyEntryWritten = op !== 'add' && !isMeOnly(proposal);
   if (everyEntryWritten || (writer === 'legacy' && op === 'edit')) return entries;
-  const foldCase = writer === 'deduped' && isMeOnly(proposal);
+  const foldCase = writer === 'deduped';
   const byKey = new Map<string, Record<string, any>>();
   for (const entry of entries) {
     const key = editKey(op, entry, foldCase);
