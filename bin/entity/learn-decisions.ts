@@ -43,8 +43,10 @@ import {
   appendMeLine,
   findLineIndex,
   hasLine,
+  headingAbove,
   isRewordedLine,
   removeMeLine,
+  sectionEnd,
   stripDash,
 } from './rule-text.ts';
 
@@ -60,6 +62,7 @@ type EditRecord = {
   line?: string;
   prevLine?: string | null;
   nextLine?: string | null;
+  heading?: string | null;
   priorCount?: number;
   eol?: string;
   trailingNewline?: boolean;
@@ -201,16 +204,16 @@ function matchLineIndex(lines: string[], needle: string) {
 
 const lineMatchesNeedle = (line: string, needle: string) => {
   const exact = matchNeedle(needle);
-  if (!exact) return false;
+  if (!exact) return !line.trim();
   return line.trim() === exact || stripDash(line) === stripDash(exact);
 };
 
 const countMatchingLines = (lines: string[], needle: string) => lines.filter(l => lineMatchesNeedle(l, needle)).length;
 
-const nearestLineIndex = (lines: string[], needle: string, desired: number) => {
+const nearestLineIndex = (lines: string[], needle: string, desired: number, from = 0, to = lines.length) => {
   let best = -1;
   let bestDist = Infinity;
-  for (let i = 0; i < lines.length; i++) {
+  for (let i = from; i < to; i++) {
     if (!lineMatchesNeedle(lines[i], needle)) continue;
     const dist = Math.abs(i - desired);
     if (dist < bestDist) {
@@ -255,6 +258,7 @@ type OpResult = {
   line?: string;
   prevLine?: string | null;
   nextLine?: string | null;
+  heading?: string | null;
   priorCount?: number;
   eol?: string;
   trailingNewline?: boolean;
@@ -292,6 +296,7 @@ function applyOp(op: string, entry: Record<string, any>, content: string, info: 
     const deleted = lines[idx];
     const prevLine = idx > 0 ? lines[idx - 1] : null;
     const nextLine = idx < lines.length - 1 ? lines[idx + 1] : null;
+    const heading = headingAbove(lines, idx);
     const priorCount = countMatchingLines(lines, lineText);
     lines.splice(idx, 1);
     return {
@@ -302,6 +307,7 @@ function applyOp(op: string, entry: Record<string, any>, content: string, info: 
       line: deleted,
       prevLine,
       nextLine,
+      heading,
       priorCount,
       eol,
       trailingNewline: hasTrailingNewline,
@@ -542,6 +548,7 @@ function applyTargets(op: string, validated: ValidatedEdit[], workingContents: M
         line: res.line,
         prevLine: res.prevLine ?? null,
         nextLine: res.nextLine ?? null,
+        heading: res.heading ?? null,
         priorCount: res.priorCount,
         eol: res.eol,
         trailingNewline: res.trailingNewline,
@@ -559,16 +566,42 @@ function clampedIndex(index: unknown, length: number) {
     : length;
 }
 
+type Section = { start: number; end: number };
+
+function recordedSection(lines: string[], heading: string | null, recorded: number): Section | null {
+  const headingIndex = heading === null ? -1 : nearestLineIndex(lines, heading, recorded);
+  if (heading !== null && headingIndex < 0) return null;
+  return { start: headingIndex + 1, end: sectionEnd(lines, headingIndex) };
+}
+
+function anchoredPoint(lines: string[], rec: EditRecord, recorded: number, section: Section | null): number | null {
+  const anchors = [
+    { line: rec.prevLine, desired: recorded - 1, offset: 1 },
+    { line: rec.nextLine, desired: recorded, offset: 0 },
+  ];
+  for (const blank of [false, true]) {
+    const range = blank ? section : { start: 0, end: lines.length };
+    if (!range) continue;
+    for (const { line, desired, offset } of anchors) {
+      if (typeof line !== 'string' || !line.trim() !== blank) continue;
+      const idx = nearestLineIndex(lines, line, desired, range.start, range.end);
+      if (idx >= 0) return idx + offset;
+    }
+  }
+  return null;
+}
+
 function insertionPoint(lines: string[], rec: EditRecord, recorded: number): number | null {
   const hasAnchors = rec.prevLine !== undefined || rec.nextLine !== undefined;
   if (!hasAnchors) return clampedIndex(rec.index, lines.length);
-  const prevIdx = typeof rec.prevLine === 'string' ? nearestLineIndex(lines, rec.prevLine, recorded - 1) : -1;
-  if (prevIdx >= 0) return prevIdx + 1;
-  const nextIdx = typeof rec.nextLine === 'string' ? nearestLineIndex(lines, rec.nextLine, recorded) : -1;
-  if (nextIdx >= 0) return nextIdx;
+  const heading = rec.heading ?? null;
+  const section = recordedSection(lines, heading, recorded);
+  const anchored = anchoredPoint(lines, rec, recorded, section);
+  if (anchored !== null) return anchored;
   if (rec.prevLine === null && rec.nextLine === null) return clampedIndex(rec.index, lines.length);
-  if (recorded >= lines.length) return lines.length;
-  return null;
+  if (!section || recorded < lines.length) return null;
+  if (heading === null && section.end < lines.length) return null;
+  return section.end;
 }
 
 function restoreDeletedLine(content: string, rec: EditRecord, fallbackLine: string, target: string) {
