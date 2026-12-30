@@ -21,6 +21,7 @@ import {
   clearStaleIndexLock,
   commitPaths,
   isBankGitRepo,
+  lastCommitChange,
   releaseBankSyncLock,
   resetPathsToHead,
   stagedOnlyContent,
@@ -196,8 +197,10 @@ function editKey(op: unknown, entry: Record<string, any>, foldCase: boolean) {
 
 export function proposalEdits(proposal: Record<string, any>, writer: 'deduped' | 'legacy' = 'deduped'): Array<Record<string, any>> {
   const op = proposal?.op;
-  const entries: Array<Record<string, any>> = (proposal?.targets ?? []).filter((e: unknown) => e && typeof e === 'object' && !Array.isArray(e));
-  if (writer === 'legacy' && op === 'edit') return entries;
+  const targets: unknown[] = Array.isArray(proposal?.targets) ? proposal.targets : [];
+  const entries = targets.filter((e): e is Record<string, any> => Boolean(e) && typeof e === 'object' && !Array.isArray(e));
+  const everyEntryWritten = op !== 'add' && !isMeOnly(proposal);
+  if (everyEntryWritten || (writer === 'legacy' && op === 'edit')) return entries;
   const foldCase = writer === 'deduped' && isMeOnly(proposal);
   const byKey = new Map<string, Record<string, any>>();
   for (const entry of entries) {
@@ -351,6 +354,8 @@ function assertTargetsSecretFree(bank: string, dirty: string[]) {
   for (const rel of dirty) assertNoSecrets(dirtyTargetContent(bank, rel), rel);
 }
 
+const learnTrailer = (day: string, number: number) => `Bank-Learn: ${day}#${number}`;
+
 function writeAndCommitDecision(day: string, proposal: Record<string, any>, bank: string, planWrites: (() => { path: string; content: string }[]) | null, caseWrites: { path: string; content: string }[]) {
   if (planWrites === null) {
     replaceFilesTogether(caseWrites);
@@ -380,7 +385,7 @@ function writeAndCommitDecision(day: string, proposal: Record<string, any>, bank
     const snap = snapshotFiles(allWrites.map(w => w.path));
     try {
       replaceFilesTogether(allWrites);
-      commitPaths(bank, touched, `bank: learn decision ${day}#${proposal.number}\n\nBank-Learn: ${day}#${proposal.number}`);
+      commitPaths(bank, touched, `bank: learn decision ${day}#${proposal.number}\n\n${learnTrailer(day, proposal.number)}`);
     } catch (e) {
       try { restoreFiles(snap); } catch {}
       resetPathsToHead(bank, touched);
@@ -440,7 +445,15 @@ function planCasesWrites(proposal: Record<string, any>, action: 'add' | 'remove'
   }));
 }
 
-function planTargetWrites(proposal: Record<string, any>, mode: 'apply' | 'revert', bank: string) {
+function linesWrittenByAccept(bank: string, fullPath: string, line: string, trailer: string): number {
+  const change = lastCommitChange(bank, bankRelativePaths(bank, [fullPath])[0], `^${trailer}$`);
+  if (!change) return Infinity;
+  const count = (content: string) => splitLines(content).lines.filter(l => l.trim() === line).length;
+  const written = count(change.after) - count(change.before);
+  return written > 0 ? written : Infinity;
+}
+
+function planTargetWrites(day: string, proposal: Record<string, any>, mode: 'apply' | 'revert', bank: string) {
   const rawTargets = proposal?.targets ?? [];
   if (!Array.isArray(rawTargets) || rawTargets.some((entry: unknown) => !entry || typeof entry !== 'object' || Array.isArray(entry))) {
     throw new Error('invalid proposal target');
@@ -467,6 +480,9 @@ function planTargetWrites(proposal: Record<string, any>, mode: 'apply' | 'revert
   }
 
   const visited = new Set<string>();
+  const restored = new Map<string, number>();
+  const unmatchedRepeats: Array<{ slot: string; line: string; info: { target: string; fullPath: string } }> = [];
+  const cannotRevert = (target: string) => new Error(`${target}: target file changed there; cannot revert`);
   for (const { entry, info } of validated) {
     const key = editKey(proposal.op, entry, false);
     const repeat = visited.has(key);
@@ -475,12 +491,20 @@ function planTargetWrites(proposal: Record<string, any>, mode: 'apply' | 'revert
     const res = mode === 'apply'
       ? applyOp(proposal.op, entry, before, info)
       : revertOp(proposal.op, entry, before, info);
+    const line = matchNeedle(entryText(entry));
+    const slot = `${info.fullPath}\0${line}`;
     if (res.changed) {
       workingContents.set(info.fullPath, res.content);
       dirtyPaths.add(info.fullPath);
-    } else if (mode === 'revert' && proposal.op !== 'delete' && !repeat) {
-      throw new Error(`${info.target}: target file changed there; cannot revert`);
+      restored.set(slot, (restored.get(slot) ?? 0) + 1);
+    } else if (mode === 'revert' && proposal.op !== 'delete') {
+      if (!repeat) throw cannotRevert(info.target);
+      unmatchedRepeats.push({ slot, line, info });
     }
+  }
+  for (const { slot, line, info } of unmatchedRepeats) {
+    const written = linesWrittenByAccept(bank, info.fullPath, line, learnTrailer(day, proposal.number));
+    if ((restored.get(slot) ?? 0) < written) throw cannotRevert(info.target);
   }
 
   const writes: { path: string; content: string }[] = [];
@@ -539,7 +563,7 @@ function applySingleLocked(day: string, proposal: Record<string, any>, status: s
       const caseWrites = prevStatus === 'rejected'
         ? planCasesWrites(proposal, 'remove', at, bank)
         : [];
-      writeAndCommitDecision(day, proposal, bank, () => planTargetWrites(proposal, 'apply', bank), caseWrites);
+      writeAndCommitDecision(day, proposal, bank, () => planTargetWrites(day, proposal, 'apply', bank), caseWrites);
       proposal.decision = nextDecision;
       proposal.writtenDeduped = true;
       return { number: proposal.number, ok: true, status };
@@ -550,7 +574,7 @@ function applySingleLocked(day: string, proposal: Record<string, any>, status: s
         proposal.decision = nextDecision;
         return { number: proposal.number, ok: true, status };
       }
-      const planWrites = prevStatus === 'accepted' ? () => planTargetWrites(proposal, 'revert', bank) : null;
+      const planWrites = prevStatus === 'accepted' ? () => planTargetWrites(day, proposal, 'revert', bank) : null;
       const caseWrites = planCasesWrites(proposal, 'add', at, bank);
       writeAndCommitDecision(day, proposal, bank, planWrites, caseWrites);
       proposal.decision = nextDecision;
@@ -558,7 +582,7 @@ function applySingleLocked(day: string, proposal: Record<string, any>, status: s
     }
 
     if (status === 'waiting') {
-      const planWrites = prevStatus === 'accepted' ? () => planTargetWrites(proposal, 'revert', bank) : null;
+      const planWrites = prevStatus === 'accepted' ? () => planTargetWrites(day, proposal, 'revert', bank) : null;
       const caseWrites = prevStatus === 'rejected'
         ? planCasesWrites(proposal, 'remove', at, bank)
         : [];
