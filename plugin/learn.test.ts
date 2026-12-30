@@ -937,3 +937,30 @@ test('learnDay edits for group-scoped proposals dedupe the writer list while kee
   assert.equal(day.lines[0].edits.length, 1);
 });
 
+test('rejected legacy accepted adds remove every case-distinct spelling the old writer wrote', () => {
+  put('me.md', '# Me\n## Newly learned\n- Use API\n- Use api\n');
+  writeProposalDay('2026-04-27', [{
+    op: 'add',
+    decision: { status: 'accepted' },
+    targets: [
+      { group: 'alpha', target: 'me.md', text: '- Use API' },
+      { group: 'beta', target: 'me.md', text: '- Use api' },
+    ],
+  }]);
+  const res = applyDecisionsBatch('2026-04-27', { numbers: [1], status: 'rejected' }, { bank });
+  assert.equal(res.ok, true);
+  assert.equal(readFileSync(join(bank, 'me.md'), 'utf8'), '# Me\n');
+});
+
+test('invalid stored proposal targets are rejected instead of accepted as a no-op', () => {
+  put('me.md', '# Me\n');
+  writeProposalDay('2026-04-28', [{
+    op: 'add',
+    targets: [null],
+  }]);
+  const res = applyDecisionsBatch('2026-04-28', { numbers: [1], status: 'accepted' }, { bank });
+  assert.equal(res.ok, false);
+  assert.equal(res.results[0].ok, false);
+  assert.match(res.results[0].message || '', /invalid proposal target/);
+});
+

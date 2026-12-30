@@ -182,7 +182,7 @@ function matchLineIndex(lines: string[], needle: string) {
   return findLineIndex(lines, exact);
 }
 
-export function proposalEdits(proposal: Record<string, any>): Array<Record<string, any>> {
+export function proposalEdits(proposal: Record<string, any>, mode: 'apply' | 'revert' = 'apply'): Array<Record<string, any>> {
   const op = proposal?.op;
   const seen = new Set<string>();
   const out: Array<Record<string, any>> = [];
@@ -190,7 +190,10 @@ export function proposalEdits(proposal: Record<string, any>): Array<Record<strin
     if (!entry || typeof entry !== 'object' || Array.isArray(entry)) continue;
     const target = String(entry.target ?? '');
     let key: string;
-    if (op === 'add') key = `add\0${target}\0${stripDash(entryText(entry)).replace(/\s+/g, ' ').toLowerCase()}`;
+    if (op === 'add') {
+      const line = stripDash(entryText(entry));
+      key = mode === 'revert' ? `add\0${target}\0${line}` : `add\0${target}\0${line.replace(/\s+/g, ' ').toLowerCase()}`;
+    }
     else if (op === 'edit') key = `edit\0${target}\0${matchNeedle(entryBefore(entry))}\0${entryText(entry)}`;
     else if (op === 'delete') key = `delete\0${target}\0${matchNeedle(deleteLineText(entry))}`;
     else key = JSON.stringify([op, target, entryText(entry), entryBefore(entry)]);
@@ -236,12 +239,12 @@ function revertOp(op: string, entry: Record<string, any>, content: string, info:
     const lineText = entryText(entry);
     if (info.kind === 'me') {
       const res = removeMeLine(content, lineText);
-      if (!res.found) throw new Error(`${info.target}: target file changed there; cannot revert`);
+      if (!res.found) return { content, changed: false };
       return { content: res.content, changed: res.changed };
     }
     const { lines, eol, hasTrailingNewline } = splitLines(content);
     const idx = matchLineIndex(lines, lineText);
-    if (idx === -1) throw new Error(`${info.target}: target file changed there; cannot revert`);
+    if (idx === -1) return { content, changed: false };
     lines.splice(idx, 1);
     return { content: joinLines(lines, eol, hasTrailingNewline), changed: true };
   }
@@ -435,7 +438,11 @@ function planCasesWrites(proposal: Record<string, any>, action: 'add' | 'remove'
 }
 
 function planTargetWrites(proposal: Record<string, any>, mode: 'apply' | 'revert', bank: string) {
-  const targets = proposalEdits(proposal);
+  const rawTargets = proposal?.targets ?? [];
+  if (!Array.isArray(rawTargets) || rawTargets.some((entry: unknown) => !entry || typeof entry !== 'object' || Array.isArray(entry))) {
+    throw new Error('invalid proposal target');
+  }
+  const targets = proposalEdits(proposal, mode);
   const validated = targets.map((entry: Record<string, any>) => {
     const info = validateWriteTarget(entry?.target, bank);
     assertNoSecrets(entry?.text ?? '', `${entry.target} (text)`);
@@ -456,15 +463,20 @@ function planTargetWrites(proposal: Record<string, any>, mode: 'apply' | 'revert
     }
   }
 
+  let anyChanged = false;
   for (const { entry, info } of validated) {
     const before = workingContents.get(info.fullPath) ?? '';
     const res = mode === 'apply'
       ? applyOp(proposal.op, entry, before, info)
       : revertOp(proposal.op, entry, before, info);
     if (res.changed) {
+      anyChanged = true;
       workingContents.set(info.fullPath, res.content);
       dirtyPaths.add(info.fullPath);
     }
+  }
+  if (mode === 'revert' && proposal.op === 'add' && validated.length > 0 && !anyChanged) {
+    throw new Error(`${validated[0].info.target}: target file changed there; cannot revert`);
   }
 
   const writes: { path: string; content: string }[] = [];
