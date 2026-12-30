@@ -105,6 +105,8 @@ interface FocusChild {
   dataset: Record<string, string>;
   attrs: Record<string, string>;
   disabled: boolean;
+  textContent: string;
+  setAttribute(k: string, v: unknown): void;
   focus(): void;
   closest(selector: string): FocusChild | null;
   matches(selector?: string): boolean;
@@ -164,6 +166,8 @@ function focusChildrenOf(html: string, setActive: (child: FocusChild) => void): 
       dataset,
       attrs,
       disabled: 'disabled' in attrs,
+      textContent: '',
+      setAttribute(k: string, v: unknown) { attrs[k] = String(v); },
       focus() { setActive(child); },
       closest(sel: string) { return childMatches(sel, child) ? child : null; },
       matches(sel?: string) { return childMatches(sel ?? '', child); },
@@ -739,7 +743,7 @@ test('leaving a day during the post-decision reload keeps the new page scroll an
     await B.ready;
     await B.openLearn('day', day.day);
     el('#rmain').scrollTop = 345;
-    const dataset = action === 'decide'
+    const dataset: Record<string, string> = action === 'decide'
       ? { learnDecide: 'accepted', day: day.day, num: '1' }
       : { learnRecs: day.day };
     fireClick(listeners, { target: { closest: () => ({ dataset, matches: () => false }) } });
