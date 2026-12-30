@@ -68,6 +68,13 @@ function assertValidDay(day: unknown): void {
   }
 }
 
+function assertValidNumbers(numbers: unknown): number[] {
+  if (!Array.isArray(numbers) || !numbers.every(n => Number.isInteger(n) && n >= 1)) {
+    throw invalid('Số đề xuất không hợp lệ (cần danh sách số nguyên dương)');
+  }
+  return numbers;
+}
+
 function firstProposalDayFromIndex(idx: { days?: Record<string, unknown> }): string {
   const keys = Object.keys(idx?.days ?? {}).sort();
   return keys.length > 0 ? keys[0] : '';
@@ -427,11 +434,12 @@ export function learnApplyRecs(input: unknown, { bank = BANK }: { bank?: string 
   const a = asObj(input);
   const { day } = a;
   assertValidDay(day);
+  const numbers = new Set(assertValidNumbers(a.numbers));
   if (!existsSync(proposalDayPath(day, bank))) {
     return { ok: true, day, applied: [], skipped: 0, errors: [] };
   }
   const proposals = readDayProposals(day, { bank });
-  const waiting = proposals.filter(p => p.decision?.status === 'waiting');
+  const waiting = proposals.filter(p => p.decision?.status === 'waiting' && numbers.has(p.number));
   const applied: number[] = [];
   const errors: LearnApplyError[] = [];
   let skipped = 0;

@@ -609,13 +609,19 @@
   }
 
   /** @param {string} day */
+  function shownRecNumbers(day) {
+    if (!currentLearn || currentLearn.mode !== 'day' || currentLearn.key !== day) return [];
+    return B.learnVisibleRecs(currentLearn.data).numbers;
+  }
+
+  /** @param {string} day */
   async function handleApplyRecs(day) {
     if (learnBusy) return;
     const keepScroll = ($('#rmain') && $('#rmain').scrollTop) || 0;
     learnBusy = true;
     B.render();
     try {
-      const res = /** @type {import('../protocol.ts').LearnApplyRecsResponse} */ (await B.request('learnApplyRecs', { day }));
+      const res = /** @type {import('../protocol.ts').LearnApplyRecsResponse} */ (await B.request('learnApplyRecs', { day, numbers: shownRecNumbers(day) }));
       await loadLearn('day', day, { push: false, keepExpanded: true, scroll: keepScroll });
       const applied = Array.isArray(res && res.applied) ? res.applied.length : 0;
       const errs = Array.isArray(res && res.errors) ? res.errors : [];
@@ -960,8 +966,9 @@
     B.bridge.plugin.on('bank.learn', (/** @type {import('../protocol.ts').BankLearnEvent} */ payload) => {
       if (payload && (payload.mode === 'day' || payload.mode === 'file') && typeof payload.key === 'string') {
         if (typeof payload.id === 'string' && payload.id) seenId = payload.id;
+        if (payload.notifyOnly === true) return;
         const num = typeof payload.number === 'number' && payload.number > 0 ? payload.number : undefined;
-        if (currentLearn && currentLearn.mode === payload.mode && currentLearn.key === payload.key && num === undefined) return;
+        if (payload.mode === 'file' && currentLearn && currentLearn.mode === 'file' && currentLearn.key === payload.key && num === undefined) return;
         B.openLearn(payload.mode, payload.key, num !== undefined ? { number: num } : {});
       }
     });

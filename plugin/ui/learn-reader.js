@@ -262,6 +262,23 @@
   }
 
   /**
+   * Waiting recommendations visible under the active group filter of the rendered day.
+   * @param {import('../protocol.ts').LearnDayResponse | null} data
+   * @returns {{ accept: number, reject: number, numbers: number[] }}
+   */
+  B.learnVisibleRecs = data => {
+    const lines = data && Array.isArray(data.lines) ? data.lines : [];
+    const recs = lines.filter(p => p && p.decision && p.decision.status === 'waiting'
+      && (filter === ALL_FILTER || groupKeyOf(p) === filter)
+      && (p.recommendation === 'accept' || p.recommendation === 'reject'));
+    return {
+      accept: recs.filter(p => p.recommendation === 'accept').length,
+      reject: recs.filter(p => p.recommendation === 'reject').length,
+      numbers: recs.map(p => p.number),
+    };
+  };
+
+  /**
    * @param {import('../protocol.ts').LearnDayResponse | null} data
    * @param {{ expanded?: Set<string>, busy?: boolean, neverRun?: boolean, resetFilter?: boolean }} [opts]
    */
@@ -287,17 +304,12 @@
     const groups = groupWaiting(waiting);
     if (filter !== ALL_FILTER && !groups.some(g => g.key === filter)) filter = ALL_FILTER;
     const visibleGroups = filter === ALL_FILTER ? groups : groups.filter(g => g.key === filter);
-    const dayWide = filter !== ALL_FILTER;
-    const recAcc = waiting.filter(p => p.recommendation === 'accept').length;
-    const recRej = waiting.filter(p => p.recommendation === 'reject').length;
+    const recs = B.learnVisibleRecs(data);
     const recParts = [];
-    if (recAcc > 0) recParts.push(`${recAcc} nhận`);
-    if (recRej > 0) recParts.push(`${recRej} bỏ`);
-    const recBreakdown = recParts.length ? recParts.join(' · ') : String(data.recommendedCount);
-    const recLabel = dayWide ? `Làm theo gợi ý cả ngày (${esc(recBreakdown)})` : `Làm theo gợi ý (${esc(recBreakdown)})`;
-    const recTitle = dayWide ? ` title="Áp dụng ${esc(data.recommendedCount)} gợi ý trong cả ngày, kể cả nhóm đang ẩn"` : '';
-    const recBtn = data.recommendedCount > 0
-      ? `<button class="go p" data-learn-recs="${esc(data.day)}"${recTitle}${busy ? ' disabled' : ''}>${recLabel}</button>`
+    if (recs.accept > 0) recParts.push(`${recs.accept} nhận`);
+    if (recs.reject > 0) recParts.push(`${recs.reject} bỏ`);
+    const recBtn = recParts.length
+      ? `<button class="go p" data-learn-recs="${esc(data.day)}"${busy ? ' disabled' : ''}>Làm theo gợi ý (${esc(recParts.join(' · '))})</button>`
       : '';
     const countText = `${data.waiting} / ${data.count} chờ`;
 
