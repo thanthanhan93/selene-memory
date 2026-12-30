@@ -21,6 +21,7 @@ export interface BankLearnEvent {
   key: string;
   id: string;
   number?: number;
+  notifyOnly?: boolean;
 }
 
 export interface FileView {

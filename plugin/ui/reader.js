@@ -966,8 +966,8 @@
     B.bridge.plugin.on('bank.learn', (/** @type {import('../protocol.ts').BankLearnEvent} */ payload) => {
       if (payload && (payload.mode === 'day' || payload.mode === 'file') && typeof payload.key === 'string') {
         if (typeof payload.id === 'string' && payload.id) seenId = payload.id;
+        if (payload.notifyOnly === true) return;
         const num = typeof payload.number === 'number' && payload.number > 0 ? payload.number : undefined;
-        if (currentLearn && currentLearn.mode === payload.mode && currentLearn.key === payload.key && num === undefined) return;
         B.openLearn(payload.mode, payload.key, num !== undefined ? { number: num } : {});
       }
     });
