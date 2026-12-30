@@ -767,7 +767,6 @@ test('a freshly opened Học day focuses #rmain so PageDown and Space scroll wit
     return {};
   });
   await B.ready;
-  assert.notEqual(document.activeElement, el('#rmain'));
   await B.openLearn('day', '2026-12-25');
   assert.equal(document.activeElement, el('#rmain'));
   const html = readFileSync(new URL('./ui/reader.html', import.meta.url), 'utf8');

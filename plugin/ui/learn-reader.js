@@ -251,12 +251,11 @@
   /** @param {import('../protocol.ts').LearnLine} p @param {Set<string>} expanded @param {boolean} [showDay] */
   function decidedRowHtml(p, expanded, showDay = false) {
     const status = (p.decision && p.decision.status) || 'waiting';
-    const dayPrefix = showDay && p.day ? `<span class="num soft">${esc(dmy(p.day))}</span>` : '';
     const tCount = destinationCount(renderedTargets(p));
     if (showDay && status === 'waiting' && p.day) {
       return `<div class="lr-wrap">`
         + `<button class="lr" data-learn-open-day="${esc(p.day)}" title="Mở ngày ${esc(dmy(p.day))}">`
-        + `${dayPrefix}<span class="num soft">#${esc(p.number)}</span>`
+        + `<span class="num soft">#${esc(p.number)}</span>`
         + `<span class="el">${esc(proposalTitle(p))}</span>`
         + tagHtml(status, DEC_TAG)
         + `<span class="num soft">${esc(tCount)} file</span>`
@@ -272,7 +271,7 @@
       : '';
     return `<div class="lr-wrap" data-learn-key="${esc(key)}">`
       + `<button class="lr" data-learn-toggle="${esc(key)}" aria-expanded="${isOpen ? 'true' : 'false'}">`
-      + `${dayPrefix}<span class="num soft">#${esc(p.number)}</span>`
+      + `<span class="num soft">#${esc(p.number)}</span>`
       + `<span class="el">${esc(proposalTitle(p))}</span>`
       + tagHtml(status, DEC_TAG)
       + `<span class="num soft">${esc(tCount)} file</span>`
