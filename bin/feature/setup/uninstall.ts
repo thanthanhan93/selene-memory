@@ -216,12 +216,12 @@ function reportKeptPstack() {
 function reportKeptBots() {
   const state = soulStateFile();
   if (existsSync(state)) {
-    say('kept', `bot soul hashes: ${state}`);
+    say('kept', `bot soul state: ${state}`);
   }
   for (const entry of discoverManagedBots(orcaBotsDir())) {
     if (entry.kind !== 'template') continue;
     const soul = join(entry.dir, 'SOUL.md');
-    if (existsSync(soul)) say('kept', `bot SOUL.md: ${soul}`);
+    if (existsSync(soul)) say('kept', `bot SOUL.md (with bank block): ${soul}`);
     for (const skill of BOT_SHARED_SKILLS) {
       const skillDir = join(entry.dir, 'skills', skill);
       if (existsSync(skillDir)) say('kept', `bot skill: ${skillDir}`);

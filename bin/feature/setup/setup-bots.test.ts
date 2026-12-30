@@ -10,20 +10,31 @@ import { BASE, ROOT_DIR, claudeBin, run, seedPinnedPstack, tmp } from './setup-h
 
 const TEMPLATE = bodyOf(readFileSync(join(ROOT_DIR, 'prompts', 'bots', 'bot.md'), 'utf8')).trim();
 const PRESET_REFS = '(Read `prompts/protocol/dispatch.md` and `prompts/pstack/models.md` for CLI and model choices).';
+const START_MARKER = '<!-- bank:start -->';
+const END_MARKER = '<!-- bank:end -->';
+const BLOCK_NOTE = 'Managed by bank setup from prompts/bots/bot.md and bank-bot.json; do not edit inside this block. Write your own lines outside it; your lines win over this block except over the Never section.';
 
-function expectedSoul({ name, repos, preset = null }: { name: string; repos: string[]; preset?: string | null }, { legacy = false }: { legacy?: boolean } = {}) {
+function expectedSoul(
+  { name, repos, preset = null }: { name: string; repos: string[]; preset?: string | null },
+  { legacy = false, preBlock = false }: { legacy?: boolean; preBlock?: boolean } = {},
+) {
   const reposBlock = repos.length === 1
     ? `Repo: \`${repos[0]}\`.`
     : `Repos:\n${repos.map(r => `- \`${r}\``).join('\n')}`;
   const presetLine = preset
     ? `Preset: \`${preset}\` is the standing choice; any other preset needs the owner before each lead ${PRESET_REFS}`
     : `Preset: none yet. Propose a preset with a reason and wait for the owner before each lead ${PRESET_REFS}`;
-  const body = `${TEMPLATE
+  const rendered = `${TEMPLATE
     .replaceAll('{{NAME}}', name)
     .replaceAll('{{REPOS}}', reposBlock)
     .replaceAll('{{PRESET_LINE}}', presetLine)
     .replaceAll('{{PRESET}}', preset ?? '<preset settled with the owner>')}\n`;
-  return legacy ? body : `${BOT_SOUL_GENERATED_LINE}\n\n${body}`;
+  if (!legacy && !preBlock) return rendered;
+  const startIdx = rendered.indexOf(START_MARKER);
+  const endIdx = rendered.indexOf(END_MARKER);
+  const inner = rendered.slice(startIdx + START_MARKER.length, endIdx).trim().replace(BLOCK_NOTE, '').trim();
+  const legacyBody = `${rendered.slice(0, startIdx)}${inner}${rendered.slice(endIdx + END_MARKER.length)}`;
+  return preBlock ? `${BOT_SOUL_GENERATED_LINE}\n\n${legacyBody}` : legacyBody;
 }
 
 function prepareHome() {
@@ -226,40 +237,124 @@ test('bank setup reads bots and Claude profiles from ORCA_USER_DATA_PATH, reruns
   assert.throws(() => lstatSync(sheetLink), { code: 'ENOENT' });
 });
 
-test('bank setup keeps a hand-edited SOUL.md and reports conflict naming the file', () => {
+test('bank setup replaces only the shared block and preserves every byte outside it', () => {
+  const home = prepareHome();
+  const dir = seedBot(home, 'custom', { name: 'Custom Bot', repos: ['/repos/one'], preset: 'cheap' });
+  const env = setupEnv(home);
+  assert.equal(run(env, 'setup').status, 0);
+
+  const soulPath = join(dir, 'SOUL.md');
+  const initial = readFileSync(soulPath, 'utf8');
+  const startIdx = initial.indexOf(START_MARKER);
+  const endIdx = initial.indexOf(END_MARKER) + END_MARKER.length;
+  const customBefore = '# Custom Heading  \r\n\r\nMy own intro line.  \n\n';
+  const customAfter = '\r\n\n## My notes\nKeep trailing spaces   \n';
+  const withCustom = customBefore + initial.slice(startIdx, endIdx) + customAfter;
+  writeFileSync(soulPath, withCustom);
+
+  writeFileSync(join(dir, 'bank-bot.json'), JSON.stringify({ name: 'Custom Bot', repos: ['/repos/one'], preset: 'fast' }));
+  const r = run(env, 'setup');
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  assert.match(r.stdout, /^updated ~\/\.orca\/bots\/custom\/SOUL\.md$/m);
+
+  const expectedFull = expectedSoul({ name: 'Custom Bot', repos: ['/repos/one'], preset: 'fast' });
+  const newBlock = expectedFull.slice(expectedFull.indexOf(START_MARKER), expectedFull.indexOf(END_MARKER) + END_MARKER.length);
+  assert.equal(readFileSync(soulPath, 'utf8'), customBefore + newBlock + customAfter);
+});
+
+test('bank setup keeps a hand-edited shared block, reports conflict, and prints differing lines', () => {
   const home = prepareHome();
   const dir = seedBot(home, 'edited', { repos: ['/repos/one'], preset: 'cheap' });
   const env = setupEnv(home);
   assert.equal(run(env, 'setup').status, 0);
   const soulPath = join(dir, 'SOUL.md');
-  const edited = readFileSync(soulPath, 'utf8') + '\nMy hand edit\n';
+  const edited = readFileSync(soulPath, 'utf8').replace('Repo: `/repos/one`.', 'Repo: `/repos/hand-edited`.');
   writeFileSync(soulPath, edited);
 
   const r = run(env, 'setup');
   assert.equal(r.status, 1, r.stdout + r.stderr);
-  assert.match(r.stdout, /^conflict ~\/\.orca\/bots\/edited\/SOUL\.md$/m);
+  assert.match(r.stdout, /^conflict ~\/\.orca\/bots\/edited\/SOUL\.md -> shared block was hand-edited$/m);
+  assert.match(r.stdout, /^ {2}- Repo: `\/repos\/one`\.$/m);
+  assert.match(r.stdout, /^ {2}\+ Repo: `\/repos\/hand-edited`\.$/m);
   assert.equal(readFileSync(soulPath, 'utf8'), edited);
 });
 
-test('bank setup updates an unchanged SOUL.md after config/template changes and updates a pre-SM-22 legacy SOUL.md', () => {
+test('bank setup reports broken markers as conflicts and leaves SOUL.md untouched', () => {
   const home = prepareHome();
-  const tracked = seedBot(home, 'tracked', { repos: ['/repos/one'], preset: 'cheap' });
+  const cases: Array<[string, string, RegExp]> = [
+    ['missing-end', `${START_MARKER}\nhello\n`, /missing <!-- bank:end -->/],
+    ['missing-start', `hello\n${END_MARKER}\n`, /missing <!-- bank:start -->/],
+    ['dup-start', `${START_MARKER}\n${START_MARKER}\n${END_MARKER}\n`, /repeated marker/],
+    ['dup-end', `${START_MARKER}\n${END_MARKER}\n${END_MARKER}\n`, /repeated marker/],
+    ['reversed', `${END_MARKER}\n${START_MARKER}\n`, /reversed markers/],
+  ];
+  for (const [slug, body] of cases) {
+    const dir = seedBot(home, slug, { repos: ['/repos/one'] });
+    writeFileSync(join(dir, 'SOUL.md'), body);
+  }
+  const r = run(setupEnv(home), 'setup');
+  assert.equal(r.status, 1, r.stdout + r.stderr);
+  for (const [slug, body, re] of cases) {
+    assert.match(r.stdout, new RegExp(`^conflict ~/\\.orca/bots/${slug}/SOUL\\.md .*${re.source}`, 'm'), slug);
+    assert.equal(readFileSync(join(home, '.orca', 'bots', slug, 'SOUL.md'), 'utf8'), body, slug);
+  }
+});
+
+test('bank setup converts untouched legacy, pre-SM-94, and hash-tracked SOUL.md files and rejects edited unmarked files', () => {
+  const home = prepareHome();
   const legacyDir = seedBot(home, 'legacy', { name: 'Legacy Bot', repos: ['/repos/two'] });
   writeFileSync(join(legacyDir, 'SOUL.md'), expectedSoul({ name: 'Legacy Bot', repos: ['/repos/two'] }, { legacy: true }));
-  const env = setupEnv(home);
 
-  const first = run(env, 'setup');
-  assert.equal(first.status, 0, first.stdout + first.stderr);
-  assert.match(first.stdout, /^created ~\/\.orca\/bots\/tracked\/SOUL\.md$/m);
-  assert.match(first.stdout, /^updated ~\/\.orca\/bots\/legacy\/SOUL\.md$/m);
+  const preBlockDir = seedBot(home, 'preblock', { name: 'PreBlock Bot', repos: ['/repos/three'] });
+  writeFileSync(join(preBlockDir, 'SOUL.md'), expectedSoul({ name: 'PreBlock Bot', repos: ['/repos/three'] }, { preBlock: true }));
+
+  const trackedOldDir = seedBot(home, 'tracked-old', { name: 'Tracked Old', repos: ['/repos/four'], preset: 'cheap' });
+  const oldGenerated = `${BOT_SOUL_GENERATED_LINE}\n\n# Tracked Old\n\nOld body.\n`;
+  writeFileSync(join(trackedOldDir, 'SOUL.md'), oldGenerated);
+
+  const editedOldDir = seedBot(home, 'edited-old', { name: 'Edited Old', repos: ['/repos/five'] });
+  const editedOld = `${BOT_SOUL_GENERATED_LINE}\n\n# Edited Old\n\nCustom unmarked content.\n`;
+  writeFileSync(join(editedOldDir, 'SOUL.md'), editedOld);
+
+  const stateFile = join(home, '.config', 'luna-bank', 'bot-souls.json');
+  mkdirSync(join(home, '.config', 'luna-bank'), { recursive: true });
+  writeFileSync(stateFile, JSON.stringify({ [resolve(join(trackedOldDir, 'SOUL.md'))]: sha256(oldGenerated) }, null, 2) + '\n');
+
+  const r = run(setupEnv(home), 'setup');
+  assert.equal(r.status, 1, r.stdout + r.stderr);
+  assert.match(r.stdout, /^updated ~\/\.orca\/bots\/legacy\/SOUL\.md$/m);
+  assert.match(r.stdout, /^updated ~\/\.orca\/bots\/preblock\/SOUL\.md$/m);
+  assert.match(r.stdout, /^updated ~\/\.orca\/bots\/tracked-old\/SOUL\.md$/m);
+  assert.match(r.stdout, /^conflict ~\/\.orca\/bots\/edited-old\/SOUL\.md -> edited SOUL\.md without bank markers$/m);
   assert.equal(readFileSync(join(legacyDir, 'SOUL.md'), 'utf8'), expectedSoul({ name: 'Legacy Bot', repos: ['/repos/two'] }));
-  assert.equal(existsSync(join(tracked, 'bot-souls.json')), false);
+  assert.equal(readFileSync(join(preBlockDir, 'SOUL.md'), 'utf8'), expectedSoul({ name: 'PreBlock Bot', repos: ['/repos/three'] }));
+  assert.equal(readFileSync(join(trackedOldDir, 'SOUL.md'), 'utf8'), expectedSoul({ name: 'Tracked Old', repos: ['/repos/four'], preset: 'cheap' }));
+  assert.equal(readFileSync(join(editedOldDir, 'SOUL.md'), 'utf8'), editedOld);
+});
 
-  writeFileSync(join(tracked, 'bank-bot.json'), JSON.stringify({ repos: ['/repos/one'], preset: 'fast' }));
-  const second = run(env, 'setup');
-  assert.equal(second.status, 0, second.stdout + second.stderr);
-  assert.match(second.stdout, /^updated ~\/\.orca\/bots\/tracked\/SOUL\.md$/m);
-  assert.equal(readFileSync(join(tracked, 'SOUL.md'), 'utf8'), expectedSoul({ name: 'tracked', repos: ['/repos/one'], preset: 'fast' }));
+test('bank setup --dry prints changed block lines without writing and a real rerun leaves files ok', () => {
+  const home = prepareHome();
+  const dir = seedBot(home, 'drydiff', { repos: ['/repos/one'], preset: 'cheap' });
+  const env = setupEnv(home);
+  assert.equal(run(env, 'setup').status, 0);
+
+  writeFileSync(join(dir, 'bank-bot.json'), JSON.stringify({ repos: ['/repos/one'], preset: 'fast' }));
+  const before = snapshotTree(home);
+  const dry = run(env, 'setup', '--dry');
+  assert.equal(dry.status, 0, dry.stdout + dry.stderr);
+  assert.match(dry.stdout, /^would update ~\/\.orca\/bots\/drydiff\/SOUL\.md$/m);
+  assert.match(dry.stdout, /^ {2}- Preset: `cheap` /m);
+  assert.match(dry.stdout, /^ {2}\+ Preset: `fast` /m);
+  assert.deepEqual(snapshotTree(home), before);
+
+  const real = run(env, 'setup');
+  assert.equal(real.status, 0, real.stdout + real.stderr);
+  assert.match(real.stdout, /^updated ~\/\.orca\/bots\/drydiff\/SOUL\.md$/m);
+  const after = snapshotTree(home);
+  const rerun = run(env, 'setup');
+  assert.equal(rerun.status, 0, rerun.stdout + rerun.stderr);
+  assert.match(rerun.stdout, /^ok ~\/\.orca\/bots\/drydiff\/SOUL\.md$/m);
+  assert.deepEqual(snapshotTree(home), after);
 });
 
 const START_LEAD_SRC = join(ROOT_DIR, 'prompts', 'bots', 'skills', 'start-lead');
