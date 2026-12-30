@@ -2308,13 +2308,13 @@ test('reader updates Học > Theo file header proposal count on in-place filter,
 test('global card lists its source group and renders the write once while group-scoped cards stay unchanged', async () => {
   const { B } = loadReader();
   await B.ready;
-  const globalLine = makeGlobalLine(1, [{ group: 'homelab', target: 'me.md', before: '', text: '- Global rule', editKey: '["add","me.md","Global rule"]' }]);
+  const globalLine = makeGlobalLine(1, [{ group: 'alpha', target: 'me.md', before: '', text: '- Global rule', editKey: '["add","me.md","Global rule"]' }]);
   const scopedLine = makeScopedLine(2, 'groups/alpha/howto/deploy.md', 'alpha', '- Scoped rule');
   const html = B.learnDayHtml(makeDay({ count: 2, waiting: 2, recommendedCount: 0, lines: [globalLine, scopedLine] }), { expanded: new Set(), busy: false });
 
   assert.equal(countButtons(html, '<dt>Nhóm đề xuất</dt>'), 1);
   const globalCard = cardSlice(html, '2026-12-25#1');
-  assert.ok(globalCard.includes('<dl class="kv"><dt>Nhóm đề xuất</dt><dd>Homelab</dd>'));
+  assert.ok(globalCard.includes('<dl class="kv"><dt>Nhóm đề xuất</dt><dd>Alpha</dd>'));
   assert.equal(countButtons(globalCard, '<div class="tgt">'), 1);
   assert.ok(globalCard.includes('<div class="dl a">+ - Global rule</div>'));
 
@@ -2328,14 +2328,14 @@ test('global card lists each contributing group once in first-seen order and ren
   const { B } = loadReader();
   await B.ready;
   const line = makeGlobalLine(1, [
-    { group: 'yenpham', target: 'me.md', before: '', text: '- Same write', editKey: '["add","me.md","Same write"]' },
-    { group: 'homelab', target: 'me.md', before: '', text: '- Same write', editKey: '["add","me.md","Same write"]' },
-    { group: 'yenpham', target: 'me.md', before: '', text: '- Same write', editKey: '["add","me.md","Same write"]' },
+    { group: 'beta', target: 'me.md', before: '', text: '- Same write', editKey: '["add","me.md","Same write"]' },
+    { group: 'alpha', target: 'me.md', before: '', text: '- Same write', editKey: '["add","me.md","Same write"]' },
+    { group: 'beta', target: 'me.md', before: '', text: '- Same write', editKey: '["add","me.md","Same write"]' },
   ]);
   const html = B.learnDayHtml(makeDay({ count: 1, waiting: 1, recommendedCount: 0, lines: [line] }), { expanded: new Set(), busy: false });
 
   assert.equal(countButtons(html, '<dt>Nhóm đề xuất</dt>'), 1);
-  assert.ok(html.includes('<dt>Nhóm đề xuất</dt><dd>Yenpham, Homelab</dd>'));
+  assert.ok(html.includes('<dt>Nhóm đề xuất</dt><dd>Beta, Alpha</dd>'));
   assert.equal(countButtons(html, '<div class="tgt">'), 1);
   assert.ok(html.includes('<div class="dl a">+ - Same write</div>'));
 });
@@ -2344,13 +2344,13 @@ test('global card keeps distinct edits to me.md visible and keeps evidence rows'
   const { B } = loadReader();
   await B.ready;
   const line = makeGlobalLine(1, [
-    { group: 'homelab', target: 'me.md', before: '', text: '- First edit', editKey: '["add","me.md","First edit"]' },
-    { group: 'yenpham', target: 'me.md', before: '', text: '- Second edit', editKey: '["add","me.md","Second edit"]' },
-    { group: 'homelab', target: 'me.md', before: '- Old line', text: '- First edit', editKey: '["edit","me.md","Old line","First edit"]' },
+    { group: 'alpha', target: 'me.md', before: '', text: '- First edit', editKey: '["add","me.md","First edit"]' },
+    { group: 'beta', target: 'me.md', before: '', text: '- Second edit', editKey: '["add","me.md","Second edit"]' },
+    { group: 'alpha', target: 'me.md', before: '- Old line', text: '- First edit', editKey: '["edit","me.md","Old line","First edit"]' },
   ], { evidenceIds: ['ev-1', 'ev-2'] });
   const html = B.learnDayHtml(makeDay({ count: 1, waiting: 1, recommendedCount: 0, lines: [line] }), { expanded: new Set(), busy: false });
 
-  assert.ok(html.includes('<dt>Nhóm đề xuất</dt><dd>Homelab, Yenpham</dd>'));
+  assert.ok(html.includes('<dt>Nhóm đề xuất</dt><dd>Alpha, Beta</dd>'));
   assert.equal(countButtons(html, '<div class="tgt">'), 3);
   assert.equal(html.split('<div class="dl a">+ - First edit</div>').length - 1, 2);
   assert.ok(html.includes('<div class="dl d">- - Old line</div>'));
@@ -2362,8 +2362,8 @@ test('global card dedupes group-tagged identical me.md targets from a stored pro
   const { B } = loadReader();
   await B.ready;
   const stored = makeGlobalLine(1, [
-    { group: 'homelab', target: 'me.md', before: '', text: 'X', editKey: '["add","me.md","X"]' },
-    { group: 'yenpham', target: 'me.md', before: '', text: 'X', editKey: '["add","me.md","X"]' },
+    { group: 'alpha', target: 'me.md', before: '', text: 'X', editKey: '["add","me.md","X"]' },
+    { group: 'beta', target: 'me.md', before: '', text: 'X', editKey: '["add","me.md","X"]' },
   ]);
   const escaped = makeGlobalLine(2, [
     { group: '<img src=x>', target: 'me.md', before: '', text: 'Y', editKey: '["add","me.md","Y"]' },
@@ -2372,7 +2372,7 @@ test('global card dedupes group-tagged identical me.md targets from a stored pro
   const html = B.learnDayHtml(makeDay({ count: 2, waiting: 2, recommendedCount: 0, lines: [stored, escaped] }), { expanded: new Set(), busy: false });
 
   assert.equal(countButtons(html, '<dt>Nhóm đề xuất</dt>'), 2);
-  assert.ok(html.includes('<dt>Nhóm đề xuất</dt><dd>Homelab, Yenpham</dd>'));
+  assert.ok(html.includes('<dt>Nhóm đề xuất</dt><dd>Alpha, Beta</dd>'));
   assert.ok(html.includes('<dt>Nhóm đề xuất</dt><dd>&lt;img src=x&gt;, Team one</dd>'));
   assert.equal(html.includes('<img'), false);
   assert.equal(countButtons(html, '<div class="tgt">'), 2);
@@ -2385,8 +2385,8 @@ test('decided rows and the file view show the Nhóm đề xuất row once and co
   await B.ready;
   const key = '2026-12-25#1';
   const globalDecided = makeGlobalLine(1, [
-    { group: 'homelab', target: 'me.md', before: '', text: '- Shared', editKey: '["add","me.md","Shared"]' },
-    { group: 'yenpham', target: 'me.md', before: '', text: '- Shared', editKey: '["add","me.md","Shared"]' },
+    { group: 'alpha', target: 'me.md', before: '', text: '- Shared', editKey: '["add","me.md","Shared"]' },
+    { group: 'beta', target: 'me.md', before: '', text: '- Shared', editKey: '["add","me.md","Shared"]' },
   ], { decision: { status: 'accepted' } });
   const multiScoped = {
     ...makeScopedLine(2, 'groups/alpha/howto/deploy.md', 'alpha', '- One'),
