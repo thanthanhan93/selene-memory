@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { BANK } from '../../infra/roots.ts';
 import { project } from '../../infra/git.ts';
 import { say, stopBlock } from '../../infra/hook.ts';
-import { botRoleFromCwd, isValidHandle, isWorkerRole, markWorkerSession, orcaTerminalHandle, parseLeadKickoff, readRoleEntry, readSessionRoles, writeRoleEntry } from '../../entity/role-map.ts';
+import { botRoleFromCwd, isOrcaDispatched, isValidHandle, isWorkerRole, markWorkerSession, orcaTerminalHandle, parseLeadKickoff, readRoleEntry, readSessionRoles, writeRoleEntry } from '../../entity/role-map.ts';
 import { cfg, cfgOverride } from '../../infra/config.ts';
 import { isRecord } from '../../infra/util.ts';
 type Cli = 'opencode' | 'claude' | 'agy' | 'fallback';
@@ -34,6 +34,16 @@ const CTX_TAIL = 1 << 20;
 const TURN_EVENTS = new Set(['UserPromptSubmit', 'opencode']);
 const COMPACT_NOTE = 'Leave out of the summary any context size or token count and any advice to run /handoff or /compact taken from a "Context <N>k tokens" warning: it measured the context before this compaction.\n';
 const leadMessage = (k: number) => `Context ${k}k tokens, past the lead limit. HANDOFF REQUIRED. Do not start a new unit or compact. Finish only the unit already in progress, if any. Then follow "Handoff at context limit" in prompts/commands/lead/SKILL.md and wait for the coordinator to replace you.`;
+const workerMessage = (k: number) => `Context ${k}k tokens, past the worker limit. HANDOFF REQUIRED. Do not start a new unit or compact. Finish only the unit already in progress, if any. Write a handoff file .bank-handoff.md in the current directory with Settled, Pending and Next sections, then send its absolute path to the coordinator: orca orchestration send --type handoff --subject 'Worker handoff' --body '<path>'. Wait for a fresh worker to take over. Skip the handoff if worker_done was already sent.`;
+const dispatchMarker = (san: string) => join(tmpdir(), `bank-ctx-dispatch-${san}`);
+function orcaWorkerActive(handle: string, sessionId: string, san: string): boolean {
+  const file = san ? dispatchMarker(san) : '';
+  if (file && existsSync(file)) return readFileSync(file, 'utf8').trim() === '1';
+  let active = false;
+  try { active = isOrcaDispatched({ handle, sessionId }); } catch {}
+  if (file) writeFileSync(file, active ? '1' : '0');
+  return active;
+}
 function turnNudge(h: Record<string, unknown>, san: string, out: string[]) {
   const f = join(tmpdir(), `bank-turns-${san}`);
   let n = 0, born = Date.now();
@@ -60,11 +70,12 @@ function collect(h: Record<string, unknown>, out: string[]) {
   const stop = h.hook_event_name === 'Stop', post = h.hook_event_name === 'PostToolUse', open = h.hook_event_name === 'opencode', mark = join(tmpdir(), `bank-ctx-guard-${san}`);
   const stamp = join(tmpdir(), `bank-ctx-compact-${san}`);
   // PreCompact stdout (exit 0) is the summary instruction (Claude Code hooks doc, "PreCompact output").
-  if (h.hook_event_name === 'PreCompact') { if (h.session_id) { rmSync(mark, { force: true }); writeFileSync(stamp, String(Date.now())); } process.stdout.write(COMPACT_NOTE); return; }
+  if (h.hook_event_name === 'PreCompact') { if (h.session_id) { rmSync(mark, { force: true }); rmSync(dispatchMarker(san), { force: true }); writeFileSync(stamp, String(Date.now())); } process.stdout.write(COMPACT_NOTE); return; }
+  if (h.agent_id) return;
   const handle = orcaTerminalHandle();
   const entry = handle ? readRoleEntry(handle, BANK) : null;
-  const isWorker = handle ? entry?.mode === 'worker' : isWorkerRole(botRoleFromCwd(typeof h.cwd === 'string' && h.cwd ? h.cwd : process.cwd()));
-  if (isWorker) return;
+  const roleWorker = handle ? entry?.mode === 'worker' : isWorkerRole(botRoleFromCwd(typeof h.cwd === 'string' && h.cwd ? h.cwd : process.cwd()));
+  if (!handle && roleWorker) return;
   const turn = typeof h.hook_event_name === 'string' && TURN_EVENTS.has(h.hook_event_name);
   const sessionRole = typeof h.session_id === 'string' && h.session_id ? readSessionRoles(BANK).get(h.session_id) : undefined;
   let lead = entry?.role === 'lead' || sessionRole === 'lead';
@@ -73,19 +84,42 @@ function collect(h: Record<string, unknown>, out: string[]) {
     if (typeof h.session_id === 'string' && h.session_id) markWorkerSession(h.session_id, BANK, 'lead');
     if (handle && !entry && isValidHandle(handle) && existsSync(BANK)) writeRoleEntry(handle, 'lead', { bank: BANK });
   }
-  if (post && (!lead || !h.session_id || h.agent_id || existsSync(mark))) return;
-  if (turn && san) turnNudge(h, san, out);
+  const orcaHandle = handle && isValidHandle(handle) ? handle : '';
+  const orcaSessionId = String(process.env.ORCA_AGENT_SESSION_ID || '').trim();
+  const potentialWorker = !lead && entry?.mode !== 'main' && Boolean(orcaHandle || orcaSessionId);
+  if (post && !lead && !potentialWorker) return;
+  if (post && (!h.session_id || existsSync(mark))) return;
+  if (turn && san && !roleWorker) turnNudge(h, san, out);
   const tokens = h.tokens;
   const hasTok = typeof tokens === 'number';
   const transcriptPath = typeof h.transcript_path === 'string' ? h.transcript_path : '';
-  if ((!hasTok && (!transcriptPath || !h.session_id)) || (stop && (!h.session_id || existsSync(mark) || (!lead && !h.stop_hook_active)))) return;
+  if ((!hasTok && (!transcriptPath || !h.session_id)) || (stop && (!h.session_id || existsSync(mark) || (!lead && !potentialWorker && !h.stop_hook_active)))) return;
   const warn = (t: number, transcriptType?: string) => {
-    if (t < threshold(detectCli(h, transcriptType), lead)) return;
+    const cli = detectCli(h, transcriptType);
+    const limit = threshold(cli, true);
+    const k = Math.round(t / 1000);
+    if (lead) {
+      if (t < limit) return;
+      if (open && existsSync(mark)) return;
+      if (stop || post || open) writeFileSync(mark, '');
+      const msg = (open ? 'context-check: ' : '') + leadMessage(k);
+      if (stop) stopBlock(msg); else out.push(msg);
+      return;
+    }
+    if (potentialWorker && t >= limit && orcaWorkerActive(orcaHandle, orcaSessionId, san)) {
+      if (san && existsSync(mark)) return;
+      if (san) writeFileSync(mark, '');
+      const msg = (open ? 'context-check: ' : '') + workerMessage(k);
+      if (stop) stopBlock(msg); else out.push(msg);
+      return;
+    }
+    if (potentialWorker && t < limit) return;
+    if (post) return;
+    if (t < threshold(cli, false)) return;
+    if (stop && !h.stop_hook_active) return;
     if (open && existsSync(mark)) return;
     if (stop || post || open) writeFileSync(mark, '');
-    const k = Math.round(t / 1000);
-    const msg = (h.hook_event_name === 'opencode' ? 'context-check: ' : '') + (lead ? leadMessage(k) : `Context ${k}k tokens. Write bank log, then ask user to run /handoff and /compact.`);
-    if (lead && stop) stopBlock(msg); else out.push(msg);
+    out.push((open ? 'context-check: ' : '') + `Context ${k}k tokens. Write bank log, then ask user to run /handoff and /compact.`);
   };
   if (hasTok) return warn(tokens);
   if (!transcriptPath || !existsSync(transcriptPath)) return; // Claude Code writes the transcript after turn 1's UserPromptSubmit: no usage to read yet
