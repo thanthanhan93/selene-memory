@@ -1160,3 +1160,58 @@ test('accepting a delete of an absent line with a different object is a no-op an
   assert.equal(decide('waiting').ok, true);
   assert.equal(readFileSync(guide, 'utf8'), original);
 });
+
+test('undoing a delete never restores it under another heading that holds an identical neighbour line', () => {
+  for (const edited of ['## A\n- Replaced\n## B\n- Keep\n', '## B\n- Keep\n']) {
+    const { bank, guide, decide } = decideDelete('## A\n- Keep\n- Target\n- Tail\n## B\n- Keep\n', '- Target');
+    assert.equal(decide('accepted').ok, true);
+    writeFileSync(guide, edited);
+
+    const res = decide('waiting');
+    assert.equal(readFileSync(guide, 'utf8'), edited);
+    assert.equal(res.ok, false);
+    assert.match(res.results[0].message || '', /cannot revert/);
+    assert.equal(readDayProposals(DAY, { bank })[0].decision.status, 'accepted');
+  }
+});
+
+test('undoing a delete restores it right below its heading when only the heading survives', () => {
+  const { guide, decide } = decideDelete('## A\n- Rule\n- Tail\n## B\n- Last\n', '- Rule');
+  assert.equal(decide('accepted').ok, true);
+  writeFileSync(guide, '## A\n- Replaced\n## B\n- Last\n');
+
+  assert.equal(decide('waiting').ok, true);
+  assert.equal(readFileSync(guide, 'utf8'), '## A\n- Rule\n- Replaced\n## B\n- Last\n');
+});
+
+test('accepting an edit that changes nothing writes nothing so undo succeeds after a later manual edit', () => {
+  for (const original of ['# Alpha\n- Same\n', '# Alpha\n  - Same\n']) {
+    const { bank } = makeBank();
+    const guide = join(bank, 'groups', 'alpha', 'guide.md');
+    writeFileSync(guide, original);
+    recordProposalsWithRefs(DAY, [
+      { group: 'alpha', op: 'edit', target: 'groups/alpha/guide.md', before: '- Same', text: '- Same' },
+    ], { bank, now: AT });
+
+    applyDecision(DAY, { numbers: [1], status: 'accepted', at: AT }, { bank });
+    assert.equal(readFileSync(guide, 'utf8'), original);
+    assert.deepEqual(readDayProposals(DAY, { bank })[0].writtenEdits, [{ written: false }]);
+    writeFileSync(guide, '# Alpha\n- Something else.\n');
+
+    const res = applyDecisionsBatch(DAY, { numbers: [1], status: 'waiting', at: AT }, { bank });
+    assert.equal(res.ok, true);
+    assert.equal(res.results[0].status, 'waiting');
+    assert.equal(readFileSync(guide, 'utf8'), '# Alpha\n- Something else.\n');
+  }
+});
+
+test('accepting a delete whose line was reworded with other quantifiers fails as changed since run', () => {
+  const original = '# Alpha\n- Ensure every backup is encrypted.\n';
+  const { bank, guide, decide } = decideDelete(original, '- Encrypt all backups.');
+
+  const res = decide('accepted');
+  assert.equal(res.ok, false);
+  assert.match(res.results[0].message || '', /changed since run/);
+  assert.equal(readFileSync(guide, 'utf8'), original);
+  assert.equal(readDayProposals(DAY, { bank })[0].decision.status, 'waiting');
+});
