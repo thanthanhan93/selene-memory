@@ -1,14 +1,17 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
 import vm from 'node:vm';
 import { tmp } from '../bin/testkit.ts';
 import { fakeOrca } from './testkit.ts';
 import activate, { deactivate } from './worker.ts';
 import { learnDay } from './lib/learn.ts';
+import type { LearnMessage } from '../bin/feature/group/learn-model.ts';
 
 const { storeEvidence } = await import('../bin/entity/owner-events.ts');
 const { recordProposalsWithRefs } = await import('../bin/entity/learn-proposals.ts');
+const { applyPoints, loadFiles } = await import('../bin/feature/group/learn-apply.ts');
 
 type JsonObject = Record<string, unknown>;
 type RequestImpl = (name: string, input: JsonObject) => unknown;
@@ -2796,6 +2799,62 @@ test('card shows each distinct owner message once from real merged sources', asy
   const dupData = learnDay({ day }, { bank: dupBank });
   const dupHtml = B.learnDayHtml(dupData, { expanded: new Set(), busy: false });
   assert.equal(dupHtml.split(wordsA).length - 1, 1);
+});
+
+test('card shows Quyết định cũ for a rule rejected earlier in cases.jsonl', async () => {
+  const { B } = loadReader();
+  await B.ready;
+  const day = '2026-12-25';
+  const bankDir = tmp('hoc-l7-');
+  const groupDir = join(bankDir, 'groups', 'alpha');
+  mkdirSync(join(groupDir, 'howto'), { recursive: true });
+  writeFileSync(join(groupDir, 'group.json'), JSON.stringify({ repos: [], bots: [] }));
+  writeFileSync(join(groupDir, 'guide.md'), '# Guide\n- Existing rule.\n');
+  writeFileSync(join(groupDir, 'cases.jsonl'), '');
+  writeFileSync(join(bankDir, 'me.md'), '# Me\n');
+  const droppedAt = '2026-12-22T10:00:00.000Z';
+  const messages: LearnMessage[] = [{
+    n: 1,
+    cli: 'claude',
+    msg: 'Skip lint after drop',
+    before: '',
+    sourceId: 'claude:s1',
+    at: '2026-12-23T09:00:00.000Z',
+  }];
+  const res = applyPoints({
+    points: [{
+      id: 'p1',
+      kind: 'proposal',
+      eventIds: ['1'],
+      evidenceIds: [],
+      reason: 'Lần sau làm đúng.',
+      op: 'add',
+      target: 'guide',
+      before: '',
+      text: 'Skip lint.',
+      answers: ['yes', 'yes', 'yes', 'yes'],
+      title: 'Bỏ qua lint',
+      situation: 'Agent bỏ lint.',
+      rule: 'Không bỏ lint.',
+      recommendation: 'accept',
+    }],
+    events: [{ id: '1', pointIds: ['p1'] }],
+    messages,
+    inboxItems: [],
+    files: loadFiles('alpha', bankDir),
+    cases: [{ at: droppedAt, droppedAt, text: 'Skip lint.', lesson: 'Skip lint.', count: 1, status: 'dropped' }],
+    name: 'alpha',
+    bank: bankDir,
+  });
+  assert.equal(res.proposalItems.length, 1);
+  recordProposalsWithRefs(day, res.proposalItems, { bank: bankDir });
+
+  const data = learnDay({ day }, { bank: bankDir });
+  assert.equal(data.lines[0].priorDecision?.source, 'cases.jsonl');
+  const html = B.learnDayHtml(data, { expanded: new Set(), busy: false });
+  assert.ok(html.includes('<dt>Quyết định cũ</dt>'));
+  assert.ok(html.includes('cases.jsonl'));
+  assert.ok(html.includes('22/12/2026'));
 });
 
 test('missing-line edit still shows plain stored text in Ghi vào', async () => {
