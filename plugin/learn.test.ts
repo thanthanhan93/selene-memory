@@ -646,6 +646,40 @@ test('a Bank-Learn line followed by another paragraph is recognized, and a menti
   assert.deepEqual(Object.keys(unapp.byDay), ['2026-04-21']);
 });
 
+test('a Bank-Learn line with Unicode whitespace (NBSP, BOM) is recognized as learn under the C locale', () => {
+  initGit(bank);
+  const firstDay = '2026-04-01';
+  put('groups/alpha/guide.md', '# Alpha\n');
+  commitAll(bank, 'init');
+  put('groups/alpha/guide.md', '# Alpha\n- NBSP rule\n');
+  commitAllAt(bank, 'learn nbsp\n\nBank-Learn:\u00a02026-04-19#4\u00a0', '2026-04-20T10:00:00+00:00');
+  put('groups/alpha/guide.md', '# Alpha\n- NBSP rule\n- BOM rule\n');
+  commitAllAt(bank, 'learn bom\n\nBank-Learn:\ufeff2026-04-19#5\ufeff', '2026-04-21T10:00:00+00:00');
+
+  const saved = { LC_ALL: process.env.LC_ALL, LANG: process.env.LANG };
+  process.env.LC_ALL = 'C';
+  process.env.LANG = 'C';
+  let hist;
+  let unapp;
+  try {
+    hist = fileGitHistory('groups/alpha/guide.md', { bank, firstDay, proposals: [] });
+    unapp = listUnapprovedFiles({ bank, firstDay, proposalsByFile: () => [] });
+  } finally {
+    for (const [key, value] of Object.entries(saved)) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+  }
+
+  assert.deepEqual(hist.map(c => [c.subject, c.learn === true, c.unapproved]), [
+    ['learn bom', true, false],
+    ['learn nbsp', true, false],
+    ['init', false, false],
+  ]);
+  assert.deepEqual(unapp.files, []);
+  assert.deepEqual(unapp.byDay, {});
+});
+
 test('root commits are excluded from unapproved detection and report added/removed with empty lines', () => {
   initGit(bank);
   put('groups/alpha/guide.md', '# Alpha\n- Root line\n');
