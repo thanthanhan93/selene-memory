@@ -331,7 +331,11 @@
     if (!learnData || learnData.neverRun) return '<p class="none">Chưa có lần học nào.</p>';
     const allDays = Array.isArray(learnData.days) ? learnData.days : [];
     if (!allDays.length) return '<p class="none">Chưa có lần học nào.</p>';
-    const shown = allDays.slice(0, learnDaysShown);
+    /** @param {import('../protocol.ts').LearnDaySummary} d */
+    const isPending = d => (Number(d.waiting) || 0) > 0 || (Number(d.failed) || 0) > 0 || d.state === 'failed';
+    const page = allDays.slice(0, learnDaysShown);
+    const pageSet = new Set(page.map(d => d.day));
+    const shown = [...page, ...allDays.filter(d => !pageSet.has(d.day) && isPending(d))];
     const remain = allDays.length - shown.length;
     const multiMonth = new Set(allDays.map(d => d.day.slice(0, 7))).size > 1;
     /** @param {import('../protocol.ts').LearnDaySummary[]} list */
@@ -348,8 +352,8 @@
       }
       return html;
     };
-    const pending = shown.filter(d => (Number(d.waiting) || 0) > 0 || (Number(d.failed) || 0) > 0 || d.state === 'failed');
-    const done = shown.filter(d => (Number(d.waiting) || 0) === 0 && (Number(d.failed) || 0) === 0 && d.state !== 'failed');
+    const pending = shown.filter(isPending);
+    const done = shown.filter(d => !isPending(d));
     let html = '';
     if (pending.length) html += `<div class="sec-lbl">Chờ xử lý (${pending.length})</div>${rowsHtml(pending)}`;
     if (done.length) html += `<div class="sec-lbl">Đã xong (${done.length})</div>${rowsHtml(done)}`;
