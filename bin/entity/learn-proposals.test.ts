@@ -580,7 +580,7 @@ test('a damaged day file is marked failed in the index and never blocks healthy 
   assert.equal(idx.days[damagedDay].count, 0);
   assert.equal(idx.days[damagedDay].waiting, 0);
   assert.equal(idx.days[damagedDay].failed, 1);
-  assert.match(idx.days[damagedDay].error, /invalid JSON/);
+  assert.match(String(idx.days[damagedDay].error), /invalid JSON/);
   assert.equal((idx.byFile['groups/alpha/guide.md'] || []).some(r => r.day === damagedDay), false);
   assert.deepEqual(listProposalsByFile('groups/alpha/guide.md', { bank }).map(p => p.day), [DAY]);
 
@@ -589,7 +589,7 @@ test('a damaged day file is marked failed in the index and never blocks healthy 
   assert.equal(stored.days[damagedDay].mtimeMs, statSync(damagedFile).mtimeMs);
 
   const again = readLearnIndex({ bank });
-  assert.match(again.days[damagedDay].error, /invalid JSON/);
+  assert.match(String(again.days[damagedDay].error), /invalid JSON/);
 
   writeFileSync(damagedFile, `${JSON.stringify({ day: damagedDay, number: 1, op: 'add', targets: [], decision: { status: 'waiting' } })}\n`);
   const recovered = readLearnIndex({ bank });
@@ -610,7 +610,7 @@ test('updateIndexForDay succeeds for a healthy day next to a damaged day, with o
   const keptIdx = applyDecisionsBatch(DAY, { numbers: [1], status: 'accepted', at: AT2 }, { bank });
   assert.equal(keptIdx.results[0].ok, true);
   assert.equal(readLearnIndex({ bank }).days[DAY].accepted, 1);
-  assert.match(readLearnIndex({ bank }).days[damagedDay].error, /invalid JSON/);
+  assert.match(String(readLearnIndex({ bank }).days[damagedDay].error), /invalid JSON/);
 
   unlinkSync(learnIndexPath(bank));
   const rebuilt = applyDecisionsBatch(DAY, { numbers: [1], status: 'rejected', at: AT2 }, { bank });
@@ -618,7 +618,7 @@ test('updateIndexForDay succeeds for a healthy day next to a damaged day, with o
   const idx = readLearnIndex({ bank });
   assert.equal(idx.days[DAY].rejected, 1);
   assert.equal(idx.days[DAY].error, undefined);
-  assert.match(idx.days[damagedDay].error, /invalid JSON/);
+  assert.match(String(idx.days[damagedDay].error), /invalid JSON/);
 });
 
 test('recordProposalsWithRefs persists explanations and merges sources idempotently on retry', () => {

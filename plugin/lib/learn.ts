@@ -227,6 +227,10 @@ export function learnDays(input: unknown, { bank = BANK }: { bank?: string } = {
   const dayMap = new Map<string, LearnDaySummary>();
   for (const [day, info] of Object.entries(idx.days)) {
     const raw = asObj(info);
+    if (typeof raw.error === 'string' && raw.error) {
+      dayMap.set(day, { day, kind: 'learn', count: 0, waiting: 0, failed: 1, accepted: 0, rejected: 0, state: 'failed' });
+      continue;
+    }
     const count = Number(raw.count) || 0;
     const waiting = Number(raw.waiting) || 0;
     const failed = Number(raw.failed) || 0;
@@ -371,7 +375,12 @@ export function learnSearch(input: unknown, { bank = BANK }: { bank?: string } =
   const results: LearnSearchHit[] = [];
   for (const { day } of days) {
     if (!existsSync(proposalDayPath(day, bank))) continue;
-    const proposals = readDayProposals(day, { bank });
+    let proposals: Array<Record<string, any>>;
+    try {
+      proposals = readDayProposals(day, { bank });
+    } catch {
+      continue;
+    }
     for (const raw of proposals) {
       const p = hydrateProposal(raw, bank);
       const targets = Array.isArray(p.targets) ? p.targets : [];

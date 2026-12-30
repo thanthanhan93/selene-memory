@@ -485,8 +485,8 @@
           persist();
         }
       }
-      const lOut = /** @type {import('../protocol.ts').LearnDaysResponse | null} */ (await B.request('learnDays', { rev: force ? '' : learnRev }).catch(() => null));
-      if (lOut && !lOut.unchanged) {
+      const lOut = /** @type {import('../protocol.ts').LearnDaysResponse} */ (await B.request('learnDays', { rev: force ? '' : learnRev }));
+      if (!lOut.unchanged) {
         learnRev = /** @type {import('../protocol.ts').LearnDaysView} */ (lOut).rev || '';
         if (/** @type {import('../protocol.ts').LearnDaysView} */ (lOut).pollMs) pollMs = /** @type {import('../protocol.ts').LearnDaysView} */ (lOut).pollMs;
         learnData = /** @type {import('../protocol.ts').LearnDaysView} */ (lOut);

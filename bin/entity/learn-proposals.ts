@@ -82,6 +82,17 @@ function indexDayEntry(day: string, proposals: Array<Record<string, any>>, bank:
   return buildDayEntry(proposals, statDay(day, bank));
 }
 
+const damagedDayEntry = (stat: { size: number; mtimeMs: number }, error: string): DayIndexEntry => ({
+  count: 0,
+  waiting: 0,
+  accepted: 0,
+  rejected: 0,
+  failed: 1,
+  error,
+  size: stat.size,
+  mtimeMs: stat.mtimeMs,
+});
+
 function clearDayFromByFile(byFile: Record<string, any>, day: string) {
   for (const [target, refs] of Object.entries(byFile)) {
     if (!Array.isArray(refs)) continue;
@@ -146,7 +157,7 @@ const isPlainObject = (v: unknown): v is Record<string, any> => Boolean(v) && ty
 
 const sameStringList = (a: string[], b: string[]) => a.length === b.length && a.every((v, i) => v === b[i]);
 
-interface DayIndexEntry { count: number; waiting: number; accepted: number; rejected: number; failed: number; size: number; mtimeMs: number }
+interface DayIndexEntry { count: number; waiting: number; accepted: number; rejected: number; failed: number; error?: string; size: number; mtimeMs: number }
 interface LearnIndex { version: number; days: Record<string, DayIndexEntry>; byFile: Record<string, Array<{ day: string; number: number }>> }
 
 function tryReadRawIndex(bank: string): LearnIndex | null {
@@ -185,12 +196,21 @@ export function readDayProposals(day: string, { bank = BANK }: { bank?: string }
   return readDayFile(file, day);
 }
 
+function readIndexedDay(day: string, bank: string, stat: { size: number; mtimeMs: number }): { entry: DayIndexEntry; proposals: Array<Record<string, any>> | null } {
+  try {
+    const proposals = readDayFile(proposalDayPath(day, bank), day);
+    return { entry: buildDayEntry(proposals, stat), proposals };
+  } catch (e) {
+    return { entry: damagedDayEntry(stat, (e as Error).message), proposals: null };
+  }
+}
+
 function rebuildLearnIndex({ bank = BANK }: { bank?: string } = {}) {
   const idx: LearnIndex = { version: INDEX_VERSION, days: {}, byFile: {} };
   for (const day of listDayFiles(bank)) {
-    const proposals = readDayFile(proposalDayPath(day, bank), day);
-    idx.days[day] = indexDayEntry(day, proposals, bank);
-    addProposalsToByFile(idx.byFile, day, proposals);
+    const { entry, proposals } = readIndexedDay(day, bank, statDay(day, bank));
+    idx.days[day] = entry;
+    if (proposals) addProposalsToByFile(idx.byFile, day, proposals);
   }
   initCacheDir(bank);
   writeAtomic(learnIndexPath(bank), JSON.stringify(idx) + '\n');
@@ -214,10 +234,10 @@ export function readLearnIndex({ bank = BANK }: { bank?: string } = {}) {
     const st = statDay(day, bank);
     const cur = idx.days[day];
     if (cur && cur.size === st.size && cur.mtimeMs === st.mtimeMs) continue;
-    const proposals = readDayFile(proposalDayPath(day, bank), day);
+    const { entry, proposals } = readIndexedDay(day, bank, st);
     clearDayFromByFile(idx.byFile, day);
-    idx.days[day] = buildDayEntry(proposals, st);
-    addProposalsToByFile(idx.byFile, day, proposals);
+    idx.days[day] = entry;
+    if (proposals) addProposalsToByFile(idx.byFile, day, proposals);
     changed = true;
   }
   if (changed) {
