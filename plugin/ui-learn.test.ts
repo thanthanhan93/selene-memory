@@ -2,6 +2,8 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
+import { fakeOrca } from './testkit.ts';
+import activate, { deactivate } from './worker.ts';
 
 type JsonObject = Record<string, unknown>;
 type RequestImpl = (name: string, input: JsonObject) => unknown;
@@ -480,6 +482,191 @@ test('reader preserves scrollTop after Nhận, Bỏ, and Làm theo gợi ý', as
   await fireBtn({ learnRecs: '2026-12-25' });
 });
 
+test('Làm theo gợi ý sends only the proposal numbers shown on the page', async () => {
+  const base = makeDay().lines[0];
+  const day = makeDay({
+    count: 4,
+    waiting: 3,
+    recommendedCount: 2,
+    lines: [
+      { ...base, number: 1 },
+      { ...base, number: 2, recommendation: null },
+      { ...base, number: 3, recommendation: 'reject' },
+      { ...base, number: 4, decision: { status: 'accepted' } },
+    ],
+  });
+  const { B, listeners, calls } = loadReader(async (name, input) => {
+    if (name === 'files') return { files: [] };
+    if (name === 'currentView') return null;
+    if (name === 'currentFile') return { path: '' };
+    if (name === 'learnDay') return day;
+    if (name === 'learnApplyRecs') return { ok: true, day: input.day, applied: [1, 3], skipped: 0, errors: [] };
+    return {};
+  });
+  await B.ready;
+  await B.openLearn('day', day.day);
+
+  calls.length = 0;
+  fireClick(listeners, { target: { closest: () => ({ dataset: { learnRecs: day.day }, matches: () => false }) } });
+  await new Promise(r => setImmediate(r));
+  await new Promise(r => setImmediate(r));
+  const apply = calls.find(c => c.name === 'learnApplyRecs');
+  assert.ok(apply);
+  assert.equal(apply.input.day, day.day);
+  assert.deepEqual(Array.from(apply.input.numbers as number[]), [1, 3]);
+});
+
+test('bank.learn for the already-open day reloads it, a notifyOnly echo does not, and a number deep-link still reloads', async () => {
+  let current = makeDay({ count: 1, waiting: 1, recommendedCount: 1, lines: [makeDay().lines[0]] });
+  const { B, el, pluginListeners, calls } = loadReader(async (name) => {
+    if (name === 'files') return { files: [] };
+    if (name === 'currentView') return null;
+    if (name === 'currentFile') return { path: '' };
+    if (name === 'learnDay') return current;
+    return {};
+  });
+  await B.ready;
+  await B.openLearn('day', '2026-12-25');
+  assert.equal(el('#rmain').innerHTML.includes('Bỏ bước cũ'), false);
+
+  const loads = () => calls.filter(c => c.name === 'learnDay').length;
+  const settle = async () => { await new Promise(r => setImmediate(r)); await new Promise(r => setImmediate(r)); };
+
+  current = makeDay();
+  const before = loads();
+  pluginListeners.get('bank.learn')!({ mode: 'day', key: '2026-12-25', id: 'ev-2' });
+  await settle();
+  assert.equal(loads(), before + 1);
+  assert.ok(el('#rmain').innerHTML.includes('Bỏ bước cũ'));
+
+  const afterReload = loads();
+  pluginListeners.get('bank.learn')!({ mode: 'day', key: '2026-12-25', id: 'sync-2', notifyOnly: true });
+  await settle();
+  assert.equal(loads(), afterReload);
+
+  const beforeJump = loads();
+  pluginListeners.get('bank.learn')!({ mode: 'day', key: '2026-12-25', id: 'ev-3', number: 2 });
+  await settle();
+  assert.equal(loads(), beforeJump + 1);
+  assert.ok(el('#rmain').innerHTML.includes('data-learn-key="2026-12-25#2"'));
+});
+
+test('bank.learn for the already-open file does not reload it or reset its file status and search', async () => {
+  const acceptedLine = { ...makeDay().lines[0], day: '2026-12-27', number: 1, title: 'Accepted needle', decision: { status: 'accepted' } };
+  const rejectedLine = { ...makeDay().lines[1], day: '2026-12-27', number: 2, title: 'Rejected needle', decision: { status: 'rejected' } };
+  const all = [acceptedLine, rejectedLine];
+  const { B, el, listeners, pluginListeners, calls, flushTimers } = loadReader(async (name, input) => {
+    if (name === 'files') return { files: [] };
+    if (name === 'currentView') return null;
+    if (name === 'currentFile') return { path: '' };
+    if (name === 'learnFile') {
+      const status = typeof input.status === 'string' ? input.status : 'all';
+      const q = typeof input.q === 'string' ? input.q.toLowerCase() : '';
+      const queryMatched = all.filter(p => !q || p.title.toLowerCase().includes(q));
+      const filtered = status === 'all' ? queryMatched : queryMatched.filter(p => p.decision.status === status);
+      return {
+        target: 'me.md',
+        total: filtered.length,
+        offset: 0,
+        limit: Number(input.limit) || 10,
+        statusCounts: {
+          all: queryMatched.length,
+          accepted: queryMatched.filter(p => p.decision.status === 'accepted').length,
+          rejected: queryMatched.filter(p => p.decision.status === 'rejected').length,
+          waiting: 0,
+        },
+        lines: filtered,
+        history: [],
+        historyHasMore: false,
+        hasMore: false,
+      };
+    }
+    return {};
+  });
+  await B.ready;
+  await B.openLearn('file', 'me.md');
+  const settle = async () => { for (let i = 0; i < 4; i++) await new Promise(r => setImmediate(r)); };
+  const fileLoads = () => calls.filter(c => c.name === 'learnFile').length;
+
+  fireClick(listeners, { target: { closest: () => ({ dataset: { learnStatus: 'rejected' }, matches: () => false }) } });
+  await settle();
+  listeners.get('input').at(-1)!({ target: { id: 'lq', value: 'needle', selectionStart: 6 } });
+  flushTimers();
+  await settle();
+  const before = fileLoads();
+  assert.ok(el('#rmain').innerHTML.includes('Rejected needle'));
+  assert.equal(el('#rmain').innerHTML.includes('Accepted needle'), false);
+
+  pluginListeners.get('bank.learn')!({ mode: 'file', key: 'me.md', id: 'ev-file' });
+  await settle();
+  assert.equal(fileLoads(), before);
+  const html = el('#rmain').innerHTML;
+  assert.ok(html.includes('data-learn-status="rejected" aria-pressed="true"'));
+  assert.ok(html.includes('value="needle"'));
+  assert.ok(html.includes('Rejected needle'));
+});
+
+test('a sidebar click on the open day reloads it through the worker, while the reader sync echo reloads nothing', async () => {
+  const f = fakeOrca();
+  let currentDay = makeDay({ count: 1, waiting: 1, recommendedCount: 1, lines: [makeDay().lines[0]] });
+  const reader = loadReader(async (name, input) => {
+    if (name === 'files') return { files: [] };
+    if (name === 'currentView') return null;
+    if (name === 'currentFile') return { path: '' };
+    if (name === 'learnDay') return currentDay;
+    if (name === 'learnFile') return { target: 'me.md', total: 0, offset: 0, limit: 10, statusCounts: { all: 0, accepted: 0, rejected: 0, waiting: 0 }, lines: [], history: [], historyHasMore: false, hasMore: false };
+    if (name === 'openLearn') return f.handlers.openLearn(input);
+    return {};
+  });
+  const sidebar = loadSidebar(async (name, input) => {
+    if (name === 'files') return { rev: '1', pollMs: 60000, files: [] };
+    if (name === 'learnDays') return { unchanged: false, rev: 'l1', pollMs: 60000, totalWaiting: 1, neverRun: false, days: [{ day: '2026-12-25', count: 1, waiting: 1, state: 'waiting' }], files: [] };
+    if (name === 'openLearn') return f.handlers.openLearn(input);
+    return {};
+  });
+  const posts: Array<{ event: string; payload: JsonObject }> = [];
+  activate(f.orca);
+  f.orca.panels.post = (event, payload) => {
+    const obj = payload as JsonObject;
+    posts.push({ event, payload: obj });
+    reader.pluginListeners.get(event)?.(obj);
+    sidebar.pluginListeners.get(event)?.(obj);
+  };
+  const settle = async (n = 6) => { for (let i = 0; i < n; i++) await new Promise(r => setImmediate(r)); };
+  const waitFor = async (predicate: () => boolean) => {
+    for (let i = 0; i < 200; i++) {
+      if (predicate()) { await settle(); return; }
+      await new Promise(r => setImmediate(r));
+    }
+    assert.fail('condition not reached');
+  };
+  try {
+    await Promise.all([reader.B.ready, sidebar.B.ready]);
+    await reader.B.openLearn('day', '2026-12-25');
+    const loads = () => reader.calls.filter(c => c.name === 'learnDay').length;
+    assert.equal(loads(), 1);
+
+    sidebar.B.setTab('learn');
+    currentDay = makeDay();
+    fireClick(sidebar.listeners, { target: { closest: () => ({ dataset: { learnDay: '2026-12-25' } }) } });
+    await waitFor(() => posts.length === 1 && loads() === 2);
+    assert.equal(posts[0].event, 'bank.learn');
+    assert.equal(posts[0].payload.mode, 'day');
+    assert.equal(posts[0].payload.key, '2026-12-25');
+    assert.equal(posts[0].payload.notifyOnly, undefined);
+    assert.ok(reader.el('#rmain').innerHTML.includes('Bỏ bước cũ'));
+    assert.equal(loads(), 2);
+
+    await reader.B.openLearn('file', 'me.md');
+    fireClick(reader.listeners, { target: { closest: () => ({ dataset: { learnOpenDay: '2026-12-25' }, matches: () => false }) } });
+    await waitFor(() => posts.length === 2 && posts[1].payload.notifyOnly === true);
+    assert.equal(posts[1].event, 'bank.learn');
+    assert.equal(loads(), 3);
+  } finally {
+    deactivate();
+  }
+});
+
 test('day view groups headings with Chung cho mọi repo last and keeps stored numbers', async () => {
   const { B } = loadReader();
   await B.ready;
@@ -646,15 +833,32 @@ test('learn-reader group filter click shows only that group and resets on day ch
   assert.ok(fallbackHtml.includes('data-learn-filter="__all__" aria-pressed="true"'));
 });
 
-test('learn-reader day-wide recs label states it covers the whole day while a group filter is active', async () => {
-  const alpha = { ...makeDay().lines[0], number: 1, title: 'Alpha one', targets: [{ target: 'groups/alpha/guide.md', group: 'alpha', before: '', text: '- A' }] };
-  const beta = { ...makeDay().lines[0], number: 2, title: 'Beta one', recommendation: null, targets: [{ target: 'groups/beta/guide.md', group: 'beta', before: '', text: '- B' }] };
-  const day = makeDay({ count: 2, waiting: 2, recommendedCount: 1, lines: [alpha, beta] });
-  const { B, el, listeners } = loadReader(async (name) => {
+test('Làm theo gợi ý counts and sends only the proposals visible under the active group filter', async () => {
+  const line = (number: number, group: string, recommendation: string | null) => ({
+    ...makeDay().lines[0],
+    number,
+    recommendation,
+    targets: [{ target: `groups/${group}/guide.md`, group, before: '', text: `- ${group}` }],
+  });
+  const day = makeDay({
+    count: 6,
+    waiting: 6,
+    recommendedCount: 4,
+    lines: [
+      line(1, 'alpha', 'accept'),
+      line(2, 'beta', 'accept'),
+      line(3, 'alpha', 'reject'),
+      line(4, 'beta', 'accept'),
+      line(5, 'alpha', null),
+      line(6, 'gamma', null),
+    ],
+  });
+  const { B, el, listeners, calls } = loadReader(async (name, input) => {
     if (name === 'files') return { files: [] };
     if (name === 'currentView') return null;
     if (name === 'currentFile') return { path: '' };
     if (name === 'learnDay') return day;
+    if (name === 'learnApplyRecs') return { ok: true, day: input.day, applied: input.numbers, skipped: 0, errors: [] };
     return {};
   });
   await B.ready;
@@ -664,21 +868,38 @@ test('learn-reader day-wide recs label states it covers the whole day while a gr
     const pill = { dataset: { learnFilter: key }, matches: () => false };
     fireClick(listeners, { target: { closest: (selector?: string) => (selector === '[data-learn-filter]' ? pill : null) } });
   };
+  const bulkButtons = () => [...el('#rmain').innerHTML.matchAll(/<button[^>]*data-learn-recs="[^>]*>[^<]*<\/button>/g)].map(m => m[0]);
+  const assertBulkLabel = (label: string) => {
+    const buttons = bulkButtons();
+    assert.equal(buttons.length, 1);
+    assert.ok(buttons[0].includes(`>${label}</button>`), buttons[0]);
+    assert.doesNotMatch(buttons[0], /cả ngày|đang ẩn/);
+  };
+  const clickBulk = async () => {
+    calls.length = 0;
+    fireClick(listeners, { target: { closest: () => ({ dataset: { learnRecs: day.day }, matches: () => false }) } });
+    await new Promise(r => setImmediate(r));
+    await new Promise(r => setImmediate(r));
+    return calls.filter(c => c.name === 'learnApplyRecs').map(c => Array.from(c.input.numbers as number[]));
+  };
 
-  const allHtml = el('#rmain').innerHTML;
-  assert.ok(allHtml.includes('Làm theo gợi ý (1 nhận)'));
-  assert.equal(allHtml.includes('cả ngày'), false);
-  assert.equal(countButtons(allHtml, 'data-learn-recs="2026-12-25"'), 1);
+  assertBulkLabel('Làm theo gợi ý (3 nhận · 1 bỏ)');
 
   clickFilter('alpha');
-  const filteredHtml = el('#rmain').innerHTML;
-  assert.ok(filteredHtml.includes('Làm theo gợi ý cả ngày (1 nhận)'));
-  assert.ok(filteredHtml.includes('title="Áp dụng 1 gợi ý trong cả ngày, kể cả nhóm đang ẩn"'));
-  assert.equal(countButtons(filteredHtml, 'data-learn-recs="2026-12-25"'), 1);
-  assert.equal(filteredHtml.includes('Làm theo gợi ý (1 nhận)'), false);
+  assertBulkLabel('Làm theo gợi ý (1 nhận · 1 bỏ)');
+  assert.deepEqual(await clickBulk(), [[1, 3]]);
+
+  clickFilter('beta');
+  assertBulkLabel('Làm theo gợi ý (2 nhận)');
+  assert.deepEqual(await clickBulk(), [[2, 4]]);
+
+  clickFilter('gamma');
+  assert.ok(el('#rmain').innerHTML.includes('<h3>Gamma</h3>'));
+  assert.deepEqual(bulkButtons(), []);
 
   clickFilter('__all__');
-  assert.ok(el('#rmain').innerHTML.includes('Làm theo gợi ý (1 nhận)'));
+  assertBulkLabel('Làm theo gợi ý (3 nhận · 1 bỏ)');
+  assert.deepEqual(await clickBulk(), [[1, 2, 3, 4]]);
 });
 
 test('learn-reader filters a real group named all separately from the all-groups pill', async () => {

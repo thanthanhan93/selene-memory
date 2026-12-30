@@ -48,7 +48,8 @@ export async function openLearn(input: unknown, host: Host, panels?: { post?: (e
   const numField = num !== undefined ? { number: num } : {};
   lastView = { kind: 'learn', mode, key: key as string, id, ...numField };
   const opened = notifyOnly ? { ok: true, message: '' } : await openReader(host);
-  if (typeof panels?.post === 'function') panels.post('bank.learn', { mode, key, id, ...numField });
+  const notifyField = notifyOnly ? { notifyOnly: true } : {};
+  if (typeof panels?.post === 'function') panels.post('bank.learn', { mode, key, id, ...numField, ...notifyField });
   return { ok: true, mode, key: key as string, id, opened: opened.ok, message: opened.ok ? '' : opened.message, ...numField };
 }
 

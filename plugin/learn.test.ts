@@ -336,7 +336,7 @@ test('learnApplyRecs applies only waiting lines with valid recommendations and l
   ], { bank });
 
   const f = start();
-  const res = await f.handlers.learnApplyRecs({ day: '2026-04-14' });
+  const res = await f.handlers.learnApplyRecs({ day: '2026-04-14', numbers: [1, 2, 3] });
   assert.equal(res.ok, true);
   assert.deepEqual(res.applied, [1, 2]);
   assert.equal(res.skipped, 1);
@@ -346,6 +346,80 @@ test('learnApplyRecs applies only waiting lines with valid recommendations and l
   assert.equal(day.lines.find((l: LearnLine) => l.number === 1).decision.status, 'accepted');
   assert.equal(day.lines.find((l: LearnLine) => l.number === 2).decision.status, 'rejected');
   assert.equal(day.lines.find((l: LearnLine) => l.number === 3).decision.status, 'waiting');
+});
+
+test('learnApplyRecs touches only the shown numbers and leaves proposals added after the page loaded waiting', async () => {
+  put('groups/alpha/guide.md', '# Alpha\n');
+  recordProposalsWithRefs('2026-04-17', [
+    { op: 'add', group: 'alpha', target: 'groups/alpha/guide.md', text: '- Shown accept' },
+  ], { bank });
+  explainProposals('2026-04-17', [
+    { number: 1, title: 'T1', situation: 'S', rule: 'R', reason: 'Y', recommendation: 'accept' },
+  ], { bank });
+
+  const f = start();
+  const shown = await f.handlers.learnDay({ day: '2026-04-17' });
+  const numbers = shown.lines
+    .filter((l: LearnLine) => l.decision.status === 'waiting' && (l.recommendation === 'accept' || l.recommendation === 'reject'))
+    .map((l: LearnLine) => l.number);
+  assert.deepEqual(numbers, [1]);
+
+  recordProposalsWithRefs('2026-04-17', [
+    { op: 'add', group: 'alpha', target: 'groups/alpha/guide.md', text: '- Late accept' },
+    { op: 'add', group: 'alpha', target: 'groups/alpha/guide.md', text: '- Late reject' },
+  ], { bank });
+  explainProposals('2026-04-17', [
+    { number: 2, title: 'T2', situation: 'S', rule: 'R', reason: 'Y', recommendation: 'accept' },
+    { number: 3, title: 'T3', situation: 'S', rule: 'R', reason: 'Y', recommendation: 'reject' },
+  ], { bank });
+
+  const res = await f.handlers.learnApplyRecs({ day: '2026-04-17', numbers });
+  assert.equal(res.ok, true);
+  assert.deepEqual(res.applied, [1]);
+  assert.equal(res.skipped, 0);
+  assert.deepEqual(res.errors, []);
+
+  const day = await f.handlers.learnDay({ day: '2026-04-17' });
+  assert.equal(day.lines.find((l: LearnLine) => l.number === 1).decision.status, 'accepted');
+  assert.equal(day.lines.find((l: LearnLine) => l.number === 2).decision.status, 'waiting');
+  assert.equal(day.lines.find((l: LearnLine) => l.number === 3).decision.status, 'waiting');
+  const guide = readFileSync(join(bank, 'groups/alpha/guide.md'), 'utf8');
+  assert.match(guide, /- Shown accept/);
+  assert.equal(guide.includes('Late accept'), false);
+});
+
+test('learnApplyRecs requires a numbers list and ignores numbers that are decided or absent', async () => {
+  put('groups/alpha/guide.md', '# Alpha\n');
+  recordProposalsWithRefs('2026-04-18', [
+    { op: 'add', group: 'alpha', target: 'groups/alpha/guide.md', text: '- One' },
+    { op: 'add', group: 'alpha', target: 'groups/alpha/guide.md', text: '- Two' },
+    { op: 'add', group: 'alpha', target: 'groups/alpha/guide.md', text: '- Three' },
+  ], { bank });
+  explainProposals('2026-04-18', [
+    { number: 1, title: 'T1', situation: 'S', rule: 'R', reason: 'Y', recommendation: 'accept' },
+    { number: 2, title: 'T2', situation: 'S', rule: 'R', reason: 'Y', recommendation: 'accept' },
+  ], { bank });
+
+  const f = start();
+  for (const bad of [
+    { day: '2026-04-18' },
+    { day: '2026-04-18', numbers: '1' },
+    { day: '2026-04-18', numbers: [0] },
+    { day: '2026-04-18', numbers: [1.5] },
+    { day: '2026-04-18', numbers: ['1'] },
+  ]) {
+    await assert.rejects(() => f.handlers.learnApplyRecs(bad), { code: 'invalid_params' });
+  }
+
+  applyDecisionsBatch('2026-04-18', { numbers: [2], status: 'rejected' }, { bank });
+  const res = await f.handlers.learnApplyRecs({ day: '2026-04-18', numbers: [1, 2, 3, 9] });
+  assert.equal(res.ok, true);
+  assert.deepEqual(res.applied, [1]);
+  assert.equal(res.skipped, 1);
+  assert.deepEqual(res.errors, []);
+
+  const missing = await f.handlers.learnApplyRecs({ day: '2026-04-19', numbers: [1] });
+  assert.deepEqual(missing, { ok: true, day: '2026-04-19', applied: [], skipped: 0, errors: [] });
 });
 
 test('learn-git caches results per HEAD without re-scanning git when HEAD is unchanged', () => {
@@ -495,7 +569,7 @@ test('openLearn and currentView track learn day/file views and stay compatible w
   const nRes = await f.handlers.openLearn({ mode: 'day', key: '2026-04-15', number: 3, notifyOnly: true });
   assert.equal(nRes.number, 3);
   assert.deepEqual(await f.handlers.currentView({}), { kind: 'learn', mode: 'day', key: '2026-04-15', id: nRes.id, number: 3 });
-  assert.deepEqual(f.posts.at(-1), { event: 'bank.learn', payload: { mode: 'day', key: '2026-04-15', id: nRes.id, number: 3 } });
+  assert.deepEqual(f.posts.at(-1), { event: 'bank.learn', payload: { mode: 'day', key: '2026-04-15', id: nRes.id, number: 3, notifyOnly: true } });
 
   const fRes = await f.handlers.openLearn({ mode: 'file', key: 'me.md' });
   assert.equal(fRes.ok, true);
