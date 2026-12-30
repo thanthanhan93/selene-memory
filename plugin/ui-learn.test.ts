@@ -11,6 +11,7 @@ import type { LearnMessage } from '../bin/feature/group/learn-model.ts';
 
 const { storeEvidence } = await import('../bin/entity/owner-events.ts');
 const { recordProposalsWithRefs } = await import('../bin/entity/learn-proposals.ts');
+const { applyDecisionsBatch } = await import('../bin/entity/learn-decisions.ts');
 const { applyPoints, loadFiles } = await import('../bin/feature/group/learn-apply.ts');
 
 type JsonObject = Record<string, unknown>;
@@ -373,8 +374,9 @@ test('learn-reader day view renders all 6 states, enforces 2 actions on waiting 
     }],
   });
   const retryHtml = B.learnDayHtml(retryData, { expanded: new Set(), busy: false });
-  assert.ok(retryHtml.includes('class="bad"'));
   assert.ok(retryHtml.includes('before text not found'));
+  assert.equal(retryHtml.includes('Ghi thất bại'), false);
+  assert.equal(retryHtml.includes('class="bad"'), false);
 
   const partlyData = makeDay({
     state: 'partly',
@@ -2855,6 +2857,31 @@ test('card shows Quyết định cũ for a rule rejected earlier in cases.jsonl'
   assert.ok(html.includes('<dt>Quyết định cũ</dt>'));
   assert.ok(html.includes('cases.jsonl'));
   assert.ok(html.includes('22/12/2026'));
+});
+
+test('a line returned to waiting with a reason shows a neutral note, not Ghi thất bại', async () => {
+  const { B } = loadReader();
+  await B.ready;
+  const day = '2026-12-25';
+  const bankDir = tmp('hoc-l8-');
+  mkdirSync(join(bankDir, 'groups', 'alpha'), { recursive: true });
+  writeFileSync(join(bankDir, 'groups', 'alpha', 'guide.md'), '# Alpha\n- Existing\n');
+  recordProposalsWithRefs(day, [{
+    op: 'edit',
+    group: 'alpha',
+    target: 'groups/alpha/guide.md',
+    before: '- Missing line',
+    text: '- New line',
+  }], { bank: bankDir });
+  const res = applyDecisionsBatch(day, { numbers: [1], status: 'accepted' }, { bank: bankDir });
+  assert.equal(res.ok, false);
+  const data = learnDay({ day }, { bank: bankDir });
+  assert.equal(data.state, 'waiting');
+  assert.equal(data.failed, 0);
+  const html = B.learnDayHtml(data, { expanded: new Set(), busy: false });
+  assert.equal(html.includes('Ghi thất bại'), false);
+  assert.equal(html.includes('class="bad"'), false);
+  assert.ok(html.includes('line not found'));
 });
 
 test('missing-line edit still shows plain stored text in Ghi vào', async () => {

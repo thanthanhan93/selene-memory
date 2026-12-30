@@ -519,21 +519,30 @@ test('learnDays omits days that only have outside edits and drops unapprovedCoun
   assert.equal(unapprovedFile.unapproved, 1);
 });
 
-test('learnDays marks a day with a waiting failed-write line as failed', async () => {
-  recordProposalsWithRefs('2026-04-21', [
-    { op: 'add', group: 'alpha', target: 'groups/alpha/guide.md', text: '- Retry me' },
-  ], { bank });
-  const dayFile = join(bank, 'groups', 'learn', '2026-04-21.jsonl');
-  const line = JSON.parse(readFileSync(dayFile, 'utf8').trim());
-  line.decision = { status: 'waiting', at: '2026-04-21T10:00:00.000Z', reason: 'line not found' };
-  writeFileSync(dayFile, JSON.stringify(line) + '\n');
+test('learnDays keeps a waiting line with a write-failure reason in waiting, not failed', async () => {
+  put('groups/alpha/guide.md', '# Alpha\n- Existing\n');
+  recordProposalsWithRefs('2026-04-21', [{
+    op: 'edit',
+    group: 'alpha',
+    target: 'groups/alpha/guide.md',
+    before: '- Missing line',
+    text: '- New line',
+  }], { bank });
+  const res = applyDecisionsBatch('2026-04-21', { numbers: [1], status: 'accepted' }, { bank });
+  assert.equal(res.ok, false);
 
   const f = start();
   const days = await f.handlers.learnDays({});
   const d = days.days.find((x: LearnDaySummary) => x.day === '2026-04-21');
   assert.ok(d);
-  assert.equal(d.state, 'failed');
-  assert.equal(d.failed, 1);
+  assert.equal(d.waiting, 1);
+  assert.equal(d.failed, 0);
+  assert.equal(d.state, 'waiting');
+  assert.equal(readLearnIndex({ bank }).days['2026-04-21'].failed, 0);
+  const day = await f.handlers.learnDay({ day: '2026-04-21' });
+  assert.equal(day.state, 'waiting');
+  assert.equal(day.failed, 0);
+  assert.match(day.lines[0].decision.reason || '', /line not found/);
 });
 
 test('statusBarSummary appends ✎N when waitingLearn > 0 and drops it at 0 without changing tone', () => {
