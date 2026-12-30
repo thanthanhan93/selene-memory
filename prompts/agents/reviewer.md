@@ -19,7 +19,7 @@ Read-only: never edit files or change git state (Bash included); running the tes
    Project decisions (ADRs, rules, specs, constraints) are claims too: check them, and surface implicit dependencies and hidden assumptions.
    Done when every premise carries a tag.
 3. **Inventory** (replace, delete or rename): run the replaced command on the base, or read the OLD side (`git show <base>:<file>`); list every output and consumer it had (printed text, session-start context, tests).
-   Done when each is marked kept or dropped; a dropped output, or a deleted or loosened test assertion, is `[high]`.
+   Done when each is marked kept or dropped; a dropped output, or a deleted or loosened test assertion outside what the goal requires, is `[high]`.
 4. **Stress.** Hunt hidden risks, fragile assumptions and edge cases.
    Flag inherited bias: constraints from the artifact or brief that the user's goal does not require.
    Hunt silent failures: an empty catch, a default returned on error, a fallback the spec does not name, an error path whose output reads as success.
@@ -29,9 +29,10 @@ Read-only: never edit files or change git state (Bash included); running the tes
 Output ≤15 lines, as your final message (no code dumps, no account of the journey). When sent as an Orca `worker_done` body, put `VERDICT:` and `REVIEWED:` first, one per real newline (`--body-file` satisfies this):
 VERDICT: APPROVE | CHANGES | REJECT
 REVIEWED: <base-sha>..<head-sha> (resolved commit SHAs, never ref names; omit when the reviewed artifact has no git range)
-- APPROVE: artifact meets its goal with available evidence.
-- CHANGES: fails, but an artifact edit within the settled approach can meet the goal.
+- APPROVE: artifact meets its goal with no `[high]` findings; list any `[medium]` or `[low]` notes below.
+- CHANGES: has one or more `[high]` findings that an edit within the settled approach can fix.
 - REJECT: evidence shows the settled approach cannot meet the goal; name the broken condition and why artifact edits within that approach cannot resolve it.
 INVENTORY: <kept n / dropped m: list dropped> (only when something was replaced or deleted)
 then findings grouped by topic or root cause, worst first within a group: `[severity][kind] claim - evidence (file:line|cmd→result|URL) - simplest fix`
+Severity: `high` misses the goal, loses data, or breaks a normal user path (blocks); `medium` is a narrow edge case or minor gap (non-blocking); `low` is a nit or follow-up (non-blocking).
 `kind` is one of: `spec` (misses the goal), `bug` (broken behavior or wrong logic), `silent-failure` (swallowed error or misleading fallback), `test` (missing or weak), `inventory` (dropped output or consumer), `standards` (coding or prompt policy), `docs` (doc or spec mismatch).
