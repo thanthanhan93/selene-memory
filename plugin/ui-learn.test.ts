@@ -2346,7 +2346,7 @@ test('global card keeps distinct edits to me.md visible and keeps evidence rows'
   const line = makeGlobalLine(1, [
     { group: 'alpha', target: 'me.md', before: '', text: '- First edit', editKey: '["add","me.md","First edit"]' },
     { group: 'beta', target: 'me.md', before: '', text: '- Second edit', editKey: '["add","me.md","Second edit"]' },
-    { group: 'alpha', target: 'me.md', before: '- Old line', text: '- First edit', editKey: '["edit","me.md","Old line","First edit"]' },
+    { group: 'alpha', target: 'me.md', before: '- Old line', text: '- First edit', editKey: '["edit","me.md","- Old line","- First edit"]' },
   ], { evidenceIds: ['ev-1', 'ev-2'] });
   const html = B.learnDayHtml(makeDay({ count: 1, waiting: 1, recommendedCount: 0, lines: [line] }), { expanded: new Set(), busy: false });
 

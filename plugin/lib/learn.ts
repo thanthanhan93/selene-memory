@@ -7,6 +7,7 @@ import {
   applyDecisionsBatch,
   totalWaitingProposals,
   validateWriteTarget,
+  writeEntryKey,
 } from '../../bin/entity/learn-decisions.ts';
 import {
   hydrateProposal,
@@ -18,7 +19,6 @@ import {
   readDayProposals,
   readLearnIndex,
 } from '../../bin/entity/learn-proposals.ts';
-import { stripDash } from '../../bin/entity/rule-text.ts';
 import { invalid } from './clip.ts';
 import { fileGitHistoryPage, gitHead, listUnapprovedFiles } from './learn-git.ts';
 import type {
@@ -127,19 +127,11 @@ function proposalMatchesQuery(p: LearnLine, q: string): boolean {
   return fields.some(v => typeof v === 'string' && v.toLowerCase().includes(q));
 }
 
-function editKeyParts(op: unknown, target: Record<string, any>): unknown[] | null {
-  const path = String(target?.target ?? '');
-  if (op === 'add') return [op, path, stripDash(target.text)];
-  if (op === 'edit') return [op, path, stripDash(target.before), stripDash(target.text)];
-  if (op === 'delete') return [op, path, stripDash(target.before || target.text)];
-  return null;
-}
-
 function withEditKey(op: unknown, rawTarget: unknown): LearnTarget {
   if (!rawTarget || typeof rawTarget !== 'object' || Array.isArray(rawTarget)) return rawTarget as LearnTarget;
   const target = rawTarget as Record<string, any>;
-  const parts = editKeyParts(op, target);
-  return parts ? { ...target, editKey: JSON.stringify(parts) } : target;
+  const editKey = writeEntryKey(op, target);
+  return editKey ? { ...target, editKey } : target;
 }
 
 function mapProposal(raw: Record<string, any>, bank: string = BANK): LearnLine {

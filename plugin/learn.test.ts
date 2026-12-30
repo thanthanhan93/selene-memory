@@ -766,19 +766,22 @@ test('learnDay gives targets an editKey that matches the writer rule-line normal
     {
       op: 'edit',
       targets: [
-        { group: 'alpha', target: 'me.md', before: '- Old rule', text: '- New rule' },
-        { group: 'beta', target: 'me.md', before: 'Old rule', text: 'New rule' },
-        { group: 'gamma', target: 'me.md', before: 'Old rule', text: 'Different rule' },
-        { group: 'delta', target: 'me.md', before: '- Other old', text: 'New rule' },
+        { group: 'alpha', target: 'me.md', before: 'Old rule', text: '- New rule' },
+        { group: 'beta', target: 'me.md', before: ' Old rule ', text: '- New rule' },
+        { group: 'gamma', target: 'me.md', before: '- Old rule', text: '- New rule' },
+        { group: 'delta', target: 'me.md', before: 'Old rule', text: 'New rule' },
+        { group: 'epsilon', target: 'me.md', before: 'Old rule', text: 'Different rule' },
       ],
     },
     {
       op: 'delete',
       targets: [
         { group: 'alpha', target: 'me.md', before: '- Drop rule' },
-        { group: 'beta', target: 'me.md', text: 'Drop rule' },
-        { group: 'gamma', target: 'me.md', before: 'Other drop' },
-        { group: 'delta', target: 'me.md', before: '- Same rule' },
+        { group: 'beta', target: 'me.md', text: '  - Drop rule  ', before: 'unused' },
+        { group: 'gamma', target: 'me.md', before: 'Drop rule' },
+        { group: 'delta', target: 'me.md', before: '- Drop rule', text: '- Other drop' },
+        { group: 'epsilon', target: 'me.md', before: '- Drop rule', text: '- Another drop' },
+        { group: 'zeta', target: 'me.md', before: 'Other drop' },
       ],
     },
   ]);
@@ -800,9 +803,60 @@ test('learnDay gives targets an editKey that matches the writer rule-line normal
   assert.equal(edit.targets[0].editKey, edit.targets[1].editKey);
   assert.notEqual(edit.targets[0].editKey, edit.targets[2].editKey);
   assert.notEqual(edit.targets[0].editKey, edit.targets[3].editKey);
+  assert.notEqual(edit.targets[0].editKey, edit.targets[4].editKey);
   assert.notEqual(edit.targets[0].editKey, add.targets[0].editKey);
 
   assert.equal(del.targets[0].editKey, del.targets[1].editKey);
   assert.notEqual(del.targets[0].editKey, del.targets[2].editKey);
+  assert.notEqual(del.targets[0].editKey, del.targets[3].editKey);
+  assert.notEqual(del.targets[3].editKey, del.targets[4].editKey);
+  assert.notEqual(del.targets[0].editKey, del.targets[5].editKey);
   assert.notEqual(del.targets[3].editKey, add.targets[0].editKey);
+});
+
+test('edit preview keys keep dash-differentiated edits that the writer applies separately', async () => {
+  put('me.md', '# Me\n- Old\nOld\n');
+  writeProposalDay('2026-04-23', [
+    {
+      op: 'edit',
+      targets: [
+        { group: 'alpha', target: 'me.md', before: 'Old', text: 'New' },
+        { group: 'beta', target: 'me.md', before: '- Old', text: '- New' },
+      ],
+    },
+  ]);
+
+  const f = start();
+  const day = await f.handlers.learnDay({ day: '2026-04-23' });
+  const [first, second] = day.lines[0].targets;
+  assert.notEqual(first.editKey, second.editKey);
+
+  applyDecisionsBatch('2026-04-23', { numbers: [1], status: 'accepted' }, { bank });
+  assert.equal(readFileSync(join(bank, 'me.md'), 'utf8'), '# Me\n- New\nNew\n');
+});
+
+test('delete preview keys follow the writer text selection and keep distinct deletions', async () => {
+  put('me.md', '# Me\n- Drop A\n- Drop B\n- Same\n');
+  writeProposalDay('2026-04-24', [
+    {
+      op: 'delete',
+      targets: [
+        { group: 'alpha', target: 'me.md', before: '- Shared before', text: '- Drop A' },
+        { group: 'beta', target: 'me.md', before: '- Shared before', text: '- Drop B' },
+        { group: 'gamma', target: 'me.md', before: 'unused', text: '- Same' },
+        { group: 'delta', target: 'me.md', before: '- Same' },
+      ],
+    },
+  ]);
+
+  const f = start();
+  const day = await f.handlers.learnDay({ day: '2026-04-24' });
+  const [a, b, sameBefore, sameText] = day.lines[0].targets;
+  assert.notEqual(a.editKey, b.editKey);
+  assert.equal(sameBefore.group, 'gamma');
+  assert.equal(sameText.group, 'delta');
+  assert.equal(sameBefore.editKey, sameText.editKey);
+
+  applyDecisionsBatch('2026-04-24', { numbers: [1], status: 'accepted' }, { bank });
+  assert.equal(readFileSync(join(bank, 'me.md'), 'utf8'), '# Me\n');
 });

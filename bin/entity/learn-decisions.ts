@@ -167,8 +167,14 @@ function joinLines(lines: string[], eol: string, hasTrailingNewline: boolean) {
   return lines.join(eol) + (hasTrailingNewline ? eol : '');
 }
 
+const stripTrailingNewlines = (s: unknown) => String(s ?? '').replace(/\r?\n+$/, '');
+const entryText = (entry: Record<string, any>) => stripTrailingNewlines(entry.text);
+const entryBefore = (entry: Record<string, any>) => stripTrailingNewlines(entry.before);
+const deleteLineText = (entry: Record<string, any>) => stripTrailingNewlines(entry.text || entry.before || '');
+const matchNeedle = (s: unknown) => stripTrailingNewlines(s).trim();
+
 function matchLineIndex(lines: string[], needle: string) {
-  const exact = String(needle ?? '').trim();
+  const exact = matchNeedle(needle);
   if (!exact) return -1;
   for (let i = 0; i < lines.length; i++) {
     if (lines[i].trim() === exact) return i;
@@ -176,9 +182,19 @@ function matchLineIndex(lines: string[], needle: string) {
   return findLineIndex(lines, exact);
 }
 
+export function writeEntryKey(op: unknown, entry: unknown): string | null {
+  if (!entry || typeof entry !== 'object' || Array.isArray(entry)) return null;
+  const e = entry as Record<string, any>;
+  const target = String(e.target ?? '');
+  if (op === 'add') return JSON.stringify([op, target, stripDash(entryText(e))]);
+  if (op === 'edit') return JSON.stringify([op, target, matchNeedle(entryBefore(e)), entryText(e)]);
+  if (op === 'delete') return JSON.stringify([op, target, matchNeedle(deleteLineText(e))]);
+  return null;
+}
+
 function applyOp(op: string, entry: Record<string, any>, content: string, info: { target: string; kind: string }): { content: string; changed: boolean; alreadyApplied: boolean } {
   if (op === 'add') {
-    const raw = String(entry.text ?? '').replace(/\r?\n+$/, '');
+    const raw = entryText(entry);
     if (!stripDash(raw)) throw new Error(`${info.target}: empty proposal text`);
     if (info.kind === 'me') return appendMeLine(content, raw);
     if (hasLine(content, raw)) return { content, changed: false, alreadyApplied: true };
@@ -186,8 +202,8 @@ function applyOp(op: string, entry: Record<string, any>, content: string, info: 
   }
   const { lines, eol, hasTrailingNewline } = splitLines(content);
   if (op === 'edit') {
-    const before = String(entry.before ?? '').replace(/\r?\n+$/, '');
-    const after = String(entry.text ?? '').replace(/\r?\n+$/, '');
+    const before = entryBefore(entry);
+    const after = entryText(entry);
     const idx = matchLineIndex(lines, before);
     if (idx === -1) {
       if (matchLineIndex(lines, after) !== -1) return { content, changed: false, alreadyApplied: true };
@@ -197,7 +213,7 @@ function applyOp(op: string, entry: Record<string, any>, content: string, info: 
     return { content: joinLines(lines, eol, hasTrailingNewline), changed: true, alreadyApplied: false };
   }
   if (op === 'delete') {
-    const lineText = String(entry.text || entry.before || '').replace(/\r?\n+$/, '');
+    const lineText = deleteLineText(entry);
     const idx = matchLineIndex(lines, lineText);
     if (idx === -1) return { content, changed: false, alreadyApplied: true };
     lines.splice(idx, 1);
@@ -208,7 +224,7 @@ function applyOp(op: string, entry: Record<string, any>, content: string, info: 
 
 function revertOp(op: string, entry: Record<string, any>, content: string, info: { target: string; kind: string }): { content: string; changed: boolean } {
   if (op === 'add') {
-    const lineText = String(entry.text ?? '').replace(/\r?\n+$/, '');
+    const lineText = entryText(entry);
     if (info.kind === 'me') {
       const res = removeMeLine(content, lineText);
       if (!res.found) throw new Error(`${info.target}: target file changed there; cannot revert`);
@@ -222,15 +238,15 @@ function revertOp(op: string, entry: Record<string, any>, content: string, info:
   }
   const { lines, eol, hasTrailingNewline } = splitLines(content);
   if (op === 'edit') {
-    const before = String(entry.before ?? '').replace(/\r?\n+$/, '');
-    const after = String(entry.text ?? '').replace(/\r?\n+$/, '');
+    const before = entryBefore(entry);
+    const after = entryText(entry);
     const idx = matchLineIndex(lines, after);
     if (idx === -1) throw new Error(`${info.target}: target file changed there; cannot revert`);
     lines[idx] = before;
     return { content: joinLines(lines, eol, hasTrailingNewline), changed: true };
   }
   if (op === 'delete') {
-    const lineText = String(entry.text || entry.before || '').replace(/\r?\n+$/, '');
+    const lineText = deleteLineText(entry);
     if (info.kind === 'me') return appendMeLine(content, lineText);
     if (hasLine(content, lineText)) return { content, changed: false };
     return { content: appendLine(content, lineText), changed: true };
