@@ -120,7 +120,7 @@ T('dispatch: a check.ts that never settles ends as an error record before the de
   const k = kinds(bank);
   assert.ok(k.some(x => x.startsWith('bad:error:check')));
   assert.ok(!k.includes('-:dispatcher:timeout'));
-}, { BANK_GUARD_DISPATCH_TIMEOUT_MS: GUARD_DEADLINE_MS });
+}, { BANK_GUARD_DISPATCH_TIMEOUT_MS: GUARD_DEADLINE_MS, BANK_GUARD_CHECK_TIMEOUT_MS: '200' });
 
 T('dispatch: an effect outside the vocabulary is an error and does nothing', async () => {
   const bank = mkbank();
@@ -668,7 +668,7 @@ T('role map: SessionStart runs subagent-start only for worker roles, marks regis
   writeFileSync(join(slowBank, '.cache', 'role-map-spawning'), new Date().toISOString() + '\n');
   addGuard(slowBank, 'slow-inj', { event: 'subagent-start', effect: 'inject' }, 'late', 'export default () => new Promise(() => {});');
   setTimeout(() => writeRoleEntry('term_slow2', 'implementer', { bank: slowBank }), 60);
-  const timed = await withEnv({ ORCA_TERMINAL_HANDLE: 'term_slow2', ORCA_AGENT_LAUNCH: 'launch-1', BANK_ROLE_MAP_WAIT_MS: '3000', BANK_ROLE_MAP_POLL_MS: '15', BANK_GUARD_DISPATCH_TIMEOUT_MS: '9000', BANK_GUARD_CHECK_TIMEOUT_MS: '1500' }, () =>
+  const timed = await withEnv({ ORCA_TERMINAL_HANDLE: 'term_slow2', ORCA_AGENT_LAUNCH: 'launch-1', BANK_ROLE_MAP_WAIT_MS: '3000', BANK_ROLE_MAP_POLL_MS: '15', BANK_GUARD_DISPATCH_TIMEOUT_MS: '9000', BANK_GUARD_CHECK_TIMEOUT_MS: '200' }, () =>
     dispatch({ moment: 'subagent-start', cli: 'claude', event: { session_id: 'ses-slow', cwd: tmp(), hook_event_name: 'SessionStart' }, bank: slowBank, root: slowBank, now: NOW })
   );
   assert.equal(timed.reply?.hookSpecificOutput, undefined);

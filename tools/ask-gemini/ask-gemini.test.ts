@@ -877,7 +877,7 @@ test('askGemini uses --value-stdin without exposing hyphen or sensitive prompts 
 });
 
 test('askGemini reports clear timeout/killed diagnostics and does not leak prompt on set-value kill', async () => {
-  const hangTimeoutMs = 10000;
+  const hangTimeoutMs = 500;
   const dir = mkdtempSync(join(tmpdir(), 'ask-gemini-cli-kill-'));
   try {
     const hangOrca = makeFakeOrcaSh(dir, 'hang-orca.sh', `

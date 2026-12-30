@@ -17,13 +17,16 @@ const ENV_MODULE = fileURLToPath(new URL('../bin/testkit/env.ts', import.meta.ur
 test('buildTestEnv sets temp HOME and MEMORY_BANK, sets the test orca timeout, and drops other inherited BANK_* and ORCA_* vars', () => {
   const home = join(tmpdir(), 'test-run-home-x');
   const bank = join(tmpdir(), 'test-run-bank-x');
+  const cache = join(tmpdir(), 'test-run-cache-x');
   const env = buildTestEnv({
     baseEnv: { ...process.env, HOME: '/caller/home', MEMORY_BANK: '/caller/bank', BANK_ORCA_TIMEOUT_MS: '1', BANK_FOO: '1', BANK_ORCA_BOTS_DIR: '/x', ORCA_TERMINAL_HANDLE: 'term_x', ORCA_AGENT_LAUNCH: 'l1', KEEP_ME: 'yes' },
     home,
     bank,
+    cache,
   });
   assert.equal(env.HOME, home);
   assert.equal(env.MEMORY_BANK, bank);
+  assert.equal(env.NODE_COMPILE_CACHE, cache);
   assert.equal(env.KEEP_ME, 'yes');
   assert.equal(env.BANK_ORCA_TIMEOUT_MS, TEST_ORCA_TIMEOUT_MS);
   assert.ok(Number(env.BANK_ORCA_TIMEOUT_MS) > cfgDefault('timeouts.orca_ms'));
@@ -42,6 +45,7 @@ test('--print-env prints a child env with a distinct temp HOME and MEMORY_BANK, 
   const env = JSON.parse(r.stdout);
   assert.ok(env.HOME && env.HOME !== callerHome, `HOME ${env.HOME}`);
   assert.ok(env.MEMORY_BANK && env.MEMORY_BANK !== '/old/bank', `MEMORY_BANK ${env.MEMORY_BANK}`);
+  assert.ok(env.NODE_COMPILE_CACHE && env.NODE_COMPILE_CACHE.includes('selene-test-cache-'), `NODE_COMPILE_CACHE ${env.NODE_COMPILE_CACHE}`);
   assert.equal(env.BANK_ORCA_TIMEOUT_MS, TEST_ORCA_TIMEOUT_MS);
   assert.ok(Number(env.BANK_ORCA_TIMEOUT_MS) > cfgDefault('timeouts.orca_ms'));
   assert.deepEqual(Object.keys(env).filter(k => k.startsWith('BANK_') || k.startsWith('ORCA_')), ['BANK_ORCA_TIMEOUT_MS']);
@@ -94,7 +98,7 @@ test('test runner passes tests, propagates failure exit code, and removes its te
   writeFileSync(join(repo, 'bin/ok.test.mjs'), [
     "import { test } from 'node:test';",
     "import { writeFileSync } from 'node:fs';",
-    "test('ok', () => { writeFileSync(process.env.OUT_FILE, JSON.stringify({ home: process.env.HOME, bank: process.env.MEMORY_BANK, foo: process.env.BANK_FOO ?? null, orca: process.env.ORCA_TERMINAL_HANDLE ?? null, orcaTimeout: process.env.BANK_ORCA_TIMEOUT_MS ?? null })); });",
+    "test('ok', () => { writeFileSync(process.env.OUT_FILE, JSON.stringify({ home: process.env.HOME, bank: process.env.MEMORY_BANK, cache: process.env.NODE_COMPILE_CACHE ?? null, foo: process.env.BANK_FOO ?? null, orca: process.env.ORCA_TERMINAL_HANDLE ?? null, orcaTimeout: process.env.BANK_ORCA_TIMEOUT_MS ?? null })); });",
   ].join('\n'));
   const callerHome = tmp('caller-run-home-');
   const env = { ...process.env, HOME: callerHome, MEMORY_BANK: '/old/bank', BANK_ORCA_TIMEOUT_MS: '1', BANK_FOO: 'x', ORCA_TERMINAL_HANDLE: 'term_x', OUT_FILE: out };
@@ -103,11 +107,13 @@ test('test runner passes tests, propagates failure exit code, and removes its te
   const child = JSON.parse(readFileSync(out, 'utf8'));
   assert.ok(child.home && child.home !== callerHome);
   assert.ok(child.bank && child.bank !== '/old/bank');
+  assert.ok(child.cache && child.cache.includes('selene-test-cache-'));
   assert.equal(child.foo, null);
   assert.equal(child.orca, null);
   assert.equal(child.orcaTimeout, TEST_ORCA_TIMEOUT_MS);
   assert.equal(existsSync(child.home), false, 'temp HOME removed');
   assert.equal(existsSync(child.bank), false, 'temp MEMORY_BANK removed');
+  assert.equal(existsSync(child.cache), false, 'temp NODE_COMPILE_CACHE removed');
 
   writeFileSync(join(repo, 'bin/fail.test.mjs'), "import { test } from 'node:test';\ntest('fail', () => { throw new Error('boom'); });\n");
   const fail = spawnSync(process.execPath, [join(repo, 'tools/test-run.ts')], { env, encoding: 'utf8' });
