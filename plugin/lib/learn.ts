@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { existsSync, statSync } from 'node:fs';
 import { cfg } from '../../bin/infra/config.ts';
-import { BANK } from '../../bin/infra/roots.ts';
+import { bankDir } from '../../bin/infra/roots.ts';
 import { DATE_RE } from '../../bin/infra/time.ts';
 import {
   applyDecisionsBatch,
@@ -172,7 +172,7 @@ function withFileState(entries: LearnTarget[], bank: string): LearnTarget[] {
   });
 }
 
-function mapProposal(raw: Record<string, any>, bank: string = BANK): LearnLine {
+function mapProposal(raw: Record<string, any>, bank: string = bankDir()): LearnLine {
   const p = hydrateProposal(raw, bank);
   const rawTargets = Array.isArray(p.targets) ? p.targets : [];
   return {
@@ -208,7 +208,7 @@ function makeSnippet(text: unknown, q: string): string {
   return clean.slice(start, end);
 }
 
-export function waitingLearnCount({ bank = BANK }: { bank?: string } = {}): number {
+export function waitingLearnCount({ bank = bankDir() }: { bank?: string } = {}): number {
   try {
     return totalWaitingProposals({ bank });
   } catch {
@@ -216,7 +216,7 @@ export function waitingLearnCount({ bank = BANK }: { bank?: string } = {}): numb
   }
 }
 
-export function learnDays(input: unknown, { bank = BANK }: { bank?: string } = {}): LearnDaysResponse {
+export function learnDays(input: unknown, { bank = bankDir() }: { bank?: string } = {}): LearnDaysResponse {
   const a = asObj(input);
   const pollMs = cfg('plugin.poll_ms');
   const rev = learnRev(bank);
@@ -286,7 +286,7 @@ export function learnDays(input: unknown, { bank = BANK }: { bank?: string } = {
   };
 }
 
-export function learnDay(input: unknown, { bank = BANK }: { bank?: string } = {}): LearnDayResponse {
+export function learnDay(input: unknown, { bank = bankDir() }: { bank?: string } = {}): LearnDayResponse {
   const a = asObj(input);
   const day = a.day;
   assertValidDay(day);
@@ -324,7 +324,7 @@ export function learnDay(input: unknown, { bank = BANK }: { bank?: string } = {}
   };
 }
 
-export function learnFile(input: unknown, { bank = BANK }: { bank?: string } = {}): LearnFileResponse {
+export function learnFile(input: unknown, { bank = bankDir() }: { bank?: string } = {}): LearnFileResponse {
   const a = asObj(input);
   const target = a.target;
   try {
@@ -373,7 +373,7 @@ export function learnFile(input: unknown, { bank = BANK }: { bank?: string } = {
   };
 }
 
-export function learnSearch(input: unknown, { bank = BANK }: { bank?: string } = {}): LearnSearchResponse {
+export function learnSearch(input: unknown, { bank = bankDir() }: { bank?: string } = {}): LearnSearchResponse {
   const a = asObj(input);
   const q = String(a.q ?? '').trim().toLowerCase();
   const group = String(a.group ?? '').trim();
@@ -430,7 +430,7 @@ export function learnSearch(input: unknown, { bank = BANK }: { bank?: string } =
   return { total: results.length, results: results.slice(0, max) };
 }
 
-export function learnDecide(input: unknown, { bank = BANK }: { bank?: string } = {}) {
+export function learnDecide(input: unknown, { bank = bankDir() }: { bank?: string } = {}) {
   if (!input || typeof input !== 'object' || Array.isArray(input)) {
     throw invalid('learnDecide: input must be an object');
   }
@@ -466,7 +466,7 @@ export function learnDecide(input: unknown, { bank = BANK }: { bank?: string } =
   }
 }
 
-export function learnApplyRecs(input: unknown, { bank = BANK }: { bank?: string } = {}): LearnApplyRecsResponse {
+export function learnApplyRecs(input: unknown, { bank = bankDir() }: { bank?: string } = {}): LearnApplyRecsResponse {
   const a = asObj(input);
   const { day } = a;
   assertValidDay(day);

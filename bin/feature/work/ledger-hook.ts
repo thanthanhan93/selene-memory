@@ -1,6 +1,6 @@
 // Ledger hook: reads dispatch and outcome hook events and records ledger rows.
 import { existsSync } from 'node:fs';
-import { BANK } from '../../infra/roots.ts';
+import { bankDir } from '../../infra/roots.ts';
 import { writeSpawningMarker } from '../../entity/role-map.ts';
 import { hasFlag, splitCommandSegments } from '../../infra/shell-parse.ts';
 import { usageError } from '../../infra/help.ts';
@@ -33,7 +33,7 @@ function normalizeBashSegments(cmd: string) {
   return { normalized, heredocs, assignments };
 }
 
-function processLedgerHook(event: unknown, { cli: cliArg, bank = BANK, env = process.env }: { cli?: string; bank?: string; env?: NodeJS.ProcessEnv } = {}) {
+function processLedgerHook(event: unknown, { cli: cliArg, bank = bankDir(), env = process.env }: { cli?: string; bank?: string; env?: NodeJS.ProcessEnv } = {}) {
   if (!isRecord(event) || !existsSync(bank)) return;
   const cli = cliArg || (event.cli ? String(event.cli) : '') || '?';
   const cwd = typeof event.cwd === 'string' && event.cwd ? event.cwd : process.cwd();
@@ -127,7 +127,7 @@ function parseHookArgs(args: string[]): { ok: true; cli: string } | { ok: false;
   return { ok: true, cli };
 }
 
-export function ledgerHookMain(args: string[] = [], { bank = BANK, env = process.env, readInput = readStdin }: { bank?: string; env?: NodeJS.ProcessEnv; readInput?: () => string } = {}) {
+export function ledgerHookMain(args: string[] = [], { bank = bankDir(), env = process.env, readInput = readStdin }: { bank?: string; env?: NodeJS.ProcessEnv; readInput?: () => string } = {}) {
   const parsed = parseHookArgs(args);
   if (parsed.ok === false) { console.error(usageError('ledger-hook', `bank: ledger-hook: ${parsed.error}`)); return 2; }
   try {

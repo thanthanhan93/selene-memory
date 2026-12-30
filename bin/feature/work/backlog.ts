@@ -6,7 +6,7 @@ import { clip } from '../../infra/fs.ts';
 import { branch, git, gitChecked, project, repoRoot } from '../../infra/git.ts';
 import { parse, setFm } from '../../infra/frontmatter.ts';
 import { today } from '../../infra/time.ts';
-import { BANK, NO_BANK } from '../../infra/roots.ts';
+import { bankDir, noBankMsg } from '../../infra/roots.ts';
 import { cfg } from '../../infra/config.ts';
 import { isProjectName } from '../../entity/project.ts';
 import { appendAction } from '../../entity/action-ledger.ts';
@@ -700,9 +700,9 @@ export async function backlogMain(args: Array<string | null | undefined> = []) {
     console.error(usageError('backlog', 'bank: backlog: --measure is not supported'));
     return 2;
   }
-  if (!existsSync(BANK)) {
+  if (!existsSync(bankDir())) {
     if (allRest[0] === 'sync' && allRest.includes('--bg')) return 0;
-    console.error(NO_BANK);
+    console.error(noBankMsg());
     return 2;
   }
   const i = allRest.indexOf('--project'), proj = i >= 0 ? allRest.splice(i, 2)[1] : project();

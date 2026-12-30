@@ -1,7 +1,7 @@
 // Action ledger entity: the one owner of per-project ledger files, entry append and read, role detection and since parsing.
 import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
-import { BANK } from '../infra/roots.ts';
+import { bankDir } from '../infra/roots.ts';
 import { cfg, DAY_MS } from '../infra/config.ts';
 import { branch, project } from '../infra/git.ts';
 import { withLock } from '../infra/lock.ts';
@@ -45,8 +45,8 @@ function detectSession(cli: string, env: Record<string, string | undefined> = pr
   return '';
 }
 
-export const actionLedgerDir = (proj: string, bank: string = BANK) => join(bank, 'work', proj, 'ledger');
-export const actionLedgerFile = (proj: string, now: Date | string | number = new Date(), bank: string = BANK) => {
+export const actionLedgerDir = (proj: string, bank: string = bankDir()) => join(bank, 'work', proj, 'ledger');
+export const actionLedgerFile = (proj: string, now: Date | string | number = new Date(), bank: string = bankDir()) => {
   const when = now instanceof Date ? now : new Date(now);
   return join(actionLedgerDir(proj, bank), `${today(when).slice(0, 7)}.jsonl`);
 };
@@ -74,7 +74,7 @@ export interface LedgerEntry {
   meta?: Record<string, unknown>;
 }
 
-export function appendAction(event: { project?: string; action?: string; branch?: string; actor?: string; role?: string; cli?: string; session?: string; item?: string; detail?: string; meta?: Record<string, unknown> } = {}, { bank = BANK, cwd = process.cwd(), env = process.env, now = new Date() }: { bank?: string; cwd?: string; env?: Record<string, string | undefined>; now?: Date | string | number } = {}): LedgerEntry | null {
+export function appendAction(event: { project?: string; action?: string; branch?: string; actor?: string; role?: string; cli?: string; session?: string; item?: string; detail?: string; meta?: Record<string, unknown> } = {}, { bank = bankDir(), cwd = process.cwd(), env = process.env, now = new Date() }: { bank?: string; cwd?: string; env?: Record<string, string | undefined>; now?: Date | string | number } = {}): LedgerEntry | null {
   try {
     if (!bank || !existsSync(bank)) return null;
     const proj = cleanToken(event.project) || project(cwd);
@@ -115,7 +115,7 @@ export function appendAction(event: { project?: string; action?: string; branch?
 }
 
 /** Runs a read-check-append of one project's ledger at most once, under the ledger lock when it is free within `ledger.lock_wait_ms`, else without it: a duplicate row is acceptable, a lost row is not. Failures are reported. */
-export function withLedgerLock(proj: string, fn: () => void, { bank = BANK }: { bank?: string } = {}) {
+export function withLedgerLock(proj: string, fn: () => void, { bank = bankDir() }: { bank?: string } = {}) {
   if (!proj || !isProjectName(proj) || !bank || !existsSync(bank)) return;
   let started = false;
   const runOnce = () => {
@@ -152,7 +152,7 @@ export function parseSinceMs(since: string | number | Date | null | undefined, n
   return Number.isNaN(parsed) ? NaN : parsed;
 }
 
-export function readActions({ project: proj, item = '', since = '', actor = '', session = '', action = '', role = '', bank = BANK, now = new Date() }: { project?: string; item?: string; since?: string | number | Date; actor?: string; session?: string; action?: string; role?: string; bank?: string; now?: Date } = {}): LedgerEntry[] {
+export function readActions({ project: proj, item = '', since = '', actor = '', session = '', action = '', role = '', bank = bankDir(), now = new Date() }: { project?: string; item?: string; since?: string | number | Date; actor?: string; session?: string; action?: string; role?: string; bank?: string; now?: Date } = {}): LedgerEntry[] {
   if (!proj || !isProjectName(proj) || !bank) return [];
   const dir = actionLedgerDir(proj, bank);
   if (!existsSync(dir)) return [];

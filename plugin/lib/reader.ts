@@ -1,4 +1,4 @@
-import { BANK } from '../../bin/infra/roots.ts';
+import { bankDir } from '../../bin/infra/roots.ts';
 import { DATE_RE } from '../../bin/infra/time.ts';
 import { validateWriteTarget } from '../../bin/entity/learn-decisions.ts';
 import { describePath } from './bank-list.ts';
@@ -37,7 +37,7 @@ export async function openLearn(input: unknown, host: Host, panels?: { post?: (e
     if (typeof key !== 'string' || !DATE_RE.test(key)) throw invalid('Ngày không hợp lệ');
   } else if (mode === 'file') {
     try {
-      validateWriteTarget(key as string, BANK);
+      validateWriteTarget(key as string, bankDir());
     } catch {
       throw invalid('Đường dẫn không hợp lệ');
     }

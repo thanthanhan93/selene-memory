@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { BANK } from '../../bin/infra/roots.ts';
+import { bankDir } from '../../bin/infra/roots.ts';
 import { cfg } from '../../bin/infra/config.ts';
 import { okId } from '../../bin/entity/backlog.ts';
 import { readGroups } from '../../bin/entity/group-memory.ts';
@@ -89,7 +89,7 @@ function doneSections(sections: { name: string; projects: string[] }[], q: strin
 }
 
 export function boardView({ scope, parent, q, doneMore }: BoardArgs): Omit<BoardView, 'rev'> {
-  const groups = readGroups(BANK), known = backlogProjects();
+  const groups = readGroups(bankDir()), known = backlogProjects();
   const groupName = (p: string): string => groupOfProject(p, groups);
   const open = readTickets();
   const famCache = new Map<string, Families>();

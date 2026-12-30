@@ -12,7 +12,7 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { dirname, join, sep } from 'node:path';
-import { BANK } from '../infra/roots.ts';
+import { bankDir } from '../infra/roots.ts';
 import { secretHits } from '../infra/secrets.ts';
 import { DATE_RE } from '../infra/time.ts';
 import {
@@ -110,7 +110,7 @@ function parseWriteTarget(target: string): { kind: 'me' | 'guide' | 'howto'; gro
   throw new Error(`invalid write target: ${target}`);
 }
 
-export function validateWriteTarget(target: string, bank: string = BANK) {
+export function validateWriteTarget(target: string, bank: string = bankDir()) {
   const parsed = parseWriteTarget(target);
   let bankRoot: string;
   try {
@@ -916,7 +916,7 @@ function applySingleLocked(day: string, proposal: Record<string, any>, status: s
 export function applyDecisionsBatch(
   day: string,
   { numbers, status, reason, at = new Date().toISOString() }: { numbers: number[]; status: string; reason?: string; at?: string },
-  { bank = BANK, onlyIfWaiting = false }: { bank?: string; onlyIfWaiting?: boolean } = {}
+  { bank = bankDir(), onlyIfWaiting = false }: { bank?: string; onlyIfWaiting?: boolean } = {}
 ) {
   if (typeof day !== 'string' || !DATE_RE.test(day)) {
     throw new Error(`invalid day ${String(day)} (expected YYYY-MM-DD)`);
@@ -991,7 +991,7 @@ export function applyDecisionsBatch(
   throw new Error(`proposals for day ${day} changed targets repeatedly while acquiring locks; retry`);
 }
 
-export function totalWaitingProposals({ bank = BANK }: { bank?: string } = {}) {
+export function totalWaitingProposals({ bank = bankDir() }: { bank?: string } = {}) {
   const idx = readLearnIndex({ bank });
   let total = 0;
   for (const info of Object.values(idx.days)) {

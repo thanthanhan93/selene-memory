@@ -3,7 +3,7 @@ import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { basename, join } from 'node:path';
 import { homedir } from 'node:os';
 import { spawnSync } from 'node:child_process';
-import { BANK, NO_BANK, ROOT } from '../../infra/roots.ts';
+import { bankDir, noBankMsg, ROOT } from '../../infra/roots.ts';
 import { cfg } from '../../infra/config.ts';
 import { git, gitMs, project } from '../../infra/git.ts';
 import { mds, mdsDeep, dirs, load2 } from '../../infra/fs.ts';
@@ -78,7 +78,7 @@ function knowledgeProblems(): { bad: string[]; warn: string[] } {
   const noteWarnChars = cfg('knowledge.note_warn_chars');
   for (const { file, rel } of knowledgeNoteFiles()) {
     let raw: string;
-    try { raw = readFileSync(join(BANK, rel), 'utf8'); }
+    try { raw = readFileSync(join(bankDir(), rel), 'utf8'); }
     catch { bad.push(`${rel}: unreadable`); continue; }
     const { fm, body } = parse(raw);
     bad.push(...noteProblems(rel, fm, body));
@@ -102,9 +102,9 @@ function staleRefWarns() {
   const seen = (new Map() as Map<string, boolean>), ok = (new Map() as Map<string, boolean>);
   const exists = (f: string) => { if (!seen.has(f)) seen.set(f, existsSync(f)); return seen.get(f); };
   const has = (cwd: string, h: string) => !!cwd && spawnSync('git', ['cat-file', '-e', `${h}^{commit}`], { cwd, stdio: 'ignore', timeout: gitMs() }).status === 0;
-  const commit = (h: string) => { if (!ok.has(h)) ok.set(h, has(root, h) || has(BANK, h)); return ok.get(h); };
+  const commit = (h: string) => { if (!ok.has(h)) ok.set(h, has(root, h) || has(bankDir(), h)); return ok.get(h); };
   for (const { scope, rel } of knowledgeNoteFiles()) {
-    const text = load2(join(BANK, rel));
+    const text = load2(join(bankDir(), rel));
     if (isInvalid(parse(text).fm)) continue;
     const mine = scope === cur;
     let fence = false;
@@ -134,10 +134,10 @@ function staleRefWarns() {
 
 function secretProblems(): string[] {
   const bad: string[] = [];
-  for (const rel of mdsDeep(BANK, { soft: true })) {
+  for (const rel of mdsDeep(bankDir(), { soft: true })) {
     if (rel === '.git' || rel.startsWith('.git/')) continue;
     let text;
-    try { text = readFileSync(join(BANK, rel), 'utf8'); }
+    try { text = readFileSync(join(bankDir(), rel), 'utf8'); }
     catch { bad.push(`${rel}: unreadable`); continue; }
     for (const { line, name } of secretHits(text)) {
       bad.push(`${rel}:${line}: possible secret (${name}); remove or rotate`);
@@ -232,7 +232,7 @@ function sessionSizes(): { sizes: GroupSize[]; warn: string[]; limit: number } {
   const sizes: GroupSize[] = [];
   const warn: string[] = [];
   for (const g of groupNames()) {
-    const session = protocol + me + groupNotebook(g, BANK).length;
+    const session = protocol + me + groupNotebook(g, bankDir()).length;
     sizes.push({ group: g, session });
     if (session > limit) warn.push(`warn: groups/${g}: session load ${session} chars, warn at ${limit}`);
   }
@@ -256,9 +256,9 @@ export function checkData({ root = ROOT }: { root?: string } = {}): CheckResult 
     warn.push(...r.warn.map(w => `warn: ${w}`));
   }
   bad.push(...folderProblems(guards, guardFoldersWithoutDecl(root), dirs(join(root, 'guards'))));
-  for (const p of dirs(join(BANK, 'work'))) {
-    for (const f of mds(join(BANK, 'work', p, 'log'))) {
-      const pl = parse(load2(join(BANK, 'work', p, 'log', f)));
+  for (const p of dirs(join(bankDir(), 'work'))) {
+    for (const f of mds(join(bankDir(), 'work', p, 'log'))) {
+      const pl = parse(load2(join(bankDir(), 'work', p, 'log', f)));
       warn.push(...lintLog(pl.body || '', `work/${p}/log/${f}`));
     }
   }
@@ -303,7 +303,7 @@ export function formatCheck({ bad, warn, sizes, limit }: CheckResult): string {
 
 /** Prints the check and returns 1 when there are errors or no bank, else 0. */
 export function check() {
-  if (!existsSync(BANK)) { console.error(NO_BANK); return 1; }
+  if (!existsSync(bankDir())) { console.error(noBankMsg()); return 1; }
   const result = checkData();
   console.log(formatCheck(result));
   return result.bad.length ? 1 : 0;
@@ -312,7 +312,7 @@ export function check() {
 /** Prints the check and returns 1 on errors, 2 on an unexpected failure. */
 export async function checkWithFixtures({ root }: { root?: string } = {}) {
   try {
-    if (!existsSync(BANK)) { console.error(NO_BANK); return 1; }
+    if (!existsSync(bankDir())) { console.error(noBankMsg()); return 1; }
     const result = checkData({ root });
     const guards = readGuards(root);
     const runs = await Promise.all(guards.map(async g => ({ g, r: await runFixtures(g) })));

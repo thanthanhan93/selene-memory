@@ -5,8 +5,8 @@ import type { CommandEntry } from '../infra/help.ts';
 const command: CommandEntry = {
   needsBank: false,
   stdin: false,
-  run(args) {
-    return ledgerHookMain(args);
+  run(args, ctx) {
+    return ledgerHookMain(args, { readInput: ctx?.rawStdin !== undefined ? () => ctx.rawStdin! : undefined });
   },
 };
 

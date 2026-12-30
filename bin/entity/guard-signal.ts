@@ -1,7 +1,7 @@
 // Guard signal entity: the one owner of guard signal records, their folder and their read.
 import { appendFileSync, mkdirSync, existsSync, readFileSync, readdirSync, rmSync, statSync } from 'node:fs';
 import { join } from 'node:path';
-import { BANK } from '../infra/roots.ts';
+import { bankDir } from '../infra/roots.ts';
 import { today, DATE_RE } from '../infra/time.ts';
 import { cfg, DAY_MS } from '../infra/config.ts';
 import { dirs } from '../infra/fs.ts';
@@ -46,7 +46,7 @@ function pruneSignals(bank: string, now: Date) {
   }
 }
 
-export function appendSignal(rec: unknown, { bank = BANK, project, sid, now = new Date() }: { bank?: string; project?: string; sid?: string; now?: Date } = {}) {
+export function appendSignal(rec: unknown, { bank = bankDir(), project, sid, now = new Date() }: { bank?: string; project?: string; sid?: string; now?: Date } = {}) {
   const r = shape(rec);
   if (!r || !existsSync(bank)) return false;
   const dir = signalDir(bank, project);
@@ -81,7 +81,7 @@ function parseSignalFile(filePath: string, kindList: string[] | null, kindSet: S
 
 const resultCache = new Map<string, { fingerprint: string; records: SignalRecord[] }>();
 
-export function readSignals(bank: string = BANK, { withProject = false, withFile = false, kinds, sinceDate, warn = (m: string) => console.error(`bank: ${m}`) }: { withProject?: boolean; withFile?: boolean; kinds?: string[]; sinceDate?: string; warn?: (m: string) => void } = {}) {
+export function readSignals(bank: string = bankDir(), { withProject = false, withFile = false, kinds, sinceDate, warn = (m: string) => console.error(`bank: ${m}`) }: { withProject?: boolean; withFile?: boolean; kinds?: string[]; sinceDate?: string; warn?: (m: string) => void } = {}) {
   const kindList = Array.isArray(kinds) ? kinds : null;
   const kindSet = kindList ? new Set(kindList) : null;
   const kindKey = kindSet ? [...kindSet].sort().join(',') : '*';

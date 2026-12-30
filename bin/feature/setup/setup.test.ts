@@ -5,7 +5,7 @@ import { dirname, join } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { pathToFileURL } from 'node:url';
 import { g, mkrepo, note, put, snapshotTree, tmp } from '../../testkit.ts';
-import { HOME } from '../../infra/roots.ts';
+import { homeDir } from '../../infra/roots.ts';
 import { readPstackVersion } from '../../entity/pstack-models.ts';
 import { orcaClaudeProfilesDir } from './setup-pstack.ts';
 import { ROOT_DIR, callerConfig, claudeEnv, run, seedAgyPstack, seedPinnedPstack, tmp as setupTmp } from './setup-helpers.ts';
@@ -26,7 +26,7 @@ function withEnv(vars: Record<string, string | undefined>, fn: () => void) {
 }
 
 test('orcaClaudeProfilesDir: uses ORCA_USER_DATA_PATH/claude-profiles when set and present, else the Mac path', () => {
-  const mac = join(HOME, 'Library', 'Application Support', 'orca', 'claude-profiles');
+  const mac = join(homeDir(), 'Library', 'Application Support', 'orca', 'claude-profiles');
   const data = tmp('orca-data-');
   const profiles = join(data, 'claude-profiles');
   mkdirSync(profiles, { recursive: true });

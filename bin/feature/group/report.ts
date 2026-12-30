@@ -1,5 +1,5 @@
 // Group report: builds learn metrics from proposals, incidents, events and receipts.
-import { BANK } from '../../infra/roots.ts';
+import { bankDir } from '../../infra/roots.ts';
 import { usageError } from '../../infra/help.ts';
 import { listAllProposals } from '../../entity/learn-proposals.ts';
 import { readIncidents, summarizeIncidents } from '../../entity/learn-incidents.ts';
@@ -236,7 +236,7 @@ function formatLearnReport(report: ReturnType<typeof buildLearnReport>): string 
   return lines.join('\n');
 }
 
-export function runReport(args: string[] = [], { bank = BANK, out = (s: string) => console.log(s) }: { bank?: string; out?: (s: string) => void } = {}) {
+export function runReport(args: string[] = [], { bank = bankDir(), out = (s: string) => console.log(s) }: { bank?: string; out?: (s: string) => void } = {}) {
   const parsed = parseReportArgs(args);
   if (parsed.error) { console.error(usageError('group', `${parsed.error}\n${REPORT_USAGE}`)); return 2; }
   const nowMs = parsed.nowMs ?? Date.now();

@@ -3,7 +3,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join, relative, resolve } from 'node:path';
 import { spawnSync } from 'node:child_process';
-import { CFG, HOME, ROOT } from '../../infra/roots.ts';
+import { cfgDir, homeDir, ROOT } from '../../infra/roots.ts';
 import { cfg } from '../../infra/config.ts';
 import { withLock } from '../../infra/lock.ts';
 import { isRecord, readJson, tryJson } from '../../infra/util.ts';
@@ -14,8 +14,8 @@ const PLUGIN_FILES = ['.claude-plugin/marketplace.json', 'hooks/hooks.json'];
 const PLUGIN_DIRS = ['prompts/commands', 'prompts/agents'];
 const PLUGIN_MANIFEST_REL = '.claude-plugin/plugin.json';
 
-/** @param {string} [cfgDir] */
-export const pluginSourceDir = (cfgDir = CFG) => join(cfgDir, 'plugin-source');
+/** @param {string} [dir] */
+export const pluginSourceDir = (dir = cfgDir()) => join(dir, 'plugin-source');
 
 function safeRealpath(p: string): string {
   try { return realpathSync(p); } catch { return resolve(p); }
@@ -210,7 +210,7 @@ function runPluginStep(ctx: PluginCtx, stageDir: string, claudeDir: string) {
 
 export function pluginStep(ctx: PluginCtx) {
   const stageDir = pluginSourceDir();
-  const claudeDir = cfg('paths.claude_config_dir') || join(HOME, '.claude');
+  const claudeDir = cfg('paths.claude_config_dir') || join(homeDir(), '.claude');
   if (ctx.dry) { runPluginStep(ctx, stageDir, claudeDir); return; }
   withPluginLock(dirname(stageDir), () => runPluginStep(ctx, stageDir, claudeDir));
 }

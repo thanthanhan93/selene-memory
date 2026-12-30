@@ -2,7 +2,7 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { BANK } from '../../infra/roots.ts';
+import { bankDir } from '../../infra/roots.ts';
 import { cfg } from '../../infra/config.ts';
 import { realOrSelf, writeAtomic } from '../../infra/fs.ts';
 import { today } from '../../infra/time.ts';
@@ -623,7 +623,7 @@ function markGroupEventsFailed(bank: string, name: string, at: string, messages:
   }
 }
 
-export async function learnGroup({ name, bank = BANK, dry = false, nowMs = Date.now(), sinceMs, ask = askModel, reader = readOwnerMessages, writeReport, otherGroups = [], promptsDir = DEFAULT_PROMPTS_DIR, sharedScanCache = null }: {
+export async function learnGroup({ name, bank = bankDir(), dry = false, nowMs = Date.now(), sinceMs, ask = askModel, reader = readOwnerMessages, writeReport, otherGroups = [], promptsDir = DEFAULT_PROMPTS_DIR, sharedScanCache = null }: {
   name: string;
   bank?: string;
   dry?: boolean;
@@ -913,7 +913,7 @@ function reportUnacceptedHandoffs(results: LearnResult[], tryOut: (s: string) =>
   return true;
 }
 
-export async function runLearn(args: string[] = [], { bank = BANK, ask, reader, out = s => writeFileSync(1, s), promptsDir }: { bank?: string; ask?: AskFn; reader?: ReaderFn; out?: (s: string) => void; promptsDir?: string } = {}) {
+export async function runLearn(args: string[] = [], { bank = bankDir(), ask, reader, out = s => writeFileSync(1, s), promptsDir }: { bank?: string; ask?: AskFn; reader?: ReaderFn; out?: (s: string) => void; promptsDir?: string } = {}) {
   const resolved = resolveLearnRun(args, bank);
   if ('errorCode' in resolved) return resolved.errorCode;
   const startedAt = new Date(resolved.nowMs).toISOString();

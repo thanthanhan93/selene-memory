@@ -1,6 +1,6 @@
 import { existsSync } from 'node:fs';
 import { basename } from 'node:path';
-import { BANK, inRoot } from '../../bin/infra/roots.ts';
+import { bankDir, inRoot } from '../../bin/infra/roots.ts';
 import { load2, mds, safePath } from '../../bin/infra/fs.ts';
 import { parse } from '../../bin/infra/frontmatter.ts';
 import { isProjectName } from '../../bin/entity/project.ts';
@@ -24,7 +24,7 @@ function ticketArgs(input: unknown): { project: string; id: string } {
   return { project, id };
 }
 
-const logDir = (project: string): string => `${BANK}/work/${project}/log`;
+const logDir = (project: string): string => `${bankDir()}/work/${project}/log`;
 
 function logsOf(project: string, key: string): TicketLogRef[] {
   const want = `${key.toLowerCase()}-`;
@@ -37,7 +37,7 @@ function logsOf(project: string, key: string): TicketLogRef[] {
 function readRecord(project: string, id: string): { done: boolean; date: string; text: string } {
   const open = itemPath(project, id);
   if (existsSync(open)) return { done: false, date: '', text: load2(open) };
-  const hit = listDoneIn(BANK, project).find(d => d.id === id);
+  const hit = listDoneIn(bankDir(), project).find(d => d.id === id);
   if (hit) return { done: true, date: hit.date, text: hit.text };
   throw invalid(`ticket: no ticket ${id} in ${project}`);
 }
@@ -60,7 +60,7 @@ export function ticket(input: unknown): TicketResponse {
   const text = (v: unknown): string => mask(typeof v === 'string' ? v.trim() : '');
   const notes = maskedClip(notesOf(body));
   const parentRef = parentOf({ body }) ?? '';
-  const sync = (readSyncCache(BANK) as Record<string, { pr?: number | null; prState?: string | null }>)[syncKey(project, id)];
+  const sync = (readSyncCache(bankDir()) as Record<string, { pr?: number | null; prState?: string | null }>)[syncKey(project, id)];
   const kind = String(fm?.kind ?? '');
   const waitsOn = text(fm?.['waits-on']);
   return {

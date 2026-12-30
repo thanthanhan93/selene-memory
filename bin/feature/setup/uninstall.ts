@@ -2,7 +2,7 @@
 import { existsSync, lstatSync, readdirSync, readFileSync, readlinkSync, realpathSync, rmSync, unlinkSync, rmdirSync, writeFileSync } from 'node:fs';
 import { basename, join, resolve, sep } from 'node:path';
 import { spawnSync } from 'node:child_process';
-import { BANK, HOME, CFG, ROOT } from '../../infra/roots.ts';
+import { bankDir, homeDir, cfgDir, ROOT } from '../../infra/roots.ts';
 import { cfg } from '../../infra/config.ts';
 import { isRecord, tryJson } from '../../infra/util.ts';
 import { AGY_AGENTS_GENERATED_LINE, agyAgentsDir } from '../../entity/agy-agents.ts';
@@ -11,7 +11,7 @@ import { GENERATED_LINE } from '../../entity/pstack-models.ts';
 import { BOT_SHARED_SKILLS, discoverManagedBots, orcaBotsDir } from '../../entity/bot.ts';
 import { soulStateFile } from './setup-bots.ts';
 import { pluginSourceDir } from './setup-plugin.ts';
-import { claudeRulesSheet, opencodeJson, opencodeSheet, pstackSheets, orcaClaudeProfileHomes, ORCA_PROFILE_SHEET_TARGET, PSTACK_RULES_LINK_TARGET } from './setup-pstack.ts';
+import { claudeRulesSheet, opencodeJson, opencodeSheet, pstackSheets, orcaClaudeProfileHomes, orcaProfileSheetTarget, PSTACK_RULES_LINK_TARGET } from './setup-pstack.ts';
 import { commandLinkName, frameworkSkills, opencodeAgentLinks, opencodeCommandLinks, setupLockDir, skillsHome } from './setup.ts';
 import { usageError } from '../../infra/help.ts';
 
@@ -58,7 +58,7 @@ function removeLinksIn(dir: string, links: Map<string, string>, nameOf: (target:
 const removeSkillLinks = (dir: string) => removeLinksIn(dir, new Map(frameworkSkills()), basename);
 
 function removeClaudeLinks() {
-  for (const dir of new Set([skillsHome(), join(HOME, '.claude', 'skills')])) removeSkillLinks(dir);
+  for (const dir of new Set([skillsHome(), join(homeDir(), '.claude', 'skills')])) removeSkillLinks(dir);
 }
 
 function removeOpencodeCliPlugin(oc: string) {
@@ -77,7 +77,7 @@ function removeOpencodeCliPlugin(oc: string) {
 }
 
 function removeOpencodeLinks() {
-  const oc = join(HOME, '.config', 'opencode');
+  const oc = join(homeDir(), '.config', 'opencode');
   if (!existsSync(oc)) return;
   removeLink(join(oc, 'plugins', 'memory-bank.js'), join(ROOT, 'adapters', 'opencode', 'bank.js'));
   removeLink(join(oc, 'bank-session-handle'), join(ROOT, 'adapters', 'opencode', 'session-handle'));
@@ -87,7 +87,7 @@ function removeOpencodeLinks() {
 }
 
 function removeAgyAgents() {
-  const dir = agyAgentsDir(HOME);
+  const dir = agyAgentsDir(homeDir());
   if (!existsSync(dir)) return;
   for (const name of readdirSync(dir)) {
     if (!name.endsWith('.md')) continue;
@@ -108,7 +108,7 @@ function removeAgyAgents() {
 }
 
 function removeAgyHooks() {
-  const file = agyHooksFile(HOME);
+  const file = agyHooksFile(homeDir());
   const hooks = tryJson(file);
   if (!isRecord(hooks) || !Object.hasOwn(hooks, AGY_HOOK_KEY)) return;
   if (dryMode) return say('would remove', `${file} ${AGY_HOOK_KEY}`);
@@ -123,8 +123,8 @@ function removeAgyHooks() {
 
 function removeGlobalInstructionLinks() {
   const target = join(ROOT, 'prompts', 'global', 'CLAUDE.md');
-  removeLink(join(HOME, '.claude', 'CLAUDE.md'), target);
-  removeLink(join(HOME, '.gemini', 'GEMINI.md'), target);
+  removeLink(join(homeDir(), '.claude', 'CLAUDE.md'), target);
+  removeLink(join(homeDir(), '.gemini', 'GEMINI.md'), target);
 }
 
 function removeSheet(path: string): boolean {
@@ -169,7 +169,7 @@ function removePstackSheets() {
     if (gone && path === opencodeSheet()) removeOpencodeSheetInstruction();
   }
   removeLink(claudeRulesSheet(), PSTACK_RULES_LINK_TARGET);
-  for (const home of orcaClaudeProfileHomes()) removeLink(join(home, 'pstack-models.md'), ORCA_PROFILE_SHEET_TARGET);
+  for (const home of orcaClaudeProfileHomes()) removeLink(join(home, 'pstack-models.md'), orcaProfileSheetTarget());
 }
 
 function removePluginSource() {
@@ -185,7 +185,7 @@ function removePluginSource() {
 }
 
 function reportKeptPstack() {
-  const claudeDir = cfg('paths.claude_config_dir') || join(HOME, '.claude');
+  const claudeDir = cfg('paths.claude_config_dir') || join(homeDir(), '.claude');
   const installed = tryJson(join(claudeDir, 'plugins', 'installed_plugins.json'));
   const installedPlugins = isRecord(installed) && isRecord(installed.plugins) ? installed.plugins : null;
   const pstackEntries = installedPlugins ? installedPlugins['pstack@pstack-claude'] : null;
@@ -199,7 +199,7 @@ function reportKeptPstack() {
   if (isRecord(mkts) && mkts['pstack-claude']) {
     say('kept', 'pstack marketplace (claude): pstack-claude');
   }
-  const agyPstack = join(HOME, '.gemini', 'config', 'plugins', 'pstack');
+  const agyPstack = join(homeDir(), '.gemini', 'config', 'plugins', 'pstack');
   if (existsSync(agyPstack)) {
     say('kept', `pstack plugin (agy): ${agyPstack}`);
   }
@@ -230,13 +230,13 @@ function reportKeptBots() {
 }
 
 function removeEmptyConfigDir() {
-  if (dryMode || !existsSync(CFG)) return;
+  if (dryMode || !existsSync(cfgDir())) return;
   try {
     const lockDir = setupLockDir();
     if (existsSync(lockDir) && readdirSync(lockDir).length === 0) rmdirSync(lockDir);
   } catch {}
   try {
-    if (readdirSync(CFG).length === 0) rmdirSync(CFG);
+    if (readdirSync(cfgDir()).length === 0) rmdirSync(cfgDir());
   } catch {}
 }
 
@@ -275,18 +275,18 @@ export function uninstall(args: string[] = []): number {
   if (extra.length) { console.error(usageError('uninstall', `bank: uninstall: unknown argument ${extra[0]}`)); return 2; }
   dryMode = args.includes('--dry');
   failures = 0;
-  removeLink(join(HOME, '.local', 'bin', 'bank'), [join(ROOT, 'bin', 'bank.ts'), join(ROOT, 'bin', 'bank.mjs')]);
-  removeLink(join(CFG, 'framework'), ROOT);
-  const bankTarget = existsSync(BANK) ? realpathSync(BANK) : resolve(BANK);
-  removeLink(join(CFG, 'bank'), bankTarget);
+  removeLink(join(homeDir(), '.local', 'bin', 'bank'), [join(ROOT, 'bin', 'bank.ts'), join(ROOT, 'bin', 'bank.mjs')]);
+  removeLink(join(cfgDir(), 'framework'), ROOT);
+  const bankTarget = existsSync(bankDir()) ? realpathSync(bankDir()) : resolve(bankDir());
+  removeLink(join(cfgDir(), 'bank'), bankTarget);
   removeGlobalInstructionLinks();
   removeClaudeLinks();
   removePstackSheets();
-  removeLink(join(HOME, '.agents', 'playbooks', 'bank.md'), join(ROOT, 'prompts', 'pstack', 'bank.md'));
-  removeLink(join(HOME, '.agents', 'playbooks', 'orca.md'), join(ROOT, 'prompts', 'pstack', 'orca.md'));
+  removeLink(join(homeDir(), '.agents', 'playbooks', 'bank.md'), join(ROOT, 'prompts', 'pstack', 'bank.md'));
+  removeLink(join(homeDir(), '.agents', 'playbooks', 'orca.md'), join(ROOT, 'prompts', 'pstack', 'orca.md'));
   removeOpencodeLinks();
   removeAgyHooks();
-  removeSkillLinks(join(HOME, '.gemini', 'config', 'skills'));
+  removeSkillLinks(join(homeDir(), '.gemini', 'config', 'skills'));
   removeAgyAgents();
   const { failed, confirmed } = removePlugin();
   failures += failed;

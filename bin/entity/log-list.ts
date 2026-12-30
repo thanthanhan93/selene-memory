@@ -1,7 +1,7 @@
 // Session log list entity: the one owner of recent session log entries and lines.
 import { statSync } from 'node:fs';
 import { join } from 'node:path';
-import { BANK } from '../infra/roots.ts';
+import { bankDir } from '../infra/roots.ts';
 import { project } from '../infra/git.ts';
 import { dirs, mds, load2 } from '../infra/fs.ts';
 import { ageText, day, clock } from '../infra/time.ts';
@@ -13,9 +13,9 @@ export function recentData(days: number, projectFilter?: string) {
   const since = Date.now() - days * DAY_MS;
   const byProj: Record<string, RecentEntry[]> = {};
   const add = (p: string, e: RecentEntry) => (byProj[p] ||= []).push(e);
-  const projects = projectFilter ? [projectFilter] : dirs(join(BANK, 'work'));
+  const projects = projectFilter ? [projectFilter] : dirs(join(bankDir(), 'work'));
   for (const p of projects) {
-    const logBase = join(BANK, 'work', p, 'log');
+    const logBase = join(bankDir(), 'work', p, 'log');
     const logFiles = [
       ...mds(logBase).map(f => ({ f, file: join(logBase, f), archived: false })),
       ...mds(join(logBase, 'archive')).map(f => ({ f, file: join(logBase, 'archive', f), archived: true })),

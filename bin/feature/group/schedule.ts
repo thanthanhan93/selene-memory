@@ -5,7 +5,7 @@ import { cfg } from '../../infra/config.ts';
 import { writeAtomic } from '../../infra/fs.ts';
 import { usageError } from '../../infra/help.ts';
 import { orcaCall } from '../../infra/orca.ts';
-import { CFG, HOME } from '../../infra/roots.ts';
+import { cfgDir, homeDir } from '../../infra/roots.ts';
 import { orcaBotsDir } from '../../entity/bot.ts';
 import { isRecord } from '../../infra/util.ts';
 
@@ -13,7 +13,7 @@ const SCHEDULE_USAGE = 'usage: bank group schedule --bot <name> [--time <HH:MM>]
 const TIME_RE = /^(?:[01]\d|2[0-3]):[0-5]\d$/;
 const DEFAULT_SCHEDULE_NAME = 'Morning learn (group memory)';
 const PROMPT_MARKERS = ['prompts/learn/cron.md', 'bank group learn'];
-const STATE_FILE = join(CFG, 'group-schedules.json');
+const stateFile = () => join(cfgDir(), 'group-schedules.json');
 
 type ScheduleArgs =
   | { ok: true; bot: string; time: string; timezone: string; model: string; agent: string; reportDir: string; dry: boolean; remove: boolean }
@@ -64,26 +64,27 @@ type ScheduleState = { version: number; schedules: Record<string, ScheduleEntry>
 type StateResult = { ok: true; state: ScheduleState } | { ok: false; error: string };
 
 function readState(): StateResult {
-  if (!existsSync(STATE_FILE)) return { ok: true, state: { version: 1, schedules: {} } };
+  const file = stateFile();
+  if (!existsSync(file)) return { ok: true, state: { version: 1, schedules: {} } };
   let raw;
   try {
-    raw = readFileSync(STATE_FILE, 'utf8');
+    raw = readFileSync(file, 'utf8');
   } catch (e) {
-    return { ok: false, error: `bank: group schedule: cannot read state file ${STATE_FILE}: ${e instanceof Error ? e.message : String(e)}` };
+    return { ok: false, error: `bank: group schedule: cannot read state file ${file}: ${e instanceof Error ? e.message : String(e)}` };
   }
   let parsed: unknown;
   try {
     parsed = JSON.parse(raw);
   } catch (e) {
-    return { ok: false, error: `bank: group schedule: invalid JSON in state file ${STATE_FILE}: ${e instanceof Error ? e.message : String(e)}` };
+    return { ok: false, error: `bank: group schedule: invalid JSON in state file ${file}: ${e instanceof Error ? e.message : String(e)}` };
   }
   if (!isRecord(parsed) || !isRecord(parsed.schedules)) {
-    return { ok: false, error: `bank: group schedule: invalid state file ${STATE_FILE}` };
+    return { ok: false, error: `bank: group schedule: invalid state file ${file}` };
   }
   const schedules: Record<string, ScheduleEntry> = {};
   for (const [key, value] of Object.entries(parsed.schedules)) {
     if (!isRecord(value) || typeof value.id !== 'string' || typeof value.bot !== 'string' || typeof value.botId !== 'string') {
-      return { ok: false, error: `bank: group schedule: invalid state file ${STATE_FILE}` };
+      return { ok: false, error: `bank: group schedule: invalid state file ${file}` };
     }
     schedules[key] = { id: value.id, bot: value.bot, botId: value.botId };
   }
@@ -94,7 +95,7 @@ function resolveReportDir(bot: { id?: string; name: string }): { ok: true; repor
   if (!bot.id) {
     return { ok: false, error: `bank: group schedule: bot ${bot.name} has no id; pass --report-dir` };
   }
-  const botsRoot = orcaBotsDir(HOME);
+  const botsRoot = orcaBotsDir(homeDir());
   const matches: string[] = [];
   if (existsSync(botsRoot)) {
     for (const entry of readdirSync(botsRoot, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name))) {
@@ -121,7 +122,7 @@ function resolveReportDir(bot: { id?: string; name: string }): { ok: true; repor
 }
 
 function writeState(state: ScheduleState) {
-  writeAtomic(STATE_FILE, `${JSON.stringify(state, null, 2)}\n`);
+  writeAtomic(stateFile(), `${JSON.stringify(state, null, 2)}\n`);
 }
 
 function escapeDoubleQuoted(s: string): string {
@@ -129,8 +130,9 @@ function escapeDoubleQuoted(s: string): string {
 }
 
 function buildPrecheck(reportDir: string): string {
-  const pathPart = reportDir.startsWith(`${HOME}/`)
-    ? `$HOME/${escapeDoubleQuoted(reportDir.slice(HOME.length + 1))}`
+  const home = homeDir();
+  const pathPart = reportDir.startsWith(`${home}/`)
+    ? `$HOME/${escapeDoubleQuoted(reportDir.slice(home.length + 1))}`
     : escapeDoubleQuoted(reportDir);
   return `test ! -e "${pathPart}/$(date +%F).md"`;
 }

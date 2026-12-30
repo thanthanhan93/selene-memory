@@ -3,7 +3,7 @@ import { existsSync } from 'node:fs';
 import { readGuards } from '../../entity/guard.ts';
 import { readSignals } from '../../entity/guard-signal.ts';
 import { tally } from '../../entity/guard-view.ts';
-import { BANK, NO_BANK, ROOT } from '../../infra/roots.ts';
+import { bankDir, noBankMsg, ROOT } from '../../infra/roots.ts';
 import { clip } from '../../infra/fs.ts';
 import { one } from '../../infra/util.ts';
 import { usageError } from '../../infra/help.ts';
@@ -52,9 +52,9 @@ export async function main(args: string[], ctx: { bank?: string; root?: string }
     else if (args[i] === '--scope' && i + 1 < args.length && !args[i + 1].startsWith('--')) scope = args[++i];
     else { console.error(usageError('guard', USAGE)); return 2; }
   }
-  const bank = ctx.bank ?? BANK;
+  const bank = ctx.bank ?? bankDir();
   const root = ctx.root ?? ROOT;
-  if (!existsSync(bank)) { console.error(NO_BANK); return 2; }
+  if (!existsSync(bank)) { console.error(noBankMsg()); return 2; }
   const guards = readGuards(root).filter(g => !scope || g.scope === scope);
   let recs: Signals = [];
   try { recs = readSignals(bank); } catch (e) { const err = e as NodeJS.ErrnoException; console.error(`bank: guard list: signals unreadable (${err.code ?? err.message})`); }

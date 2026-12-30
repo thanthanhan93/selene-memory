@@ -1,6 +1,6 @@
 // Backlog sync: closes backlog items whose landing PR has merged and refreshes the sync cache.
 import { existsSync } from 'node:fs';
-import { BANK } from '../../infra/roots.ts';
+import { bankDir } from '../../infra/roots.ts';
 import { today } from '../../infra/time.ts';
 import { prsByHead, defaultBranch, prCi } from '../../infra/gh.ts';
 import { parse, setFm } from '../../infra/frontmatter.ts';
@@ -11,7 +11,7 @@ import { readSyncCache, writeSyncCache, syncKey } from '../../entity/cache.ts';
 export function syncBacklog(proj: string) {
   const moved: Array<{ id: string; pr: number; date: string; branch: string; openTodos: number }> = [];
   const lines: string[] = [];
-  const cache: Record<string, Record<string, unknown>> = readSyncCache(BANK);
+  const cache: Record<string, Record<string, unknown>> = readSyncCache(bankDir());
   const now = new Date().toISOString();
   for (const item of items(proj, { states: false })) {
     const id = item.id, key = syncKey(proj, id);
@@ -67,7 +67,7 @@ export function syncBacklog(proj: string) {
         : { pr: null, prState: null, base: res.prs[0]?.baseRefName || '', at: now, ghOk: true };
     } catch (e) { console.error(`bank: backlog sync: ${id}: ${(e as Error).message}`); }
   }
-  try { writeSyncCache(BANK, cache); } catch (e) { console.error(`bank: backlog sync: cache: ${(e as Error).message}`); }
+  try { writeSyncCache(bankDir(), cache); } catch (e) { console.error(`bank: backlog sync: cache: ${(e as Error).message}`); }
   const isDone = doneChecker(proj);
   const waitTarget = (waitsOn: string): string | null => {
     if (!waitsOn) return null;

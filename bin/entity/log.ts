@@ -3,7 +3,7 @@ import { readFileSync, writeFileSync, existsSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { FM_RE, parse, setFm } from '../infra/frontmatter.ts';
-import { HOME } from '../infra/roots.ts';
+import { homeDir } from '../infra/roots.ts';
 
 const LOG_NAME_HEAD = String.raw`\d{4}-\d\d-\d\d-\d{4}-`;
 export const LOG_NAME_HEAD_RE = new RegExp('^' + LOG_NAME_HEAD);
@@ -73,8 +73,8 @@ function resolveFileUrl(target: string): string {
 }
 
 function expandHome(p: string): string {
-  if (p === '~') return HOME;
-  if (p.startsWith('~/')) return join(HOME, p.slice(2));
+  if (p === '~') return homeDir();
+  if (p.startsWith('~/')) return join(homeDir(), p.slice(2));
   return p;
 }
 

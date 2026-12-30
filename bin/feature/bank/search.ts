@@ -8,7 +8,7 @@ import { knowledgeFiles, isInvalid, stripInvalidFacts } from '../../entity/note.
 import { searchSources } from '../../entity/layers.ts';
 export { knowledgeFiles };
 import { cacheRoot, dbPath, initCacheDir } from '../../entity/cache.ts';
-import { BANK, NO_BANK } from '../../infra/roots.ts';
+import { bankDir, noBankMsg } from '../../infra/roots.ts';
 import { cfg } from '../../infra/config.ts';
 import { usageError } from '../../infra/help.ts';
 import { isRecord } from '../../infra/util.ts';
@@ -298,11 +298,11 @@ export async function searchMain([sub, ...rest]: string[]): Promise<number> {
   if (ki >= 0) { const v = a[ki + 1]; if (/^\d+$/.test(v ?? '') && +v >= 1) k = +v; else console.error(`bank: search: --k needs an integer >= 1 (got ${v ?? 'nothing'}); using ${defaultK}`); }
   const q = a.filter((x, i) => !x.startsWith('--') && !(ki >= 0 && i === ki + 1)).join(' ');
   const mode = a.includes('--fts-only') ? 'fts' : a.includes('--sem-only') ? 'sem' : 'hybrid';
-  if (!existsSync(BANK)) { console.error(NO_BANK); return 2; }
+  if (!existsSync(bankDir())) { console.error(noBankMsg()); return 2; }
   try {
-    if (a.includes('--index')) { const r = await indexAll(BANK); console.log(`indexed ${r.notes} notes, ${r.chunks} chunks embedded`); return 0; }
+    if (a.includes('--index')) { const r = await indexAll(bankDir()); console.log(`indexed ${r.notes} notes, ${r.chunks} chunks embedded`); return 0; }
     if (!hasTerms(q)) { console.error(usageError('search', 'usage: bank search <terms...> [--k N] [--fts-only|--sem-only] [--json] | bank search --index')); return 2; }
-    const r = await searchFull(BANK, q, { k, mode });
+    const r = await searchFull(bankDir(), q, { k, mode });
     if (a.includes('--json')) console.log(JSON.stringify({ mode: r.mode, status: r.status, results: r.hits }));
     else console.log(formatPlain(r));
   } catch (e) { const err = e as Error; console.error(`bank: search: ${err.message}`); return 2; }

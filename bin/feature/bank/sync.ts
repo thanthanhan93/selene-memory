@@ -3,7 +3,7 @@ import { readFileSync, existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { execFile as execFileCb } from 'node:child_process';
 import { promisify } from 'node:util';
-import { BANK } from '../../infra/roots.ts';
+import { bankDir } from '../../infra/roots.ts';
 import { cfg } from '../../infra/config.ts';
 import { project, gitLongMs } from '../../infra/git.ts';
 import { initCacheDir } from '../../entity/cache.ts';
@@ -17,12 +17,12 @@ import { usageError } from '../../infra/help.ts';
 import { isRecord } from '../../infra/util.ts';
 
 const secretIn = (text: string) => secretHits(text)[0]?.name;
-export const secretOf = (rel: string) => { try { return secretIn(readFileSync(join(BANK, rel), 'utf8')); } catch {} };
+export const secretOf = (rel: string) => { try { return secretIn(readFileSync(join(bankDir(), rel), 'utf8')); } catch {} };
 const firstLine = (r: { stdout: string; stderr: string }) => (r.stderr || r.stdout || '').split(/\r?\n/).map(s => s.trim()).filter(Boolean)[0] || 'failed';
 const GIT_ENV = { ...process.env, GIT_TERMINAL_PROMPT: '0', LC_ALL: 'C' };
 const runGit = async (args: string[], timeout = gitLongMs()): Promise<{ status: number; stdout: string; stderr: string; error?: Error }> => {
   try {
-    const { stdout, stderr } = await promisify(execFileCb)('git', args, { cwd: BANK, env: GIT_ENV, encoding: 'utf8', timeout, maxBuffer: cfg('sync.git_max_buffer_bytes') });
+    const { stdout, stderr } = await promisify(execFileCb)('git', args, { cwd: bankDir(), env: GIT_ENV, encoding: 'utf8', timeout, maxBuffer: cfg('sync.git_max_buffer_bytes') });
     return { status: 0, stdout, stderr };
   } catch (e) { const err = (e as NodeJS.ErrnoException & { stdout?: string, stderr?: string }); return { status: typeof err.code === 'number' ? err.code : 1, stdout: err.stdout || '', stderr: err.stderr || err.message }; }
 };
@@ -49,7 +49,7 @@ const NET_BUF_CAP = 1 << 20;
  */
 const runGitNet = (args: string[], step: string): Promise<{ status: number; stdout: string; stderr: string; timedOut: boolean; error?: Error }> => new Promise(resolve => {
   const limit = gitNetworkMs();
-  const child = spawnDetached('git', args, { cwd: BANK, env: GIT_ENV, stdio: ['ignore', 'pipe', 'pipe'] });
+  const child = spawnDetached('git', args, { cwd: bankDir(), env: GIT_ENV, stdio: ['ignore', 'pipe', 'pipe'] });
   let out = '', err = '', timedOut = false, settled = false;
   child.stdout?.on('data', d => { if (out.length < NET_BUF_CAP) out += d; });
   child.stderr?.on('data', d => { if (err.length < NET_BUF_CAP) err += d; });
@@ -64,7 +64,7 @@ const runGitNet = (args: string[], step: string): Promise<{ status: number; stdo
 
 export async function snapshotBank(msgFile = '') {
   const messages: Array<{ level: 'error' | 'warn', text: string }> = [];
-  if (!existsSync(BANK) || !isDir(BANK)) {
+  if (!existsSync(bankDir()) || !isDir(bankDir())) {
     messages.push({ level: 'error', text: 'bank sync: not a git repository' });
     return { code: 1, stop: true, committed: false, held: [], messages };
   }
@@ -88,7 +88,7 @@ export async function snapshotBank(msgFile = '') {
     return { code: 1, stop: true, committed: false, held: [], messages };
   }
 
-  if (clearStaleIndexLock(BANK)) messages.push({ level: 'warn', text: 'bank sync: removed stale .git/index.lock' });
+  if (clearStaleIndexLock(bankDir())) messages.push({ level: 'warn', text: 'bank sync: removed stale .git/index.lock' });
 
   {
     const unmerged = (await runGit(['diff', '--name-only', '--diff-filter=U'])).stdout.split(/\r?\n/).map(s => s.trim()).filter(Boolean);
@@ -143,14 +143,14 @@ async function runSyncSteps(msgFile: string): Promise<{ code: number; unpushed: 
 }
 
 export async function syncBank(msgFile = '') {
-  if (!existsSync(BANK) || !isDir(BANK)) return runSyncSteps(msgFile);
-  initCacheDir(BANK);
-  const token = await acquireBankSyncLockAsync(BANK);
+  if (!existsSync(bankDir()) || !isDir(bankDir())) return runSyncSteps(msgFile);
+  initCacheDir(bankDir());
+  const token = await acquireBankSyncLockAsync(bankDir());
   if (token === null) {
     console.error('bank sync: another sync is running, skipped');
     return { code: 0, unpushed: 'another sync is running' };
   }
-  try { return await runSyncSteps(msgFile); } finally { releaseBankSyncLock(BANK, token); }
+  try { return await runSyncSteps(msgFile); } finally { releaseBankSyncLock(bankDir(), token); }
 }
 
 async function pushBank() {

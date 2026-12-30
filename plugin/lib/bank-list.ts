@@ -1,6 +1,6 @@
 import { realpathSync, statSync } from 'node:fs';
 import { basename, join } from 'node:path';
-import { BANK, inRoot } from '../../bin/infra/roots.ts';
+import { bankDir, inRoot } from '../../bin/infra/roots.ts';
 import { filesDeep, load2, safePath } from '../../bin/infra/fs.ts';
 import { parse } from '../../bin/infra/frontmatter.ts';
 import { groupsRoot, mePath } from '../../bin/entity/group-memory.ts';
@@ -44,15 +44,15 @@ export function describePath(path: unknown): BankFile | null {
 
 export function listBankFiles(): ListedBankFile[] {
   const rels = [
-    ...(inRoot(BANK, mePath(BANK)) ? ['me.md'] : []),
-    ...filesDeep(groupsRoot(BANK), { soft: true, keep: f => DATA.test(f) }).map(f => `groups/${f}`),
-    ...knowledgeFiles(BANK).map(f => `knowledge/${f}`),
+    ...(inRoot(bankDir(), mePath(bankDir())) ? ['me.md'] : []),
+    ...filesDeep(groupsRoot(bankDir()), { soft: true, keep: f => DATA.test(f) }).map(f => `groups/${f}`),
+    ...knowledgeFiles(bankDir()).map(f => `knowledge/${f}`),
   ];
   return rels.flatMap(rel => {
     const d = describePath(rel);
     if (!d) return [];
     try {
-      const s = statSync(join(BANK, rel));
+      const s = statSync(join(bankDir(), rel));
       return [{ ...d, mtimeMs: s.mtimeMs, size: s.size }];
     } catch { return []; }
   });
@@ -61,13 +61,13 @@ export function listBankFiles(): ListedBankFile[] {
 export function locatePath(path: string): string | null {
   const top = path.split('/')[0];
   const me = top === 'me.md';
-  const root = me ? realpathSync(BANK) : realpathSync(top === 'groups' ? groupsRoot(BANK) : notesRoot(BANK));
+  const root = me ? realpathSync(bankDir()) : realpathSync(top === 'groups' ? groupsRoot(bankDir()) : notesRoot(bankDir()));
   const full = safePath(root, me ? 'me.md' : path.slice(top.length + 1));
-  return full && inRoot(root, full) && inRoot(BANK, full) ? full : null;
+  return full && inRoot(root, full) && inRoot(bankDir(), full) ? full : null;
 }
 
 export function readBankFile(path: string): { fm: Record<string, any>; body: string; text: string } {
-  const text = load2(join(BANK, path));
+  const text = load2(join(bankDir(), path));
   if (!path.endsWith('.md')) return { fm: {}, body: text, text };
   const { fm, body = '' } = parse(text);
   return { fm: fm ?? {}, body, text };
