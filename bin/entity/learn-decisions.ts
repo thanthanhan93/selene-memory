@@ -184,30 +184,63 @@ function matchLineIndex(lines: string[], needle: string) {
   return findLineIndex(lines, exact);
 }
 
+const foldLine = (s: unknown) => matchNeedle(s).replace(/\s+/g, ' ').toLowerCase();
+
 function editKey(op: unknown, entry: Record<string, any>, foldCase: boolean) {
   const target = String(entry.target ?? '');
   if (op === 'add') {
     const line = stripDash(entryText(entry));
     return `add\0${target}\0${foldCase ? line.replace(/\s+/g, ' ').toLowerCase() : line}`;
   }
-  if (op === 'edit') return `edit\0${target}\0${matchNeedle(entryBefore(entry))}\0${entryText(entry)}`;
-  if (op === 'delete') return `delete\0${target}\0${matchNeedle(deleteLineText(entry))}`;
+  if (op === 'edit') {
+    const before = matchNeedle(entryBefore(entry));
+    const after = entryText(entry);
+    return `edit\0${target}\0${foldCase ? foldLine(before) : before}\0${foldCase ? foldLine(after) : after}`;
+  }
+  if (op === 'delete') {
+    const line = matchNeedle(deleteLineText(entry));
+    return `delete\0${target}\0${foldCase ? foldLine(line) : line}`;
+  }
   return JSON.stringify([op, target, entryText(entry), entryBefore(entry)]);
 }
 
-export function proposalEdits(proposal: Record<string, any>, writer: 'deduped' | 'legacy' = 'deduped'): Array<Record<string, any>> {
-  const op = proposal?.op;
-  const targets: unknown[] = Array.isArray(proposal?.targets) ? proposal.targets : [];
-  const entries = targets.filter((e): e is Record<string, any> => Boolean(e) && typeof e === 'object' && !Array.isArray(e));
-  const everyEntryWritten = op !== 'add' && !isMeOnly(proposal);
-  if (everyEntryWritten || (writer === 'legacy' && op === 'edit')) return entries;
-  const foldCase = writer === 'deduped';
+function collapseKeys(op: unknown, entries: Array<Record<string, any>>, foldCase: boolean) {
   const byKey = new Map<string, Record<string, any>>();
   for (const entry of entries) {
     const key = editKey(op, entry, foldCase);
     if (!byKey.has(key)) byKey.set(key, entry);
   }
   return [...byKey.values()];
+}
+
+function collapseCaseVariants(op: unknown, entries: Array<Record<string, any>>) {
+  const firstExact = new Map<string, string>();
+  const kept: Array<Record<string, any>> = [];
+  for (const entry of entries) {
+    const folded = editKey(op, entry, true);
+    const exact = editKey(op, entry, false);
+    const retained = firstExact.get(folded);
+    if (retained === undefined) firstExact.set(folded, exact);
+    else if (retained !== exact) continue;
+    kept.push(entry);
+  }
+  return kept;
+}
+
+export type ProposalEditPlan = 'deduped' | 'base' | 'legacy';
+
+export function proposalEdits(proposal: Record<string, any>, writer: ProposalEditPlan = 'deduped'): Array<Record<string, any>> {
+  const op = proposal?.op;
+  const targets: unknown[] = Array.isArray(proposal?.targets) ? proposal.targets : [];
+  const entries = targets.filter((e): e is Record<string, any> => Boolean(e) && typeof e === 'object' && !Array.isArray(e));
+  if (writer === 'legacy') return entries;
+  const meOnly = isMeOnly(proposal);
+  if (writer === 'base') {
+    if (op !== 'add' && !meOnly) return entries;
+    return collapseKeys(op, entries, meOnly);
+  }
+  if (op === 'add' || meOnly) return collapseKeys(op, entries, true);
+  return collapseCaseVariants(op, entries);
 }
 
 function applyOp(op: string, entry: Record<string, any>, content: string, info: { target: string; kind: string }): { content: string; changed: boolean; alreadyApplied: boolean } {
@@ -453,12 +486,18 @@ function linesWrittenByAccept(bank: string, fullPath: string, line: string, trai
   return written > 0 ? written : Infinity;
 }
 
+function revertWriter(proposal: Record<string, any>): ProposalEditPlan {
+  if (proposal.writtenCaseFold === true) return 'deduped';
+  if (proposal.writtenDeduped === true) return 'base';
+  return 'legacy';
+}
+
 function planTargetWrites(day: string, proposal: Record<string, any>, mode: 'apply' | 'revert', bank: string) {
   const rawTargets = proposal?.targets ?? [];
   if (!Array.isArray(rawTargets) || rawTargets.some((entry: unknown) => !entry || typeof entry !== 'object' || Array.isArray(entry))) {
     throw new Error('invalid proposal target');
   }
-  const targets = proposalEdits(proposal, mode === 'revert' && !proposal.writtenDeduped ? 'legacy' : 'deduped');
+  const targets = proposalEdits(proposal, mode === 'revert' ? revertWriter(proposal) : 'deduped');
   const validated = targets.map((entry: Record<string, any>) => {
     const info = validateWriteTarget(entry?.target, bank);
     assertNoSecrets(entry?.text ?? '', `${entry.target} (text)`);
@@ -566,6 +605,7 @@ function applySingleLocked(day: string, proposal: Record<string, any>, status: s
       writeAndCommitDecision(day, proposal, bank, () => planTargetWrites(day, proposal, 'apply', bank), caseWrites);
       proposal.decision = nextDecision;
       proposal.writtenDeduped = true;
+      proposal.writtenCaseFold = true;
       return { number: proposal.number, ok: true, status };
     }
 
