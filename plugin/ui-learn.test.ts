@@ -2822,49 +2822,6 @@ test('card shows each distinct owner message once from real merged sources', asy
   assert.equal(dupHtml.split(wordsA).length - 1, 1);
 });
 
-test('evidence-only proposal with one target shows every distinct owner message once', async () => {
-  const { B } = loadReader();
-  await B.ready;
-  const day = '2026-12-25';
-  const bankDir = tmp('hoc-m1-evidence-');
-  const wordsA = 'First evidence line';
-  const wordsB = 'Second evidence line';
-  const evA = storeEvidence(bankDir, 'claude:s1:e1', { msg: wordsA, before: '' });
-  const evB = storeEvidence(bankDir, 'claude:s2:e2', { msg: wordsB, before: '' });
-  recordProposalsWithRefs(day, [{
-    op: 'add',
-    targets: [{ group: 'alpha', target: 'me.md', before: '', text: '- Use the API', ownerWords: '', agentReply: '' }],
-    evidenceIds: [evA, evB],
-  }], { bank: bankDir });
-  const data = learnDay({ day }, { bank: bankDir });
-  assert.equal(data.lines.length, 1);
-  const html = B.learnDayHtml(data, { expanded: new Set(), busy: false });
-  assert.equal(html.split(wordsA).length - 1, 1);
-  assert.equal(html.split(wordsB).length - 1, 1);
-});
-
-test('evidence-only card does not repeat a quote one target already carries', async () => {
-  const { B } = loadReader();
-  await B.ready;
-  const day = '2026-12-25';
-  const bankDir = tmp('hoc-evidence-quoted-');
-  const wordsA = 'First quote';
-  const wordsB = 'Second quote';
-  const evA = storeEvidence(bankDir, 'claude:s1:e1', { msg: wordsA, before: '' });
-  const evB = storeEvidence(bankDir, 'claude:s2:e2', { msg: wordsB, before: '' });
-  recordProposalsWithRefs(day, [{
-    op: 'add',
-    targets: [
-      { group: 'alpha', target: 'me.md', text: '- Use the API', ownerWords: wordsA },
-      { group: 'beta', target: 'me.md', text: '- Use the API' },
-    ],
-    evidenceIds: [evA, evB],
-  }], { bank: bankDir });
-  const html = B.learnDayHtml(learnDay({ day }, { bank: bankDir }), { expanded: new Set(), busy: false });
-  assert.equal(html.split(wordsA).length - 1, 1);
-  assert.equal(html.split(wordsB).length - 1, 1);
-});
-
 test('card shows every evidence quote once whichever targets and sources carry one', async () => {
   const { B } = loadReader();
   await B.ready;
@@ -2875,13 +2832,17 @@ test('card shows every evidence quote once whichever targets and sources carry o
     { targets: [quoted] },
     { targets: [{ ...quoted, agentReply: 'Reply' }] },
     { targets: [quoted, { ...quoted, group: 'beta', ownerWords: quotes[1] }] },
+    { targets: [quoted, { ...quoted, group: 'beta', ownerWords: '' }] },
+    { targets: [{ ...quoted, ownerWords: '' }] },
     { targets: [{ ...quoted, ownerWords: '' }], sources: [{ sourceId: 'inbox:1', ownerWords: quotes[0] }] },
   ];
   for (const item of cases) {
     const bankDir = tmp('hoc-quotes-');
     const evidenceIds = quotes.map((msg, i) => storeEvidence(bankDir, `claude:s${i}:e${i}`, { msg, before: '' }));
     recordProposalsWithRefs(day, [{ op: 'add', ...item, evidenceIds }], { bank: bankDir });
-    const html = B.learnDayHtml(learnDay({ day }, { bank: bankDir }), { expanded: new Set(), busy: false });
+    const data = learnDay({ day }, { bank: bankDir });
+    assert.equal(data.lines.length, 1);
+    const html = B.learnDayHtml(data, { expanded: new Set(), busy: false });
     assert.deepEqual(quotes.map(q => html.split(q).length - 1), [1, 1, 1]);
     assert.equal(learnFile({ target: 'me.md', q: 'third quote' }, { bank: bankDir }).total, 1);
   }

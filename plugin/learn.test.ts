@@ -1006,12 +1006,17 @@ test('case-variant delete removes the spelling the file has and undo restores th
     { op: 'delete', group: 'alpha', target, before: '- old', text: '' },
     { op: 'delete', group: 'beta', target, before: '- Old', text: '' },
   ]), { bank });
+  const stored = readDayProposals(day, { bank });
+  assert.equal(stored.length, 2);
+  assert.deepEqual(stored.map(p => p.targets.length), [2, 2]);
+  const f = start();
+  const waitingCard = await f.handlers.learnDay({ day });
+  assert.deepEqual(waitingCard.lines.map((l: LearnLine) => [l.targets.length, l.edits?.length]), [[2, 1], [2, 1]]);
   const read = () => [guide, 'me.md'].map(path => readFileSync(join(bank, path), 'utf8'));
   const before = read();
 
   assert.equal(applyDecisionsBatch(day, { numbers: [1, 2], status: 'accepted' }, { bank }).ok, true);
   assert.deepEqual(read(), ['# Alpha\n- Keep\n', '# Me\n\n## Newly learned\n- Keep\n']);
-  const f = start();
   const card = await f.handlers.learnDay({ day });
   assert.deepEqual(card.lines.map((l: LearnLine) => l.edits?.map(e => [e.before, e.text])), [[['- Old', '']], [['- Old', '']]]);
 
@@ -1028,10 +1033,14 @@ test('case-variant edit replaces the spelling the file has with the first new te
     { op: 'edit', group: 'alpha', target, before: '- old line', text: '- Use API' },
     { op: 'edit', group: 'beta', target, before: '- Old line', text: '- Use api' },
   ]), { bank });
+  const stored = readDayProposals(day, { bank });
+  assert.equal(stored.length, 2);
+  assert.deepEqual(stored.map(p => p.targets.length), [2, 2]);
   const read = () => [guide, 'me.md'].map(path => readFileSync(join(bank, path), 'utf8'));
   const before = read();
 
   const accepted = applyDecisionsBatch(day, { numbers: [1, 2], status: 'accepted' }, { bank });
+  assert.equal(accepted.ok, true);
   assert.deepEqual(accepted.results.map((r: { message?: string }) => r.message), [undefined, undefined]);
   assert.deepEqual(read(), ['# Alpha\n- Use API\n', '# Me\n- Use API\n']);
 
@@ -1371,20 +1380,6 @@ test('group-scoped case-distinct adds are written once with the first spelling a
   assert.equal(readFileSync(join(bank, 'groups/alpha/guide.md'), 'utf8'), '# Alpha\n');
 });
 
-test('accepting a merged case-only edit pair writes once instead of failing line not found', () => {
-  put('groups/alpha/guide.md', '# Alpha\n- Old line\n');
-  recordProposalsWithRefs('2026-05-17', [
-    { op: 'edit', group: 'alpha', target: 'groups/alpha/guide.md', before: '- Old line', text: '- Use API' },
-    { op: 'edit', group: 'beta', target: 'groups/alpha/guide.md', before: '- Old line', text: '- Use api' },
-  ], { bank });
-  const stored = readDayProposals('2026-05-17', { bank });
-  assert.equal(stored.length, 1);
-  assert.equal(stored[0].targets.length, 2);
-  const res = applyDecisionsBatch('2026-05-17', { numbers: [1], status: 'accepted' }, { bank });
-  assert.equal(res.ok, true);
-  assert.equal(readFileSync(join(bank, 'groups/alpha/guide.md'), 'utf8'), '# Alpha\n- Use API\n');
-});
-
 test('bullet and plain variants of one edit are one edit on the card and the writer', async () => {
   const day = '2026-05-22';
   const guide = 'groups/alpha/guide.md';
@@ -1411,22 +1406,6 @@ test('bullet and plain variants of one edit are one edit on the card and the wri
 
   assert.equal(applyDecisionsBatch(day, { numbers: [1, 2, 3], status: 'rejected' }, { bank }).ok, true);
   assert.deepEqual(read(), start0);
-});
-
-test('case-only delete variants share one edit on the card and the writer', async () => {
-  put('groups/alpha/guide.md', '# Alpha\n- Drop API\n- Keep\n');
-  recordProposalsWithRefs('2026-05-18', [
-    { op: 'delete', group: 'alpha', target: 'groups/alpha/guide.md', text: '- Drop API' },
-    { op: 'delete', group: 'beta', target: 'groups/alpha/guide.md', text: '- Drop api' },
-  ], { bank });
-  const stored = readDayProposals('2026-05-18', { bank });
-  assert.equal(stored[0].targets.length, 2);
-  const f = start();
-  const day = await f.handlers.learnDay({ day: '2026-05-18' });
-  assert.equal(day.lines[0].edits.length, 1);
-  const res = applyDecisionsBatch('2026-05-18', { numbers: [1], status: 'accepted' }, { bank });
-  assert.equal(res.ok, true);
-  assert.equal(readFileSync(join(bank, 'groups/alpha/guide.md'), 'utf8'), '# Alpha\n- Keep\n');
 });
 
 test('undo of a legacy duplicate edit fails and changes nothing when one written line was edited by hand', () => {
