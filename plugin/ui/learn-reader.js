@@ -140,8 +140,12 @@
     if (Array.isArray(p.notChecked) && p.notChecked.length) {
       rows.push(`<dt>Chưa kiểm</dt><dd>${esc(p.notChecked.join(', '))}</dd>`);
     }
-    if (p.priorDecision && p.priorDecision.day && p.priorDecision.number) {
-      rows.push(`<dt>Quyết định cũ</dt><dd class="num">${esc(p.priorDecision.day)} #${esc(p.priorDecision.number)} (${esc(p.priorDecision.status || '')})</dd>`);
+    if (p.priorDecision) {
+      const pd = p.priorDecision;
+      const text = pd.day && pd.number
+        ? `${pd.day} #${pd.number} (${pd.status || ''})`
+        : [pd.status || '', dmy(String(pd.at || '').slice(0, 10)), pd.source || ''].filter(Boolean).join(' · ');
+      if (text) rows.push(`<dt>Quyết định cũ</dt><dd class="num">${esc(text)}</dd>`);
     }
     if (Array.isArray(p.evidenceIds) && p.evidenceIds.length) {
       rows.push(`<dt>Bằng chứng</dt><dd class="num">${esc(p.evidenceIds.join(', '))}</dd>`);

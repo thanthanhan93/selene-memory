@@ -418,6 +418,7 @@ export interface LearnPriorDecision {
   status?: string;
   at?: string;
   reason?: string;
+  source?: string;
 }
 
 export interface LearnLine {
