@@ -43,7 +43,7 @@ export const gitProcessIn = (dir: string): boolean | null => process.platform ==
 /** Runs git and reports failure instead of swallowing it; same arguments and options as git(). */
 export const gitChecked = (...a: unknown[]) => {
   const o = typeof a.at(-1) === 'object' && a.at(-1) !== null && !Array.isArray(a.at(-1)) ? a.pop() as { cwd?: string; long?: boolean } : {};
-  try { return { ok: true, out: execFileSync('git', a as string[], { cwd: o.cwd || process.cwd(), encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], timeout: o.long ? gitLongMs() : gitMs(), maxBuffer: 1 << 26 }).trim() }; } catch { return { ok: false, out: '' }; }
+  try { return { ok: true, out: execFileSync('git', a as string[], { cwd: o.cwd || process.cwd(), encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], timeout: o.long ? gitLongMs() : gitMs(), maxBuffer: cfg('sync.git_max_buffer_bytes') }).trim() }; } catch { return { ok: false, out: '' }; }
 };
 export const git = (...a: unknown[]) => gitChecked(...a).out;
 export const branch = (cwd?: string) => { const b = git('symbolic-ref', '--short', '-q', 'HEAD', { cwd }); return b && !b.split('/').includes('..') ? b : ''; };
