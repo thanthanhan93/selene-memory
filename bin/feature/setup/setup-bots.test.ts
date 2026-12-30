@@ -1,7 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync, linkSync, lstatSync, mkdirSync, readFileSync, readlinkSync, readdirSync, symlinkSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { createHash } from 'node:crypto';
+import { chmodSync, existsSync, linkSync, lstatSync, mkdirSync, readFileSync, readlinkSync, readdirSync, symlinkSync, writeFileSync } from 'node:fs';
+import { join, resolve } from 'node:path';
 import { snapshotTree } from '../../testkit.ts';
 import { bodyOf } from '../../infra/frontmatter.ts';
 import { BOT_SOUL_GENERATED_LINE } from '../../entity/bot.ts';
@@ -259,4 +260,126 @@ test('bank setup updates an unchanged SOUL.md after config/template changes and 
   assert.equal(second.status, 0, second.stdout + second.stderr);
   assert.match(second.stdout, /^updated ~\/\.orca\/bots\/tracked\/SOUL\.md$/m);
   assert.equal(readFileSync(join(tracked, 'SOUL.md'), 'utf8'), expectedSoul({ name: 'tracked', repos: ['/repos/one'], preset: 'fast' }));
+});
+
+const START_LEAD_SRC = join(ROOT_DIR, 'prompts', 'bots', 'skills', 'start-lead');
+const sha256 = (data: Buffer | string) => createHash('sha256').update(data).digest('hex');
+
+test('bank setup copies start-lead skill, preserves executable mode, updates tracked stale file, and reruns ok', () => {
+  const home = prepareHome();
+  const bot = seedBot(home, 'demo', { repos: ['/repos/one'], preset: 'cheap' });
+  const env = setupEnv(home);
+
+  const first = run(env, 'setup');
+  assert.equal(first.status, 0, first.stdout + first.stderr);
+  const skillDir = join(bot, 'skills', 'start-lead');
+  assert.match(first.stdout, /^created ~\/\.orca\/bots\/demo\/skills\/start-lead\/SKILL\.md$/m);
+  assert.match(first.stdout, /^created ~\/\.orca\/bots\/demo\/skills\/start-lead\/start-lead\.sh$/m);
+  assert.deepEqual(readFileSync(join(skillDir, 'SKILL.md')), readFileSync(join(START_LEAD_SRC, 'SKILL.md')));
+  assert.deepEqual(readFileSync(join(skillDir, 'start-lead.sh')), readFileSync(join(START_LEAD_SRC, 'start-lead.sh')));
+  assert.equal(lstatSync(join(skillDir, 'start-lead.sh')).mode & 0o777, 0o755);
+
+  const before = snapshotTree(home);
+  const second = run(env, 'setup');
+  assert.equal(second.status, 0, second.stdout + second.stderr);
+  assert.match(second.stdout, /^ok ~\/\.orca\/bots\/demo\/skills\/start-lead\/SKILL\.md$/m);
+  assert.match(second.stdout, /^ok ~\/\.orca\/bots\/demo\/skills\/start-lead\/start-lead\.sh$/m);
+  assert.deepEqual(snapshotTree(home), before);
+
+  const stateFile = join(home, '.config', 'luna-bank', 'bot-souls.json');
+  const hashes = JSON.parse(readFileSync(stateFile, 'utf8'));
+  const oldContent = '# old start-lead\n';
+  const scriptDest = join(skillDir, 'start-lead.sh');
+  writeFileSync(scriptDest, oldContent);
+  chmodSync(scriptDest, 0o644);
+  hashes[resolve(scriptDest)] = sha256(oldContent);
+  writeFileSync(stateFile, JSON.stringify(hashes, null, 2) + '\n');
+
+  const third = run(env, 'setup');
+  assert.equal(third.status, 0, third.stdout + third.stderr);
+  assert.match(third.stdout, /^updated ~\/\.orca\/bots\/demo\/skills\/start-lead\/start-lead\.sh$/m);
+  assert.deepEqual(readFileSync(scriptDest), readFileSync(join(START_LEAD_SRC, 'start-lead.sh')));
+  assert.equal(lstatSync(scriptDest).mode & 0o777, 0o755);
+});
+
+test('bank setup keeps hand-edited start-lead skill file and reports conflict', () => {
+  const home = prepareHome();
+  const bot = seedBot(home, 'edited', { repos: ['/repos/one'] });
+  const env = setupEnv(home);
+  assert.equal(run(env, 'setup').status, 0);
+
+  const skillFile = join(bot, 'skills', 'start-lead', 'SKILL.md');
+  const edited = readFileSync(skillFile, 'utf8') + '\nlocal tweak\n';
+  writeFileSync(skillFile, edited);
+
+  const r = run(env, 'setup');
+  assert.equal(r.status, 1, r.stdout + r.stderr);
+  assert.match(r.stdout, /^conflict ~\/\.orca\/bots\/edited\/skills\/start-lead\/SKILL\.md$/m);
+  assert.equal(readFileSync(skillFile, 'utf8'), edited);
+});
+
+test('bank setup --dry reports shared skill actions and writes no dirs or files', () => {
+  const home = prepareHome();
+  const bot = seedBot(home, 'drybot', { repos: ['/repos/one'] });
+  const before = snapshotTree(home);
+
+  const r = run(setupEnv(home), 'setup', '--dry');
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  assert.match(r.stdout, /^would create ~\/\.orca\/bots\/drybot\/skills\/start-lead\/SKILL\.md$/m);
+  assert.match(r.stdout, /^would create ~\/\.orca\/bots\/drybot\/skills\/start-lead\/start-lead\.sh$/m);
+  assert.equal(existsSync(join(bot, 'skills')), false);
+  assert.deepEqual(snapshotTree(home), before);
+});
+
+test('bank setup reports symlink, directory, and hardlink conflicts on shared skill paths', () => {
+  const home = prepareHome();
+  const linkedFile = seedBot(home, 'linked-file', { repos: ['/repos/one'] });
+  mkdirSync(join(linkedFile, 'skills', 'start-lead'), { recursive: true });
+  const target = join(tmp('skill-target-'), 'SKILL.md');
+  writeFileSync(target, 'target skill\n');
+  symlinkSync(target, join(linkedFile, 'skills', 'start-lead', 'SKILL.md'));
+
+  const hardFile = seedBot(home, 'hard-file', { repos: ['/repos/one'] });
+  mkdirSync(join(hardFile, 'skills', 'start-lead'), { recursive: true });
+  const shared = join(tmp('skill-hard-'), 'SKILL.md');
+  writeFileSync(shared, 'shared skill\n');
+  linkSync(shared, join(hardFile, 'skills', 'start-lead', 'SKILL.md'));
+
+  const dirAsFile = seedBot(home, 'dir-as-file', { repos: ['/repos/one'] });
+  mkdirSync(join(dirAsFile, 'skills', 'start-lead', 'SKILL.md'), { recursive: true });
+
+  const linkedDir = seedBot(home, 'linked-dir', { repos: ['/repos/one'] });
+  const extDir = tmp('skill-dir-target-');
+  mkdirSync(join(linkedDir, 'skills'), { recursive: true });
+  symlinkSync(extDir, join(linkedDir, 'skills', 'start-lead'));
+
+  const r = run(setupEnv(home), 'setup');
+  assert.equal(r.status, 1, r.stdout + r.stderr);
+  assert.match(r.stdout, /^conflict ~\/\.orca\/bots\/linked-file\/skills\/start-lead\/SKILL\.md$/m);
+  assert.match(r.stdout, /^conflict ~\/\.orca\/bots\/hard-file\/skills\/start-lead\/SKILL\.md$/m);
+  assert.match(r.stdout, /^conflict ~\/\.orca\/bots\/dir-as-file\/skills\/start-lead\/SKILL\.md$/m);
+  assert.match(r.stdout, /^conflict ~\/\.orca\/bots\/linked-dir\/skills\/start-lead$/m);
+  assert.equal(readlinkSync(join(linkedFile, 'skills', 'start-lead', 'SKILL.md')), target);
+  assert.equal(lstatSync(shared).nlink, 2);
+  assert.ok(lstatSync(join(dirAsFile, 'skills', 'start-lead', 'SKILL.md')).isDirectory());
+  assert.equal(readlinkSync(join(linkedDir, 'skills', 'start-lead')), extDir);
+});
+
+test('bank setup leaves other bot skills and unmanaged bots untouched', () => {
+  const home = prepareHome();
+  const managed = seedBot(home, 'managed', { repos: ['/repos/one'] });
+  const otherSkill = join(managed, 'skills', 'verify-pr', 'SKILL.md');
+  mkdirSync(join(managed, 'skills', 'verify-pr'), { recursive: true });
+  writeFileSync(otherSkill, '# custom verify-pr\n');
+
+  const plain = seedBot(home, 'plain');
+  mkdirSync(join(plain, 'skills', 'start-lead'), { recursive: true });
+  const plainSkill = join(plain, 'skills', 'start-lead', 'SKILL.md');
+  writeFileSync(plainSkill, '# hand maintained\n');
+
+  const r = run(setupEnv(home), 'setup');
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  assert.equal(readFileSync(otherSkill, 'utf8'), '# custom verify-pr\n');
+  assert.equal(readFileSync(plainSkill, 'utf8'), '# hand maintained\n');
+  assert.ok(existsSync(join(managed, 'skills', 'start-lead', 'start-lead.sh')));
 });

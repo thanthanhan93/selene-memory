@@ -19,7 +19,7 @@ Read this standard before changing a pstack extension, its installation, or an o
 - When a new instruction replaces old behavior, remove or replace the competing instruction.
 - When two systems track the same work, name the authoritative state and the rule for resolving differences.
 - Keep the reason for a structural choice in an ADR, not in the extension prompt.
-- Put a step one command role runs (lead) in its `prompts/commands/<role>/SKILL.md`; bot launch and quota mechanics live in `prompts/bots/bot.md`.
+- Put a step one command role runs (lead) in its `prompts/commands/<role>/SKILL.md`; bot launch and quota mechanics live in `prompts/bots/bot.md` and the shared `start-lead` skill (`prompts/bots/skills/start-lead/`).
 - Extend only a playbook a bank session runs; leave a playbook a command replaces out of `extends:`.
 
 ## Verify behavior
