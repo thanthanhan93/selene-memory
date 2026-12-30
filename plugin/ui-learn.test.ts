@@ -3151,84 +3151,105 @@ test('reader updates Học > Theo file header proposal count on in-place filter,
   assert.equal(headerCount.textContent, '3 đề xuất');
 });
 
-test('global card lists its source group and renders the write once while group-scoped cards stay unchanged', async () => {
+test('global card lists source groups once first-seen, escapes names, and leaves group-scoped cards unchanged', async () => {
   const { B } = loadReader();
   await B.ready;
-  const globalTarget = { group: 'alpha', target: 'me.md', before: '', text: '- Global rule' };
-  const globalLine = makeGlobalLine(1, [globalTarget], { edits: [globalTarget] });
-  const scopedLine = makeScopedLine(2, 'groups/alpha/howto/deploy.md', 'alpha', '- Scoped rule');
-  const html = B.learnDayHtml(makeDay({ count: 2, waiting: 2, recommendedCount: 0, lines: [globalLine, scopedLine] }), { expanded: new Set(), busy: false });
+  const repeated = [
+    { group: 'beta', target: 'me.md', before: '', text: '- Same write' },
+    { group: 'alpha', target: 'me.md', before: '', text: '- Same write' },
+    { group: 'beta', target: 'me.md', before: '', text: '- Same write' },
+  ];
+  const escaped = [
+    { group: '<img src=x>', target: 'me.md', before: '', text: 'Y' },
+    { group: 'team_one', target: 'me.md', before: '', text: 'Y' },
+  ];
+  const colliding = [
+    { group: 'alpha-one', target: 'me.md', before: '', text: '- Shared' },
+    { group: 'alpha_one', target: 'me.md', before: '', text: '- Shared' },
+  ];
+  const lines = [
+    makeGlobalLine(1, repeated, { edits: [repeated[0]] }),
+    makeGlobalLine(2, escaped, { edits: [escaped[0]] }),
+    makeGlobalLine(3, colliding, { edits: [colliding[0]] }),
+    makeScopedLine(4, 'groups/alpha/howto/deploy.md', 'alpha', '- Scoped rule'),
+  ];
+  const html = B.learnDayHtml(makeDay({ count: 4, waiting: 4, recommendedCount: 0, lines }), { expanded: new Set(), busy: false });
 
-  assert.equal(countButtons(html, '<dt>Nhóm đề xuất</dt>'), 1);
-  const globalCard = cardSlice(html, '2026-12-25#1');
-  assert.ok(globalCard.includes('<dl class="kv"><dt>Nhóm đề xuất</dt><dd>Alpha</dd>'));
-  assert.equal(countButtons(globalCard, '<div class="tgt">'), 1);
-  assert.ok(globalCard.includes('<div class="dl a">+ - Global rule</div>'));
+  assert.equal(countButtons(html, '<dt>Nhóm đề xuất</dt>'), 3);
+  assert.ok(html.includes('<dt>Nhóm đề xuất</dt><dd>Beta, Alpha</dd>'));
+  assert.ok(html.includes('<dt>Nhóm đề xuất</dt><dd>&lt;img src=x&gt;, Team one</dd>'));
+  assert.equal(html.includes('<img'), false);
+  assert.ok(html.includes('<dt>Nhóm đề xuất</dt><dd>alpha-one, alpha_one</dd>'));
 
-  const scopedCard = cardSlice(html, '2026-12-25#2', '2026-12-25#1');
+  const repeatedCard = cardSlice(html, '2026-12-25#1', '2026-12-25#2');
+  assert.ok(repeatedCard.includes('<dl class="kv"><dt>Nhóm đề xuất</dt><dd>Beta, Alpha</dd>'));
+  assert.equal(countButtons(repeatedCard, '<div class="tgt">'), 1);
+  assert.equal(repeatedCard.split('<div class="dl a">+ - Same write</div>').length - 1, 1);
+
+  const escapedCard = cardSlice(html, '2026-12-25#2', '2026-12-25#3');
+  assert.equal(countButtons(escapedCard, '<div class="tgt">'), 1);
+  assert.equal(escapedCard.split('<div class="dl a">+ Y</div>').length - 1, 1);
+
+  const collidingCard = cardSlice(html, '2026-12-25#3');
+  assert.equal(countButtons(collidingCard, '<div class="tgt">'), 1);
+  assert.equal(collidingCard.split('<div class="dl a">+ - Shared</div>').length - 1, 1);
+
+  const scopedCard = cardSlice(html, '2026-12-25#4', '2026-12-25#1');
   assert.equal(scopedCard.includes('Nhóm đề xuất'), false);
   assert.equal(countButtons(scopedCard, '<div class="tgt">'), 1);
   assert.ok(scopedCard.includes('<dt>Ghi vào</dt><dd><div class="tgt"><button class="ref num" data-f="groups/alpha/howto/deploy.md">groups/alpha/howto/deploy.md</button><div class="dif"><div class="dl a">+ - Scoped rule</div></div></div></dd>'));
 });
 
-test('global card lists each contributing group once in first-seen order and renders one deduped edit', async () => {
+test('global card renders deduped write previews while keeping distinct edits, deletes and evidence rows', async () => {
   const { B } = loadReader();
   await B.ready;
-  const targets = [
-    { group: 'beta', target: 'me.md', before: '', text: '- Same write' },
-    { group: 'alpha', target: 'me.md', before: '', text: '- Same write' },
-    { group: 'beta', target: 'me.md', before: '', text: '- Same write' },
+  const leadingDash = [
+    { group: 'alpha', target: 'me.md', before: '', text: '- Same rule' },
+    { group: 'beta', target: 'me.md', before: '', text: 'Same rule' },
+    { group: 'gamma', target: 'me.md', before: '', text: '- Other rule' },
   ];
-  const line = makeGlobalLine(1, targets, { edits: [targets[0]] });
-  const html = B.learnDayHtml(makeDay({ count: 1, waiting: 1, recommendedCount: 0, lines: [line] }), { expanded: new Set(), busy: false });
-
-  assert.equal(countButtons(html, '<dt>Nhóm đề xuất</dt>'), 1);
-  assert.ok(html.includes('<dt>Nhóm đề xuất</dt><dd>Beta, Alpha</dd>'));
-  assert.equal(countButtons(html, '<div class="tgt">'), 1);
-  assert.ok(html.includes('<div class="dl a">+ - Same write</div>'));
-});
-
-test('global card keeps distinct edits to me.md visible and keeps evidence rows', async () => {
-  const { B } = loadReader();
-  await B.ready;
-  const targets = [
+  const distinct = [
     { group: 'alpha', target: 'me.md', before: '', text: '- First edit' },
     { group: 'beta', target: 'me.md', before: '', text: '- Second edit' },
     { group: 'alpha', target: 'me.md', before: '- Old line', text: '- First edit' },
   ];
-  const line = makeGlobalLine(1, targets, { edits: targets, evidenceIds: ['ev-1', 'ev-2'] });
-  const html = B.learnDayHtml(makeDay({ count: 1, waiting: 1, recommendedCount: 0, lines: [line] }), { expanded: new Set(), busy: false });
-
-  assert.ok(html.includes('<dt>Nhóm đề xuất</dt><dd>Alpha, Beta</dd>'));
-  assert.equal(countButtons(html, '<div class="tgt">'), 3);
-  assert.equal(html.split('<div class="dl a">+ - First edit</div>').length - 1, 2);
-  assert.ok(html.includes('<div class="dl d">- - Old line</div>'));
-  assert.ok(html.includes('<div class="dl a">+ - Second edit</div>'));
-  assert.ok(html.includes('<dt>Bằng chứng</dt><dd class="num">ev-1, ev-2</dd>'));
-});
-
-test('global card renders deduped edits from a stored proposal and escapes group names', async () => {
-  const { B } = loadReader();
-  await B.ready;
-  const storedTargets = [
-    { group: 'alpha', target: 'me.md', before: '', text: 'X' },
-    { group: 'beta', target: 'me.md', before: '', text: 'X' },
+  const deleteTarget = { group: 'alpha', target: 'me.md', before: 'unused', text: 'Rule' };
+  const repeatedDelete = [
+    { group: 'alpha', target: 'me.md', before: '', text: '- Same' },
+    { group: 'beta', target: 'me.md', before: '', text: '- Same' },
+    { group: 'gamma', target: 'me.md', before: '', text: '- Same' },
   ];
-  const stored = makeGlobalLine(1, storedTargets, { edits: [storedTargets[0]] });
-  const escapedTargets = [
-    { group: '<img src=x>', target: 'me.md', before: '', text: 'Y' },
-    { group: 'team_one', target: 'me.md', before: '', text: 'Y' },
+  const lines = [
+    makeGlobalLine(1, leadingDash, { edits: [leadingDash[0], leadingDash[2]] }),
+    makeGlobalLine(2, distinct, { edits: distinct, evidenceIds: ['ev-1', 'ev-2'] }),
+    makeGlobalLine(3, [deleteTarget], { op: 'delete', edits: [deleteTarget] }),
+    makeGlobalLine(4, repeatedDelete, { op: 'delete', edits: [repeatedDelete[0]] }),
   ];
-  const escaped = makeGlobalLine(2, escapedTargets, { edits: [escapedTargets[0]] });
-  const html = B.learnDayHtml(makeDay({ count: 2, waiting: 2, recommendedCount: 0, lines: [stored, escaped] }), { expanded: new Set(), busy: false });
+  const html = B.learnDayHtml(makeDay({ count: 4, waiting: 4, recommendedCount: 0, lines }), { expanded: new Set(), busy: false });
 
-  assert.equal(countButtons(html, '<dt>Nhóm đề xuất</dt>'), 2);
-  assert.ok(html.includes('<dt>Nhóm đề xuất</dt><dd>Alpha, Beta</dd>'));
-  assert.ok(html.includes('<dt>Nhóm đề xuất</dt><dd>&lt;img src=x&gt;, Team one</dd>'));
-  assert.equal(html.includes('<img'), false);
-  assert.equal(countButtons(html, '<div class="tgt">'), 2);
-  assert.equal(html.split('<div class="dl a">+ X</div>').length - 1, 1);
-  assert.equal(html.split('<div class="dl a">+ Y</div>').length - 1, 1);
+  const deduped = cardSlice(html, '2026-12-25#1', '2026-12-25#2');
+  assert.equal(countButtons(deduped, '<div class="tgt">'), 2);
+  assert.equal(deduped.split('<div class="dl a">+ - Same rule</div>').length - 1, 1);
+  assert.ok(deduped.includes('<div class="dl a">+ - Other rule</div>'));
+  assert.ok(deduped.includes('<dt>Nhóm đề xuất</dt><dd>Alpha, Beta, Gamma</dd>'));
+
+  const distinctCard = cardSlice(html, '2026-12-25#2', '2026-12-25#3');
+  assert.ok(distinctCard.includes('<dt>Nhóm đề xuất</dt><dd>Alpha, Beta</dd>'));
+  assert.equal(countButtons(distinctCard, '<div class="tgt">'), 3);
+  assert.equal(distinctCard.split('<div class="dl a">+ - First edit</div>').length - 1, 2);
+  assert.ok(distinctCard.includes('<div class="dl d">- - Old line</div>'));
+  assert.ok(distinctCard.includes('<div class="dl a">+ - Second edit</div>'));
+  assert.ok(distinctCard.includes('<dt>Bằng chứng</dt><dd class="num">ev-1, ev-2</dd>'));
+
+  const deleteCard = cardSlice(html, '2026-12-25#3', '2026-12-25#4');
+  assert.ok(deleteCard.includes('<div class="dl d">- unused</div>'));
+  assert.ok(deleteCard.includes('<div class="dl a">+ Rule</div>'));
+  assert.equal(deleteCard.includes('<div class="dl d">- - Rule</div>'), false);
+
+  const repeatedCard = cardSlice(html, '2026-12-25#4');
+  assert.equal(countButtons(repeatedCard, '<div class="tgt">'), 1);
+  assert.equal(repeatedCard.split('<div class="dl a">+ - Same</div>').length - 1, 1);
+  assert.ok(repeatedCard.includes('<dt>Nhóm đề xuất</dt><dd>Alpha, Beta, Gamma</dd>'));
 });
 
 test('decided rows and the file view show the Nhóm đề xuất row once and count distinct destination files', async () => {
@@ -3267,23 +3288,6 @@ test('decided rows and the file view show the Nhóm đề xuất row once and co
   assert.equal(countButtons(fileHtml, '<dt>Nhóm đề xuất</dt>'), 1);
   assert.equal(countButtons(fileHtml, '<div class="tgt">'), 1);
   assert.ok(fileHtml.includes('<span class="num soft">1 file</span>'));
-});
-
-test('global card renders deduped edits so a leading-dash pair shows once and distinct edits stay visible', async () => {
-  const { B } = loadReader();
-  await B.ready;
-  const targets = [
-    { group: 'alpha', target: 'me.md', before: '', text: '- Same rule' },
-    { group: 'beta', target: 'me.md', before: '', text: 'Same rule' },
-    { group: 'gamma', target: 'me.md', before: '', text: '- Other rule' },
-  ];
-  const line = makeGlobalLine(1, targets, { edits: [targets[0], targets[2]] });
-  const html = B.learnDayHtml(makeDay({ count: 1, waiting: 1, recommendedCount: 0, lines: [line] }), { expanded: new Set(), busy: false });
-
-  assert.equal(countButtons(html, '<div class="tgt">'), 2);
-  assert.equal(html.split('<div class="dl a">+ - Same rule</div>').length - 1, 1);
-  assert.ok(html.includes('<div class="dl a">+ - Other rule</div>'));
-  assert.ok(html.includes('<dt>Nhóm đề xuất</dt><dd>Alpha, Beta, Gamma</dd>'));
 });
 
 test('group-scoped card renders the deduplicated edits so the card matches what Nhận writes', async () => {
@@ -3326,72 +3330,43 @@ test('group-scoped card counts distinct destination files of the rendered edits'
   assert.ok(html.includes('<span class="num soft">1 file</span>'));
 });
 
-test('Nhóm đề xuất keeps colliding pretty group labels distinguishable by raw group id', async () => {
+test('accepted, rejected and missing-line cards show stored edits in Ghi vào', async () => {
   const { B } = loadReader();
   await B.ready;
-  const targets = [
-    { group: 'alpha-one', target: 'me.md', before: '', text: '- Shared' },
-    { group: 'alpha_one', target: 'me.md', before: '', text: '- Shared' },
-  ];
-  const line = makeGlobalLine(1, targets, { edits: [targets[0]] });
-  const html = B.learnDayHtml(makeDay({ count: 1, waiting: 1, recommendedCount: 0, lines: [line] }), { expanded: new Set(), busy: false });
-
-  assert.ok(html.includes('<dt>Nhóm đề xuất</dt><dd>alpha-one, alpha_one</dd>'));
-  assert.equal(countButtons(html, '<div class="tgt">'), 1);
-});
-
-test('global delete card renders stored before and text from the shared edits list', async () => {
-  const { B } = loadReader();
-  await B.ready;
-  const target = { group: 'alpha', target: 'me.md', before: 'unused', text: 'Rule' };
-  const line = makeGlobalLine(1, [target], { op: 'delete', edits: [target] });
-  const html = B.learnDayHtml(makeDay({ count: 1, waiting: 1, recommendedCount: 0, lines: [line] }), { expanded: new Set(), busy: false });
-
-  assert.ok(html.includes('<div class="dl d">- unused</div>'));
-  assert.ok(html.includes('<div class="dl a">+ Rule</div>'));
-  assert.equal(html.includes('<div class="dl d">- - Rule</div>'), false);
-});
-
-test('global card renders one deduped repeated delete from the shared edits list', async () => {
-  const { B } = loadReader();
-  await B.ready;
-  const targets = [
-    { group: 'alpha', target: 'me.md', before: '', text: '- Same' },
-    { group: 'beta', target: 'me.md', before: '', text: '- Same' },
-    { group: 'gamma', target: 'me.md', before: '', text: '- Same' },
-  ];
-  const line = makeGlobalLine(1, targets, { op: 'delete', edits: [targets[0]] });
-  const html = B.learnDayHtml(makeDay({ count: 1, waiting: 1, recommendedCount: 0, lines: [line] }), { expanded: new Set(), busy: false });
-
-  assert.equal(countButtons(html, '<div class="tgt">'), 1);
-  assert.equal(html.split('<div class="dl a">+ - Same</div>').length - 1, 1);
-  assert.ok(html.includes('<dt>Nhóm đề xuất</dt><dd>Alpha, Beta, Gamma</dd>'));
-});
-
-test('rejected add already present in the file still shows Ghi vào from stored edits', async () => {
-  const { B } = loadReader();
-  await B.ready;
-  const key = '2026-12-25#1';
-  const target = { group: 'alpha', target: 'me.md', before: '', text: '- Existing' };
-  const line = makeGlobalLine(1, [target], { decision: { status: 'rejected' }, edits: [target] });
-  const html = B.learnDayHtml(makeDay({ state: 'done', count: 1, waiting: 0, recommendedCount: 0, lines: [line] }), { expanded: new Set([key]), busy: false });
-
-  assert.ok(html.includes('<dt>Ghi vào</dt><dd><div class="tgt"><button class="ref num" data-f="me.md">me.md</button><div class="dif"><div class="dl a">+ - Existing</div></div></div></dd>'));
-});
-
-test('accepted global card shows duplicate writes once from the shared edits list', async () => {
-  const { B } = loadReader();
-  await B.ready;
-  const key = '2026-12-25#1';
-  const targets = [
+  const acceptedTargets = [
     { group: 'alpha', target: 'me.md', before: '', text: '- Shared' },
     { group: 'beta', target: 'me.md', before: '', text: '- Shared' },
   ];
-  const line = makeGlobalLine(1, targets, { decision: { status: 'accepted' }, edits: [targets[0]] });
-  const html = B.learnDayHtml(makeDay({ state: 'done', count: 1, waiting: 0, recommendedCount: 0, lines: [line] }), { expanded: new Set([key]), busy: false });
+  const acceptedHtml = B.learnDayHtml(makeDay({
+    state: 'done',
+    count: 1,
+    waiting: 0,
+    recommendedCount: 0,
+    lines: [makeGlobalLine(1, acceptedTargets, { decision: { status: 'accepted' }, edits: [acceptedTargets[0]] })],
+  }), { expanded: new Set(['2026-12-25#1']), busy: false });
+  assert.equal(countButtons(acceptedHtml, '<div class="tgt">'), 1);
+  assert.equal(acceptedHtml.split('<div class="dl a">+ - Shared</div>').length - 1, 1);
+  assert.ok(acceptedHtml.includes('<dt>Nhóm đề xuất</dt><dd>Alpha, Beta</dd>'));
 
-  assert.equal(countButtons(html, '<div class="tgt">'), 1);
-  assert.equal(html.split('<div class="dl a">+ - Shared</div>').length - 1, 1);
+  const rejectedTarget = { group: 'alpha', target: 'me.md', before: '', text: '- Existing' };
+  const rejectedHtml = B.learnDayHtml(makeDay({
+    state: 'done',
+    count: 1,
+    waiting: 0,
+    recommendedCount: 0,
+    lines: [makeGlobalLine(1, [rejectedTarget], { decision: { status: 'rejected' }, edits: [rejectedTarget] })],
+  }), { expanded: new Set(['2026-12-25#1']), busy: false });
+  assert.ok(rejectedHtml.includes('<dt>Ghi vào</dt><dd><div class="tgt"><button class="ref num" data-f="me.md">me.md</button><div class="dif"><div class="dl a">+ - Existing</div></div></div></dd>'));
+
+  const missingTarget = { group: 'alpha', target: 'me.md', before: 'Missing', text: 'New' };
+  const missingHtml = B.learnDayHtml(makeDay({
+    count: 1,
+    waiting: 1,
+    recommendedCount: 0,
+    lines: [makeGlobalLine(1, [missingTarget], { op: 'edit', edits: [missingTarget] })],
+  }), { expanded: new Set(), busy: false });
+  assert.ok(missingHtml.includes('<div class="dl d">- Missing</div>'));
+  assert.ok(missingHtml.includes('<div class="dl a">+ New</div>'));
 });
 
 test('card shows each distinct owner message once from real merged sources', async () => {
@@ -3730,15 +3705,4 @@ test('rejected or failed new howto card does not open a missing file and says it
     assert.ok(el('#toast').innerHTML.includes(newPath));
     assert.ok(el('#toast').innerHTML.includes('chưa được tạo'));
   }
-});
-
-test('missing-line edit still shows plain stored text in Ghi vào', async () => {
-  const { B } = loadReader();
-  await B.ready;
-  const target = { group: 'alpha', target: 'me.md', before: 'Missing', text: 'New' };
-  const line = makeGlobalLine(1, [target], { op: 'edit', edits: [target] });
-  const html = B.learnDayHtml(makeDay({ count: 1, waiting: 1, recommendedCount: 0, lines: [line] }), { expanded: new Set(), busy: false });
-
-  assert.ok(html.includes('<div class="dl d">- Missing</div>'));
-  assert.ok(html.includes('<div class="dl a">+ New</div>'));
 });

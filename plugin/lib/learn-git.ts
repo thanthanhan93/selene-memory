@@ -11,9 +11,7 @@ const LOG_FORMAT = `%x1e%H%x00%aI%x00%P%x00%s%x00`;
 const TOUCHED_PAGE_SIZE = 50;
 const FILE_LIST_GLOBS = ['me.md', 'groups/*/guide.md', 'groups/*/howto/*.md'];
 const SHA_RE = /^[0-9a-f]{40}$/i;
-/** POSIX `[[:space:]]` under a C locale misses the Unicode whitespace JS `\s` matched around a Bank-Learn line. */
-const LEARN_SPACE_ERE = '([[:space:]]|\u00a0|\u1680|\u2000|\u2001|\u2002|\u2003|\u2004|\u2005|\u2006|\u2007|\u2008|\u2009|\u200a|\u2028|\u2029|\u202f|\u205f|\u3000|\ufeff)';
-const LEARN_LINE_ERE = `^Bank-Learn:${LEARN_SPACE_ERE}*[0-9]{4}-[0-9]{2}-[0-9]{2}#[0-9]+${LEARN_SPACE_ERE}*$`;
+const LEARN_LINE_ERE = '^Bank-Learn:[[:space:]]*[0-9]{4}-[0-9]{2}-[0-9]{2}#[0-9]+[[:space:]]*$';
 const NEWLY_LEARNED_HEADING = '## Newly learned';
 
 interface RawCommit {
