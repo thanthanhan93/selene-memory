@@ -2822,6 +2822,27 @@ test('card shows each distinct owner message once from real merged sources', asy
   assert.equal(dupHtml.split(wordsA).length - 1, 1);
 });
 
+test('evidence-only proposal with one target shows every distinct owner message once', async () => {
+  const { B } = loadReader();
+  await B.ready;
+  const day = '2026-12-25';
+  const bankDir = tmp('hoc-m1-evidence-');
+  const wordsA = 'First evidence line';
+  const wordsB = 'Second evidence line';
+  const evA = storeEvidence(bankDir, 'claude:s1:e1', { msg: wordsA, before: '' });
+  const evB = storeEvidence(bankDir, 'claude:s2:e2', { msg: wordsB, before: '' });
+  recordProposalsWithRefs(day, [{
+    op: 'add',
+    targets: [{ group: 'alpha', target: 'me.md', before: '', text: '- Use the API', ownerWords: '', agentReply: '' }],
+    evidenceIds: [evA, evB],
+  }], { bank: bankDir });
+  const data = learnDay({ day }, { bank: bankDir });
+  assert.equal(data.lines.length, 1);
+  const html = B.learnDayHtml(data, { expanded: new Set(), busy: false });
+  assert.equal(html.split(wordsA).length - 1, 1);
+  assert.equal(html.split(wordsB).length - 1, 1);
+});
+
 test('card shows Quyết định cũ for a rule rejected earlier in cases.jsonl', async () => {
   const { B } = loadReader();
   await B.ready;
