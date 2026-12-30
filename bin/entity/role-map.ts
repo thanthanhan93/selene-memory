@@ -58,17 +58,30 @@ export const isValidHandle = (h: unknown): h is string => typeof h === 'string' 
 export const orcaTerminalHandle = (env: Record<string, string | undefined> = process.env) => String(env.ORCA_TERMINAL_HANDLE || '').trim();
 const isOrcaLaunch = (env: Record<string, string | undefined> = process.env) => Boolean(String(env.ORCA_AGENT_LAUNCH || '').trim());
 
+const MAX_WORKER_PAGES = 100;
 export function isOrcaDispatched({ handle = '', sessionId = '' }: { handle?: string; sessionId?: string } = {}) {
   const h = typeof handle === 'string' ? handle.trim() : '';
   const s = typeof sessionId === 'string' ? sessionId.trim() : '';
   if (!h && !s) return false;
-  const result = orcaJson(['orchestration', 'worker-list', '--limit', '100', '--full']);
-  if (!Array.isArray(result?.workers)) return false;
   const structuredId = s ? `structured:${s}` : '';
-  return result.workers.some((w: { dispatchStatus?: unknown; agentTerminalHandle?: unknown; resource?: { terminalHandle?: unknown; endpointIncarnation?: unknown } } | null) =>
+  const matches = (w: { dispatchStatus?: unknown; agentTerminalHandle?: unknown; resource?: { terminalHandle?: unknown; endpointIncarnation?: unknown } } | null) =>
     (w?.dispatchStatus === 'dispatched' || w?.dispatchStatus === 'pending')
     && ((h && (w.agentTerminalHandle === h || w.resource?.terminalHandle === h))
-      || (structuredId && w.resource?.endpointIncarnation === structuredId)));
+      || (structuredId && w.resource?.endpointIncarnation === structuredId));
+  const seen = new Set<string>();
+  let cursor = '';
+  for (let page = 0; page < MAX_WORKER_PAGES; page++) {
+    const args = ['orchestration', 'worker-list', '--limit', '100', '--full'];
+    if (cursor) args.push('--cursor', cursor);
+    const result = orcaJson(args);
+    if (!Array.isArray(result?.workers)) return false;
+    if (result.workers.some(matches)) return true;
+    const next = typeof result.nextCursor === 'string' && result.nextCursor ? result.nextCursor : '';
+    if (!next || seen.has(next)) return false;
+    seen.add(next);
+    cursor = next;
+  }
+  return false;
 }
 
 const roleMapDir = (bank: string = BANK) => join(cacheRoot(bank), 'role-map');

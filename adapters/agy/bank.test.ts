@@ -1,7 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
-import { chmodSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { fileURLToPath } from 'node:url';
@@ -321,5 +322,120 @@ test('agy concurrent researcher and reviewer subagents ending in either order ke
     assert.equal(reviews[0].role, 'reviewer', order);
     assert.equal(reviews[0].meta?.child_session, 'child-rev-1', order);
     assert.equal(reviews[0].meta?.verdict, 'APPROVE', order);
+  }
+});
+
+test('PreInvocation: a top-level worker gets its first worker handoff mid-turn; a real subagent is skipped', async () => {
+  const repo = mkrepo('agy-worker-ctx');
+  const bank = join(tmp('agy-worker-ctx-'), 'bank');
+  put(bank, 'me.md', '## Replies\n- REPLIES_WORD\n\n## Before acting\n- BEFORE_WORD\n');
+  put(bank, 'groups/cds/group.json', JSON.stringify({ repos: [repo], bots: [] }));
+  const agyHome = tmp('agy-worker-ctx-home-');
+  const db = new DatabaseSync(join(agyHome, 'conversation_summaries.db'));
+  db.exec('CREATE TABLE conversation_summaries (conversation_id TEXT PRIMARY KEY, parent_conversation_id TEXT, agent_name TEXT)');
+  db.prepare('INSERT INTO conversation_summaries VALUES (?,?,?)').run('conv-worker-ctx', null, 'implementer');
+  db.prepare('INSERT INTO conversation_summaries VALUES (?,?,?)').run('conv-sub-ctx', 'parent-conv-ctx', 'research');
+  db.close();
+  const handle = `term_agy_worker_ctx_${process.pid}`;
+  const bin = join(tmp('agy-worker-ctx-bin-'), 'bin');
+  mkdirSync(bin, { recursive: true });
+  const log = join(bin, 'orca.log');
+  writeFileSync(join(bin, 'orca'), `#!/bin/sh\nprintf '%s\\n' "$*" >> "${log}"\nprintf '%s\\n' '${JSON.stringify({ ok: true, result: { workers: [{ dispatchStatus: 'dispatched', agentTerminalHandle: handle }] } })}'\n`, { mode: 0o755 });
+  writeFileSync(join(bin, 'gh'), '#!/bin/sh\nexit 1\n', { mode: 0o755 });
+  const env = {
+    ...process.env,
+    HOME: join(tmp('agy-worker-ctx-os-'), 'home'),
+    BANK_AGY_DIR: agyHome,
+    PATH: `${bin}:${process.env.PATH}`,
+    ORCA_TERMINAL_HANDLE: handle,
+    ORCA_AGENT_LAUNCH: '',
+    ORCA_AGENT_SESSION_ID: '',
+    BANK_DISPATCH: '',
+  };
+  const trDir = join(agyHome, 'brain', 'conv-worker-ctx', '.system_generated', 'logs');
+  mkdirSync(trDir, { recursive: true });
+  const tr = join(trDir, 'transcript.jsonl');
+  const writeTokens = (tok: number) => writeFileSync(tr, JSON.stringify({ type: 'PLANNER_RESPONSE', created_at: new Date().toISOString(), input_tokens: 1000, cache_read_tokens: tok - 1000 }) + '\n');
+  writeTokens(1000);
+  const markerFiles = (id: string) => {
+    const san = id.replace(/\W/g, '');
+    return [join(tmpdir(), `bank-ctx-guard-${san}`), join(tmpdir(), `bank-ctx-dispatch-${san}`), join(tmpdir(), `bank-turns-${san}`)];
+  };
+  const clean = (id: string) => { for (const f of markerFiles(id)) rmSync(f, { force: true }); };
+  const event = (conversationId: string, invocationNum: number) => ({
+    hookEventName: 'PreInvocation',
+    invocationNum,
+    conversationId,
+    cwd: repo,
+    transcriptPath: tr,
+    artifactDirectoryPath: trDir,
+    lastUserInput: '',
+    continuationActive: false,
+  });
+  try {
+    const startOut = await invoke(bank, event('conv-worker-ctx', 0), env, repo);
+    assert.equal(startOut.trim(), '', 'a worker below the limit gets no handoff at turn start');
+    writeTokens(225000);
+    const mid = injectText(await invoke(bank, event('conv-worker-ctx', 1), env, repo));
+    assert.match(mid, /past the worker limit\. HANDOFF REQUIRED/);
+    assert.match(mid, /\.bank-handoff\.md/);
+    const again = await invoke(bank, event('conv-worker-ctx', 2), env, repo);
+    assert.equal(again, '', 'worker mid-turn after the warning repeats nothing');
+    rmSync(log, { force: true });
+    for (const invocationNum of [0, 1]) {
+      const subOut = await invoke(bank, event('conv-sub-ctx', invocationNum), env, repo);
+      assert.doesNotMatch(subOut, /past the worker limit|HANDOFF REQUIRED/, `subagent invocationNum ${invocationNum} is skipped`);
+    }
+    assert.equal(existsSync(log), false, 'subagent asks Orca nothing');
+  } finally {
+    for (const id of ['conv-worker-ctx', 'conv-sub-ctx']) clean(id);
+  }
+});
+
+test('PreInvocation: a dispatched agy worker with no conversation summary database still reaches context-check', async () => {
+  const repo = mkrepo('agy-worker-nodb');
+  const bank = join(tmp('agy-worker-nodb-'), 'bank');
+  put(bank, 'me.md', '## Replies\n- REPLIES_WORD\n\n## Before acting\n- BEFORE_WORD\n');
+  put(bank, 'groups/cds/group.json', JSON.stringify({ repos: [repo], bots: [] }));
+  const agyHome = tmp('agy-worker-nodb-home-');
+  const handle = `term_agy_worker_nodb_${process.pid}`;
+  const bin = join(tmp('agy-worker-nodb-bin-'), 'bin');
+  mkdirSync(bin, { recursive: true });
+  const log = join(tmp('agy-worker-nodb-log-'), 'orca.log');
+  writeFileSync(join(bin, 'orca'), `#!/bin/sh\nprintf '%s\\n' "$*" >> "${log}"\nprintf '%s\\n' '${JSON.stringify({ ok: true, result: { workers: [{ dispatchStatus: 'dispatched', agentTerminalHandle: handle }] } })}'\n`, { mode: 0o755 });
+  writeFileSync(join(bin, 'gh'), '#!/bin/sh\nexit 1\n', { mode: 0o755 });
+  const env = {
+    ...process.env,
+    HOME: join(tmp('agy-worker-nodb-os-'), 'home'),
+    BANK_AGY_DIR: agyHome,
+    PATH: `${bin}:${process.env.PATH}`,
+    ORCA_TERMINAL_HANDLE: handle,
+    ORCA_AGENT_LAUNCH: '',
+    ORCA_AGENT_SESSION_ID: '',
+    BANK_DISPATCH: '',
+  };
+  const trDir = join(agyHome, 'brain', 'conv-worker-nodb', '.system_generated', 'logs');
+  mkdirSync(trDir, { recursive: true });
+  const tr = join(trDir, 'transcript.jsonl');
+  writeFileSync(tr, JSON.stringify({ type: 'PLANNER_RESPONSE', created_at: new Date().toISOString(), input_tokens: 1000, cache_read_tokens: 224000 }) + '\n');
+  const markerFiles = (id: string) => {
+    const san = id.replace(/\W/g, '');
+    return [join(tmpdir(), `bank-ctx-guard-${san}`), join(tmpdir(), `bank-ctx-dispatch-${san}`), join(tmpdir(), `bank-turns-${san}`)];
+  };
+  try {
+    const out = injectText(await invoke(bank, {
+      hookEventName: 'PreInvocation',
+      invocationNum: 0,
+      conversationId: 'conv-worker-nodb',
+      cwd: repo,
+      transcriptPath: tr,
+      artifactDirectoryPath: trDir,
+      lastUserInput: '',
+      continuationActive: false,
+    }, env, repo));
+    assert.match(out, /past the worker limit\. HANDOFF REQUIRED/);
+    assert.match(out, /\.bank-handoff\.md/);
+  } finally {
+    for (const f of markerFiles('conv-worker-nodb')) rmSync(f, { force: true });
   }
 });

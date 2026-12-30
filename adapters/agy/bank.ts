@@ -174,6 +174,21 @@ function readChildSummary(conversationId: unknown, input: AgyInput): { parent: s
   } catch { return null; } finally { try { db?.close(); } catch {} }
 }
 
+type Run = (...argv: string[]) => Promise<string>;
+
+async function isDispatchedWorker(input: AgyInput, run: Run): Promise<boolean> {
+  if (!process.env.ORCA_TERMINAL_HANDLE && !process.env.ORCA_AGENT_SESSION_ID) return false;
+  const role = asRecord(parse(await run('context', 'role', '--session', String(input.conversationId ?? ''))));
+  return role.mode === 'worker';
+}
+
+const isSubagent = async (input: AgyInput, run: Run): Promise<boolean> => {
+  const summary = typeof input.conversationId === 'string' && input.conversationId ? readChildSummary(input.conversationId, input) : null;
+  if (summary) return Boolean(summary.parent);
+  if (!isChild(input)) return false;
+  return !(await isDispatchedWorker(input, run));
+};
+
 const GUARD_EVENTS = new Set(['PreToolUse', 'PostToolUse', 'PreInvocation']);
 
 function childIdentity(input: AgyInput): { agent_id?: unknown; agent_type?: string } {
@@ -236,7 +251,6 @@ const denyOf = (out: string): unknown => {
 };
 const inject = (texts: unknown[]) => texts.length ? { injectSteps: texts.map(text => ({ systemMessage: { systemMessage: text } })) } : null;
 
-type Run = (...argv: string[]) => Promise<string>;
 interface HandlerCtx {
   run: Run;
   ev: CanonicalEvent;
@@ -246,7 +260,7 @@ interface HandlerCtx {
 // PreToolUse must print nothing to proceed: probed 2026-11-25 on agy cli-1.5.16, `{}` and `{"decision":""}` both deny the call.
 const HANDLERS: Record<string, (ctx: HandlerCtx) => Promise<unknown>> = {
   async SessionStart({ run, ev, input }) {
-    if (isChild(input)) {
+    if (await isSubagent(input, run)) {
       const info = readChildSummary(input.conversationId, input);
       ev.hook_event_name = 'SubagentStart';
       ev.agent_id = input.conversationId;
@@ -283,15 +297,16 @@ const HANDLERS: Record<string, (ctx: HandlerCtx) => Promise<unknown>> = {
   },
   async PreInvocation({ run, ev, input }) {
     if (typeof input.invocationNum === 'number' && input.invocationNum > 0) {
-      if (isChild(input)) return null;
+      if (await isSubagent(input, run)) return null;
       ev.hook_event_name = 'PostToolUse';
       const reply = parse(await run('context-check'));
       return inject([additionalContextOf(reply)].filter(Boolean));
     }
     if (input.invocationNum !== 0) return null;
+    const subagent = await isSubagent(input, run);
     const replies = (await Promise.all([
-      isChild(input) ? '' : run('context-check'),
-      isChild(input) ? '' : run('ledger-hook', '--cli', 'agy'),
+      subagent ? '' : run('context-check'),
+      subagent ? '' : run('ledger-hook', '--cli', 'agy'),
       run('guard', 'run', 'prompt-submit', '--cli', 'agy'),
     ])).map(parse).map(asRecord);
     const blocked = replies.find(r => r.decision === 'block');
@@ -312,7 +327,7 @@ const HANDLERS: Record<string, (ctx: HandlerCtx) => Promise<unknown>> = {
     return {};
   },
   async Stop({ run, ev, input }) {
-    if (isChild(input)) {
+    if (await isSubagent(input, run)) {
       const info = readChildSummary(input.conversationId, input);
       ev.hook_event_name = 'SubagentStop';
       ev.agent_id = input.conversationId;
