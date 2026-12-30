@@ -1285,7 +1285,7 @@ test('bullet and plain variants of one edit are one edit on the card and the wri
 
   const read = () => Object.fromEntries(Object.keys(start0).map(path => [path, readFileSync(join(bank, path), 'utf8')]));
   const accepted = applyDecisionsBatch(day, { numbers: [1, 2, 3], status: 'accepted' }, { bank });
-  assert.deepEqual(accepted.results.map(r => r.message), [undefined, undefined, undefined]);
+  assert.deepEqual(accepted.results.map((r: { message?: string }) => r.message), [undefined, undefined, undefined]);
   assert.deepEqual(read(), { [guide]: '# Alpha\n- Use API\n', [extra]: '# Beta\n- Use API\n', 'me.md': '# Me\n- Use API\n' });
 
   assert.equal(applyDecisionsBatch(day, { numbers: [1, 2, 3], status: 'rejected' }, { bank }).ok, true);
