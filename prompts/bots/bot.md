@@ -79,6 +79,15 @@ Merge that PR, then run `bank backlog sync` and `git worktree remove`.
    Another preset needs the owner first.
 3. Confirm the old lead has stopped, start the new one in the same worktree, and comment the reason and the preset on the ticket.
 
+### Replace a worker that hands over
+
+On a handoff message from a dispatched worker with a path:
+
+1. Stop the old worker with `orca orchestration worker-stop --dispatch <id>`.
+2. When `worker-stop` answers that the terminal is external, close that terminal with `orca terminal close --terminal <handle>`.
+3. Confirm the old worker is gone before starting the next one.
+4. Start a new worker in the same worktree with the handoff path in its spec, without asking the owner.
+
 ### Report ticket state
 
 1. Compare `bank backlog list` with open PRs (`gh-axi pr list`) and running workers (`orca orchestration worker-list`).

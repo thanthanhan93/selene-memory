@@ -1,7 +1,7 @@
 // Git infra: runs git with config timeouts, reports failures and probes repo state.
 import { basename, dirname, resolve, sep } from 'node:path';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { existsSync, readdirSync, readFileSync, readlinkSync, realpathSync } from 'node:fs';
+import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, readlinkSync, realpathSync } from 'node:fs';
 import { cfg } from './config.ts';
 
 export const gitMs = () => cfg('timeouts.git_ms');
@@ -51,6 +51,20 @@ export const project = (cwd?: string) => {
   const g = git('rev-parse', '--path-format=absolute', '--git-common-dir', { cwd }); if (!g) return '';
   if (g.includes('/.git/modules/')) return basename(g);
   return basename(g) === '.git' ? basename(dirname(g)) : basename(g).replace(/\.git$/, '');
+};
+/** Adds `name` to the repository's local `.git/info/exclude` without touching tracked files; no-op outside git or on failure. */
+export const ensureGitExclude = (cwd: string, name: string) => {
+  if (!cwd || !name) return;
+  const found = git('rev-parse', '--path-format=absolute', '--git-path', 'info/exclude', { cwd });
+  if (!found) return;
+  const path = resolve(cwd, found);
+  let current = '';
+  try { current = readFileSync(path, 'utf8'); } catch {}
+  if (current.split(/\r?\n/).includes(name)) return;
+  try {
+    mkdirSync(dirname(path), { recursive: true });
+    appendFileSync(path, `${current && !current.endsWith('\n') ? '\n' : ''}${name}\n`);
+  } catch {}
 };
 export const repoRoot = (cwd?: string) => {
   const g = git('rev-parse', '--path-format=absolute', '--git-common-dir', { cwd }); if (!g) return '';

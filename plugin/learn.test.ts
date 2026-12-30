@@ -625,6 +625,61 @@ test('Bank-Learn trailer commits are marked learn, keep diff lines, and are neve
   assert.deepEqual(unapp.byDay, {});
 });
 
+test('a Bank-Learn line followed by another paragraph is recognized, and a mention inside a sentence is not', () => {
+  initGit(bank);
+  const firstDay = '2026-04-01';
+  put('groups/alpha/guide.md', '# Alpha\n');
+  commitAll(bank, 'init');
+  put('groups/alpha/guide.md', '# Alpha\n- Learned rule\n');
+  commitAllAt(bank, 'learn: apply\n\nBank-Learn: 2026-04-19#4\n\nA later paragraph.', '2026-04-20T10:00:00+00:00');
+  put('groups/alpha/guide.md', '# Alpha\n- Learned rule\n- Outside edit\n');
+  commitAllAt(bank, 'outside edit\n\nFollows Bank-Learn: 2026-04-19#4', '2026-04-21T10:00:00+00:00');
+
+  const hist = fileGitHistory('groups/alpha/guide.md', { bank, firstDay, proposals: [] });
+  assert.deepEqual(hist.map(c => [c.subject, c.learn === true, c.unapproved]), [
+    ['outside edit', false, true],
+    ['learn: apply', true, false],
+    ['init', false, false],
+  ]);
+
+  const unapp = listUnapprovedFiles({ bank, firstDay, proposalsByFile: () => [] });
+  assert.deepEqual(Object.keys(unapp.byDay), ['2026-04-21']);
+});
+
+test('a Bank-Learn line with Unicode whitespace (NBSP, BOM) is recognized as learn under the C locale', () => {
+  initGit(bank);
+  const firstDay = '2026-04-01';
+  put('groups/alpha/guide.md', '# Alpha\n');
+  commitAll(bank, 'init');
+  put('groups/alpha/guide.md', '# Alpha\n- NBSP rule\n');
+  commitAllAt(bank, 'learn nbsp\n\nBank-Learn:\u00a02026-04-19#4\u00a0', '2026-04-20T10:00:00+00:00');
+  put('groups/alpha/guide.md', '# Alpha\n- NBSP rule\n- BOM rule\n');
+  commitAllAt(bank, 'learn bom\n\nBank-Learn:\ufeff2026-04-19#5\ufeff', '2026-04-21T10:00:00+00:00');
+
+  const saved = { LC_ALL: process.env.LC_ALL, LANG: process.env.LANG };
+  process.env.LC_ALL = 'C';
+  process.env.LANG = 'C';
+  let hist;
+  let unapp;
+  try {
+    hist = fileGitHistory('groups/alpha/guide.md', { bank, firstDay, proposals: [] });
+    unapp = listUnapprovedFiles({ bank, firstDay, proposalsByFile: () => [] });
+  } finally {
+    for (const [key, value] of Object.entries(saved)) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+  }
+
+  assert.deepEqual(hist.map(c => [c.subject, c.learn === true, c.unapproved]), [
+    ['learn bom', true, false],
+    ['learn nbsp', true, false],
+    ['init', false, false],
+  ]);
+  assert.deepEqual(unapp.files, []);
+  assert.deepEqual(unapp.byDay, {});
+});
+
 test('root commits are excluded from unapproved detection and report added/removed with empty lines', () => {
   initGit(bank);
   put('groups/alpha/guide.md', '# Alpha\n- Root line\n');
@@ -964,3 +1019,111 @@ test('invalid stored proposal targets are rejected instead of accepted as a no-o
   assert.match(res.results[0].message || '', /invalid proposal target/);
 });
 
+test('outside edits stay reported after more than 30 newer learn commits', async () => {
+  initGit(bank);
+  put('groups/alpha/guide.md', '# Alpha\n');
+  commitAll(bank, 'init');
+  const firstDay = '2026-04-01';
+  recordProposalsWithRefs(firstDay, Array.from({ length: 31 }, (_, i) => ({
+    op: 'add', group: 'alpha', target: 'groups/alpha/guide.md', text: `- Rule ${i + 1}`,
+  })), { bank });
+  put('groups/alpha/guide.md', '# Alpha\n- Outside edit\n');
+  commitAllAt(bank, 'outside edit', '2026-04-20T10:00:00+00:00');
+  applyDecisionsBatch(firstDay, { numbers: Array.from({ length: 31 }, (_, i) => i + 1), status: 'accepted' }, { bank });
+
+  const unapp = listUnapprovedFiles({ bank, firstDay });
+  assert.equal(unapp.files.find(f => f.target === 'groups/alpha/guide.md')?.unapprovedCount, 1);
+  assert.equal(unapp.byDay['2026-04-20']?.length, 1);
+  assert.deepEqual(unapp.byDay['2026-04-20'][0].lines, [{ sign: '+', text: '- Outside edit' }]);
+
+  const f = start();
+  const days = await f.handlers.learnDays({});
+  assert.equal(days.files.find((x: LearnFileSummary) => x.target === 'groups/alpha/guide.md')?.unapproved, 1);
+  const day = await f.handlers.learnDay({ day: '2026-04-20' });
+  assert.equal(day.unapproved.length, 1);
+  assert.equal(day.unapproved[0].target, 'groups/alpha/guide.md');
+});
+
+test('removing a --- content line is counted and marked as an outside edit', () => {
+  initGit(bank);
+  const firstDay = '2026-04-01';
+  put('groups/alpha/guide.md', '# Alpha\n---\n- Old\n');
+  commitAll(bank, 'init');
+  put('groups/alpha/guide.md', '# Alpha\n- Old\n');
+  commitAllAt(bank, 'remove separator', '2026-04-20T10:00:00+00:00');
+
+  const hist = fileGitHistory('groups/alpha/guide.md', { bank, firstDay, proposals: [] });
+  const entry = hist.find(c => c.subject === 'remove separator');
+  assert.ok(entry);
+  assert.equal(entry.added, 0);
+  assert.equal(entry.removed, 1);
+  assert.deepEqual(entry.lines, [{ sign: '-', text: '---' }]);
+  assert.equal(entry.unapproved, true);
+
+  const unapp = listUnapprovedFiles({ bank, firstDay });
+  assert.equal(unapp.files.length, 1);
+  assert.equal(unapp.files[0].target, 'groups/alpha/guide.md');
+  assert.equal(unapp.files[0].unapprovedCount, 1);
+  assert.equal(unapp.byDay['2026-04-20']?.length, 1);
+  assert.deepEqual(unapp.byDay['2026-04-20'][0].lines, [{ sign: '-', text: '---' }]);
+});
+
+test('outside edits stay reported when the whole history log is larger than one git log buffer', () => {
+  initGit(bank);
+  const firstDay = '2026-04-01';
+  put('groups/alpha/guide.md', '# Alpha\n');
+  put('groups/big/guide.md', '# Big\n');
+  commitAll(bank, 'init');
+
+  const msgFile = join(tmp('learn-log-msg-'), 'message.txt');
+  writeFileSync(msgFile, `bulk edit\n\n${'x'.repeat(70 * 1024 * 1024)}\n`);
+  put('groups/big/guide.md', '# Big\n- bulk line\n');
+  gitExec(bank, 'add', '-A');
+  execFileSync('git', ['commit', '-q', '-F', msgFile], { cwd: bank, stdio: ['ignore', 'pipe', 'pipe'] });
+
+  put('groups/alpha/guide.md', '# Alpha\n- Outside edit\n');
+  commitAllAt(bank, 'outside edit', '2026-04-20T10:00:00+00:00');
+
+  const hist = fileGitHistory('groups/alpha/guide.md', { bank, firstDay, proposals: [] });
+  assert.equal(hist.find(c => c.subject === 'outside edit')?.unapproved, true);
+
+  const unapp = listUnapprovedFiles({ bank, firstDay, proposalsByFile: () => [] });
+  assert.equal(unapp.files.find(x => x.target === 'groups/alpha/guide.md')?.unapprovedCount, 1);
+  assert.deepEqual(unapp.byDay['2026-04-20']?.[0]?.lines, [{ sign: '+', text: '- Outside edit' }]);
+});
+
+test('outside edits older than one log page stay reported', () => {
+  initGit(bank);
+  const firstDay = '2026-04-01';
+  put('groups/alpha/guide.md', '# Alpha\n');
+  commitAll(bank, 'init');
+  put('groups/alpha/guide.md', '# Alpha\n- Old outside edit\n');
+  commitAllAt(bank, 'old outside edit', '2026-04-20T10:00:00+00:00');
+  const ref = gitExec(bank, 'symbolic-ref', 'HEAD');
+  const base = gitExec(bank, 'rev-parse', 'HEAD');
+  let stream = '';
+  for (let i = 1; i <= 51; i++) {
+    const msg = `bank: learn decision 2026-05-01#${i}\n\nBank-Learn: 2026-05-01#${i}\n`;
+    const content = `# Alpha\n- Rule ${i}\n`;
+    stream += `commit ${ref}\nmark :${i}\ncommitter Test User <test@example.com> 1777597200 +0000\ndata ${Buffer.byteLength(msg)}\n${msg}`;
+    stream += `from ${i === 1 ? base : `:${i - 1}`}\n`;
+    stream += `M 100644 inline groups/alpha/guide.md\ndata ${Buffer.byteLength(content)}\n${content}\n`;
+  }
+  execFileSync('git', ['fast-import', '--quiet'], { cwd: bank, input: stream, stdio: ['pipe', 'pipe', 'pipe'] });
+
+  const unapp = listUnapprovedFiles({ bank, firstDay, proposalsByFile: () => [] });
+  assert.equal(unapp.files.find(x => x.target === 'groups/alpha/guide.md')?.unapprovedCount, 1);
+  assert.deepEqual(unapp.byDay['2026-04-20']?.[0]?.lines, [{ sign: '+', text: '- Old outside edit' }]);
+});
+
+test('a failed git history read is reported and not cached as an empty result', () => {
+  initGit(bank);
+  put('groups/alpha/guide.md', '# Alpha\n- Outside edit\n');
+  commitAll(bank, 'init');
+  writeFileSync(join(bank, '.git', gitExec(bank, 'symbolic-ref', 'HEAD')), `${'a'.repeat(40)}\n`);
+
+  const readUnapproved = () => listUnapprovedFiles({ bank, firstDay: '2026-04-01', proposalsByFile: () => [] });
+  assert.throws(readUnapproved, /git log failed/);
+  assert.throws(readUnapproved, /git log failed/);
+  assert.throws(() => fileGitHistory('groups/alpha/guide.md', { bank, firstDay: '2026-04-01', proposals: [] }), /git log failed/);
+});
