@@ -1301,6 +1301,8 @@ test('undo of a duplicate edit changes nothing when the re-accept wrote nothing'
 
   const res = decide('waiting');
   assert.equal(res.ok, true);
+  assert.equal(res.results[0].ok, true);
+  assert.equal(res.results[0].status, 'waiting');
   assert.equal(readDayProposals('2026-05-14', { bank })[0].decision.status, 'waiting');
   assert.equal(readFileSync(join(bank, 'groups/alpha/guide.md'), 'utf8'), '# Alpha\n- New\n- Reworded\n');
 });
