@@ -181,7 +181,7 @@
     const errReason = p.decision && p.decision.reason
       ? (failed
         ? `<div class="bad"><b>Ghi thất bại:</b> ${esc(p.decision.reason)}</div>`
-        : `<div class="soft">${esc(p.decision.reason)}</div>`)
+        : `<div class="soft">Chưa ghi được: ${esc(p.decision.reason)}</div>`)
       : '';
     return `<article class="wl" data-learn-key="${esc(day)}#${esc(p.number)}">`
       + `<header class="wh">`
@@ -253,7 +253,9 @@
     const key = `${p.day || ''}#${p.number}`;
     const isOpen = expanded && expanded.has(key);
     const reasonHtml = p.decision && p.decision.reason
-      ? `<div class="${status === 'failed' ? 'bad' : 'soft'}">${esc(p.decision.reason)}</div>`
+      ? (status === 'failed'
+        ? `<div class="bad"><b>Ghi thất bại:</b> ${esc(p.decision.reason)}</div>`
+        : `<div class="soft">${esc(p.decision.reason)}</div>`)
       : '';
     return `<div class="lr-wrap" data-learn-key="${esc(key)}">`
       + `<button class="lr" data-learn-toggle="${esc(key)}" aria-expanded="${isOpen ? 'true' : 'false'}">`
