@@ -4,7 +4,7 @@ import { chmodSync, lstatSync, mkdirSync, readdirSync, readFileSync, writeFileSy
 import { dirname, join, resolve } from 'node:path';
 import { CFG } from '../../infra/roots.ts';
 import { isRecord, tryJson } from '../../infra/util.ts';
-import { BOT_SHARED_SKILLS, botSharedSkillDir, discoverManagedBots, orcaBotsDir, renderBotSoul } from '../../entity/bot.ts';
+import { BOT_SHARED_SKILLS, botSharedSkillDir, discoverManagedBots, orcaBotsDir, parseSoulBlock, renderBotSoul } from '../../entity/bot.ts';
 
 type BotSetupCtx = {
   dry: boolean;
@@ -13,23 +13,62 @@ type BotSetupCtx = {
   addConflict: () => void;
 };
 
+type SoulStateEntry = string | { hash: string; block: string };
+
 export const soulStateFile = () => join(CFG, 'bot-souls.json');
 
 const sha256 = (data: string | Buffer) => createHash('sha256').update(data).digest('hex');
 
-function readSoulHashes(): Record<string, string> {
+const isBlockEntry = (entry: SoulStateEntry | undefined): entry is { hash: string; block: string } =>
+  typeof entry === 'object' && entry !== null;
+
+const sameBlockState = (entry: SoulStateEntry | undefined, hash: string, block: string): boolean =>
+  isBlockEntry(entry) && entry.hash === hash && entry.block === block;
+
+function readSoulState(): Record<string, SoulStateEntry> {
   const data = tryJson(soulStateFile());
   if (!isRecord(data)) return {};
-  const out: Record<string, string> = {};
+  const out: Record<string, SoulStateEntry> = {};
   for (const [k, v] of Object.entries(data)) {
     if (typeof v === 'string') out[k] = v;
+    else if (isRecord(v) && typeof v.hash === 'string' && typeof v.block === 'string') {
+      out[k] = { hash: v.hash, block: v.block };
+    }
   }
   return out;
 }
 
-function writeSoulHashes(hashes: Record<string, string>) {
+function writeSoulState(state: Record<string, SoulStateEntry>) {
   mkdirSync(CFG, { recursive: true });
-  writeFileSync(soulStateFile(), JSON.stringify(hashes, null, 2) + '\n');
+  writeFileSync(soulStateFile(), JSON.stringify(state, null, 2) + '\n');
+}
+
+function diffLines(before: string, after: string): string[] {
+  const a = before.split('\n');
+  const b = after.split('\n');
+  const m = a.length;
+  const n = b.length;
+  const dp: number[][] = Array.from({ length: m + 1 }, () => new Array<number>(n + 1).fill(0));
+  for (let i = m - 1; i >= 0; i--) {
+    for (let j = n - 1; j >= 0; j--) {
+      dp[i][j] = a[i] === b[j] ? dp[i + 1][j + 1] + 1 : Math.max(dp[i + 1][j], dp[i][j + 1]);
+    }
+  }
+  const out: string[] = [];
+  let i = 0;
+  let j = 0;
+  while (i < m && j < n) {
+    if (a[i] === b[j]) { i++; j++; }
+    else if (dp[i + 1][j] >= dp[i][j + 1]) { out.push(`- ${a[i++]}`); }
+    else { out.push(`+ ${b[j++]}`); }
+  }
+  while (i < m) out.push(`- ${a[i++]}`);
+  while (j < n) out.push(`+ ${b[j++]}`);
+  return out;
+}
+
+function printDiff(before: string, after: string) {
+  for (const line of diffLines(before, after)) console.log(`  ${line}`);
 }
 
 function checkDirComponent(dirPath: string, ctx: BotSetupCtx): boolean {
@@ -43,35 +82,94 @@ function checkDirComponent(dirPath: string, ctx: BotSetupCtx): boolean {
   return true;
 }
 
-function syncSoul(soulPath: string, content: string, legacyContent: string, hashes: Record<string, string>, ctx: BotSetupCtx): boolean {
+function syncSoul(
+  soulPath: string,
+  content: string,
+  legacyContent: string,
+  preBlockContent: string,
+  state: Record<string, SoulStateEntry>,
+  ctx: BotSetupCtx,
+): boolean {
   const key = resolve(soulPath);
-  const newHash = sha256(content);
+  const newParsed = parseSoulBlock(content);
+  if (newParsed.kind !== 'ok') {
+    ctx.addConflict();
+    ctx.say('conflict', soulPath, newParsed.kind === 'none' ? 'missing bank markers in template' : newParsed.reason);
+    return false;
+  }
+  const newBlock = newParsed.block;
+  const newBlockHash = sha256(newBlock);
   const st = lstatSync(soulPath, { throwIfNoEntry: false });
-  if (st) {
-    if (st.isSymbolicLink() || !st.isFile() || st.nlink > 1) { ctx.addConflict(); ctx.say('conflict', soulPath); return false; }
-    const current = readFileSync(soulPath, 'utf8');
-    if (current === content) {
-      ctx.say('ok', soulPath);
-      if (!ctx.dry && hashes[key] !== newHash) { hashes[key] = newHash; return true; }
+  if (!st) {
+    if (ctx.dry) { ctx.say('would create', soulPath); return false; }
+    writeFileSync(soulPath, content);
+    state[key] = { hash: newBlockHash, block: newBlock };
+    ctx.say('created', soulPath);
+    return true;
+  }
+  if (st.isSymbolicLink() || !st.isFile() || st.nlink > 1) {
+    ctx.addConflict();
+    ctx.say('conflict', soulPath);
+    return false;
+  }
+  const current = readFileSync(soulPath, 'utf8');
+  const parsed = parseSoulBlock(current);
+  if (parsed.kind === 'invalid') {
+    ctx.addConflict();
+    ctx.say('conflict', soulPath, parsed.reason);
+    return false;
+  }
+  const recorded = state[key];
+  if (parsed.kind === 'none') {
+    const unchanged =
+      (typeof recorded === 'string' && sha256(current) === recorded) ||
+      current === legacyContent ||
+      current === preBlockContent;
+    if (!unchanged) {
+      ctx.addConflict();
+      ctx.say('conflict', soulPath, 'edited SOUL.md without bank markers');
       return false;
     }
-    const recorded = hashes[key];
-    const unchanged = recorded ? sha256(current) === recorded : current === legacyContent;
-    if (!unchanged) { ctx.addConflict(); ctx.say('conflict', soulPath); return false; }
-    if (ctx.dry) { ctx.say('would update', soulPath); return false; }
+    if (ctx.dry) {
+      ctx.say('would update', soulPath);
+      printDiff(current, content);
+      return false;
+    }
     writeFileSync(soulPath, content);
-    hashes[key] = newHash;
+    state[key] = { hash: newBlockHash, block: newBlock };
     ctx.say('updated', soulPath);
     return true;
   }
-  if (ctx.dry) { ctx.say('would create', soulPath); return false; }
-  writeFileSync(soulPath, content);
-  hashes[key] = newHash;
-  ctx.say('created', soulPath);
-  return true;
+  if (parsed.block === newBlock) {
+    ctx.say('ok', soulPath);
+    if (!ctx.dry && !sameBlockState(recorded, newBlockHash, newBlock)) {
+      state[key] = { hash: newBlockHash, block: newBlock };
+      return true;
+    }
+    return false;
+  }
+  if (isBlockEntry(recorded) && sha256(parsed.block) === recorded.hash) {
+    if (ctx.dry) {
+      ctx.say('would update', soulPath);
+      printDiff(parsed.block, newBlock);
+      return false;
+    }
+    writeFileSync(soulPath, parsed.before + newBlock + parsed.after);
+    state[key] = { hash: newBlockHash, block: newBlock };
+    ctx.say('updated', soulPath);
+    return true;
+  }
+  ctx.addConflict();
+  if (isBlockEntry(recorded)) {
+    ctx.say('conflict', soulPath, 'shared block was hand-edited');
+    printDiff(recorded.block, parsed.block);
+  } else {
+    ctx.say('conflict', soulPath, 'shared block has no recorded baseline');
+  }
+  return false;
 }
 
-function syncSkillFile(srcPath: string, destPath: string, hashes: Record<string, string>, ctx: BotSetupCtx): boolean {
+function syncSkillFile(srcPath: string, destPath: string, state: Record<string, SoulStateEntry>, ctx: BotSetupCtx): boolean {
   const key = resolve(destPath);
   const content = readFileSync(srcPath);
   const mode = lstatSync(srcPath).mode & 0o777;
@@ -85,21 +183,21 @@ function syncSkillFile(srcPath: string, destPath: string, hashes: Record<string,
       if (!modeMatches) {
         if (ctx.dry) { ctx.say('would update', destPath); return false; }
         chmodSync(destPath, mode);
-        hashes[key] = newHash;
+        state[key] = newHash;
         ctx.say('updated', destPath);
         return true;
       }
       ctx.say('ok', destPath);
-      if (!ctx.dry && hashes[key] !== newHash) { hashes[key] = newHash; return true; }
+      if (!ctx.dry && state[key] !== newHash) { state[key] = newHash; return true; }
       return false;
     }
-    const recorded = hashes[key];
-    const unchanged = Boolean(recorded && sha256(current) === recorded);
+    const recorded = state[key];
+    const unchanged = typeof recorded === 'string' && sha256(current) === recorded;
     if (!unchanged) { ctx.addConflict(); ctx.say('conflict', destPath); return false; }
     if (ctx.dry) { ctx.say('would update', destPath); return false; }
     writeFileSync(destPath, content);
     chmodSync(destPath, mode);
-    hashes[key] = newHash;
+    state[key] = newHash;
     ctx.say('updated', destPath);
     return true;
   }
@@ -107,12 +205,12 @@ function syncSkillFile(srcPath: string, destPath: string, hashes: Record<string,
   mkdirSync(dirname(destPath), { recursive: true });
   writeFileSync(destPath, content, { mode });
   chmodSync(destPath, mode);
-  hashes[key] = newHash;
+  state[key] = newHash;
   ctx.say('created', destPath);
   return true;
 }
 
-function syncBotSkill(botDir: string, skill: string, hashes: Record<string, string>, ctx: BotSetupCtx): boolean {
+function syncBotSkill(botDir: string, skill: string, state: Record<string, SoulStateEntry>, ctx: BotSetupCtx): boolean {
   const skillsDir = join(botDir, 'skills');
   const destDir = join(skillsDir, skill);
   if (!checkDirComponent(skillsDir, ctx) || !checkDirComponent(destDir, ctx)) return false;
@@ -121,7 +219,7 @@ function syncBotSkill(botDir: string, skill: string, hashes: Record<string, stri
   let dirty = false;
   for (const entry of entries) {
     if (!entry.isFile()) continue;
-    if (syncSkillFile(join(srcDir, entry.name), join(destDir, entry.name), hashes, ctx)) dirty = true;
+    if (syncSkillFile(join(srcDir, entry.name), join(destDir, entry.name), state, ctx)) dirty = true;
   }
   return dirty;
 }
@@ -130,7 +228,7 @@ export function botsStep(ctx: BotSetupCtx) {
   const bots = discoverManagedBots(orcaBotsDir());
   if (!bots.length) return;
   ctx.section('Orca bots');
-  const hashes = readSoulHashes();
+  const state = readSoulState();
   let dirty = false;
   for (const entry of bots) {
     if (entry.kind === 'invalid') {
@@ -140,10 +238,11 @@ export function botsStep(ctx: BotSetupCtx) {
     }
     const content = renderBotSoul(entry.config);
     const legacyContent = renderBotSoul(entry.config, { legacy: true });
-    if (syncSoul(join(entry.dir, 'SOUL.md'), content, legacyContent, hashes, ctx)) dirty = true;
+    const preBlockContent = renderBotSoul(entry.config, { preBlock: true });
+    if (syncSoul(join(entry.dir, 'SOUL.md'), content, legacyContent, preBlockContent, state, ctx)) dirty = true;
     for (const skill of BOT_SHARED_SKILLS) {
-      if (syncBotSkill(entry.dir, skill, hashes, ctx)) dirty = true;
+      if (syncBotSkill(entry.dir, skill, state, ctx)) dirty = true;
     }
   }
-  if (dirty && !ctx.dry) writeSoulHashes(hashes);
+  if (dirty && !ctx.dry) writeSoulState(state);
 }
