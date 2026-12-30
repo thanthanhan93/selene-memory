@@ -20,6 +20,7 @@ const {
 const { applyDecisionsBatch } = await import('../bin/entity/learn-decisions.ts');
 const { storeEvidence } = await import('../bin/entity/owner-events.ts');
 const { fileGitHistory, gitHead, listUnapprovedFiles, resetLearnGitCache } = await import('./lib/learn-git.ts');
+const { gitChecked } = await import('../bin/infra/git.ts');
 const { default: activate, deactivate } = await import('./worker.ts');
 
 const start = (opts?: any) => { const f = fakeOrca(opts); activate(f.orca); return f; };
@@ -1352,7 +1353,9 @@ test('outside edits stay reported when the whole history log is larger than one 
   process.env.BANK_SYNC_GIT_MAX_BUFFER_BYTES = '4096';
   let hist;
   let unapp;
+  let over;
   try {
+    over = gitChecked('log', '--format=%B', '--grep=bulk edit', { cwd: bank });
     hist = fileGitHistory('groups/alpha/guide.md', { bank, firstDay, proposals: [] });
     unapp = listUnapprovedFiles({ bank, firstDay, proposalsByFile: () => [] });
   } finally {
@@ -1360,6 +1363,7 @@ test('outside edits stay reported when the whole history log is larger than one 
     else process.env.BANK_SYNC_GIT_MAX_BUFFER_BYTES = saved;
   }
 
+  assert.equal(over.ok, false);
   assert.equal(hist.find(c => c.subject === 'outside edit')?.unapproved, true);
   assert.equal(unapp.files.find(x => x.target === 'groups/alpha/guide.md')?.unapprovedCount, 1);
   assert.deepEqual(unapp.byDay['2026-04-20']?.[0]?.lines, [{ sign: '+', text: '- Outside edit' }]);
@@ -1549,7 +1553,7 @@ test('legacy duplicate edit undo leaves git history unchanged when a written lin
   }
 });
 
-test('recorded group-scoped edit and delete undo follow the written lines', () => {
+test('legacy group-scoped edit and delete undo follow the written lines', () => {
   initGit(bank);
   put('groups/alpha/guide.md', '# Alpha\n- Old\n- Old\n');
   commitAll(bank, 'init');
