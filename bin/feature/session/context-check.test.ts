@@ -629,7 +629,7 @@ test('context-check: env overrides follow per-CLI > generic > default precedence
 });
 
 test('context-check: subagent call, lead, active worker and ordinary session are told apart in that order', () => {
-  const bank = tmp(), log = join(tmp(), 'orca.log');
+  const bank = tmp(), log = join(tmp(), 'orca.log'), repo = mkrepo('cc-kinds');
   const leadH = `term_kind_lead_${process.pid}`, workerH = `term_kind_worker_${process.pid}`, roleH = `term_kind_role_${process.pid}`, doneH = `term_kind_done_${process.pid}`;
   writeRoleEntry(leadH, 'lead', { bank });
   writeRoleEntry(roleH, 'implementer', { bank });
@@ -642,7 +642,7 @@ test('context-check: subagent call, lead, active worker and ordinary session are
   };
   const ids: string[] = [];
   const nextSid = (tag: string) => { const sid = `kind-${tag}-${process.pid}-${ids.length}`; ids.push(sid); return sid; };
-  const run = (tag: string, h: Record<string, unknown>, extra: Record<string, string> = {}) => ccRun(bank, { hook_event_name: 'UserPromptSubmit', session_id: nextSid(tag), ...h }, { ...env, ...extra });
+  const run = (tag: string, h: Record<string, unknown>, extra: Record<string, string> = {}) => ccRun(bank, { hook_event_name: 'UserPromptSubmit', cwd: repo, session_id: nextSid(tag), ...h }, { ...env, ...extra });
   try {
     const subSid = nextSid('sub');
     const sub = ccRun(bank, { hook_event_name: 'PostToolUse', session_id: subSid, tokens: 225000, agent_id: 'a1' }, { ...env, ORCA_TERMINAL_HANDLE: leadH });
@@ -687,6 +687,7 @@ test('context-check: a worker at the lead limit gets a self-contained worker han
   const nextSid = (tag: string) => { const sid = `wmsg-${tag}-${process.pid}-${ids.length}`; ids.push(sid); return sid; };
   const run = (tag: string, h: Record<string, unknown>, extra: Record<string, string> = {}) => ccRun(bank, { hook_event_name: 'UserPromptSubmit', cwd: repo, ...h }, { ...env, ...extra });
   const ctxOf = (r: import('node:child_process').SpawnSyncReturns<string>) => JSON.parse(r.stdout).hookSpecificOutput.additionalContext;
+  const completesTask = /If the unit in progress completes the task, send worker_done instead of a handoff/;
   try {
     const claudeLow = ctxOf(run('claude-low', { session_id: nextSid('claude-low'), transcript_path: fClaudeLow }));
     assert.match(claudeLow, /^Context 220k tokens\. Write bank log/);
@@ -708,13 +709,15 @@ test('context-check: a worker at the lead limit gets a self-contained worker han
     assert.match(claudeMsg, /absolute path/);
     assert.match(claudeMsg, /orca orchestration send --type handoff --subject 'Worker handoff' --body/);
     assert.match(claudeMsg, /Wait for a fresh worker to take over/);
-    assert.match(claudeMsg, /worker_done/);
+    assert.match(claudeMsg, completesTask, 'claude worker message covers a task that finishes in the unit in progress');
     assert.doesNotMatch(claudeMsg, /prompts\/commands\/lead\/SKILL\.md|Handoff at context limit/, 'worker message stands alone');
 
     const agyMsg = ctxOf(run('agy', { session_id: nextSid('agy'), transcript_path: fAgy }));
     assert.match(agyMsg, /^Context 225k tokens, past the worker limit\. HANDOFF REQUIRED\./);
+    assert.match(agyMsg, completesTask, 'agy worker message covers a task that finishes in the unit in progress');
     const ocMsg = ctxOf(run('oc', { session_id: nextSid('oc'), hook_event_name: 'opencode', tokens: 300000 }));
     assert.match(ocMsg, /^context-check: Context 300k tokens, past the worker limit\. HANDOFF REQUIRED\./);
+    assert.match(ocMsg, completesTask, 'opencode worker message covers a task that finishes in the unit in progress');
 
     const ptuMsg = ctxOf(run('ptu', { session_id: nextSid('ptu'), hook_event_name: 'PostToolUse', tokens: 225000 }));
     assert.match(ptuMsg, /past the worker limit\. HANDOFF REQUIRED\./);
@@ -828,6 +831,30 @@ test('context-check: dispatch results are re-checked at turn boundaries, so a co
     assert.equal(orcaCallCount(log), 2, 'ordinary tool calls reuse the cached inactive dispatch');
     assert.match(ctx(run({ hook_event_name: 'UserPromptSubmit', tokens: 225000 }, 'dispatched')), /past the worker limit/, 'a later dispatch on the same session turns it worker again');
     assert.equal(orcaCallCount(log), 3);
+  } finally {
+    cleanup(sid);
+  }
+});
+
+test('context-check: a worker handoff file stays out of git add -A without modifying tracked files in a scratch repo', () => {
+  const bank = tmp(), repo = mkrepo('cc-handoff-ignore'), handle = `term_handoff_ignore_${process.pid}`;
+  const tracked = 'keep.txt\n';
+  writeFileSync(join(repo, '.gitignore'), tracked);
+  g(repo, 'add', '.gitignore');
+  g(repo, 'commit', '-q', '-m', 'base');
+  const sid = `hignore-${process.pid}`;
+  try {
+    const r = ccRun(bank, { hook_event_name: 'UserPromptSubmit', session_id: sid, cwd: repo, tokens: 225000 }, {
+      FAKE_ORCA_WORKERS: orcaWorkers([activeWorker(handle)]),
+      ORCA_TERMINAL_HANDLE: handle,
+    });
+    assert.match(JSON.parse(r.stdout).hookSpecificOutput.additionalContext, /past the worker limit/);
+    assert.equal(readFileSync(join(repo, '.gitignore'), 'utf8'), tracked, 'tracked files are not edited');
+    writeFileSync(join(repo, '.bank-handoff.md'), '# handoff\n');
+    assert.equal(g(repo, 'status', '--porcelain'), '', 'git status is clean after writing the handoff');
+    g(repo, 'add', '-A');
+    assert.equal(g(repo, 'status', '--porcelain'), '', 'git add -A does not stage the handoff');
+    assert.equal(g(repo, 'diff', '--cached', '--name-only'), '', 'nothing is staged by git add -A');
   } finally {
     cleanup(sid);
   }

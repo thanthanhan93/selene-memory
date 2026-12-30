@@ -3,7 +3,7 @@ import { rmSync, existsSync, writeFileSync, openSync, fstatSync, readSync, close
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { BANK } from '../../infra/roots.ts';
-import { project } from '../../infra/git.ts';
+import { ensureGitExclude, project } from '../../infra/git.ts';
 import { say, stopBlock } from '../../infra/hook.ts';
 import { botRoleFromCwd, isOrcaDispatched, isValidHandle, isWorkerRole, markWorkerSession, orcaTerminalHandle, parseLeadKickoff, readRoleEntry, readSessionRoles, writeRoleEntry } from '../../entity/role-map.ts';
 import { cfg, cfgOverride } from '../../infra/config.ts';
@@ -34,7 +34,8 @@ const CTX_TAIL = 1 << 20;
 const TURN_EVENTS = new Set(['UserPromptSubmit', 'opencode']);
 const COMPACT_NOTE = 'Leave out of the summary any context size or token count and any advice to run /handoff or /compact taken from a "Context <N>k tokens" warning: it measured the context before this compaction.\n';
 const leadMessage = (k: number) => `Context ${k}k tokens, past the lead limit. HANDOFF REQUIRED. Do not start a new unit or compact. Finish only the unit already in progress, if any. Then follow "Handoff at context limit" in prompts/commands/lead/SKILL.md and wait for the coordinator to replace you.`;
-const workerMessage = (k: number) => `Context ${k}k tokens, past the worker limit. HANDOFF REQUIRED. Do not start a new unit or compact. Finish only the unit already in progress, if any. Write a handoff file .bank-handoff.md in the current directory with Settled, Pending and Next sections, then send its absolute path to the coordinator: orca orchestration send --type handoff --subject 'Worker handoff' --body '<path>'. Wait for a fresh worker to take over. Skip the handoff if worker_done was already sent.`;
+const HANDOFF_FILE = '.bank-handoff.md';
+const workerMessage = (k: number) => `Context ${k}k tokens, past the worker limit. HANDOFF REQUIRED. Do not start a new unit or compact. Finish only the unit already in progress, if any. If the unit in progress completes the task, send worker_done instead of a handoff. If worker_done was already sent, do not write a handoff. Otherwise write a handoff file ${HANDOFF_FILE} in the current directory with Settled, Pending and Next sections, then send its absolute path to the coordinator: orca orchestration send --type handoff --subject 'Worker handoff' --body '<path>'. Wait for a fresh worker to take over.`;
 const dispatchMarker = (san: string) => join(tmpdir(), `bank-ctx-dispatch-${san}`);
 function clearDispatchCache(san: string) {
   if (san) rmSync(dispatchMarker(san), { force: true });
@@ -132,6 +133,7 @@ function collectEvent(h: Record<string, unknown>, out: string[], san: string, ma
       if (orcaWorkerActive(orcaHandle, orcaSessionId, san)) {
         if (markSeen(mark, 'worker')) return;
         writeFileSync(mark, 'worker');
+        ensureGitExclude(typeof h.cwd === 'string' && h.cwd ? h.cwd : process.cwd(), HANDOFF_FILE);
         const msg = (open ? 'context-check: ' : '') + workerMessage(k);
         if (stop) stopBlock(msg); else out.push(msg);
         return;

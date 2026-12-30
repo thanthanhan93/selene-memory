@@ -83,8 +83,10 @@ Merge that PR, then run `bank backlog sync` and `git worktree remove`.
 
 On a handoff message from a dispatched worker with a path:
 
-1. Confirm the old worker has stopped.
-2. Start a new worker in the same worktree with the handoff path in its spec, without asking the owner.
+1. Stop the old worker with `orca orchestration worker-stop --dispatch <id>`.
+2. When `worker-stop` answers that the terminal is external, close that terminal with `orca terminal close --terminal <handle>`.
+3. Confirm the old worker is gone before starting the next one.
+4. Start a new worker in the same worktree with the handoff path in its spec, without asking the owner.
 
 ### Report ticket state
 
