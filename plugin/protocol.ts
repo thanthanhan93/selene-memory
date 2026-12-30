@@ -540,6 +540,7 @@ export type LearnDecideResponse =
 
 export interface LearnApplyRecsRequest {
   day: string;
+  numbers: number[];
 }
 
 export interface LearnApplyError {

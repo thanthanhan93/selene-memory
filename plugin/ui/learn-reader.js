@@ -218,6 +218,20 @@
 
   /**
    * @param {import('../protocol.ts').LearnDayResponse | null} data
+   * @returns {{ accept: number, reject: number, numbers: number[] }}
+   */
+  B.learnDayRecs = data => {
+    const lines = data && Array.isArray(data.lines) ? data.lines : [];
+    const recs = lines.filter(p => p && p.decision && p.decision.status === 'waiting' && (p.recommendation === 'accept' || p.recommendation === 'reject'));
+    return {
+      accept: recs.filter(p => p.recommendation === 'accept').length,
+      reject: recs.filter(p => p.recommendation === 'reject').length,
+      numbers: recs.map(p => p.number),
+    };
+  };
+
+  /**
+   * @param {import('../protocol.ts').LearnDayResponse | null} data
    * @param {{ expanded?: Set<string>, busy?: boolean, neverRun?: boolean, resetFilter?: boolean }} [opts]
    */
   B.learnDayHtml = (data, opts = {}) => {
@@ -243,8 +257,9 @@
     if (filter !== ALL_FILTER && !groups.some(g => g.key === filter)) filter = ALL_FILTER;
     const visibleGroups = filter === ALL_FILTER ? groups : groups.filter(g => g.key === filter);
     const dayWide = filter !== ALL_FILTER;
-    const recAcc = waiting.filter(p => p.recommendation === 'accept').length;
-    const recRej = waiting.filter(p => p.recommendation === 'reject').length;
+    const recs = B.learnDayRecs(data);
+    const recAcc = recs.accept;
+    const recRej = recs.reject;
     const recParts = [];
     if (recAcc > 0) recParts.push(`${recAcc} nhận`);
     if (recRej > 0) recParts.push(`${recRej} bỏ`);

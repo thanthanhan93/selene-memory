@@ -609,13 +609,19 @@
   }
 
   /** @param {string} day */
+  function shownRecNumbers(day) {
+    if (!currentLearn || currentLearn.mode !== 'day' || currentLearn.key !== day) return [];
+    return B.learnDayRecs(currentLearn.data).numbers;
+  }
+
+  /** @param {string} day */
   async function handleApplyRecs(day) {
     if (learnBusy) return;
     const keepScroll = ($('#rmain') && $('#rmain').scrollTop) || 0;
     learnBusy = true;
     B.render();
     try {
-      const res = /** @type {import('../protocol.ts').LearnApplyRecsResponse} */ (await B.request('learnApplyRecs', { day }));
+      const res = /** @type {import('../protocol.ts').LearnApplyRecsResponse} */ (await B.request('learnApplyRecs', { day, numbers: shownRecNumbers(day) }));
       await loadLearn('day', day, { push: false, keepExpanded: true, scroll: keepScroll });
       const applied = Array.isArray(res && res.applied) ? res.applied.length : 0;
       const errs = Array.isArray(res && res.errors) ? res.errors : [];

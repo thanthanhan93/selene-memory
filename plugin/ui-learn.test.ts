@@ -510,7 +510,8 @@ test('Làm theo gợi ý sends only the proposal numbers shown on the page', asy
   await new Promise(r => setImmediate(r));
   const apply = calls.find(c => c.name === 'learnApplyRecs');
   assert.ok(apply);
-  assert.deepEqual(apply.input, { day: day.day, numbers: [1, 3] });
+  assert.equal(apply.input.day, day.day);
+  assert.deepEqual(Array.from(apply.input.numbers as number[]), [1, 3]);
 });
 
 test('day view groups headings with Chung cho mọi repo last and keeps stored numbers', async () => {
