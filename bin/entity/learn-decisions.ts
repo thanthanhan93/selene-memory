@@ -54,7 +54,16 @@ const GUIDE_RE = /^groups\/([^/]+)\/guide\.md$/;
 const HOWTO_RE = /^groups\/([^/]+)\/howto\/([^/]+)$/;
 const ME_LOCK_NAME = '__me__';
 
-type EditRecord = { written: boolean; index?: number; line?: string };
+type EditRecord = {
+  written: boolean;
+  index?: number;
+  line?: string;
+  prevLine?: string | null;
+  nextLine?: string | null;
+  priorCount?: number;
+  eol?: string;
+  trailingNewline?: boolean;
+};
 type TargetWrite = { path: string; content: string };
 type TargetPlan = { writes: TargetWrite[]; record: EditRecord[] | null };
 type ValidatedEdit = { entry: Record<string, any>; info: { target: string; fullPath: string; kind: string } };
@@ -190,6 +199,28 @@ function matchLineIndex(lines: string[], needle: string) {
   return findLineIndex(lines, exact);
 }
 
+const lineMatchesNeedle = (line: string, needle: string) => {
+  const exact = matchNeedle(needle);
+  if (!exact) return false;
+  return line.trim() === exact || stripDash(line) === stripDash(exact);
+};
+
+const countMatchingLines = (lines: string[], needle: string) => lines.filter(l => lineMatchesNeedle(l, needle)).length;
+
+const nearestLineIndex = (lines: string[], needle: string, desired: number) => {
+  let best = -1;
+  let bestDist = Infinity;
+  for (let i = 0; i < lines.length; i++) {
+    if (!lineMatchesNeedle(lines[i], needle)) continue;
+    const dist = Math.abs(i - desired);
+    if (dist < bestDist) {
+      best = i;
+      bestDist = dist;
+    }
+  }
+  return best;
+};
+
 function editKey(op: unknown, entry: Record<string, any>, foldCase: boolean) {
   const target = String(entry.target ?? '');
   if (op === 'add') {
@@ -216,7 +247,20 @@ export function proposalEdits(proposal: Record<string, any>, writer: 'deduped' |
   return [...byKey.values()];
 }
 
-function applyOp(op: string, entry: Record<string, any>, content: string, info: { target: string; kind: string }): { content: string; changed: boolean; alreadyApplied: boolean; index?: number; line?: string } {
+type OpResult = {
+  content: string;
+  changed: boolean;
+  alreadyApplied: boolean;
+  index?: number;
+  line?: string;
+  prevLine?: string | null;
+  nextLine?: string | null;
+  priorCount?: number;
+  eol?: string;
+  trailingNewline?: boolean;
+};
+
+function applyOp(op: string, entry: Record<string, any>, content: string, info: { target: string; kind: string }): OpResult {
   if (op === 'add') {
     const raw = entryText(entry);
     if (!stripDash(raw)) throw new Error(`${info.target}: empty proposal text`);
@@ -246,8 +290,22 @@ function applyOp(op: string, entry: Record<string, any>, content: string, info: 
       return { content, changed: false, alreadyApplied: true };
     }
     const deleted = lines[idx];
+    const prevLine = idx > 0 ? lines[idx - 1] : null;
+    const nextLine = idx < lines.length - 1 ? lines[idx + 1] : null;
+    const priorCount = countMatchingLines(lines, lineText);
     lines.splice(idx, 1);
-    return { content: joinLines(lines, eol, hasTrailingNewline), changed: true, alreadyApplied: false, index: idx, line: deleted };
+    return {
+      content: joinLines(lines, eol, hasTrailingNewline),
+      changed: true,
+      alreadyApplied: false,
+      index: idx,
+      line: deleted,
+      prevLine,
+      nextLine,
+      priorCount,
+      eol,
+      trailingNewline: hasTrailingNewline,
+    };
   }
   throw new Error(`invalid proposal op: ${String(op)}`);
 }
@@ -478,7 +536,16 @@ function applyTargets(op: string, validated: ValidatedEdit[], workingContents: M
       dirtyPaths.add(info.fullPath);
     }
     if (op === 'delete' && res.changed && typeof res.index === 'number' && typeof res.line === 'string') {
-      record.push({ written: true, index: res.index, line: res.line });
+      record.push({
+        written: true,
+        index: res.index,
+        line: res.line,
+        prevLine: res.prevLine ?? null,
+        nextLine: res.nextLine ?? null,
+        priorCount: res.priorCount,
+        eol: res.eol,
+        trailingNewline: res.trailingNewline,
+      });
     } else {
       record.push({ written: res.changed });
     }
@@ -486,14 +553,35 @@ function applyTargets(op: string, validated: ValidatedEdit[], workingContents: M
   return record;
 }
 
-function restoreDeletedLine(content: string, rec: EditRecord, fallbackLine: string) {
-  const { lines, eol, hasTrailingNewline } = splitLines(content);
+function clampedIndex(index: unknown, length: number) {
+  return typeof index === 'number' && Number.isFinite(index)
+    ? Math.max(0, Math.min(Math.trunc(index), length))
+    : length;
+}
+
+function insertionPoint(lines: string[], rec: EditRecord, recorded: number): number | null {
+  const hasAnchors = rec.prevLine !== undefined || rec.nextLine !== undefined;
+  if (!hasAnchors) return clampedIndex(rec.index, lines.length);
+  const prevIdx = typeof rec.prevLine === 'string' ? nearestLineIndex(lines, rec.prevLine, recorded - 1) : -1;
+  if (prevIdx >= 0) return prevIdx + 1;
+  const nextIdx = typeof rec.nextLine === 'string' ? nearestLineIndex(lines, rec.nextLine, recorded) : -1;
+  if (nextIdx >= 0) return nextIdx;
+  if (rec.prevLine === null && rec.nextLine === null) return clampedIndex(rec.index, lines.length);
+  if (recorded >= lines.length) return lines.length;
+  return null;
+}
+
+function restoreDeletedLine(content: string, rec: EditRecord, fallbackLine: string, target: string) {
   const line = typeof rec.line === 'string' ? rec.line : fallbackLine;
-  const at = typeof rec.index === 'number' && Number.isFinite(rec.index)
-    ? Math.max(0, Math.min(Math.trunc(rec.index), lines.length))
-    : lines.length;
+  const { lines, eol, hasTrailingNewline } = splitLines(content);
+  if (typeof rec.priorCount === 'number' && countMatchingLines(lines, line) >= rec.priorCount) return null;
+  const recorded = typeof rec.index === 'number' && Number.isFinite(rec.index) ? Math.trunc(rec.index) : lines.length;
+  const at = insertionPoint(lines, rec, recorded);
+  if (at === null) throw cannotRevert(target);
+  const nextEol = content === '' && typeof rec.eol === 'string' ? rec.eol : eol;
+  const nextTrailing = content === '' && typeof rec.trailingNewline === 'boolean' ? rec.trailingNewline : hasTrailingNewline;
   lines.splice(at, 0, line);
-  return joinLines(lines, eol, hasTrailingNewline);
+  return joinLines(lines, nextEol, nextTrailing);
 }
 
 function recordedEdits(proposal: Record<string, any>, count: number): EditRecord[] | null {
@@ -508,7 +596,8 @@ function revertRecordedTargets(op: string, validated: ValidatedEdit[], record: E
       const rec = record[i];
       if (!rec?.written) continue;
       const { entry, info } = validated[i];
-      const next = restoreDeletedLine(workingContents.get(info.fullPath) ?? '', rec, deleteLineText(entry));
+      const next = restoreDeletedLine(workingContents.get(info.fullPath) ?? '', rec, deleteLineText(entry), info.target);
+      if (next === null) continue;
       workingContents.set(info.fullPath, next);
       dirtyPaths.add(info.fullPath);
     }

@@ -32,10 +32,20 @@ export const findLineIndex = (lines: string[], target: string) => {
 const normSimilar = (s: unknown) => stripDash(s).toLowerCase().replace(/\s+/g, ' ').trim();
 const tokenRe = /[\p{L}\p{N}]+/gu;
 const wordCharRe = /[\p{L}\p{N}]/u;
+const PREFIX_RATIO_MIN = 0.75;
+const TOKEN_JACCARD_MIN = 0.6;
 
 const wordBoundaryPrefix = (shorter: string, longer: string) => {
   if (!shorter || shorter.length >= longer.length || !longer.startsWith(shorter)) return false;
   return !wordCharRe.test(longer[shorter.length]);
+};
+
+const prefixRatioMatch = (a: string, b: string) => {
+  const longest = Math.max(a.length, b.length);
+  if (longest === 0) return false;
+  let common = 0;
+  while (common < Math.min(a.length, b.length) && a[common] === b[common]) common += 1;
+  return common / longest >= PREFIX_RATIO_MIN;
 };
 
 const tokensMatch = (a: string, b: string) => {
@@ -44,14 +54,17 @@ const tokensMatch = (a: string, b: string) => {
   if (ta.size === 0 || tb.size === 0) return false;
   let shared = 0;
   for (const t of ta) if (tb.has(t)) shared += 1;
-  return shared >= 2 && shared / (ta.size + tb.size - shared) >= 0.5;
+  if (shared < 2) return false;
+  const union = ta.size + tb.size - shared;
+  return shared === Math.min(ta.size, tb.size) || shared / union >= TOKEN_JACCARD_MIN;
 };
 
 export const isRewordedLine = (line: unknown, target: unknown) => {
   const a = normSimilar(line);
   const b = normSimilar(target);
-  if (!a || !b || a === b) return false;
-  return wordBoundaryPrefix(b, a) || wordBoundaryPrefix(a, b) || tokensMatch(a, b);
+  if (!a || !b) return false;
+  if (a === b) return true;
+  return wordBoundaryPrefix(b, a) || wordBoundaryPrefix(a, b) || prefixRatioMatch(a, b) || tokensMatch(a, b);
 };
 
 function findLearnedSection(lines: string[]) {
