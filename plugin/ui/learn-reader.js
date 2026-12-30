@@ -45,14 +45,22 @@
     return `<div class="dif">${lines.map(l => `<div class="dl ${l.sign === '+' ? 'a' : 'd'}">${esc(l.sign)} ${esc(l.text)}</div>`).join('')}</div>`;
   }
 
-  /** @param {import('../protocol.ts').LearnTarget} t */
-  function targetDiffHtml(t) {
+  /** @param {import('../protocol.ts').LearnLine} p @param {import('../protocol.ts').LearnTarget} t */
+  function createsOnAccept(p, t) {
+    const path = t && t.target;
+    return Boolean(p.guidePointer) && typeof path === 'string' && path.split('/').includes('howto');
+  }
+
+  /** @param {import('../protocol.ts').LearnTarget} t @param {boolean} [creates] */
+  function targetDiffHtml(t, creates) {
     /** @type {import('../protocol.ts').LearnDiffLine[]} */
     const diffs = [];
     if (t.before) diffs.push({ sign: '-', text: t.before });
     if (t.text) diffs.push({ sign: '+', text: t.text });
     const label = t.target
-      ? `<button class="ref num" data-f="${esc(t.target)}">${esc(t.target)}</button>`
+      ? (creates
+        ? `<button class="ref num" data-learn-newfile="${esc(t.target)}" title="File mới, tạo khi bấm Nhận">${esc(t.target)}</button>`
+        : `<button class="ref num" data-f="${esc(t.target)}">${esc(t.target)}</button>`)
       : '';
     return `<div class="tgt">${label}${diffLinesHtml(diffs)}</div>`;
   }
@@ -156,7 +164,7 @@
     }
     const edits = Array.isArray(p.edits) ? p.edits : targets;
     const shownTargets = meOnly ? edits : targets;
-    if (shownTargets.length) rows.push(`<dt>Ghi vào</dt><dd>${shownTargets.map(targetDiffHtml).join('')}</dd>`);
+    if (shownTargets.length) rows.push(`<dt>Ghi vào</dt><dd>${shownTargets.map(t => targetDiffHtml(t, createsOnAccept(p, t))).join('')}</dd>`);
     return rows.length ? `<dl class="kv">${rows.join('')}</dl>` : '';
   }
 
@@ -515,6 +523,12 @@
   document.addEventListener('click', (/** @type {any} */ e) => {
     const t = e && e.target;
     if (!t || typeof t.closest !== 'function') return;
+    const newFile = t.closest('[data-learn-newfile]');
+    const newPath = newFile && newFile.dataset ? newFile.dataset.learnNewfile : '';
+    if (typeof newPath === 'string' && newPath) {
+      if (typeof B.toast === 'function') B.toast(`File mới, tạo khi bấm Nhận: ${newPath}`);
+      return;
+    }
     const pill = t.closest('[data-learn-filter]');
     const key = pill && pill.dataset ? pill.dataset.learnFilter : '';
     if (typeof key !== 'string' || !key) return;
