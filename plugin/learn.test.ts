@@ -1,7 +1,7 @@
 import { test, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { tmp } from '../bin/testkit.ts';
 import { bank, fakeOrca, put, putTicket, resetBank } from './testkit.ts';
@@ -11,6 +11,7 @@ import type { LearnDaySummary, LearnFileSummary, LearnLine, LearnSearchHit } fro
 
 const {
   explainProposals,
+  learnIndexPath,
   listProposalsByFile,
   readDayProposals,
   readLearnIndex,
@@ -543,6 +544,38 @@ test('learnDays keeps a waiting line with a write-failure reason in waiting, not
   assert.equal(day.state, 'waiting');
   assert.equal(day.failed, 0);
   assert.match(day.lines[0].decision.reason || '', /line not found/);
+});
+
+test('a v3 learn-index cache with an old failed count rebuilds after upgrade', async () => {
+  // Delete when no v3 learn-index cache can exist on upgraded machines.
+  put('groups/alpha/guide.md', '# Alpha\n- Existing\n');
+  recordProposalsWithRefs('2026-04-22', [{
+    op: 'edit',
+    group: 'alpha',
+    target: 'groups/alpha/guide.md',
+    before: '- Missing line',
+    text: '- New line',
+  }], { bank });
+  const res = applyDecisionsBatch('2026-04-22', { numbers: [1], status: 'accepted' }, { bank });
+  assert.equal(res.ok, false);
+  const dayFile = join(bank, 'groups', 'learn', '2026-04-22.jsonl');
+  const st = statSync(dayFile);
+  writeFileSync(learnIndexPath(bank), JSON.stringify({
+    version: 3,
+    days: { '2026-04-22': { count: 1, waiting: 0, accepted: 0, rejected: 0, failed: 1, size: st.size, mtimeMs: st.mtimeMs } },
+    byFile: { 'groups/alpha/guide.md': [{ day: '2026-04-22', number: 1 }] },
+  }));
+
+  const f = start();
+  const days = await f.handlers.learnDays({});
+  const d = days.days.find((x: LearnDaySummary) => x.day === '2026-04-22');
+  assert.ok(d);
+  assert.equal(d.failed, 0);
+  assert.equal(d.waiting, 1);
+  assert.equal(d.state, 'waiting');
+  const day = await f.handlers.learnDay({ day: '2026-04-22' });
+  assert.equal(day.state, 'waiting');
+  assert.equal(day.failed, 0);
 });
 
 test('statusBarSummary appends ✎N when waitingLearn > 0 and drops it at 0 without changing tone', () => {
