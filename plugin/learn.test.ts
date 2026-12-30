@@ -752,3 +752,52 @@ test('learnFile filters status and q, returns statusCounts, and paginates git hi
   assert.equal(gitAll.history.length, 7);
   assert.equal(gitAll.historyHasMore, false);
 });
+
+test('outside edits stay reported after more than 30 newer learn commits', async () => {
+  initGit(bank);
+  put('groups/alpha/guide.md', '# Alpha\n');
+  commitAll(bank, 'init');
+  const firstDay = '2026-04-01';
+  recordProposalsWithRefs(firstDay, Array.from({ length: 31 }, (_, i) => ({
+    op: 'add', group: 'alpha', target: 'groups/alpha/guide.md', text: `- Rule ${i + 1}`,
+  })), { bank });
+  put('groups/alpha/guide.md', '# Alpha\n- Outside edit\n');
+  commitAllAt(bank, 'outside edit', '2026-04-20T10:00:00+00:00');
+  applyDecisionsBatch(firstDay, { numbers: Array.from({ length: 31 }, (_, i) => i + 1), status: 'accepted' }, { bank });
+
+  const unapp = listUnapprovedFiles({ bank, firstDay });
+  assert.equal(unapp.files.find(f => f.target === 'groups/alpha/guide.md')?.unapprovedCount, 1);
+  assert.equal(unapp.byDay['2026-04-20']?.length, 1);
+  assert.deepEqual(unapp.byDay['2026-04-20'][0].lines, [{ sign: '+', text: '- Outside edit' }]);
+
+  const f = start();
+  const days = await f.handlers.learnDays({});
+  assert.equal(days.files.find((x: LearnFileSummary) => x.target === 'groups/alpha/guide.md')?.unapproved, 1);
+  const day = await f.handlers.learnDay({ day: '2026-04-20' });
+  assert.equal(day.unapproved.length, 1);
+  assert.equal(day.unapproved[0].target, 'groups/alpha/guide.md');
+});
+
+test('removing a --- content line is counted and marked as an outside edit', () => {
+  initGit(bank);
+  const firstDay = '2026-04-01';
+  put('groups/alpha/guide.md', '# Alpha\n---\n- Old\n');
+  commitAll(bank, 'init');
+  put('groups/alpha/guide.md', '# Alpha\n- Old\n');
+  commitAllAt(bank, 'remove separator', '2026-04-20T10:00:00+00:00');
+
+  const hist = fileGitHistory('groups/alpha/guide.md', { bank, firstDay, proposals: [] });
+  const entry = hist.find(c => c.subject === 'remove separator');
+  assert.ok(entry);
+  assert.equal(entry.added, 0);
+  assert.equal(entry.removed, 1);
+  assert.deepEqual(entry.lines, [{ sign: '-', text: '---' }]);
+  assert.equal(entry.unapproved, true);
+
+  const unapp = listUnapprovedFiles({ bank, firstDay });
+  assert.equal(unapp.files.length, 1);
+  assert.equal(unapp.files[0].target, 'groups/alpha/guide.md');
+  assert.equal(unapp.files[0].unapprovedCount, 1);
+  assert.equal(unapp.byDay['2026-04-20']?.length, 1);
+  assert.deepEqual(unapp.byDay['2026-04-20'][0].lines, [{ sign: '-', text: '---' }]);
+});
