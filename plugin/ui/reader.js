@@ -611,7 +611,7 @@
   /** @param {string} day */
   function shownRecNumbers(day) {
     if (!currentLearn || currentLearn.mode !== 'day' || currentLearn.key !== day) return [];
-    return B.learnDayRecs(currentLearn.data).numbers;
+    return B.learnVisibleRecs(currentLearn.data).numbers;
   }
 
   /** @param {string} day */

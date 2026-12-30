@@ -833,15 +833,32 @@ test('learn-reader group filter click shows only that group and resets on day ch
   assert.ok(fallbackHtml.includes('data-learn-filter="__all__" aria-pressed="true"'));
 });
 
-test('learn-reader day-wide recs label states it covers the whole day while a group filter is active', async () => {
-  const alpha = { ...makeDay().lines[0], number: 1, title: 'Alpha one', targets: [{ target: 'groups/alpha/guide.md', group: 'alpha', before: '', text: '- A' }] };
-  const beta = { ...makeDay().lines[0], number: 2, title: 'Beta one', recommendation: null, targets: [{ target: 'groups/beta/guide.md', group: 'beta', before: '', text: '- B' }] };
-  const day = makeDay({ count: 2, waiting: 2, recommendedCount: 1, lines: [alpha, beta] });
-  const { B, el, listeners } = loadReader(async (name) => {
+test('Làm theo gợi ý counts and sends only the proposals visible under the active group filter', async () => {
+  const line = (number: number, group: string, recommendation: string | null) => ({
+    ...makeDay().lines[0],
+    number,
+    recommendation,
+    targets: [{ target: `groups/${group}/guide.md`, group, before: '', text: `- ${group}` }],
+  });
+  const day = makeDay({
+    count: 6,
+    waiting: 6,
+    recommendedCount: 4,
+    lines: [
+      line(1, 'alpha', 'accept'),
+      line(2, 'beta', 'accept'),
+      line(3, 'alpha', 'reject'),
+      line(4, 'beta', 'accept'),
+      line(5, 'alpha', null),
+      line(6, 'gamma', null),
+    ],
+  });
+  const { B, el, listeners, calls } = loadReader(async (name, input) => {
     if (name === 'files') return { files: [] };
     if (name === 'currentView') return null;
     if (name === 'currentFile') return { path: '' };
     if (name === 'learnDay') return day;
+    if (name === 'learnApplyRecs') return { ok: true, day: input.day, applied: input.numbers, skipped: 0, errors: [] };
     return {};
   });
   await B.ready;
@@ -851,21 +868,38 @@ test('learn-reader day-wide recs label states it covers the whole day while a gr
     const pill = { dataset: { learnFilter: key }, matches: () => false };
     fireClick(listeners, { target: { closest: (selector?: string) => (selector === '[data-learn-filter]' ? pill : null) } });
   };
+  const bulkButtons = () => [...el('#rmain').innerHTML.matchAll(/<button[^>]*data-learn-recs="[^>]*>[^<]*<\/button>/g)].map(m => m[0]);
+  const assertBulkLabel = (label: string) => {
+    const buttons = bulkButtons();
+    assert.equal(buttons.length, 1);
+    assert.ok(buttons[0].includes(`>${label}</button>`), buttons[0]);
+    assert.doesNotMatch(buttons[0], /cả ngày|đang ẩn/);
+  };
+  const clickBulk = async () => {
+    calls.length = 0;
+    fireClick(listeners, { target: { closest: () => ({ dataset: { learnRecs: day.day }, matches: () => false }) } });
+    await new Promise(r => setImmediate(r));
+    await new Promise(r => setImmediate(r));
+    return calls.filter(c => c.name === 'learnApplyRecs').map(c => Array.from(c.input.numbers as number[]));
+  };
 
-  const allHtml = el('#rmain').innerHTML;
-  assert.ok(allHtml.includes('Làm theo gợi ý (1 nhận)'));
-  assert.equal(allHtml.includes('cả ngày'), false);
-  assert.equal(countButtons(allHtml, 'data-learn-recs="2026-12-25"'), 1);
+  assertBulkLabel('Làm theo gợi ý (3 nhận · 1 bỏ)');
 
   clickFilter('alpha');
-  const filteredHtml = el('#rmain').innerHTML;
-  assert.ok(filteredHtml.includes('Làm theo gợi ý cả ngày (1 nhận)'));
-  assert.ok(filteredHtml.includes('title="Áp dụng 1 gợi ý trong cả ngày, kể cả nhóm đang ẩn"'));
-  assert.equal(countButtons(filteredHtml, 'data-learn-recs="2026-12-25"'), 1);
-  assert.equal(filteredHtml.includes('Làm theo gợi ý (1 nhận)'), false);
+  assertBulkLabel('Làm theo gợi ý (1 nhận · 1 bỏ)');
+  assert.deepEqual(await clickBulk(), [[1, 3]]);
+
+  clickFilter('beta');
+  assertBulkLabel('Làm theo gợi ý (2 nhận)');
+  assert.deepEqual(await clickBulk(), [[2, 4]]);
+
+  clickFilter('gamma');
+  assert.ok(el('#rmain').innerHTML.includes('<h3>Gamma</h3>'));
+  assert.deepEqual(bulkButtons(), []);
 
   clickFilter('__all__');
-  assert.ok(el('#rmain').innerHTML.includes('Làm theo gợi ý (1 nhận)'));
+  assertBulkLabel('Làm theo gợi ý (3 nhận · 1 bỏ)');
+  assert.deepEqual(await clickBulk(), [[1, 2, 3, 4]]);
 });
 
 test('learn-reader filters a real group named all separately from the all-groups pill', async () => {
