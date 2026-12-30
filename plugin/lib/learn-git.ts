@@ -7,11 +7,11 @@ import { listProposalsByFile } from '../../bin/entity/learn-proposals.ts';
 import type { LearnDiffLine, LearnFileHistoryEntry, LearnUnapprovedEdit } from '../protocol.ts';
 
 const RECORD_SEP = '\x1e';
-const LOG_FORMAT = `%x1e%H%x00%aI%x00%P%x00%s%x00%(trailers:key=Bank-Learn,valueonly)%x00`;
+const LOG_FORMAT = `%x1e%H%x00%aI%x00%P%x00%s%x00`;
 const TOUCHED_PAGE_SIZE = 50;
 const FILE_LIST_GLOBS = ['me.md', 'groups/*/guide.md', 'groups/*/howto/*.md'];
 const SHA_RE = /^[0-9a-f]{40}$/i;
-const TRAILER_VALUE_RE = /^(\d{4}-\d{2}-\d{2})#(\d+)$/;
+const LEARN_LINE_ERE = '^Bank-Learn:[[:space:]]*[0-9]{4}-[0-9]{2}-[0-9]{2}#[0-9]+[[:space:]]*$';
 const NEWLY_LEARNED_HEADING = '## Newly learned';
 
 interface RawCommit {
@@ -19,11 +19,14 @@ interface RawCommit {
   at: string;
   parents: string;
   subject: string;
-  learn: boolean;
   files: string[];
 }
 
-interface CommitEntry extends RawCommit {
+interface LogCommit extends RawCommit {
+  learn: boolean;
+}
+
+interface CommitEntry extends LogCommit {
   shortSha: string;
   lines: LearnDiffLine[];
 }
@@ -93,10 +96,6 @@ function commitUnapproved(lines: LearnDiffLine[], accepted: AcceptedLine[], comm
   return lines.some(line => !isIgnoredDiffLine(line) && !lineApproved(line, accepted, commitDay));
 }
 
-function hasLearnTrailer(trailers: string): boolean {
-  return String(trailers ?? '').split(/\r?\n/).some(line => TRAILER_VALUE_RE.test(line.trim()));
-}
-
 function gitHistory(bank: string, ...args: unknown[]): string {
   const res = gitChecked(...args, { cwd: bank });
   if (!res.ok) throw new Error(`learn history: git ${String(args[0])} failed in ${bank}`);
@@ -142,12 +141,25 @@ function parseLogChunks(out: string): RawCommit[] {
     if (!chunk.trim()) continue;
     const parts = chunk.split('\0');
     if (parts.length < 5) continue;
-    const [sha = '', at = '', parents = '', subject = '', trailers = ''] = parts;
+    const [sha = '', at = '', parents = '', subject = ''] = parts;
     if (!sha) continue;
-    const files = parts.slice(5).join('\0').split('\n').map(x => x.trim()).filter(Boolean);
-    commits.push({ sha, at, parents, subject, learn: hasLearnTrailer(trailers), files });
+    const files = parts.slice(4).join('\0').split('\n').map(x => x.trim()).filter(Boolean);
+    commits.push({ sha, at, parents, subject, files });
   }
   return commits;
+}
+
+/** Git matches the Bank-Learn line itself, so message bodies of any size never enter the output buffer. */
+function learnShas(bank: string, shas: string[]): Set<string> {
+  if (!shas.length) return new Set();
+  const out = gitHistory(bank, 'log', '--no-walk', '--format=%H', '--extended-regexp', `--grep=${LEARN_LINE_ERE}`, ...shas, '--');
+  return new Set(out.split('\n').filter(Boolean));
+}
+
+function readLogPage(bank: string, args: string[], pathspecs: string[]): LogCommit[] {
+  const commits = parseLogChunks(gitHistory(bank, 'log', ...args, `--format=${LOG_FORMAT}`, '--', ...pathspecs));
+  const learn = learnShas(bank, commits.map(c => c.sha));
+  return commits.map(c => ({ ...c, learn: learn.has(c.sha) }));
 }
 
 function commitDiffLines(bank: string, head: string, sha: string, target: string): LearnDiffLine[] {
@@ -275,8 +287,7 @@ export function fileGitHistoryPage(
   const key = `${bank}\0${head}\0${target}\0${off}\0${lim}`;
   let commits = historyCache.get(key);
   if (!commits) {
-    const out = gitHistory(bank, 'log', '-n', String(off + lim + 1), `--format=${LOG_FORMAT}`, '--', target);
-    commits = parseLogChunks(out).map(c => ({
+    commits = readLogPage(bank, ['-n', String(off + lim + 1)], [target]).map(c => ({
       ...c,
       shortSha: c.sha.slice(0, 7),
       lines: commitDiffLines(bank, head, c.sha, target),
@@ -301,8 +312,7 @@ export function fileGitHistory(
 function readTouchedEntries(bank: string): TouchedEntry[] {
   const entries: TouchedEntry[] = [];
   for (let skip = 0; ; skip += TOUCHED_PAGE_SIZE) {
-    const out = gitHistory(bank, 'log', '--name-only', '-n', String(TOUCHED_PAGE_SIZE), `--skip=${skip}`, `--format=${LOG_FORMAT}`, '--', ...FILE_LIST_GLOBS);
-    const page = parseLogChunks(out);
+    const page = readLogPage(bank, ['--name-only', '-n', String(TOUCHED_PAGE_SIZE), `--skip=${skip}`], FILE_LIST_GLOBS);
     if (!page.length) break;
     for (const commit of page) {
       const targets: string[] = [];
