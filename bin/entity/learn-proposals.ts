@@ -16,7 +16,7 @@ export const PROPOSAL_STATUSES = ['waiting', 'accepted', 'rejected', 'failed'];
 const PROPOSAL_OPS = ['add', 'edit', 'delete'];
 
 const RECORD_STATUSES = ['waiting', 'accepted'];
-const INDEX_VERSION = 3;
+const INDEX_VERSION = 4;
 const DAY_FILE_RE = /^(\d{4}-\d{2}-\d{2})\.jsonl$/;
 const EXPLAIN_FIELDS = ['title', 'situation', 'rule', 'reason', 'recommendation'];
 
@@ -64,7 +64,7 @@ function statDay(day: string, bank: string) {
   return { size: s.size, mtimeMs: s.mtimeMs };
 }
 
-const isFailedProposal = (p: Record<string, any>) => p.decision?.status === 'failed' || (p.decision?.status === 'waiting' && Boolean(p.decision?.reason));
+const isFailedProposal = (p: Record<string, any>) => p.decision?.status === 'failed';
 
 function buildDayEntry(proposals: Array<Record<string, any>>, stat: { size: number; mtimeMs: number }) {
   return {
@@ -258,6 +258,8 @@ export function listProposalsByFile(target: string, { bank = BANK }: { bank?: st
 
 const EV_REF_RE = /^ev:[0-9a-f]{16}$/;
 
+const distinctWords = (words: unknown[]): string[] => [...new Set(words.filter((w): w is string => typeof w === 'string' && w !== '').map(w => redact(w)))];
+
 export function hydrateProposal(proposal: Record<string, any>, bank: string = BANK) {
   if (!proposal || typeof proposal !== 'object') return proposal;
   const sources = Array.isArray(proposal.sources) ? proposal.sources : [];
@@ -269,12 +271,10 @@ export function hydrateProposal(proposal: Record<string, any>, bank: string = BA
       rawEvRefs.push(s.evidenceRef);
     }
   }
-  if (!rawEvRefs.length) {
-    for (const id of proposal.evidenceIds ?? []) {
-      if (typeof id === 'string' && EV_REF_RE.test(id) && !seenRefs.has(id)) {
-        seenRefs.add(id);
-        rawEvRefs.push(id);
-      }
+  for (const id of proposal.evidenceIds ?? []) {
+    if (typeof id === 'string' && EV_REF_RE.test(id) && !seenRefs.has(id)) {
+      seenRefs.add(id);
+      rawEvRefs.push(id);
     }
   }
   if (!rawEvRefs.length) return proposal;
@@ -304,25 +304,30 @@ export function hydrateProposal(proposal: Record<string, any>, bank: string = BA
     };
   });
 
+  const evidenceWords = distinctWords(rawEvRefs.map(ref => loaded.get(ref)?.msg));
+
   const firstLoadedRef = rawEvRefs.find(ref => loaded.has(ref));
   const firstLoaded = firstLoadedRef ? loaded.get(firstLoadedRef) : null;
   const targets = Array.isArray(proposal.targets)
-    ? proposal.targets.map((t: any) => {
+    ? proposal.targets.map((t: any, index: number) => {
       const hasWords = typeof t.ownerWords === 'string' && t.ownerWords !== '';
       const hasReply = typeof t.agentReply === 'string' && t.agentReply !== '';
       if (hasWords && hasReply) return t;
       if (!firstLoaded) return t;
       return {
         ...t,
-        ownerWords: hasWords ? t.ownerWords : String(firstLoaded.msg ?? ''),
+        ownerWords: hasWords ? t.ownerWords : (evidenceWords[index] ?? ''),
         agentReply: hasReply ? t.agentReply : String(firstLoaded.before ?? ''),
       };
     })
     : proposal.targets;
+  const carriedWords = [...(Array.isArray(targets) ? targets : []), ...hydratedSources].map((entry: any) => entry?.ownerWords);
+  const ownerWords = distinctWords([...carriedWords, ...evidenceWords]).join(' · ');
 
   return {
     ...proposal,
     targets,
+    ...(ownerWords ? { ownerWords } : {}),
     ...(sources.length ? { sources: hydratedSources } : {}),
     ...(missingEvidenceRefs.length ? { missingEvidence: true, missingEvidenceRefs } : {}),
   };

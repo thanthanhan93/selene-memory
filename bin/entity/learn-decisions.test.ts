@@ -1187,3 +1187,31 @@ test('undoing a delete on an untouched file restores it when a repeated heading 
   assert.equal(decide('waiting').ok, true);
   assert.equal(readFileSync(guide, 'utf8'), original);
 });
+
+test('undo of interleaved add targets keeps existing rules and removes accepted ones', () => {
+  const { bank } = makeBank();
+  const alphaPath = join(bank, 'groups', 'alpha', 'guide.md');
+  const betaPath = join(bank, 'groups', 'beta', 'guide.md');
+  const alphaBefore = '# Alpha\n- Existing A\n';
+  const betaBefore = '# Beta\n- Existing B\n';
+  mkdirSync(join(bank, 'groups', 'beta'), { recursive: true });
+  writeFileSync(alphaPath, alphaBefore);
+  writeFileSync(betaPath, betaBefore);
+
+  recordProposalsWithRefs(DAY, [{
+    op: 'add',
+    targets: [
+      { group: 'alpha', target: 'groups/alpha/guide.md', text: '- Existing A' },
+      { group: 'beta', target: 'groups/beta/guide.md', text: '- Existing B' },
+      { group: 'alpha', target: 'groups/alpha/guide.md', text: '- New A' },
+    ],
+  }], { bank, now: AT });
+
+  assert.equal(applyDecisionsBatch(DAY, { numbers: [1], status: 'accepted', at: AT }, { bank }).ok, true);
+  assert.equal(readFileSync(alphaPath, 'utf8'), '# Alpha\n- Existing A\n- New A\n');
+  assert.equal(readFileSync(betaPath, 'utf8'), betaBefore);
+
+  assert.equal(applyDecisionsBatch(DAY, { numbers: [1], status: 'waiting', at: AT }, { bank }).ok, true);
+  assert.equal(readFileSync(alphaPath, 'utf8'), alphaBefore);
+  assert.equal(readFileSync(betaPath, 'utf8'), betaBefore);
+});

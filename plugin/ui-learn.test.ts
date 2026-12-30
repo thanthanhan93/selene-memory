@@ -1,9 +1,18 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
 import vm from 'node:vm';
+import { tmp } from '../bin/testkit.ts';
 import { fakeOrca } from './testkit.ts';
 import activate, { deactivate } from './worker.ts';
+import { learnDay, learnDays, learnFile } from './lib/learn.ts';
+import type { LearnMessage } from '../bin/feature/group/learn-model.ts';
+
+const { storeEvidence } = await import('../bin/entity/owner-events.ts');
+const { recordProposalsWithRefs } = await import('../bin/entity/learn-proposals.ts');
+const { applyDecisionsBatch } = await import('../bin/entity/learn-decisions.ts');
+const { applyPoints, loadFiles } = await import('../bin/feature/group/learn-apply.ts');
 
 type JsonObject = Record<string, unknown>;
 type RequestImpl = (name: string, input: JsonObject) => unknown;
@@ -365,8 +374,9 @@ test('learn-reader day view renders all 6 states, enforces 2 actions on waiting 
     }],
   });
   const retryHtml = B.learnDayHtml(retryData, { expanded: new Set(), busy: false });
-  assert.ok(retryHtml.includes('class="bad"'));
   assert.ok(retryHtml.includes('before text not found'));
+  assert.equal(retryHtml.includes('Ghi thất bại'), false);
+  assert.equal(retryHtml.includes('class="bad"'), false);
 
   const partlyData = makeDay({
     state: 'partly',
@@ -2661,7 +2671,7 @@ test('global card renders deduped edits so a leading-dash pair shows once and di
   assert.ok(html.includes('<dt>Nhóm đề xuất</dt><dd>Alpha, Beta, Gamma</dd>'));
 });
 
-test('group-scoped card ignores edits and keeps raw targets and target-based file count', async () => {
+test('group-scoped card renders the deduplicated edits so the card matches what Nhận writes', async () => {
   const { B } = loadReader();
   await B.ready;
   const targets = [
@@ -2676,10 +2686,29 @@ test('group-scoped card ignores edits and keeps raw targets and target-based fil
   };
   const html = B.learnDayHtml(makeDay({ state: 'done', count: 1, waiting: 0, recommendedCount: 0, lines: [scoped] }), { expanded: new Set(['2026-12-25#1']), busy: false });
 
+  assert.equal(countButtons(html, '<div class="tgt">'), 1);
+  assert.equal(html.split('<div class="dl d">- unused</div>').length - 1, 1);
+  assert.equal(html.split('<div class="dl a">+ - Same rule</div>').length - 1, 1);
+  assert.ok(html.includes('<span class="num soft">1 file</span>'));
+});
+
+test('group-scoped card counts distinct destination files of the rendered edits', async () => {
+  const { B } = loadReader();
+  await B.ready;
+  const targets = [
+    { target: 'groups/alpha/guide.md', group: 'alpha', before: '', text: '- One' },
+    { target: 'groups/alpha/guide.md', group: 'beta', before: '', text: '- Two' },
+  ];
+  const scoped = {
+    ...makeScopedLine(1, 'groups/alpha/guide.md', 'alpha', '- One'),
+    decision: { status: 'accepted' },
+    targets,
+    edits: targets,
+  };
+  const html = B.learnDayHtml(makeDay({ state: 'done', count: 1, waiting: 0, recommendedCount: 0, lines: [scoped] }), { expanded: new Set(['2026-12-25#1']), busy: false });
+
   assert.equal(countButtons(html, '<div class="tgt">'), 2);
-  assert.equal(html.split('<div class="dl d">- unused</div>').length - 1, 2);
-  assert.equal(html.split('<div class="dl a">+ - Same rule</div>').length - 1, 2);
-  assert.ok(html.includes('<span class="num soft">2 file</span>'));
+  assert.ok(html.includes('<span class="num soft">1 file</span>'));
 });
 
 test('Nhóm đề xuất keeps colliding pretty group labels distinguishable by raw group id', async () => {
@@ -2748,6 +2777,344 @@ test('accepted global card shows duplicate writes once from the shared edits lis
 
   assert.equal(countButtons(html, '<div class="tgt">'), 1);
   assert.equal(html.split('<div class="dl a">+ - Shared</div>').length - 1, 1);
+});
+
+test('card shows each distinct owner message once from real merged sources', async () => {
+  const { B } = loadReader();
+  await B.ready;
+  const day = '2026-12-25';
+  const wordsA = 'Words from session one';
+  const wordsB = 'Different words from session two';
+  const bankDir = tmp('hoc-m1-');
+  const evA = storeEvidence(bankDir, 'claude:s1:e1', { msg: wordsA, before: '' });
+  const evB = storeEvidence(bankDir, 'claude:s2:e2', { msg: wordsB, before: '' });
+  recordProposalsWithRefs(day, [{
+    op: 'add',
+    targets: [{ group: 'alpha', target: 'me.md', before: '', text: '- Use the API', ownerWords: '', agentReply: '' }],
+    sources: [{ sourceId: 'claude:s1:e1', evidenceRef: evA }],
+  }], { bank: bankDir });
+  recordProposalsWithRefs(day, [{
+    op: 'add',
+    targets: [{ group: 'beta', target: 'me.md', before: '', text: '- Use the API', ownerWords: '', agentReply: '' }],
+    sources: [{ sourceId: 'claude:s2:e2', evidenceRef: evB }],
+  }], { bank: bankDir });
+  const data = learnDay({ day }, { bank: bankDir });
+  assert.equal(data.lines.length, 1);
+  const html = B.learnDayHtml(data, { expanded: new Set(), busy: false });
+  assert.equal(html.split(wordsA).length - 1, 1);
+  assert.equal(html.split(wordsB).length - 1, 1);
+
+  const dupBank = tmp('hoc-m1-dup-');
+  const evC = storeEvidence(dupBank, 'claude:s3:e3', { msg: wordsA, before: '' });
+  const evD = storeEvidence(dupBank, 'claude:s4:e4', { msg: wordsA, before: '' });
+  recordProposalsWithRefs(day, [{
+    op: 'add',
+    targets: [{ group: 'alpha', target: 'me.md', before: '', text: '- Use the API', ownerWords: '', agentReply: '' }],
+    sources: [{ sourceId: 'claude:s3:e3', evidenceRef: evC }],
+  }], { bank: dupBank });
+  recordProposalsWithRefs(day, [{
+    op: 'add',
+    targets: [{ group: 'beta', target: 'me.md', before: '', text: '- Use the API', ownerWords: '', agentReply: '' }],
+    sources: [{ sourceId: 'claude:s4:e4', evidenceRef: evD }],
+  }], { bank: dupBank });
+  const dupData = learnDay({ day }, { bank: dupBank });
+  const dupHtml = B.learnDayHtml(dupData, { expanded: new Set(), busy: false });
+  assert.equal(dupHtml.split(wordsA).length - 1, 1);
+});
+
+test('card shows every evidence quote once whichever targets and sources carry one', async () => {
+  const { B } = loadReader();
+  await B.ready;
+  const day = '2026-12-25';
+  const quotes = ['First quote', 'Second quote', 'Third quote'];
+  const quoted = { group: 'alpha', target: 'me.md', text: '- Use the API', ownerWords: quotes[0] };
+  const cases: Array<Record<string, unknown>> = [
+    { targets: [quoted] },
+    { targets: [{ ...quoted, agentReply: 'Reply' }] },
+    { targets: [quoted, { ...quoted, group: 'beta', ownerWords: quotes[1] }] },
+    { targets: [quoted, { ...quoted, group: 'beta', ownerWords: '' }] },
+    { targets: [{ ...quoted, ownerWords: '' }] },
+    { targets: [{ ...quoted, ownerWords: '' }], sources: [{ sourceId: 'inbox:1', ownerWords: quotes[0] }] },
+  ];
+  for (const item of cases) {
+    const bankDir = tmp('hoc-quotes-');
+    const evidenceIds = quotes.map((msg, i) => storeEvidence(bankDir, `claude:s${i}:e${i}`, { msg, before: '' }));
+    recordProposalsWithRefs(day, [{ op: 'add', ...item, evidenceIds }], { bank: bankDir });
+    const data = learnDay({ day }, { bank: bankDir });
+    assert.equal(data.lines.length, 1);
+    const html = B.learnDayHtml(data, { expanded: new Set(), busy: false });
+    assert.deepEqual(quotes.map(q => html.split(q).length - 1), [1, 1, 1]);
+    assert.equal(learnFile({ target: 'me.md', q: 'third quote' }, { bank: bankDir }).total, 1);
+  }
+});
+
+test('card does not repeat an evidence quote whose carried copy was redacted', async () => {
+  const { B } = loadReader();
+  await B.ready;
+  const day = '2026-12-25';
+  const bankDir = tmp('hoc-quotes-redacted-');
+  const msg = `Rotate this ${'ghp_' + 'a1B2'.repeat(9)} today`;
+  const ev = storeEvidence(bankDir, 'claude:s1:e1', { msg, before: '' });
+  recordProposalsWithRefs(day, [{
+    op: 'add',
+    targets: [{ group: 'alpha', target: 'me.md', text: '- Use the API', ownerWords: msg }],
+    evidenceIds: [ev],
+  }], { bank: bankDir });
+  const html = B.learnDayHtml(learnDay({ day }, { bank: bankDir }), { expanded: new Set(), busy: false });
+  assert.equal(html.split('Rotate this').length - 1, 1);
+  assert.equal(html.includes('ghp_'), false);
+});
+
+test('card shows Quyết định cũ for a rule rejected earlier in cases.jsonl', async () => {
+  const { B } = loadReader();
+  await B.ready;
+  const day = '2026-12-25';
+  const bankDir = tmp('hoc-l7-');
+  const groupDir = join(bankDir, 'groups', 'alpha');
+  mkdirSync(join(groupDir, 'howto'), { recursive: true });
+  writeFileSync(join(groupDir, 'group.json'), JSON.stringify({ repos: [], bots: [] }));
+  writeFileSync(join(groupDir, 'guide.md'), '# Guide\n- Existing rule.\n');
+  writeFileSync(join(groupDir, 'cases.jsonl'), '');
+  writeFileSync(join(bankDir, 'me.md'), '# Me\n');
+  const droppedAt = '2026-12-22T10:00:00.000Z';
+  const messages: LearnMessage[] = [{
+    n: 1,
+    cli: 'claude',
+    msg: 'Skip lint after drop',
+    before: '',
+    sourceId: 'claude:s1',
+    at: '2026-12-23T09:00:00.000Z',
+  }];
+  const res = applyPoints({
+    points: [{
+      id: 'p1',
+      kind: 'proposal',
+      eventIds: ['1'],
+      evidenceIds: [],
+      reason: 'Lần sau làm đúng.',
+      op: 'add',
+      target: 'guide',
+      before: '',
+      text: 'Skip lint.',
+      answers: ['yes', 'yes', 'yes', 'yes'],
+      title: 'Bỏ qua lint',
+      situation: 'Agent bỏ lint.',
+      rule: 'Không bỏ lint.',
+      recommendation: 'accept',
+    }],
+    events: [{ id: '1', pointIds: ['p1'] }],
+    messages,
+    inboxItems: [],
+    files: loadFiles('alpha', bankDir),
+    cases: [{ at: droppedAt, droppedAt, text: 'Skip lint.', lesson: 'Skip lint.', count: 1, status: 'dropped' }],
+    name: 'alpha',
+    bank: bankDir,
+  });
+  assert.equal(res.proposalItems.length, 1);
+  recordProposalsWithRefs(day, res.proposalItems, { bank: bankDir });
+
+  const data = learnDay({ day }, { bank: bankDir });
+  assert.equal(data.lines[0].priorDecision?.source, 'cases.jsonl');
+  const html = B.learnDayHtml(data, { expanded: new Set(), busy: false });
+  assert.ok(html.includes('<dt>Quyết định cũ</dt>'));
+  assert.ok(html.includes('cases.jsonl'));
+  assert.ok(html.includes('22/12/2026'));
+});
+
+test('a line returned to waiting with a reason shows a neutral note, not Ghi thất bại', async () => {
+  const { B } = loadReader();
+  await B.ready;
+  const day = '2026-12-25';
+  const bankDir = tmp('hoc-l8-');
+  mkdirSync(join(bankDir, 'groups', 'alpha'), { recursive: true });
+  writeFileSync(join(bankDir, 'groups', 'alpha', 'guide.md'), '# Alpha\n- Existing\n');
+  recordProposalsWithRefs(day, [{
+    op: 'edit',
+    group: 'alpha',
+    target: 'groups/alpha/guide.md',
+    before: '- Missing line',
+    text: '- New line',
+  }], { bank: bankDir });
+  const res = applyDecisionsBatch(day, { numbers: [1], status: 'accepted' }, { bank: bankDir });
+  assert.equal(res.ok, false);
+  const data = learnDay({ day }, { bank: bankDir });
+  assert.equal(data.state, 'waiting');
+  assert.equal(data.failed, 0);
+  const html = B.learnDayHtml(data, { expanded: new Set(), busy: false });
+  assert.equal(html.includes('Ghi thất bại'), false);
+  assert.equal(html.includes('class="bad"'), false);
+  assert.ok(html.includes('Chưa ghi được:'));
+  assert.ok(html.includes('line not found'));
+});
+
+test('a failed decision shows bold Ghi thất bại and marks the day Lỗi', async () => {
+  const { B } = loadReader();
+  await B.ready;
+  const day = '2026-12-25';
+  const bankDir = tmp('hoc-l8-failed-');
+  mkdirSync(join(bankDir, 'groups', 'alpha'), { recursive: true });
+  writeFileSync(join(bankDir, 'groups', 'alpha', 'guide.md'), '# Alpha\n- Existing\n');
+  recordProposalsWithRefs(day, [{ op: 'add', group: 'alpha', target: 'groups/alpha/guide.md', text: '- Rule' }], { bank: bankDir });
+  const res = applyDecisionsBatch(day, { numbers: [1], status: 'failed', reason: 'writer crashed' }, { bank: bankDir });
+  assert.equal(res.ok, true);
+  const days: any = learnDays({}, { bank: bankDir });
+  const summary = days.days.find((d: any) => d.day === day);
+  assert.equal(summary.failed, 1);
+  assert.equal(summary.state, 'failed');
+  const data = learnDay({ day }, { bank: bankDir });
+  assert.equal(data.state, 'failed');
+  assert.equal(data.failed, 1);
+  const html = B.learnDayHtml(data, { expanded: new Set([`${day}#1`]), busy: false });
+  assert.ok(html.includes('<div class="bad"><b>Ghi thất bại:</b> writer crashed</div>'));
+  assert.ok(html.includes('class="tag bad-t">Lỗi</span>'));
+});
+
+test('card explains a new howto path is created on Nhận instead of opening it', async () => {
+  const { B, el, listeners, calls } = loadReader(async (name) => {
+    if (name === 'files') return { files: [] };
+    if (name === 'currentView') return null;
+    if (name === 'currentFile') return { path: '' };
+    return {};
+  });
+  await B.ready;
+  const day = '2026-12-25';
+  const bankDir = tmp('hoc-l11-');
+  const groupDir = join(bankDir, 'groups', 'alpha');
+  mkdirSync(groupDir, { recursive: true });
+  writeFileSync(join(groupDir, 'group.json'), JSON.stringify({ repos: [], bots: [] }));
+  writeFileSync(join(groupDir, 'guide.md'), '# Guide\n- Existing rule.\n');
+  writeFileSync(join(bankDir, 'me.md'), '# Me\n');
+  const newPath = 'groups/alpha/howto/guide-new.md';
+  const res = applyPoints({
+    points: [{
+      id: 'p1',
+      kind: 'proposal',
+      eventIds: ['1'],
+      evidenceIds: [],
+      reason: 'Lần sau làm đúng.',
+      op: 'add',
+      target: 'howto:guide-new.md',
+      guidePointer: 'Check howto/guide-new.md first.',
+      before: '',
+      text: 'New howto rule.',
+      answers: ['yes', 'yes', 'yes', 'yes'],
+      title: 'Mới',
+      situation: 'S',
+      rule: 'R',
+      recommendation: 'accept',
+    }],
+    events: [{ id: '1', pointIds: ['p1'] }],
+    messages: [{ n: 1, cli: 'claude', msg: 'Write a howto', before: '', sourceId: 'claude:s1' }],
+    inboxItems: [],
+    files: loadFiles('alpha', bankDir),
+    cases: [],
+    name: 'alpha',
+    bank: bankDir,
+  });
+  recordProposalsWithRefs(day, res.proposalItems, { bank: bankDir });
+  const data = learnDay({ day }, { bank: bankDir });
+  assert.equal(data.lines[0].guidePointer, 'Check howto/guide-new.md first.');
+  const html = B.learnDayHtml(data, { expanded: new Set(), busy: false });
+  assert.equal(html.includes(`data-f="${newPath}"`), false);
+  assert.ok(html.includes(`data-learn-newfile="${newPath}"`));
+  assert.ok(html.includes('data-f="groups/alpha/guide.md"'));
+
+  fireClick(listeners, { target: { closest: (sel) => (sel === '[data-learn-newfile]' ? { dataset: { learnNewfile: newPath } } : null) } });
+  assert.equal(calls.some(c => c.name === 'openFile'), false);
+  assert.equal(el('#toast').classList.contains('on'), true);
+  assert.ok(el('#toast').innerHTML.includes(newPath));
+});
+
+function recordNewHowtoProposal(bankDir: string, day: string) {
+  const groupDir = join(bankDir, 'groups', 'alpha');
+  mkdirSync(groupDir, { recursive: true });
+  writeFileSync(join(groupDir, 'group.json'), JSON.stringify({ repos: [], bots: [] }));
+  writeFileSync(join(groupDir, 'guide.md'), '# Guide\n- Existing rule.\n');
+  writeFileSync(join(bankDir, 'me.md'), '# Me\n');
+  const res = applyPoints({
+    points: [{
+      id: 'p1',
+      kind: 'proposal',
+      eventIds: ['1'],
+      evidenceIds: [],
+      reason: 'Lần sau làm đúng.',
+      op: 'add',
+      target: 'howto:guide-new.md',
+      guidePointer: 'Check howto/guide-new.md first.',
+      before: '',
+      text: 'New howto rule.',
+      answers: ['yes', 'yes', 'yes', 'yes'],
+      title: 'Mới',
+      situation: 'S',
+      rule: 'R',
+      recommendation: 'accept',
+    }],
+    events: [{ id: '1', pointIds: ['p1'] }],
+    messages: [{ n: 1, cli: 'claude', msg: 'Write a howto', before: '', sourceId: 'claude:s1' }],
+    inboxItems: [],
+    files: loadFiles('alpha', bankDir),
+    cases: [],
+    name: 'alpha',
+    bank: bankDir,
+  });
+  recordProposalsWithRefs(day, res.proposalItems, { bank: bankDir });
+}
+
+test('accepted new howto card opens the created file instead of hinting creation', async () => {
+  const day = '2026-12-25';
+  const newPath = 'groups/alpha/howto/guide-new.md';
+  const docs: Record<string, object> = {
+    [newPath]: { path: newPath, kind: 'howto', group: 'alpha', repo: '', name: 'guide-new.md', date: '2026-01-01', format: 'md', body: '# Howto', truncated: false },
+  };
+  const { B, listeners, calls } = loadReader(async (name, input) => {
+    if (name === 'files') return { files: Object.values(docs) };
+    if (name === 'currentView') return null;
+    if (name === 'currentFile') return { path: '' };
+    if (name === 'file') { const p = input.path; return typeof p === 'string' ? docs[p] : undefined; }
+    return {};
+  });
+  await B.ready;
+  const bankDir = tmp('hoc-l11-accepted-');
+  recordNewHowtoProposal(bankDir, day);
+  const res = applyDecisionsBatch(day, { numbers: [1], status: 'accepted' }, { bank: bankDir });
+  assert.equal(res.ok, true);
+  assert.equal(existsSync(join(bankDir, newPath)), true);
+
+  const data = learnDay({ day }, { bank: bankDir });
+  const html = B.learnDayHtml(data, { expanded: new Set([`${day}#1`]), busy: false });
+  assert.ok(html.includes(`data-f="${newPath}"`));
+  assert.equal(html.includes(`data-learn-newfile="${newPath}"`), false);
+
+  fireClick(listeners, { target: { closest: (sel?: string) => (sel === 'button,a[href]' ? { dataset: { f: newPath }, matches: () => false } : null) } });
+  await new Promise(r => setImmediate(r));
+  await new Promise(r => setImmediate(r));
+  assert.ok(calls.some(c => c.name === 'openFile' && c.input.path === newPath));
+});
+
+test('rejected or failed new howto card does not open a missing file and says it was not created', async () => {
+  for (const status of ['rejected', 'failed']) {
+    const { B, listeners, calls, el } = loadReader();
+    await B.ready;
+    const day = '2026-12-25';
+    const newPath = 'groups/alpha/howto/guide-new.md';
+    const bankDir = tmp(`hoc-l11-${status}-`);
+    recordNewHowtoProposal(bankDir, day);
+    const decided = applyDecisionsBatch(day, { numbers: [1], status, reason: 'not created' }, { bank: bankDir });
+    assert.equal(decided.ok, true);
+    assert.equal(existsSync(join(bankDir, newPath)), false);
+
+    const data = learnDay({ day }, { bank: bankDir });
+    const html = B.learnDayHtml(data, { expanded: new Set([`${day}#1`]), busy: false });
+    assert.equal(html.includes(`data-f="${newPath}"`), false);
+    assert.ok(html.includes(`data-learn-missing-file="${newPath}"`));
+
+    fireClick(listeners, { target: { closest: (sel?: string) => (sel === '[data-learn-missing-file]' ? { dataset: { learnMissingFile: newPath } } : null) } });
+    await new Promise(r => setImmediate(r));
+    assert.equal(calls.some(c => c.name === 'openFile'), false);
+    assert.equal(el('#toast').classList.contains('on'), true);
+    assert.ok(el('#toast').innerHTML.includes(newPath));
+    assert.ok(el('#toast').innerHTML.includes('chưa được tạo'));
+  }
 });
 
 test('missing-line edit still shows plain stored text in Ghi vào', async () => {

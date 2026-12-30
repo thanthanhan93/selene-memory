@@ -393,6 +393,7 @@ export interface LearnTarget {
   text?: string;
   ownerWords?: string;
   agentReply?: string;
+  exists?: boolean;
 }
 
 export interface LearnSource {
@@ -418,6 +419,7 @@ export interface LearnPriorDecision {
   status?: string;
   at?: string;
   reason?: string;
+  source?: string;
 }
 
 export interface LearnLine {

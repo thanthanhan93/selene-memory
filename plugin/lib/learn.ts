@@ -80,7 +80,7 @@ function firstProposalDayFromIndex(idx: { days?: Record<string, unknown> }): str
   return keys.length > 0 ? keys[0] : '';
 }
 
-const isFailedLine = (p: LearnLine): boolean => (p.decision?.status as string | undefined) === 'failed' || ((p.decision?.status as string | undefined) === 'waiting' && Boolean(p.decision?.reason));
+const isFailedLine = (p: LearnLine): boolean => (p.decision?.status as string | undefined) === 'failed';
 
 function dayState(count: number, waiting: number, failed: number): LearnDayState {
   if (count === 0) return 'empty';
@@ -126,12 +126,29 @@ function normalizeFileStatus(v: unknown): LearnFileStatus {
 
 function proposalMatchesQuery(p: LearnLine, q: string): boolean {
   if (!q) return true;
-  const fields: Array<unknown> = [p.title, p.situation, p.rule, p.reason];
+  const fields: Array<unknown> = [p.title, p.situation, p.rule, p.reason, p.ownerWords];
   for (const t of p.targets ?? []) {
     if (!t) continue;
     fields.push(t.text, t.before, t.ownerWords);
   }
   return fields.some(v => typeof v === 'string' && v.toLowerCase().includes(q));
+}
+
+function targetFileExists(target: unknown, bank: string): boolean | undefined {
+  if (typeof target !== 'string' || !target) return undefined;
+  try {
+    return existsSync(validateWriteTarget(target, bank).fullPath);
+  } catch {
+    return false;
+  }
+}
+
+function withFileState(entries: LearnTarget[], bank: string): LearnTarget[] {
+  return entries.map(entry => {
+    if (!entry || typeof entry !== 'object' || Array.isArray(entry)) return entry;
+    const exists = targetFileExists(entry.target, bank);
+    return exists === undefined ? entry : { ...entry, exists };
+  });
 }
 
 function mapProposal(raw: Record<string, any>, bank: string = BANK): LearnLine {
@@ -154,9 +171,10 @@ function mapProposal(raw: Record<string, any>, bank: string = BANK): LearnLine {
     ...(Array.isArray(p.missingEvidenceRefs) && p.missingEvidenceRefs.length ? { missingEvidenceRefs: p.missingEvidenceRefs } : {}),
     ...(p.priorDecision && typeof p.priorDecision === 'object' ? { priorDecision: p.priorDecision } : {}),
     ...(typeof p.guidePointer === 'string' && p.guidePointer ? { guidePointer: p.guidePointer } : {}),
+    ...(typeof p.ownerWords === 'string' && p.ownerWords ? { ownerWords: p.ownerWords } : {}),
     decision: p.decision ?? { status: 'waiting' },
-    targets: rawTargets as LearnTarget[],
-    edits: proposalEdits(p) as LearnTarget[],
+    targets: withFileState(rawTargets as LearnTarget[], bank),
+    edits: withFileState(proposalEdits(p, bank) as LearnTarget[], bank),
   };
 }
 
