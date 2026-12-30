@@ -976,6 +976,127 @@ test('learnDay edits treat bullet and plain spellings as one edit of the first m
   assert.equal(readFileSync(join(bank, 'me.md'), 'utf8'), before);
 });
 
+test('undo of a collapsed bullet and plain edit restores the original bullet line', async () => {
+  const day = '2026-05-23';
+  const guide = 'groups/alpha/guide.md';
+  const start0 = { 'me.md': '# Me\n- Old\n', [guide]: '# Alpha\n  - Old\n- Keep\n' };
+  for (const [path, content] of Object.entries(start0)) put(path, content);
+  recordProposalsWithRefs(day, Object.keys(start0).flatMap(target => [
+    { op: 'edit', group: 'alpha', target, before: 'Old', text: 'New' },
+    { op: 'edit', group: 'beta', target, before: '- Old', text: '- New' },
+  ]), { bank });
+  const read = () => Object.fromEntries(Object.keys(start0).map(path => [path, readFileSync(join(bank, path), 'utf8')]));
+
+  assert.equal(applyDecisionsBatch(day, { numbers: [1, 2], status: 'accepted' }, { bank }).ok, true);
+  assert.deepEqual(read(), { 'me.md': '# Me\nNew\n', [guide]: '# Alpha\nNew\n- Keep\n' });
+  const f = start();
+  const card = await f.handlers.learnDay({ day });
+
+  assert.equal(applyDecisionsBatch(day, { numbers: [1, 2], status: 'waiting' }, { bank }).ok, true);
+  assert.deepEqual(read(), start0);
+  assert.deepEqual(card.lines.map((l: LearnLine) => l.edits?.map(e => [e.before, e.text])), [[['- Old', 'New']], [['  - Old', 'New']]]);
+});
+
+test('case-variant delete removes the spelling the file has and undo restores that spelling', async () => {
+  const day = '2026-05-24';
+  const guide = 'groups/alpha/guide.md';
+  put(guide, '# Alpha\n- Keep\n- Old\n');
+  put('me.md', '# Me\n\n## Newly learned\n- Keep\n- Old\n');
+  recordProposalsWithRefs(day, [guide, 'me.md'].flatMap(target => [
+    { op: 'delete', group: 'alpha', target, before: '- old', text: '' },
+    { op: 'delete', group: 'beta', target, before: '- Old', text: '' },
+  ]), { bank });
+  const read = () => [guide, 'me.md'].map(path => readFileSync(join(bank, path), 'utf8'));
+  const before = read();
+
+  assert.equal(applyDecisionsBatch(day, { numbers: [1, 2], status: 'accepted' }, { bank }).ok, true);
+  assert.deepEqual(read(), ['# Alpha\n- Keep\n', '# Me\n\n## Newly learned\n- Keep\n']);
+  const f = start();
+  const card = await f.handlers.learnDay({ day });
+  assert.deepEqual(card.lines.map((l: LearnLine) => l.edits?.map(e => [e.before, e.text])), [[['- Old', '']], [['- Old', '']]]);
+
+  assert.equal(applyDecisionsBatch(day, { numbers: [1, 2], status: 'rejected' }, { bank }).ok, true);
+  assert.deepEqual(read(), before);
+});
+
+test('case-variant edit replaces the spelling the file has with the first new text', () => {
+  const day = '2026-05-25';
+  const guide = 'groups/alpha/guide.md';
+  put(guide, '# Alpha\n- Old line\n');
+  put('me.md', '# Me\n- Old line\n');
+  recordProposalsWithRefs(day, [guide, 'me.md'].flatMap(target => [
+    { op: 'edit', group: 'alpha', target, before: '- old line', text: '- Use API' },
+    { op: 'edit', group: 'beta', target, before: '- Old line', text: '- Use api' },
+  ]), { bank });
+  const read = () => [guide, 'me.md'].map(path => readFileSync(join(bank, path), 'utf8'));
+  const before = read();
+
+  const accepted = applyDecisionsBatch(day, { numbers: [1, 2], status: 'accepted' }, { bank });
+  assert.deepEqual(accepted.results.map((r: { message?: string }) => r.message), [undefined, undefined]);
+  assert.deepEqual(read(), ['# Alpha\n- Use API\n', '# Me\n- Use API\n']);
+
+  assert.equal(applyDecisionsBatch(day, { numbers: [1, 2], status: 'rejected' }, { bank }).ok, true);
+  assert.deepEqual(read(), before);
+});
+
+test('undo of a delete that found no line to remove adds nothing', async () => {
+  const day = '2026-05-30';
+  const guide = 'groups/alpha/guide.md';
+  put(guide, '# Alpha\n- Keep\n');
+  recordProposalsWithRefs(day, [{ op: 'delete', group: 'alpha', target: guide, before: '- Gone', text: '' }], { bank });
+  assert.equal(applyDecisionsBatch(day, { numbers: [1], status: 'accepted' }, { bank }).ok, true);
+  const f = start();
+  const card = await f.handlers.learnDay({ day });
+  assert.deepEqual(card.lines[0].edits.map((e: any) => e.before), ['- Gone']);
+  assert.equal(applyDecisionsBatch(day, { numbers: [1], status: 'waiting' }, { bank }).ok, true);
+  assert.equal(readFileSync(join(bank, guide), 'utf8'), '# Alpha\n- Keep\n');
+});
+
+test('undo of repeated group-scoped edits puts each original line back in its own place', () => {
+  initGit(bank);
+  const guide = 'groups/alpha/guide.md';
+  const read = () => readFileSync(join(bank, guide), 'utf8');
+  const repeat = [
+    { group: 'alpha', target: guide, before: '- Old', text: '- New' },
+    { group: 'beta', target: guide, before: '- Old', text: '- New' },
+  ];
+  const plain = repeat.map(t => ({ ...t, before: 'Old' }));
+  put('me.md', '# Me\n');
+  for (const [day, targets, content] of [
+    ['2026-05-26', repeat, '# Alpha\nOld\n- Old\n'],
+    ['2026-05-27', repeat, '# Alpha\n- Old\nOld\n'],
+    ['2026-05-28', plain, '# Alpha\n- Old\n'],
+    ['2026-06-01', [{ ...repeat[0], before: '- old' }, ...repeat], '# Alpha\nOld\n- Old\n'],
+    ['2026-06-02', [{ ...repeat[0], before: '- Old B' }, { ...repeat[0], before: '- Old A' }], '# Alpha\n- Old A\n- Old B\n'],
+  ] as const) {
+    put(guide, content);
+    commitAll(bank, `baseline ${day}`);
+    recordProposalsWithRefs(day, [{ op: 'edit', targets }], { bank });
+    assert.equal(applyDecisionsBatch(day, { numbers: [1], status: 'accepted' }, { bank }).ok, true);
+    assert.equal(read().includes('Old'), false);
+    const undone = applyDecisionsBatch(day, { numbers: [1], status: 'rejected' }, { bank });
+    assert.equal(undone.results[0].message, undefined);
+    assert.equal(read(), content);
+  }
+});
+
+test('bullet and plain spellings of one delete are one edit on the card and the writer', async () => {
+  const day = '2026-05-29';
+  const guide = 'groups/alpha/guide.md';
+  put(guide, '# Alpha\n- Keep\n- Same\n');
+  recordProposalsWithRefs(day, [
+    { op: 'delete', group: 'alpha', target: guide, text: 'Same' },
+    { op: 'delete', group: 'beta', target: guide, text: '- Same' },
+  ], { bank });
+  const f = start();
+  const card = await f.handlers.learnDay({ day });
+  assert.deepEqual(card.lines.map((l: LearnLine) => [l.targets.length, l.edits?.length]), [[2, 1]]);
+  assert.equal(applyDecisionsBatch(day, { numbers: [1], status: 'accepted' }, { bank }).ok, true);
+  assert.equal(readFileSync(join(bank, guide), 'utf8'), '# Alpha\n- Keep\n');
+  assert.equal(applyDecisionsBatch(day, { numbers: [1], status: 'rejected' }, { bank }).ok, true);
+  assert.equal(readFileSync(join(bank, guide), 'utf8'), '# Alpha\n- Keep\n- Same\n');
+});
+
 test('learnDay edits dedupe identical deletes and undo succeeds on the shared list', async () => {
   put('me.md', '# Me\n- Same\n- Same\n- Rule\n');
   writeProposalDay('2026-04-24', [{

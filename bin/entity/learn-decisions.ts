@@ -199,32 +199,26 @@ function editKey(op: unknown, entry: Record<string, any>, foldCase: boolean) {
   }
   if (op === 'delete') {
     const line = matchNeedle(deleteLineText(entry));
-    return `delete\0${target}\0${foldCase ? foldLine(line) : line}`;
+    return `delete\0${target}\0${foldCase ? foldLine(stripDash(line)) : line}`;
   }
   return JSON.stringify([op, target, entryText(entry), entryBefore(entry)]);
 }
 
-function collapseKeys(op: unknown, entries: Array<Record<string, any>>, foldCase: boolean) {
-  const byKey = new Map<string, Record<string, any>>();
+function groupByKey(op: unknown, entries: Array<Record<string, any>>, foldCase: boolean) {
+  const byKey = new Map<string, Array<Record<string, any>>>();
   for (const entry of entries) {
     const key = editKey(op, entry, foldCase);
-    if (!byKey.has(key)) byKey.set(key, entry);
+    const group = byKey.get(key);
+    if (group) group.push(entry);
+    else byKey.set(key, [entry]);
   }
   return [...byKey.values()];
 }
 
-function collapseVariants(op: unknown, entries: Array<Record<string, any>>) {
-  const firstExact = new Map<string, string>();
-  const kept: Array<Record<string, any>> = [];
-  for (const entry of entries) {
-    const folded = editKey(op, entry, true);
-    const exact = editKey(op, entry, false);
-    const retained = firstExact.get(folded);
-    if (retained === undefined) firstExact.set(folded, exact);
-    else if (retained !== exact) continue;
-    kept.push(entry);
-  }
-  return kept;
+function entriesLike(op: unknown, chosen: Record<string, any>, variants: Array<Record<string, any>>, meOnly: boolean) {
+  if (op === 'add' || meOnly) return [chosen];
+  const exact = editKey(op, chosen, false);
+  return variants.filter(entry => editKey(op, entry, false) === exact);
 }
 
 type ProposalEditPlan = 'deduped' | 'base' | 'legacy';
@@ -235,28 +229,44 @@ function recordedWriter(proposal: Record<string, any>): ProposalEditPlan {
   return 'legacy';
 }
 
-const shownWriter = (proposal: Record<string, any>): ProposalEditPlan => (proposal?.decision?.status === 'accepted' ? recordedWriter(proposal) : 'deduped');
-
-export function proposalEdits(proposal: Record<string, any>, writer: ProposalEditPlan = shownWriter(proposal)): Array<Record<string, any>> {
+function plannedEdits(proposal: Record<string, any>, writer: ProposalEditPlan): Array<Record<string, any>> {
   const op = proposal?.op;
   const targets: unknown[] = Array.isArray(proposal?.targets) ? proposal.targets : [];
   const entries = targets.filter((e): e is Record<string, any> => Boolean(e) && typeof e === 'object' && !Array.isArray(e));
   const meOnly = isMeOnly(proposal);
-  if (writer !== 'deduped') {
-    const everyEntryWritten = (writer === 'legacy' && op === 'edit') || (op !== 'add' && !meOnly);
-    return everyEntryWritten ? entries : collapseKeys(op, entries, writer === 'base' && op === 'add' && meOnly);
+  if (writer === 'deduped') {
+    return groupByKey(op, entries, true).flatMap(variants => entriesLike(op, variants[0], variants, meOnly));
   }
-  if (op === 'add' || meOnly) return collapseKeys(op, entries, true);
-  return collapseVariants(op, entries);
+  const everyEntryWritten = (writer === 'legacy' && op === 'edit') || (op !== 'add' && !meOnly);
+  if (everyEntryWritten) return entries;
+  return groupByKey(op, entries, writer === 'base' && op === 'add' && meOnly).map(([first]) => first);
 }
 
-function applyOp(op: string, entry: Record<string, any>, content: string, info: { target: string; kind: string }): { content: string; changed: boolean; alreadyApplied: boolean } {
+const acceptedEdits = (proposal: Record<string, any>): Array<Record<string, any>> => (
+  Array.isArray(proposal.writtenEdits) ? proposal.writtenEdits : plannedEdits(proposal, recordedWriter(proposal))
+);
+
+/** Edits the card shows: what an accepted proposal wrote, or what accepting it would write. */
+export function proposalEdits(proposal: Record<string, any>): Array<Record<string, any>> {
+  return proposal?.decision?.status === 'accepted' ? acceptedEdits(proposal) : plannedEdits(proposal, 'deduped');
+}
+
+function pickVariant(op: string, variants: Array<Record<string, any>>, content: string): Record<string, any> {
+  const [first] = variants;
+  if (op === 'add') return first;
+  const { lines } = splitLines(content);
+  const has = (text: string) => matchLineIndex(lines, text) !== -1;
+  if (op === 'delete') return variants.find(entry => has(deleteLineText(entry))) ?? first;
+  return variants.find(entry => has(entryBefore(entry))) ?? variants.find(entry => has(entryText(entry))) ?? first;
+}
+
+function applyOp(op: string, entry: Record<string, any>, content: string, info: { target: string; kind: string }): { content: string; changed: boolean; line?: string; index?: number } {
   if (op === 'add') {
     const raw = entryText(entry);
     if (!stripDash(raw)) throw new Error(`${info.target}: empty proposal text`);
     if (info.kind === 'me') return appendMeLine(content, raw);
-    if (hasLine(content, raw)) return { content, changed: false, alreadyApplied: true };
-    return { content: appendLine(content, raw), changed: true, alreadyApplied: false };
+    if (hasLine(content, raw)) return { content, changed: false };
+    return { content: appendLine(content, raw), changed: true };
   }
   const { lines, eol, hasTrailingNewline } = splitLines(content);
   if (op === 'edit') {
@@ -264,18 +274,19 @@ function applyOp(op: string, entry: Record<string, any>, content: string, info: 
     const after = entryText(entry);
     const idx = matchLineIndex(lines, before);
     if (idx === -1) {
-      if (matchLineIndex(lines, after) !== -1) return { content, changed: false, alreadyApplied: true };
+      if (matchLineIndex(lines, after) !== -1) return { content, changed: false };
       throw new Error(`${info.target}: target file changed since run (line not found)`);
     }
+    const line = lines[idx];
     lines[idx] = after;
-    return { content: joinLines(lines, eol, hasTrailingNewline), changed: true, alreadyApplied: false };
+    return { content: joinLines(lines, eol, hasTrailingNewline), changed: true, line, index: idx };
   }
   if (op === 'delete') {
     const lineText = deleteLineText(entry);
     const idx = matchLineIndex(lines, lineText);
-    if (idx === -1) return { content, changed: false, alreadyApplied: true };
-    lines.splice(idx, 1);
-    return { content: joinLines(lines, eol, hasTrailingNewline), changed: true, alreadyApplied: false };
+    if (idx === -1) return { content, changed: false };
+    const [line] = lines.splice(idx, 1);
+    return { content: joinLines(lines, eol, hasTrailingNewline), changed: true, line, index: idx };
   }
   throw new Error(`invalid proposal op: ${String(op)}`);
 }
@@ -493,51 +504,93 @@ function linesWrittenByAccept(bank: string, fullPath: string, line: string, trai
   return written > 0 ? written : Infinity;
 }
 
-function planTargetWrites(day: string, proposal: Record<string, any>, mode: 'apply' | 'revert', bank: string) {
+interface TargetInfo { target: string; fullPath: string; kind: string }
+
+function checkEntry(entry: Record<string, any>, bank: string): TargetInfo {
+  const info = validateWriteTarget(entry?.target, bank);
+  assertNoSecrets(entry?.text ?? '', `${entry.target} (text)`);
+  assertNoSecrets(entry?.before ?? '', `${entry.target} (before)`);
+  return info;
+}
+
+function assertTargetList(proposal: Record<string, any>) {
   const rawTargets = proposal?.targets ?? [];
   if (!Array.isArray(rawTargets) || rawTargets.some((entry: unknown) => !entry || typeof entry !== 'object' || Array.isArray(entry))) {
     throw new Error('invalid proposal target');
   }
-  const targets = proposalEdits(proposal, mode === 'revert' ? recordedWriter(proposal) : 'deduped');
-  const validated = targets.map((entry: Record<string, any>) => {
-    const info = validateWriteTarget(entry?.target, bank);
-    assertNoSecrets(entry?.text ?? '', `${entry.target} (text)`);
-    assertNoSecrets(entry?.before ?? '', `${entry.target} (before)`);
-    return { entry, info };
-  });
-  const initialContents = new Map<string, string>();
-  const workingContents = new Map<string, string>();
-  const dirtyPaths = new Set<string>();
+}
+
+function openTargets(infos: TargetInfo[], bank: string) {
+  const initial = new Map<string, string>();
   const repo = isBankGitRepo(bank);
-
-  for (const { info } of validated) {
-    if (!workingContents.has(info.fullPath)) {
-      const staged = repo ? stagedOnlyContent(bank, bankRelativePaths(bank, [info.fullPath])[0]) : undefined;
-      const raw = staged !== undefined ? staged : existsSync(info.fullPath) ? readFileSync(info.fullPath, 'utf8') : '';
-      initialContents.set(info.fullPath, raw);
-      workingContents.set(info.fullPath, raw);
-    }
+  for (const { fullPath } of infos) {
+    if (initial.has(fullPath)) continue;
+    const staged = repo ? stagedOnlyContent(bank, bankRelativePaths(bank, [fullPath])[0]) : undefined;
+    initial.set(fullPath, staged !== undefined ? staged : existsSync(fullPath) ? readFileSync(fullPath, 'utf8') : '');
   }
+  const working = new Map(initial);
+  return {
+    read: (path: string) => working.get(path) ?? '',
+    write: (path: string, content: string) => { working.set(path, content); },
+    writes: () => [...working]
+      .filter(([path, content]) => content !== initial.get(path))
+      .map(([path, content]) => ({ path, content })),
+  };
+}
 
+function writtenEntry(op: string, entry: Record<string, any>, line: string | undefined): Record<string, any> {
+  const { group, target, before = '', text = '' } = entry;
+  const stored = { group, target, before, text };
+  if (line === undefined) return op === 'delete' ? { ...stored, unchanged: true } : stored;
+  return op === 'delete' && text ? { ...stored, text: line } : { ...stored, before: line };
+}
+
+function planApply(proposal: Record<string, any>, bank: string) {
+  assertTargetList(proposal);
+  const { op } = proposal;
+  const groups = groupByKey(op, proposal.targets ?? [], true).map(variants => ({
+    variants,
+    info: variants.map(entry => checkEntry(entry, bank))[0],
+  }));
+  const files = openTargets(groups.map(g => g.info), bank);
+  const editsByPath = new Map<string, Array<{ entry: Record<string, any>; index: number }>>();
+  for (const { variants, info } of groups) {
+    const chosen = pickVariant(op, variants, files.read(info.fullPath));
+    const found = op === 'edit' && matchLineIndex(splitLines(files.read(info.fullPath)).lines, entryBefore(chosen)) !== -1;
+    const written = found ? { ...chosen, text: variants[0].text } : chosen;
+    const results = entriesLike(op, chosen, variants, isMeOnly(proposal)).map(() => {
+      const res = applyOp(op, written, files.read(info.fullPath), info);
+      if (res.changed) files.write(info.fullPath, res.content);
+      return { changed: res.changed, entry: writtenEntry(op, written, res.line), index: res.index ?? 0 };
+    });
+    const changed = results.filter(r => r.changed);
+    editsByPath.set(info.fullPath, [...(editsByPath.get(info.fullPath) ?? []), ...(changed.length ? changed : results)]);
+  }
+  const edits = [...editsByPath.values()].flatMap(list => (op === 'edit' ? list.sort((a, b) => a.index - b.index) : list));
+  return { writes: files.writes(), edits: edits.map(e => e.entry) };
+}
+
+function planRevert(day: string, proposal: Record<string, any>, bank: string) {
+  assertTargetList(proposal);
+  const { op } = proposal;
+  const checked = acceptedEdits(proposal).map(entry => ({ entry, info: checkEntry(entry, bank) }));
+  const files = openTargets(checked.map(c => c.info), bank);
   const visited = new Set<string>();
   const restored = new Map<string, number>();
-  const unmatchedRepeats: Array<{ slot: string; line: string; info: { target: string; fullPath: string } }> = [];
+  const unmatchedRepeats: Array<{ slot: string; line: string; info: TargetInfo }> = [];
   const cannotRevert = (target: string) => new Error(`${target}: target file changed there; cannot revert`);
-  for (const { entry, info } of validated) {
-    const key = editKey(proposal.op, entry, false);
+  for (const { entry, info } of checked) {
+    if (entry.unchanged === true) continue;
+    const key = editKey(op, entry, false);
     const repeat = visited.has(key);
     visited.add(key);
-    const before = workingContents.get(info.fullPath) ?? '';
-    const res = mode === 'apply'
-      ? applyOp(proposal.op, entry, before, info)
-      : revertOp(proposal.op, entry, before, info);
+    const res = revertOp(op, entry, files.read(info.fullPath), info);
     const line = matchNeedle(entryText(entry));
     const slot = `${info.fullPath}\0${line}`;
     if (res.changed) {
-      workingContents.set(info.fullPath, res.content);
-      dirtyPaths.add(info.fullPath);
+      files.write(info.fullPath, res.content);
       restored.set(slot, (restored.get(slot) ?? 0) + 1);
-    } else if (mode === 'revert' && proposal.op !== 'delete') {
+    } else if (op !== 'delete') {
       if (!repeat) throw cannotRevert(info.target);
       unmatchedRepeats.push({ slot, line, info });
     }
@@ -546,15 +599,7 @@ function planTargetWrites(day: string, proposal: Record<string, any>, mode: 'app
     const written = linesWrittenByAccept(bank, info.fullPath, line, learnTrailer(day, proposal.number));
     if ((restored.get(slot) ?? 0) < written) throw cannotRevert(info.target);
   }
-
-  const writes: { path: string; content: string }[] = [];
-  for (const fullPath of dirtyPaths) {
-    const next = workingContents.get(fullPath) ?? '';
-    if (next !== initialContents.get(fullPath)) {
-      writes.push({ path: fullPath, content: next });
-    }
-  }
-  return writes;
+  return files.writes();
 }
 
 function lockNamesForProposal(proposal: Record<string, any>) {
@@ -603,10 +648,16 @@ function applySingleLocked(day: string, proposal: Record<string, any>, status: s
       const caseWrites = prevStatus === 'rejected'
         ? planCasesWrites(proposal, 'remove', at, bank)
         : [];
-      writeAndCommitDecision(day, proposal, bank, () => planTargetWrites(day, proposal, 'apply', bank), caseWrites);
+      let edits: Array<Record<string, any>> = [];
+      writeAndCommitDecision(day, proposal, bank, () => {
+        const plan = planApply(proposal, bank);
+        edits = plan.edits;
+        return plan.writes;
+      }, caseWrites);
       proposal.decision = nextDecision;
       proposal.writtenDeduped = true;
       proposal.writtenCaseFold = true;
+      if (proposal.op !== 'add') proposal.writtenEdits = edits;
       return { number: proposal.number, ok: true, status };
     }
 
@@ -615,7 +666,7 @@ function applySingleLocked(day: string, proposal: Record<string, any>, status: s
         proposal.decision = nextDecision;
         return { number: proposal.number, ok: true, status };
       }
-      const planWrites = prevStatus === 'accepted' ? () => planTargetWrites(day, proposal, 'revert', bank) : null;
+      const planWrites = prevStatus === 'accepted' ? () => planRevert(day, proposal, bank) : null;
       const caseWrites = planCasesWrites(proposal, 'add', at, bank);
       writeAndCommitDecision(day, proposal, bank, planWrites, caseWrites);
       proposal.decision = nextDecision;
@@ -623,7 +674,7 @@ function applySingleLocked(day: string, proposal: Record<string, any>, status: s
     }
 
     if (status === 'waiting') {
-      const planWrites = prevStatus === 'accepted' ? () => planTargetWrites(day, proposal, 'revert', bank) : null;
+      const planWrites = prevStatus === 'accepted' ? () => planRevert(day, proposal, bank) : null;
       const caseWrites = prevStatus === 'rejected'
         ? planCasesWrites(proposal, 'remove', at, bank)
         : [];
