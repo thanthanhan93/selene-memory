@@ -558,6 +558,56 @@ test('Học sidebar prioritizes the lỗi badge for a failed day with waiting li
   assert.ok(waitingRow.includes('2 chờ'));
 });
 
+const learnDayList = (count: number, pendingAt: number[]): Array<Record<string, unknown>> =>
+  Array.from({ length: count }, (_, i) => {
+    const day = new Date(Date.UTC(2026, 11, 31) - i * 86400000).toISOString().slice(0, 10);
+    return pendingAt.includes(i)
+      ? { day, kind: 'learn', count: 2, waiting: 2, failed: 0, accepted: 0, rejected: 0, state: 'waiting' }
+      : { day, kind: 'learn', count: 1, waiting: 0, failed: 0, accepted: 1, rejected: 0, state: 'done' };
+  });
+const dayButtonCount = (html: string) => (html.match(/data-learn-day="/g) || []).length;
+
+test('Học sidebar always lists a pending day older than the newest page and keeps Xem thêm counts coherent', async () => {
+  const days = learnDayList(35, [33]);
+  const { B, listeners } = loadSidebar();
+  await B.ready;
+  B.setTab('learn');
+  B.setLearnData({ totalWaiting: 2, neverRun: false, days, files: [] });
+  let html = B.sidebarHtml();
+  const oldDay = String(days[33].day);
+  assert.ok(html.includes(`data-learn-day="${oldDay}"`));
+  assert.ok(html.includes('data-learn-day="' + String(days[0].day) + '"'));
+  const oldAt = html.indexOf(`data-learn-day="${oldDay}"`);
+  const oldRow = html.slice(html.lastIndexOf('<button', oldAt), html.indexOf('</button>', oldAt));
+  assert.ok(oldRow.includes('2 chờ'));
+  assert.ok(html.includes('<div class="sec-lbl">Chờ xử lý (1)</div>'));
+  assert.ok(html.includes('<div class="sec-lbl">Đã xong (30)</div>'));
+  assert.ok(html.includes('Xem thêm (4)'));
+  assert.equal(dayButtonCount(html), 31);
+
+  listeners.get('click')[0]({ target: { closest: () => ({ dataset: { learnMoreDays: '1' } }) } });
+  html = B.sidebarHtml();
+  const shownDays = [...html.matchAll(/data-learn-day="([^"]+)"/g)].map(m => m[1]);
+  assert.equal(new Set(shownDays).size, shownDays.length);
+  assert.equal(shownDays.length, 35);
+  assert.ok(html.includes('<div class="sec-lbl">Chờ xử lý (1)</div>'));
+  assert.ok(html.includes('<div class="sec-lbl">Đã xong (34)</div>'));
+  assert.equal(html.includes('Xem thêm'), false);
+});
+
+test('Học sidebar keeps 30 day buttons and Xem thêm (5) when the newest of 35 days is pending', async () => {
+  const days = learnDayList(35, [0]);
+  const { B } = loadSidebar();
+  await B.ready;
+  B.setTab('learn');
+  B.setLearnData({ totalWaiting: 2, neverRun: false, days, files: [] });
+  const html = B.sidebarHtml();
+  assert.equal(dayButtonCount(html), 30);
+  assert.ok(html.includes('<div class="sec-lbl">Chờ xử lý (1)</div>'));
+  assert.ok(html.includes('<div class="sec-lbl">Đã xong (29)</div>'));
+  assert.ok(html.includes('Xem thêm (5)'));
+});
+
 test('Học sidebar Theo file pins me.md, groups guide first with flattened howto names, hides empty files, and filters by group', async () => {
   const learnFiles = [
     { target: 'me.md', kind: 'me', count: 16, unapproved: 3 },
