@@ -3063,7 +3063,7 @@ test('accepted new howto card opens the created file instead of hinting creation
   assert.ok(html.includes(`data-f="${newPath}"`));
   assert.equal(html.includes(`data-learn-newfile="${newPath}"`), false);
 
-  fireClick(listeners, { target: { closest: (sel: string) => (sel === 'button,a[href]' ? { dataset: { f: newPath }, matches: () => false } : null) } });
+  fireClick(listeners, { target: { closest: (sel?: string) => (sel === 'button,a[href]' ? { dataset: { f: newPath }, matches: () => false } : null) } });
   await new Promise(r => setImmediate(r));
   await new Promise(r => setImmediate(r));
   assert.ok(calls.some(c => c.name === 'openFile' && c.input.path === newPath));
@@ -3086,7 +3086,7 @@ test('rejected or failed new howto card does not open a missing file and says it
     assert.equal(html.includes(`data-f="${newPath}"`), false);
     assert.ok(html.includes(`data-learn-missing-file="${newPath}"`));
 
-    fireClick(listeners, { target: { closest: (sel: string) => (sel === '[data-learn-missing-file]' ? { dataset: { learnMissingFile: newPath } } : null) } });
+    fireClick(listeners, { target: { closest: (sel?: string) => (sel === '[data-learn-missing-file]' ? { dataset: { learnMissingFile: newPath } } : null) } });
     await new Promise(r => setImmediate(r));
     assert.equal(calls.some(c => c.name === 'openFile'), false);
     assert.equal(el('#toast').classList.contains('on'), true);

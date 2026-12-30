@@ -227,7 +227,7 @@ function collapseCaseVariants(op: unknown, entries: Array<Record<string, any>>) 
   return kept;
 }
 
-export type ProposalEditPlan = 'deduped' | 'base' | 'legacy';
+type ProposalEditPlan = 'deduped' | 'base' | 'legacy';
 
 export function proposalEdits(proposal: Record<string, any>, writer: ProposalEditPlan = 'deduped'): Array<Record<string, any>> {
   const op = proposal?.op;
