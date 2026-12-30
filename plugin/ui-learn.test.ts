@@ -514,6 +514,41 @@ test('Làm theo gợi ý sends only the proposal numbers shown on the page', asy
   assert.deepEqual(Array.from(apply.input.numbers as number[]), [1, 3]);
 });
 
+test('bank.learn for the already-open day reloads it, a notifyOnly echo does not, and a number deep-link still reloads', async () => {
+  let current = makeDay({ count: 1, waiting: 1, recommendedCount: 1, lines: [makeDay().lines[0]] });
+  const { B, el, pluginListeners, calls } = loadReader(async (name) => {
+    if (name === 'files') return { files: [] };
+    if (name === 'currentView') return null;
+    if (name === 'currentFile') return { path: '' };
+    if (name === 'learnDay') return current;
+    return {};
+  });
+  await B.ready;
+  await B.openLearn('day', '2026-12-25');
+  assert.equal(el('#rmain').innerHTML.includes('Bỏ bước cũ'), false);
+
+  const loads = () => calls.filter(c => c.name === 'learnDay').length;
+  const settle = async () => { await new Promise(r => setImmediate(r)); await new Promise(r => setImmediate(r)); };
+
+  current = makeDay();
+  const before = loads();
+  pluginListeners.get('bank.learn')!({ mode: 'day', key: '2026-12-25', id: 'ev-2' });
+  await settle();
+  assert.equal(loads(), before + 1);
+  assert.ok(el('#rmain').innerHTML.includes('Bỏ bước cũ'));
+
+  const afterReload = loads();
+  pluginListeners.get('bank.learn')!({ mode: 'day', key: '2026-12-25', id: 'sync-2', notifyOnly: true });
+  await settle();
+  assert.equal(loads(), afterReload);
+
+  const beforeJump = loads();
+  pluginListeners.get('bank.learn')!({ mode: 'day', key: '2026-12-25', id: 'ev-3', number: 2 });
+  await settle();
+  assert.equal(loads(), beforeJump + 1);
+  assert.ok(el('#rmain').innerHTML.includes('data-learn-key="2026-12-25#2"'));
+});
+
 test('day view groups headings with Chung cho mọi repo last and keeps stored numbers', async () => {
   const { B } = loadReader();
   await B.ready;
