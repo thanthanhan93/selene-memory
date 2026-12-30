@@ -1217,6 +1217,36 @@ test('group-scoped case-distinct adds are written once with the first spelling a
   assert.equal(readFileSync(join(bank, 'groups/alpha/guide.md'), 'utf8'), '# Alpha\n');
 });
 
+test('accepting a merged case-only edit pair writes once instead of failing line not found', () => {
+  put('groups/alpha/guide.md', '# Alpha\n- Old line\n');
+  recordProposalsWithRefs('2026-05-17', [
+    { op: 'edit', group: 'alpha', target: 'groups/alpha/guide.md', before: '- Old line', text: '- Use API' },
+    { op: 'edit', group: 'beta', target: 'groups/alpha/guide.md', before: '- Old line', text: '- Use api' },
+  ], { bank });
+  const stored = readDayProposals('2026-05-17', { bank });
+  assert.equal(stored.length, 1);
+  assert.equal(stored[0].targets.length, 2);
+  const res = applyDecisionsBatch('2026-05-17', { numbers: [1], status: 'accepted' }, { bank });
+  assert.equal(res.ok, true);
+  assert.equal(readFileSync(join(bank, 'groups/alpha/guide.md'), 'utf8'), '# Alpha\n- Use API\n');
+});
+
+test('case-only delete variants share one edit on the card and the writer', async () => {
+  put('groups/alpha/guide.md', '# Alpha\n- Drop API\n- Keep\n');
+  recordProposalsWithRefs('2026-05-18', [
+    { op: 'delete', group: 'alpha', target: 'groups/alpha/guide.md', text: '- Drop API' },
+    { op: 'delete', group: 'beta', target: 'groups/alpha/guide.md', text: '- Drop api' },
+  ], { bank });
+  const stored = readDayProposals('2026-05-18', { bank });
+  assert.equal(stored[0].targets.length, 2);
+  const f = start();
+  const day = await f.handlers.learnDay({ day: '2026-05-18' });
+  assert.equal(day.lines[0].edits.length, 1);
+  const res = applyDecisionsBatch('2026-05-18', { numbers: [1], status: 'accepted' }, { bank });
+  assert.equal(res.ok, true);
+  assert.equal(readFileSync(join(bank, 'groups/alpha/guide.md'), 'utf8'), '# Alpha\n- Keep\n');
+});
+
 test('undo of a legacy duplicate edit fails and changes nothing when one written line was edited by hand', () => {
   initGit(bank);
   const same = { group: 'alpha', target: 'me.md', before: 'Old', text: 'New' };
