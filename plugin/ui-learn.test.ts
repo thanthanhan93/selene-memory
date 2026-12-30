@@ -2,8 +2,13 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
+import { tmp } from '../bin/testkit.ts';
 import { fakeOrca } from './testkit.ts';
 import activate, { deactivate } from './worker.ts';
+import { learnDay } from './lib/learn.ts';
+
+const { storeEvidence } = await import('../bin/entity/owner-events.ts');
+const { recordProposalsWithRefs } = await import('../bin/entity/learn-proposals.ts');
 
 type JsonObject = Record<string, unknown>;
 type RequestImpl = (name: string, input: JsonObject) => unknown;
@@ -2748,6 +2753,49 @@ test('accepted global card shows duplicate writes once from the shared edits lis
 
   assert.equal(countButtons(html, '<div class="tgt">'), 1);
   assert.equal(html.split('<div class="dl a">+ - Shared</div>').length - 1, 1);
+});
+
+test('card shows each distinct owner message once from real merged sources', async () => {
+  const { B } = loadReader();
+  await B.ready;
+  const day = '2026-12-25';
+  const wordsA = 'Words from session one';
+  const wordsB = 'Different words from session two';
+  const bankDir = tmp('hoc-m1-');
+  const evA = storeEvidence(bankDir, 'claude:s1:e1', { msg: wordsA, before: '' });
+  const evB = storeEvidence(bankDir, 'claude:s2:e2', { msg: wordsB, before: '' });
+  recordProposalsWithRefs(day, [{
+    op: 'add',
+    targets: [{ group: 'alpha', target: 'me.md', before: '', text: '- Use the API', ownerWords: '', agentReply: '' }],
+    sources: [{ sourceId: 'claude:s1:e1', evidenceRef: evA }],
+  }], { bank: bankDir });
+  recordProposalsWithRefs(day, [{
+    op: 'add',
+    targets: [{ group: 'beta', target: 'me.md', before: '', text: '- Use the API', ownerWords: '', agentReply: '' }],
+    sources: [{ sourceId: 'claude:s2:e2', evidenceRef: evB }],
+  }], { bank: bankDir });
+  const data = learnDay({ day }, { bank: bankDir });
+  assert.equal(data.lines.length, 1);
+  const html = B.learnDayHtml(data, { expanded: new Set(), busy: false });
+  assert.equal(html.split(wordsA).length - 1, 1);
+  assert.equal(html.split(wordsB).length - 1, 1);
+
+  const dupBank = tmp('hoc-m1-dup-');
+  const evC = storeEvidence(dupBank, 'claude:s3:e3', { msg: wordsA, before: '' });
+  const evD = storeEvidence(dupBank, 'claude:s4:e4', { msg: wordsA, before: '' });
+  recordProposalsWithRefs(day, [{
+    op: 'add',
+    targets: [{ group: 'alpha', target: 'me.md', before: '', text: '- Use the API', ownerWords: '', agentReply: '' }],
+    sources: [{ sourceId: 'claude:s3:e3', evidenceRef: evC }],
+  }], { bank: dupBank });
+  recordProposalsWithRefs(day, [{
+    op: 'add',
+    targets: [{ group: 'beta', target: 'me.md', before: '', text: '- Use the API', ownerWords: '', agentReply: '' }],
+    sources: [{ sourceId: 'claude:s4:e4', evidenceRef: evD }],
+  }], { bank: dupBank });
+  const dupData = learnDay({ day }, { bank: dupBank });
+  const dupHtml = B.learnDayHtml(dupData, { expanded: new Set(), busy: false });
+  assert.equal(dupHtml.split(wordsA).length - 1, 1);
 });
 
 test('missing-line edit still shows plain stored text in Ghi vào', async () => {
