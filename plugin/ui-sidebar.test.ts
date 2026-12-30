@@ -687,6 +687,117 @@ test('Học sidebar renders healthy days, the waiting badge and a damaged day ma
   assert.equal(el('#lbdg').hidden, false);
 });
 
+const MIX_FILES = [
+  { path: 'me.md', kind: 'me', group: '', repo: '', name: 'me', date: '2026-01-06', summary: '', dead: false },
+  { path: 'groups/alpha/guide.md', kind: 'guide', group: 'alpha', repo: '', name: 'guide', date: '2026-01-01', summary: '', dead: false },
+  { path: 'knowledge/global/conventions.md', kind: 'knowledge', group: '', repo: 'global', name: 'conventions', date: '2026-01-05', summary: '', dead: false },
+];
+const MIX_LEARN_DAYS = {
+  unchanged: false,
+  rev: 'l1',
+  pollMs: 60000,
+  totalWaiting: 1,
+  neverRun: false,
+  days: [{ day: '2026-12-25', kind: 'learn', count: 1, waiting: 1, failed: 0, accepted: 0, rejected: 0, state: 'waiting' }],
+  files: [
+    { target: 'me.md', kind: 'me', count: 2, unapproved: 0 },
+    { target: 'groups/alpha/guide.md', kind: 'guide', count: 1, unapproved: 0 },
+  ],
+};
+const mixRequest = (calls: Array<{ name: string; input: JsonObject }>): RequestImpl => async (name, input) => {
+  calls.push({ name, input });
+  if (name === 'files') return { rev: '1', pollMs: 60000, files: MIX_FILES };
+  if (name === 'learnDays') return MIX_LEARN_DAYS;
+  if (name === 'learnSearch') return { total: 1, results: [{ day: '2026-12-25', number: 1, op: 'add', status: 'waiting', title: 'Learn alpha', target: 'groups/alpha/guide.md', group: 'alpha', snippet: 'alpha' }] };
+  if (name === 'bankSearch') return { total: 1, results: [{ path: 'groups/alpha/guide.md', kind: 'guide', group: 'alpha', repo: '', name: 'guide', before: '', hit: 'alpha', after: '' }] };
+  return { results: [], total: 0 };
+};
+const switchTab = (click: FakeListener, stab: 'bank' | 'learn') => click({ target: { closest: () => ({ dataset: { stab } }) } });
+
+test('a Học __me__ filter does not carry into Bank files or bank search', async () => {
+  const calls: Array<{ name: string; input: JsonObject }> = [];
+  const { B, el, listeners } = loadSidebar([], mixRequest(calls));
+  await B.ready;
+  const click = listeners.get('click')[0];
+  const change = listeners.get('change')[0];
+  switchTab(click, 'learn');
+  click({ target: { closest: () => ({ dataset: { lmode: 'files' } }) } });
+  change({ target: { id: 'sg', value: '__me__' } });
+  assert.equal(B.getState().learnGroup, '__me__');
+  assert.equal(B.sidebarHtml().includes('data-learn-file="groups/alpha/guide.md"'), false);
+
+  listeners.get('input')[0]({ target: { id: 'sq', value: 'alpha' } });
+  switchTab(click, 'bank');
+  await new Promise(r => setImmediate(r));
+  assert.equal(B.getState().tab, 'bank');
+  assert.equal(B.getState().bankGroup, '');
+  assert.equal(B.getState().group, '');
+  const html = B.sidebarHtml();
+  assert.ok(html.includes('data-tw="g:alpha"'));
+  assert.ok(html.includes('data-tw="g:global"'));
+  assert.ok(el('#sg').innerHTML.includes('<option value="" selected>Tất cả nhóm</option>'));
+  assert.equal(el('#sg').innerHTML.includes('selected>Hồ sơ'), false);
+  const bankCall = calls.filter(c => c.name === 'bankSearch').pop();
+  assert.deepEqual(bankCall?.input, { q: 'alpha', group: '' });
+});
+
+test('a Bank global filter does not hide Học files or filter Học search', async () => {
+  const calls: Array<{ name: string; input: JsonObject }> = [];
+  const { B, el, listeners } = loadSidebar([], mixRequest(calls));
+  await B.ready;
+  const click = listeners.get('click')[0];
+  const change = listeners.get('change')[0];
+  change({ target: { id: 'sg', value: 'global' } });
+  assert.equal(B.getState().bankGroup, 'global');
+  switchTab(click, 'learn');
+  click({ target: { closest: () => ({ dataset: { lmode: 'files' } }) } });
+  const html = B.sidebarHtml();
+  assert.ok(html.includes('data-learn-file="me.md"'));
+  assert.ok(html.includes('data-learn-file="groups/alpha/guide.md"'));
+  assert.equal(el('#sg').innerHTML.includes('<option value="global"'), false);
+  assert.equal(B.getState().learnGroup, '');
+
+  listeners.get('input')[0]({ target: { id: 'sq', value: 'alpha' } });
+  await B.refresh(true);
+  const learnCall = calls.filter(c => c.name === 'learnSearch').pop();
+  assert.deepEqual(learnCall?.input, { q: 'alpha', group: '' });
+  assert.ok(B.sidebarHtml().includes('data-learn-num="1"'));
+});
+
+test('each tab keeps its own group filter, both are persisted, and a legacy group restores for the saved tab only', async () => {
+  const calls: Array<{ name: string; input: JsonObject }> = [];
+  const { B, listeners, storageData } = loadSidebar([], mixRequest(calls));
+  await B.ready;
+  const click = listeners.get('click')[0];
+  const change = listeners.get('change')[0];
+  change({ target: { id: 'sg', value: 'global' } });
+  switchTab(click, 'learn');
+  click({ target: { closest: () => ({ dataset: { lmode: 'files' } }) } });
+  change({ target: { id: 'sg', value: '__me__' } });
+  assert.equal(B.getState().bankGroup, 'global');
+  assert.equal(B.getState().learnGroup, '__me__');
+  assert.equal(B.getState().group, '__me__');
+  const saved = storageData.get('state:sidebar') as JsonObject;
+  assert.equal(saved.bankGroup, 'global');
+  assert.equal(saved.learnGroup, '__me__');
+
+  switchTab(click, 'bank');
+  assert.equal(B.getState().group, 'global');
+  const html = B.sidebarHtml();
+  assert.ok(html.includes('data-tw="g:global"'));
+  assert.equal(html.includes('data-tw="g:alpha"'), false);
+
+  const reloaded = loadSidebar([], mixRequest([]), { 'state:sidebar': saved });
+  await reloaded.B.ready;
+  assert.equal(reloaded.B.getState().bankGroup, 'global');
+  assert.equal(reloaded.B.getState().learnGroup, '__me__');
+
+  const legacy = loadSidebar([], mixRequest([]), { 'state:sidebar': { tab: 'learn', group: '__me__' } });
+  await legacy.B.ready;
+  assert.equal(legacy.B.getState().learnGroup, '__me__');
+  assert.equal(legacy.B.getState().bankGroup, '');
+});
+
 test('sidebar keydown moves focus between #sq and #slist items with ArrowDown and ArrowUp', async () => {
   const { B, document, el, listeners } = loadSidebar(SAMPLE_FILES);
   await B.ready;
