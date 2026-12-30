@@ -29,6 +29,61 @@ export const findLineIndex = (lines: string[], target: string) => {
   return lines.findIndex(l => stripDash(l) === want);
 };
 
+const normSimilar = (s: unknown) => stripDash(s).toLowerCase().replace(/\s+/g, ' ').trim();
+const tokenRe = /[\p{L}\p{N}]+/gu;
+const wordCharRe = /[\p{L}\p{N}]/u;
+const PREFIX_RATIO_MIN = 0.75;
+const TOKEN_JACCARD_MIN = 0.6;
+const STOPWORDS = new Set('must be to the a an of and or in on at for with is are was were this that it as from do all every each'.split(' '));
+const SUFFIX_RE = /(?<=.{3})(ing|ed|es|(?<!s)s)$/u;
+const FINAL_E_RE = /(?<=.{3})e$/u;
+const HEADING_RE = /^#{1,6}\s/;
+
+const wordBoundaryPrefix = (shorter: string, longer: string) => {
+  if (!shorter || shorter.length >= longer.length || !longer.startsWith(shorter)) return false;
+  return !wordCharRe.test(longer[shorter.length]);
+};
+
+const prefixRatioMatch = (a: string, b: string) => {
+  const longest = Math.max(a.length, b.length);
+  if (longest === 0) return false;
+  let common = 0;
+  while (common < Math.min(a.length, b.length) && a[common] === b[common]) common += 1;
+  return common / longest >= PREFIX_RATIO_MIN;
+};
+
+const stem = (token: string) => token.replace(SUFFIX_RE, '').replace(FINAL_E_RE, '');
+
+const contentTokens = (s: string) => new Set((s.match(tokenRe) ?? []).filter(t => !STOPWORDS.has(t)).map(stem));
+
+const tokensMatch = (a: string, b: string) => {
+  const ta = contentTokens(a);
+  const tb = contentTokens(b);
+  if (ta.size === 0 || tb.size === 0) return false;
+  let shared = 0;
+  for (const t of ta) if (tb.has(t)) shared += 1;
+  if (shared < 2) return false;
+  const union = ta.size + tb.size - shared;
+  return shared === Math.min(ta.size, tb.size) || shared / union >= TOKEN_JACCARD_MIN;
+};
+
+export const isRewordedLine = (line: unknown, target: unknown) => {
+  const a = normSimilar(line);
+  const b = normSimilar(target);
+  if (!a || !b) return false;
+  if (a === b) return true;
+  return wordBoundaryPrefix(b, a) || wordBoundaryPrefix(a, b) || prefixRatioMatch(a, b) || tokensMatch(a, b);
+};
+
+const isHeading = (line: string) => HEADING_RE.test(line.trim());
+
+export const headingAbove = (lines: string[], index: number) => lines.slice(0, index).filter(isHeading).at(-1) ?? null;
+
+export const sectionEnd = (lines: string[], headingIndex: number) => {
+  const next = lines.findIndex((l, i) => i > headingIndex && isHeading(l));
+  return next < 0 ? lines.length : next;
+};
+
 function findLearnedSection(lines: string[]) {
   const start = lines.findIndex(l => l.trim() === ME_LEARNED_HEADING);
   if (start < 0) return null;

@@ -1578,7 +1578,7 @@ test('accepted add from before deduped writes shows a dash-only duplicate once a
   assert.equal(readFileSync(join(bank, guide), 'utf8'), '# Alpha\n');
 });
 
-test('undo of a duplicate edit still fails on a partial change when the re-accept wrote nothing', () => {
+test('undo of a duplicate edit changes nothing when the re-accept wrote nothing', () => {
   initGit(bank);
   put('me.md', '# Me\n');
   put('groups/alpha/guide.md', '# Alpha\n- Old\n- Old\n');
@@ -1594,7 +1594,30 @@ test('undo of a duplicate edit still fails on a partial change when the re-accep
   put('groups/alpha/guide.md', '# Alpha\n- New\n- Reworded\n');
 
   const res = decide('waiting');
+  assert.equal(res.ok, true);
+  assert.equal(res.results[0].ok, true);
+  assert.equal(res.results[0].status, 'waiting');
+  assert.equal(readDayProposals('2026-05-14', { bank })[0].decision.status, 'waiting');
+  assert.equal(readFileSync(join(bank, 'groups/alpha/guide.md'), 'utf8'), '# Alpha\n- New\n- Reworded\n');
+});
+
+test('undo of a written duplicate edit fails and changes nothing when one written line was reworded', () => {
+  put('groups/alpha/guide.md', '# Alpha\n- Old\n- Old\n');
+  recordProposalsWithRefs('2026-05-15', [{
+    op: 'edit',
+    targets: [
+      { group: 'alpha', target: 'groups/alpha/guide.md', before: '- Old', text: '- New' },
+      { group: 'beta', target: 'groups/alpha/guide.md', before: '- Old', text: '- New' },
+    ],
+  }], { bank });
+  applyDecisionsBatch('2026-05-15', { numbers: [1], status: 'accepted' }, { bank });
+  assert.equal(readFileSync(join(bank, 'groups/alpha/guide.md'), 'utf8'), '# Alpha\n- New\n- New\n');
+  put('groups/alpha/guide.md', '# Alpha\n- New\n- Reworded\n');
+
+  const res = applyDecisionsBatch('2026-05-15', { numbers: [1], status: 'waiting' }, { bank });
   assert.equal(res.ok, false);
   assert.match(res.results[0].message || '', /cannot revert/);
+  assert.equal(res.results[0].status, 'accepted');
+  assert.equal(readDayProposals('2026-05-15', { bank })[0].decision.status, 'accepted');
   assert.equal(readFileSync(join(bank, 'groups/alpha/guide.md'), 'utf8'), '# Alpha\n- New\n- Reworded\n');
 });
