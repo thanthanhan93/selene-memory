@@ -69,12 +69,22 @@
     return groups;
   }
 
-  /** @param {import('../protocol.ts').LearnTarget[]} targets */
-  function dedupeTargets(targets) {
+  /** @param {string[]} groups */
+  function groupLabels(groups) {
+    const pretty = groups.map(prettyGroup);
+    const counts = new Map();
+    for (const label of pretty) counts.set(label, (counts.get(label) || 0) + 1);
+    return groups.map((g, i) => ((counts.get(pretty[i]) || 0) > 1 ? g : pretty[i]));
+  }
+
+  /** @param {import('../protocol.ts').LearnTarget[]} targets @param {boolean} byEditKey */
+  function dedupeTargets(targets, byEditKey) {
     const seen = new Set();
     return targets.filter(t => {
       if (!t) return false;
-      const key = JSON.stringify([t.target || '', t.before || '', t.text || '']);
+      if (!byEditKey) return true;
+      const key = typeof t.editKey === 'string' ? t.editKey : '';
+      if (!key) return true;
       if (seen.has(key)) return false;
       seen.add(key);
       return true;
@@ -118,10 +128,11 @@
   function kvHtml(p) {
     const words = ownerWordsOf(p);
     const targets = Array.isArray(p.targets) ? p.targets : [];
+    const meOnly = isMeOnly(p);
     const rows = [];
-    if (isMeOnly(p)) {
+    if (meOnly) {
       const groups = contributingGroups(p);
-      if (groups.length) rows.push(`<dt>Nhóm đề xuất</dt><dd>${esc(groups.map(prettyGroup).join(', '))}</dd>`);
+      if (groups.length) rows.push(`<dt>Nhóm đề xuất</dt><dd>${esc(groupLabels(groups).join(', '))}</dd>`);
     }
     if (p.situation) rows.push(`<dt>Lúc đó</dt><dd class="ctx-text">${esc(p.situation)}</dd>`);
     if (words) rows.push(`<dt>Bạn nói</dt><dd><div class="quote">“${esc(words)}”</div></dd>`);
@@ -146,7 +157,7 @@
       const refs = Array.isArray(p.missingEvidenceRefs) && p.missingEvidenceRefs.length ? ` (${esc(p.missingEvidenceRefs.join(', '))})` : '';
       rows.push(`<dt>Dữ liệu gốc</dt><dd class="soft">Thiếu dữ liệu gốc cục bộ${refs}</dd>`);
     }
-    const shownTargets = dedupeTargets(targets);
+    const shownTargets = dedupeTargets(targets, meOnly);
     if (shownTargets.length) rows.push(`<dt>Ghi vào</dt><dd>${shownTargets.map(targetDiffHtml).join('')}</dd>`);
     return rows.length ? `<dl class="kv">${rows.join('')}</dl>` : '';
   }
@@ -216,7 +227,8 @@
   function decidedRowHtml(p, expanded, showDay = false) {
     const status = (p.decision && p.decision.status) || 'waiting';
     const dayPrefix = showDay && p.day ? `<span class="num soft">${esc(dmy(p.day))}</span>` : '';
-    const tCount = destinationCount(Array.isArray(p.targets) ? p.targets : []);
+    const pTargets = Array.isArray(p.targets) ? p.targets : [];
+    const tCount = isMeOnly(p) ? destinationCount(pTargets) : pTargets.length;
     if (showDay && status === 'waiting' && p.day) {
       return `<div class="lr-wrap">`
         + `<button class="lr" data-learn-open-day="${esc(p.day)}" title="Mở ngày ${esc(dmy(p.day))}">`

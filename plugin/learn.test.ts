@@ -752,3 +752,57 @@ test('learnFile filters status and q, returns statusCounts, and paginates git hi
   assert.equal(gitAll.history.length, 7);
   assert.equal(gitAll.historyHasMore, false);
 });
+
+test('learnDay gives targets an editKey that matches the writer rule-line normalization per op', async () => {
+  writeProposalDay('2026-04-22', [
+    {
+      op: 'add',
+      targets: [
+        { group: 'alpha', target: 'me.md', text: '- Same rule' },
+        { group: 'beta', target: 'me.md', text: 'Same rule' },
+        { group: 'gamma', target: 'me.md', text: '- Different rule' },
+      ],
+    },
+    {
+      op: 'edit',
+      targets: [
+        { group: 'alpha', target: 'me.md', before: '- Old rule', text: '- New rule' },
+        { group: 'beta', target: 'me.md', before: 'Old rule', text: 'New rule' },
+        { group: 'gamma', target: 'me.md', before: 'Old rule', text: 'Different rule' },
+        { group: 'delta', target: 'me.md', before: '- Other old', text: 'New rule' },
+      ],
+    },
+    {
+      op: 'delete',
+      targets: [
+        { group: 'alpha', target: 'me.md', before: '- Drop rule' },
+        { group: 'beta', target: 'me.md', text: 'Drop rule' },
+        { group: 'gamma', target: 'me.md', before: 'Other drop' },
+        { group: 'delta', target: 'me.md', before: '- Same rule' },
+      ],
+    },
+  ]);
+
+  const f = start();
+  const day = await f.handlers.learnDay({ day: '2026-04-22' });
+  const add = day.lines[0];
+  const edit = day.lines[1];
+  const del = day.lines[2];
+
+  assert.equal(add.targets.length, 3);
+  assert.equal(add.targets[0].group, 'alpha');
+  assert.equal(add.targets[0].text, '- Same rule');
+  assert.equal(typeof add.targets[0].editKey, 'string');
+  assert.ok(add.targets[0].editKey.length > 0);
+  assert.equal(add.targets[0].editKey, add.targets[1].editKey);
+  assert.notEqual(add.targets[0].editKey, add.targets[2].editKey);
+
+  assert.equal(edit.targets[0].editKey, edit.targets[1].editKey);
+  assert.notEqual(edit.targets[0].editKey, edit.targets[2].editKey);
+  assert.notEqual(edit.targets[0].editKey, edit.targets[3].editKey);
+  assert.notEqual(edit.targets[0].editKey, add.targets[0].editKey);
+
+  assert.equal(del.targets[0].editKey, del.targets[1].editKey);
+  assert.notEqual(del.targets[0].editKey, del.targets[2].editKey);
+  assert.notEqual(del.targets[3].editKey, add.targets[0].editKey);
+});

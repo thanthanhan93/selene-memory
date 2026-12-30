@@ -18,6 +18,7 @@ import {
   readDayProposals,
   readLearnIndex,
 } from '../../bin/entity/learn-proposals.ts';
+import { stripDash } from '../../bin/entity/rule-text.ts';
 import { invalid } from './clip.ts';
 import { fileGitHistoryPage, gitHead, listUnapprovedFiles } from './learn-git.ts';
 import type {
@@ -36,6 +37,7 @@ import type {
   LearnRecommendation,
   LearnSearchHit,
   LearnSearchResponse,
+  LearnTarget,
 } from '../protocol.ts';
 
 const FORBIDDEN_DECIDE_FIELDS = ['text', 'before', 'path', 'target', 'content'];
@@ -125,6 +127,21 @@ function proposalMatchesQuery(p: LearnLine, q: string): boolean {
   return fields.some(v => typeof v === 'string' && v.toLowerCase().includes(q));
 }
 
+function editKeyParts(op: unknown, target: Record<string, any>): unknown[] | null {
+  const path = String(target?.target ?? '');
+  if (op === 'add') return [op, path, stripDash(target.text)];
+  if (op === 'edit') return [op, path, stripDash(target.before), stripDash(target.text)];
+  if (op === 'delete') return [op, path, stripDash(target.before || target.text)];
+  return null;
+}
+
+function withEditKey(op: unknown, rawTarget: unknown): LearnTarget {
+  if (!rawTarget || typeof rawTarget !== 'object' || Array.isArray(rawTarget)) return rawTarget as LearnTarget;
+  const target = rawTarget as Record<string, any>;
+  const parts = editKeyParts(op, target);
+  return parts ? { ...target, editKey: JSON.stringify(parts) } : target;
+}
+
 function mapProposal(raw: Record<string, any>, bank: string = BANK): LearnLine {
   const p = hydrateProposal(raw, bank);
   return {
@@ -145,7 +162,7 @@ function mapProposal(raw: Record<string, any>, bank: string = BANK): LearnLine {
     ...(p.priorDecision && typeof p.priorDecision === 'object' ? { priorDecision: p.priorDecision } : {}),
     ...(typeof p.guidePointer === 'string' && p.guidePointer ? { guidePointer: p.guidePointer } : {}),
     decision: p.decision ?? { status: 'waiting' },
-    targets: Array.isArray(p.targets) ? p.targets : [],
+    targets: Array.isArray(p.targets) ? p.targets.map((t: unknown) => withEditKey(p.op, t)) : [],
   };
 }
 

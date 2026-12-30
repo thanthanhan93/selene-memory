@@ -392,6 +392,7 @@ export interface LearnTarget {
   text?: string;
   ownerWords?: string;
   agentReply?: string;
+  editKey?: string;
 }
 
 export interface LearnSource {

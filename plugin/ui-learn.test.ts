@@ -2308,7 +2308,7 @@ test('reader updates Học > Theo file header proposal count on in-place filter,
 test('global card lists its source group and renders the write once while group-scoped cards stay unchanged', async () => {
   const { B } = loadReader();
   await B.ready;
-  const globalLine = makeGlobalLine(1, [{ group: 'homelab', target: 'me.md', before: '', text: '- Global rule' }]);
+  const globalLine = makeGlobalLine(1, [{ group: 'homelab', target: 'me.md', before: '', text: '- Global rule', editKey: '["add","me.md","Global rule"]' }]);
   const scopedLine = makeScopedLine(2, 'groups/alpha/howto/deploy.md', 'alpha', '- Scoped rule');
   const html = B.learnDayHtml(makeDay({ count: 2, waiting: 2, recommendedCount: 0, lines: [globalLine, scopedLine] }), { expanded: new Set(), busy: false });
 
@@ -2328,9 +2328,9 @@ test('global card lists each contributing group once in first-seen order and ren
   const { B } = loadReader();
   await B.ready;
   const line = makeGlobalLine(1, [
-    { group: 'yenpham', target: 'me.md', before: '', text: '- Same write' },
-    { group: 'homelab', target: 'me.md', before: '', text: '- Same write' },
-    { group: 'yenpham', target: 'me.md', before: '', text: '- Same write' },
+    { group: 'yenpham', target: 'me.md', before: '', text: '- Same write', editKey: '["add","me.md","Same write"]' },
+    { group: 'homelab', target: 'me.md', before: '', text: '- Same write', editKey: '["add","me.md","Same write"]' },
+    { group: 'yenpham', target: 'me.md', before: '', text: '- Same write', editKey: '["add","me.md","Same write"]' },
   ]);
   const html = B.learnDayHtml(makeDay({ count: 1, waiting: 1, recommendedCount: 0, lines: [line] }), { expanded: new Set(), busy: false });
 
@@ -2344,9 +2344,9 @@ test('global card keeps distinct edits to me.md visible and keeps evidence rows'
   const { B } = loadReader();
   await B.ready;
   const line = makeGlobalLine(1, [
-    { group: 'homelab', target: 'me.md', before: '', text: '- First edit' },
-    { group: 'yenpham', target: 'me.md', before: '', text: '- Second edit' },
-    { group: 'homelab', target: 'me.md', before: '- Old line', text: '- First edit' },
+    { group: 'homelab', target: 'me.md', before: '', text: '- First edit', editKey: '["add","me.md","First edit"]' },
+    { group: 'yenpham', target: 'me.md', before: '', text: '- Second edit', editKey: '["add","me.md","Second edit"]' },
+    { group: 'homelab', target: 'me.md', before: '- Old line', text: '- First edit', editKey: '["edit","me.md","Old line","First edit"]' },
   ], { evidenceIds: ['ev-1', 'ev-2'] });
   const html = B.learnDayHtml(makeDay({ count: 1, waiting: 1, recommendedCount: 0, lines: [line] }), { expanded: new Set(), busy: false });
 
@@ -2362,12 +2362,12 @@ test('global card dedupes group-tagged identical me.md targets from a stored pro
   const { B } = loadReader();
   await B.ready;
   const stored = makeGlobalLine(1, [
-    { group: 'homelab', target: 'me.md', before: '', text: 'X' },
-    { group: 'yenpham', target: 'me.md', before: '', text: 'X' },
+    { group: 'homelab', target: 'me.md', before: '', text: 'X', editKey: '["add","me.md","X"]' },
+    { group: 'yenpham', target: 'me.md', before: '', text: 'X', editKey: '["add","me.md","X"]' },
   ]);
   const escaped = makeGlobalLine(2, [
-    { group: '<img src=x>', target: 'me.md', before: '', text: 'Y' },
-    { group: 'team_one', target: 'me.md', before: '', text: 'Y' },
+    { group: '<img src=x>', target: 'me.md', before: '', text: 'Y', editKey: '["add","me.md","Y"]' },
+    { group: 'team_one', target: 'me.md', before: '', text: 'Y', editKey: '["add","me.md","Y"]' },
   ]);
   const html = B.learnDayHtml(makeDay({ count: 2, waiting: 2, recommendedCount: 0, lines: [stored, escaped] }), { expanded: new Set(), busy: false });
 
@@ -2385,8 +2385,8 @@ test('decided rows and the file view show the Nhóm đề xuất row once and co
   await B.ready;
   const key = '2026-12-25#1';
   const globalDecided = makeGlobalLine(1, [
-    { group: 'homelab', target: 'me.md', before: '', text: '- Shared' },
-    { group: 'yenpham', target: 'me.md', before: '', text: '- Shared' },
+    { group: 'homelab', target: 'me.md', before: '', text: '- Shared', editKey: '["add","me.md","Shared"]' },
+    { group: 'yenpham', target: 'me.md', before: '', text: '- Shared', editKey: '["add","me.md","Shared"]' },
   ], { decision: { status: 'accepted' } });
   const multiScoped = {
     ...makeScopedLine(2, 'groups/alpha/howto/deploy.md', 'alpha', '- One'),
@@ -2418,4 +2418,50 @@ test('decided rows and the file view show the Nhóm đề xuất row once and co
   assert.equal(countButtons(fileHtml, '<dt>Nhóm đề xuất</dt>'), 1);
   assert.equal(countButtons(fileHtml, '<div class="tgt">'), 1);
   assert.ok(fileHtml.includes('<span class="num soft">1 file</span>'));
+});
+
+test('global card dedupes by editKey so a leading-dash stored pair renders once and distinct edits stay visible', async () => {
+  const { B } = loadReader();
+  await B.ready;
+  const line = makeGlobalLine(1, [
+    { group: 'alpha', target: 'me.md', before: '', text: '- Same rule', editKey: '["add","me.md","Same rule"]' },
+    { group: 'beta', target: 'me.md', before: '', text: 'Same rule', editKey: '["add","me.md","Same rule"]' },
+    { group: 'gamma', target: 'me.md', before: '', text: '- Other rule', editKey: '["add","me.md","Other rule"]' },
+  ]);
+  const html = B.learnDayHtml(makeDay({ count: 1, waiting: 1, recommendedCount: 0, lines: [line] }), { expanded: new Set(), busy: false });
+
+  assert.equal(countButtons(html, '<div class="tgt">'), 2);
+  assert.equal(html.split('<div class="dl a">+ - Same rule</div>').length - 1, 1);
+  assert.ok(html.includes('<div class="dl a">+ - Other rule</div>'));
+  assert.ok(html.includes('<dt>Nhóm đề xuất</dt><dd>Alpha, Beta, Gamma</dd>'));
+});
+
+test('group-scoped card keeps both identical target previews and its target-based file count', async () => {
+  const { B } = loadReader();
+  await B.ready;
+  const targets = [
+    { target: 'groups/alpha/guide.md', group: 'alpha', before: '', text: '- Same rule', editKey: '["add","groups/alpha/guide.md","Same rule"]' },
+    { target: 'groups/alpha/guide.md', group: 'alpha', before: '', text: '- Same rule', editKey: '["add","groups/alpha/guide.md","Same rule"]' },
+  ];
+  const scoped = {
+    ...makeScopedLine(1, 'groups/alpha/guide.md', 'alpha', '- Same rule'),
+    decision: { status: 'accepted' },
+    targets,
+  };
+  const html = B.learnDayHtml(makeDay({ state: 'done', count: 1, waiting: 0, recommendedCount: 0, lines: [scoped] }), { expanded: new Set(['2026-12-25#1']), busy: false });
+
+  assert.equal(countButtons(html, '<div class="tgt">'), 2);
+  assert.ok(html.includes('<span class="num soft">2 file</span>'));
+});
+
+test('Nhóm đề xuất keeps colliding pretty group labels distinguishable by raw group id', async () => {
+  const { B } = loadReader();
+  await B.ready;
+  const line = makeGlobalLine(1, [
+    { group: 'alpha-one', target: 'me.md', before: '', text: '- Shared', editKey: '["add","me.md","Shared"]' },
+    { group: 'alpha_one', target: 'me.md', before: '', text: '- Shared', editKey: '["add","me.md","Shared"]' },
+  ]);
+  const html = B.learnDayHtml(makeDay({ count: 1, waiting: 1, recommendedCount: 0, lines: [line] }), { expanded: new Set(), busy: false });
+
+  assert.ok(html.includes('<dt>Nhóm đề xuất</dt><dd>alpha-one, alpha_one</dd>'));
 });
