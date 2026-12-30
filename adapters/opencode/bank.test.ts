@@ -1,7 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { chmodSync, copyFileSync, mkdirSync, readFileSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, copyFileSync, existsSync, mkdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { mkrepo, put, tmp } from '../../bin/testkit.ts';
@@ -629,4 +630,97 @@ test('opencode mid-turn lead warning uses 300k default and per-CLI > generic > d
   assert.match(perCliHit[1].text ?? '', /HANDOFF REQUIRED/);
 
   assert.equal((await runCase('invalid-percli', 250000, { BANK_CTX_LEAD_HANDOFF_TOKENS: '240000', BANK_CTX_LEAD_HANDOFF_TOKENS_OPENCODE: '0' })).length, 2, 'invalid per-CLI env falls back to generic env');
+});
+
+test('context: an opencode top-level worker gets the context-check handoff mid-turn and on execution, a real subagent gets none', async () => {
+  const markerFiles = (sid: string) => {
+    const san = sid.replace(/\W/g, '');
+    return [join(tmpdir(), `bank-ctx-guard-${san}`), join(tmpdir(), `bank-ctx-dispatch-${san}`), join(tmpdir(), `bank-turns-${san}`)];
+  };
+  const clean = (sid: string) => { for (const f of markerFiles(sid)) rmSync(f, { force: true }); };
+
+  const workerBin = (handle: string, log: string) => {
+    const bin = join(tmp('oc-wctx-bin-'), 'bin');
+    mkdirSync(bin, { recursive: true });
+    writeFileSync(join(bin, 'orca'), `#!/bin/sh\nprintf '%s\\n' "$*" >> "${log}"\nprintf '%s\\n' '${JSON.stringify({ ok: true, result: { workers: [{ dispatchStatus: 'dispatched', agentTerminalHandle: handle }] } })}'\n`, { mode: 0o755 });
+    writeFileSync(join(bin, 'gh'), '#!/bin/sh\nexit 1\n', { mode: 0o755 });
+    return bin;
+  };
+
+  for (const via of ['tool', 'execution'] as const) {
+    const { bank, wt, env } = ledgerSandbox(`oc-worker-ctx-${via}-`);
+    const handle = `term_oc_wctx_${via}_${process.pid}`, sid = `ses_oc_wctx_${via}_${process.pid}`;
+    const log = join(tmp('oc-wctx-log-'), 'orca.log');
+    const bin = workerBin(handle, log);
+    let warning = '';
+    try {
+      await withEnv({
+        ...env, MEMORY_BANK: bank, PATH: `${bin}:${process.env.PATH}`, ORCA_TERMINAL_HANDLE: handle, BANK_DISPATCH: '',
+        BANK_CTX_LEAD_HANDOFF_TOKENS: undefined, BANK_CTX_LEAD_HANDOFF_TOKENS_OPENCODE: undefined,
+      }, async () => {
+        const p = await loadPlugin({
+          directory: wt,
+          get: async () => ({ ...fx('session.get'), location: { directory: wt }, agent: 'build' }),
+        });
+        await p.emit({ type: 'session.step.ended', data: { sessionID: sid, tokens: { input: 300000 } } });
+        await new Promise(r => setTimeout(r, 30));
+        if (via === 'tool') {
+          const content: Array<{ type?: string; text?: string }> = [{ type: 'text', text: 'ok' }];
+          await p.tools['execute.after']({
+            tool: 'read',
+            sessionID: sid,
+            input: { path: 'README.md' },
+            status: 'completed',
+            result: { content },
+          });
+          assert.equal(content.length, 2, 'worker gets one mid-turn handoff');
+          warning = content[1].text ?? '';
+        } else {
+          p.emit(ev('session.execution.succeeded', sid));
+          warning = await pollUntil(async () => {
+            const out = await contextText(p, sid);
+            return /past the worker limit/.test(out) ? out : null;
+          }) ?? '';
+        }
+        await p.dispose();
+      });
+      assert.match(warning, /past the worker limit\. HANDOFF REQUIRED/);
+      assert.match(warning, /\.bank-handoff\.md/);
+    } finally {
+      clean(sid);
+    }
+  }
+
+  const { bank, wt, env } = ledgerSandbox('oc-sub-ctx-');
+  const handle = `term_oc_sctx_${process.pid}`, sid = `ses_oc_sctx_${process.pid}`;
+  const log = join(tmp('oc-sctx-log-'), 'orca.log');
+  const bin = workerBin(handle, log);
+  try {
+    await withEnv({
+      ...env, MEMORY_BANK: bank, PATH: `${bin}:${process.env.PATH}`, ORCA_TERMINAL_HANDLE: handle, BANK_DISPATCH: '',
+      BANK_CTX_LEAD_HANDOFF_TOKENS: undefined, BANK_CTX_LEAD_HANDOFF_TOKENS_OPENCODE: undefined,
+    }, async () => {
+      const p = await loadPlugin({
+        directory: wt,
+        get: async () => ({ ...fx('session.get'), location: { directory: wt }, parentID: 'ses_parent_ctx', agent: 'explore' }),
+      });
+      await p.emit({ type: 'session.step.ended', data: { sessionID: sid, tokens: { input: 300000 } } });
+      await new Promise(r => setTimeout(r, 30));
+      const content: Array<{ type?: string; text?: string }> = [{ type: 'text', text: 'ok' }];
+      await p.tools['execute.after']({
+        tool: 'read',
+        sessionID: sid,
+        input: { path: 'README.md' },
+        status: 'completed',
+        result: { content },
+      });
+      p.emit(ev('session.execution.succeeded', sid));
+      await new Promise(r => setTimeout(r, 100));
+      await p.dispose();
+      assert.equal(content.length, 1, 'subagent gets no context-check warning');
+    });
+    assert.equal(existsSync(log), false, 'subagent asks Orca nothing');
+  } finally {
+    clean(sid);
+  }
 });

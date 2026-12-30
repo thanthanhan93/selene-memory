@@ -63,6 +63,7 @@ const serverEnv = (handle?: string): NodeJS.ProcessEnv | undefined => {
   delete env.ORCA_TERMINAL_HANDLE;
   delete env.ORCA_AGENT_SESSION_ID;
   if (handle) env.ORCA_TERMINAL_HANDLE = handle;
+  if (process.env.ORCA_AGENT_SESSION_ID) env.ORCA_AGENT_SESSION_ID = process.env.ORCA_AGENT_SESSION_ID;
   return env;
 };
 
@@ -401,7 +402,7 @@ function hookBeforeTool(W: World) {
 async function claimLeadWarning(W: World, sid: string, s: SessionState) {
   const tokens = W.lastTokens.get(sid);
   const limit = leadTokenLimit();
-  if (s.child || W.warned.has(sid) || typeof tokens !== 'number' || typeof limit !== 'number' || !(tokens >= limit)) return undefined;
+  if (s.subagent || W.warned.has(sid) || typeof tokens !== 'number' || typeof limit !== 'number' || !(tokens >= limit)) return undefined;
   W.warned.add(sid);
   const { context } = verdictOf(await W.bank(sid, s.dir, { hook_event_name: 'PostToolUse', cli: 'opencode', session_id: sid, cwd: s.dir, tokens }, 'context-check'));
   if (!context) W.warned.delete(sid);
@@ -509,7 +510,7 @@ function watchTurns(W: World, signal: AbortSignal) {
       }
       if (e.type === 'session.compaction.ended') {
         const s = await W.session(sid);
-        if (!s.child) await W.bank(sid, s.dir, { hook_event_name: 'PreCompact', session_id: sid, cwd: s.dir }, 'context-check');
+        if (!s.subagent) await W.bank(sid, s.dir, { hook_event_name: 'PreCompact', session_id: sid, cwd: s.dir }, 'context-check');
         W.guards.delete(sid); W.lastTokens.delete(sid); W.warned.delete(sid);
         continue;
       }
@@ -517,7 +518,7 @@ function watchTurns(W: World, signal: AbortSignal) {
       if (e.type !== 'session.execution.succeeded') continue;
       const s = await W.session(sid);
       if (signal.aborted) break;
-      if (!s.child) {
+      if (!s.subagent) {
         let res: unknown;
         try { res = JSON.parse((await W.bank(sid, s.dir, { hook_event_name: 'opencode', session_id: sid, cwd: s.dir, tokens: W.warned.has(sid) ? undefined : W.lastTokens.get(sid) }, 'context-check')) ?? ''); } catch {}
         const extra = asRecord(asRecord(res).hookSpecificOutput).additionalContext;
