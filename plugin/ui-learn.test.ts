@@ -6,7 +6,7 @@ import vm from 'node:vm';
 import { tmp } from '../bin/testkit.ts';
 import { fakeOrca } from './testkit.ts';
 import activate, { deactivate } from './worker.ts';
-import { learnDay } from './lib/learn.ts';
+import { learnDay, learnDays } from './lib/learn.ts';
 import type { LearnMessage } from '../bin/feature/group/learn-model.ts';
 
 const { storeEvidence } = await import('../bin/entity/owner-events.ts');
@@ -2881,7 +2881,30 @@ test('a line returned to waiting with a reason shows a neutral note, not Ghi th�
   const html = B.learnDayHtml(data, { expanded: new Set(), busy: false });
   assert.equal(html.includes('Ghi thất bại'), false);
   assert.equal(html.includes('class="bad"'), false);
+  assert.ok(html.includes('Chưa ghi được:'));
   assert.ok(html.includes('line not found'));
+});
+
+test('a failed decision shows bold Ghi thất bại and marks the day Lỗi', async () => {
+  const { B } = loadReader();
+  await B.ready;
+  const day = '2026-12-25';
+  const bankDir = tmp('hoc-l8-failed-');
+  mkdirSync(join(bankDir, 'groups', 'alpha'), { recursive: true });
+  writeFileSync(join(bankDir, 'groups', 'alpha', 'guide.md'), '# Alpha\n- Existing\n');
+  recordProposalsWithRefs(day, [{ op: 'add', group: 'alpha', target: 'groups/alpha/guide.md', text: '- Rule' }], { bank: bankDir });
+  const res = applyDecisionsBatch(day, { numbers: [1], status: 'failed', reason: 'writer crashed' }, { bank: bankDir });
+  assert.equal(res.ok, true);
+  const days: any = learnDays({}, { bank: bankDir });
+  const summary = days.days.find((d: any) => d.day === day);
+  assert.equal(summary.failed, 1);
+  assert.equal(summary.state, 'failed');
+  const data = learnDay({ day }, { bank: bankDir });
+  assert.equal(data.state, 'failed');
+  assert.equal(data.failed, 1);
+  const html = B.learnDayHtml(data, { expanded: new Set([`${day}#1`]), busy: false });
+  assert.ok(html.includes('<div class="bad"><b>Ghi thất bại:</b> writer crashed</div>'));
+  assert.ok(html.includes('class="tag bad-t">Lỗi</span>'));
 });
 
 test('card explains a new howto path is created on Nhận instead of opening it', async () => {
