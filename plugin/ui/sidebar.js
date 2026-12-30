@@ -49,7 +49,7 @@
   let learnRev = '';
   let learnDaysShown = DAY_PAGE;
   let currentLearn = /** @type {{ mode: string, key: string } | null} */ (null);
-  let rev = '', lastQ = '', lastGroup = '', lastTab = 'bank', bankGroup = '', learnGroup = '', q = '', current = '', pollMs = 0, timer = 0, busy = false, restoredScroll = false, showDead = false;
+  let rev = '', lastQ = '', lastGroup = '', lastTab = 'bank', bankGroup = '', learnGroup = '', q = '', current = '', pollMs = 0, timer = 0, busy = false, pendingRefresh = false, pendingForce = false, restoredScroll = false, showDead = false;
 
   const curGroup = () => (tab === 'learn' ? learnGroup : bankGroup);
   /** @param {string} value */
@@ -490,12 +490,27 @@
   B.setTab = (/** @type {string} */ next) => { tab = next === 'learn' ? 'learn' : 'bank'; persist(); B.render(); };
   B.getState = () => ({ tab, learnMode, group: curGroup(), bankGroup, learnGroup, q, open: [...openSet], current, currentLearn, scroll: ($('#slist') && $('#slist').scrollTop) || 0, showDead, lclosed: [...closedSet] });
 
+  const refreshKey = () => `${tab}|${curGroup()}|${q.trim()}`;
+
   B.refresh = async (force = false) => {
-    if (busy) return;
+    if (busy) {
+      pendingRefresh = true;
+      pendingForce = force || pendingForce;
+      return;
+    }
     busy = true;
+    const key = refreshKey();
+    const stale = () => refreshKey() !== key;
+    let changed = false;
+    const staleAbort = () => {
+      if (!stale()) return false;
+      pendingRefresh = true;
+      if (changed) B.render();
+      return true;
+    };
     try {
       const out = /** @type {import('../protocol.ts').FilesResponse} */ (await B.request('files', { rev: force ? '' : rev }));
-      let changed = false;
+      if (staleAbort()) return;
       if (out && !out.unchanged) {
         rev = /** @type {import('../protocol.ts').FilesView} */ (out).rev || '';
         pollMs = /** @type {import('../protocol.ts').FilesView} */ (out).pollMs || 0;
@@ -507,6 +522,7 @@
         }
       }
       const lOut = /** @type {import('../protocol.ts').LearnDaysResponse} */ (await B.request('learnDays', { rev: force ? '' : learnRev }));
+      if (staleAbort()) return;
       if (!lOut.unchanged) {
         learnRev = /** @type {import('../protocol.ts').LearnDaysView} */ (lOut).rev || '';
         if (/** @type {import('../protocol.ts').LearnDaysView} */ (lOut).pollMs) pollMs = /** @type {import('../protocol.ts').LearnDaysView} */ (lOut).pollMs;
@@ -519,21 +535,23 @@
       }
       const trimmed = q.trim();
       const searchGroup = curGroup();
+      const searchTab = tab;
       if (!trimmed) {
         if (results) { results = null; changed = true; }
         if (learnResults) { learnResults = null; changed = true; }
         lastQ = '';
         lastGroup = searchGroup;
-        lastTab = tab;
-      } else if (force || changed || trimmed !== lastQ || searchGroup !== lastGroup || tab !== lastTab) {
-        if (tab === 'learn') {
-          learnResults = /** @type {import('../protocol.ts').LearnSearchResponse} */ (await B.request('learnSearch', { q: trimmed, group: searchGroup }));
-        } else {
-          results = /** @type {import('../protocol.ts').BankSearchResponse} */ (await B.request('bankSearch', { q: trimmed, group: searchGroup }));
-        }
+        lastTab = searchTab;
+      } else if (force || changed || trimmed !== lastQ || searchGroup !== lastGroup || searchTab !== lastTab) {
+        const searchRes = searchTab === 'learn'
+          ? /** @type {import('../protocol.ts').LearnSearchResponse} */ (await B.request('learnSearch', { q: trimmed, group: searchGroup }))
+          : /** @type {import('../protocol.ts').BankSearchResponse} */ (await B.request('bankSearch', { q: trimmed, group: searchGroup }));
+        if (staleAbort()) return;
+        if (searchTab === 'learn') learnResults = /** @type {import('../protocol.ts').LearnSearchResponse} */ (searchRes);
+        else results = /** @type {import('../protocol.ts').BankSearchResponse} */ (searchRes);
         lastQ = trimmed;
         lastGroup = searchGroup;
-        lastTab = tab;
+        lastTab = searchTab;
         changed = true;
       }
       if (changed) {
@@ -545,7 +563,15 @@
         }
       }
       B.clearFail();
-    } catch (e) { B.fail(e); } finally { busy = false; }
+    } catch (e) { B.fail(e); } finally {
+      busy = false;
+      if (pendingRefresh) {
+        const nextForce = pendingForce;
+        pendingRefresh = false;
+        pendingForce = false;
+        return B.refresh(nextForce);
+      }
+    }
     schedule();
   };
 
