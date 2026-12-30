@@ -258,6 +258,8 @@ export function listProposalsByFile(target: string, { bank = BANK }: { bank?: st
 
 const EV_REF_RE = /^ev:[0-9a-f]{16}$/;
 
+const distinctWords = (words: unknown[]): string[] => [...new Set(words.filter((w): w is string => typeof w === 'string' && w !== '').map(w => redact(w)))];
+
 export function hydrateProposal(proposal: Record<string, any>, bank: string = BANK) {
   if (!proposal || typeof proposal !== 'object') return proposal;
   const sources = Array.isArray(proposal.sources) ? proposal.sources : [];
@@ -304,19 +306,10 @@ export function hydrateProposal(proposal: Record<string, any>, bank: string = BA
     };
   });
 
-  const distinctOwnerWords: string[] = [];
-  for (const ref of rawEvRefs) {
-    const rec = loaded.get(ref);
-    const msg = rec ? String(rec.msg ?? '') : '';
-    if (msg && !distinctOwnerWords.includes(msg)) distinctOwnerWords.push(msg);
-  }
+  const evidenceWords = distinctWords(rawEvRefs.map(ref => loaded.get(ref)?.msg));
 
   const firstLoadedRef = rawEvRefs.find(ref => loaded.has(ref));
   const firstLoaded = firstLoadedRef ? loaded.get(firstLoadedRef) : null;
-  const carriedWords = new Set((Array.isArray(proposal.targets) ? proposal.targets : []).map((t: any) => t.ownerWords));
-  const fallbackWords = (index: number) => (sources.length
-    ? (distinctOwnerWords[index] ?? '')
-    : distinctOwnerWords.filter(words => !carriedWords.has(words)).join(' · '));
   const targets = Array.isArray(proposal.targets)
     ? proposal.targets.map((t: any, index: number) => {
       const hasWords = typeof t.ownerWords === 'string' && t.ownerWords !== '';
@@ -325,15 +318,18 @@ export function hydrateProposal(proposal: Record<string, any>, bank: string = BA
       if (!firstLoaded) return t;
       return {
         ...t,
-        ownerWords: hasWords ? t.ownerWords : fallbackWords(index),
+        ownerWords: hasWords ? t.ownerWords : (evidenceWords[index] ?? ''),
         agentReply: hasReply ? t.agentReply : String(firstLoaded.before ?? ''),
       };
     })
     : proposal.targets;
+  const carriedWords = [...(Array.isArray(targets) ? targets : []), ...hydratedSources].map((entry: any) => entry?.ownerWords);
+  const ownerWords = distinctWords([...carriedWords, ...evidenceWords]).join(' · ');
 
   return {
     ...proposal,
     targets,
+    ...(ownerWords ? { ownerWords } : {}),
     ...(sources.length ? { sources: hydratedSources } : {}),
     ...(missingEvidenceRefs.length ? { missingEvidence: true, missingEvidenceRefs } : {}),
   };

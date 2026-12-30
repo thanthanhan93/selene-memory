@@ -126,7 +126,7 @@ function normalizeFileStatus(v: unknown): LearnFileStatus {
 
 function proposalMatchesQuery(p: LearnLine, q: string): boolean {
   if (!q) return true;
-  const fields: Array<unknown> = [p.title, p.situation, p.rule, p.reason];
+  const fields: Array<unknown> = [p.title, p.situation, p.rule, p.reason, p.ownerWords];
   for (const t of p.targets ?? []) {
     if (!t) continue;
     fields.push(t.text, t.before, t.ownerWords);
@@ -171,6 +171,7 @@ function mapProposal(raw: Record<string, any>, bank: string = BANK): LearnLine {
     ...(Array.isArray(p.missingEvidenceRefs) && p.missingEvidenceRefs.length ? { missingEvidenceRefs: p.missingEvidenceRefs } : {}),
     ...(p.priorDecision && typeof p.priorDecision === 'object' ? { priorDecision: p.priorDecision } : {}),
     ...(typeof p.guidePointer === 'string' && p.guidePointer ? { guidePointer: p.guidePointer } : {}),
+    ...(typeof p.ownerWords === 'string' && p.ownerWords ? { ownerWords: p.ownerWords } : {}),
     decision: p.decision ?? { status: 'waiting' },
     targets: withFileState(rawTargets as LearnTarget[], bank),
     edits: withFileState(proposalEdits(p) as LearnTarget[], bank),

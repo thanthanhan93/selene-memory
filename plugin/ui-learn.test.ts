@@ -6,7 +6,7 @@ import vm from 'node:vm';
 import { tmp } from '../bin/testkit.ts';
 import { fakeOrca } from './testkit.ts';
 import activate, { deactivate } from './worker.ts';
-import { learnDay, learnDays } from './lib/learn.ts';
+import { learnDay, learnDays, learnFile } from './lib/learn.ts';
 import type { LearnMessage } from '../bin/feature/group/learn-model.ts';
 
 const { storeEvidence } = await import('../bin/entity/owner-events.ts');
@@ -2863,6 +2863,45 @@ test('evidence-only card does not repeat a quote one target already carries', as
   const html = B.learnDayHtml(learnDay({ day }, { bank: bankDir }), { expanded: new Set(), busy: false });
   assert.equal(html.split(wordsA).length - 1, 1);
   assert.equal(html.split(wordsB).length - 1, 1);
+});
+
+test('card shows every evidence quote once whichever targets and sources carry one', async () => {
+  const { B } = loadReader();
+  await B.ready;
+  const day = '2026-12-25';
+  const quotes = ['First quote', 'Second quote', 'Third quote'];
+  const quoted = { group: 'alpha', target: 'me.md', text: '- Use the API', ownerWords: quotes[0] };
+  const cases: Array<Record<string, unknown>> = [
+    { targets: [quoted] },
+    { targets: [{ ...quoted, agentReply: 'Reply' }] },
+    { targets: [quoted, { ...quoted, group: 'beta', ownerWords: quotes[1] }] },
+    { targets: [{ ...quoted, ownerWords: '' }], sources: [{ sourceId: 'inbox:1', ownerWords: quotes[0] }] },
+  ];
+  for (const item of cases) {
+    const bankDir = tmp('hoc-quotes-');
+    const evidenceIds = quotes.map((msg, i) => storeEvidence(bankDir, `claude:s${i}:e${i}`, { msg, before: '' }));
+    recordProposalsWithRefs(day, [{ op: 'add', ...item, evidenceIds }], { bank: bankDir });
+    const html = B.learnDayHtml(learnDay({ day }, { bank: bankDir }), { expanded: new Set(), busy: false });
+    assert.deepEqual(quotes.map(q => html.split(q).length - 1), [1, 1, 1]);
+    assert.equal(learnFile({ target: 'me.md', q: 'third quote' }, { bank: bankDir }).total, 1);
+  }
+});
+
+test('card does not repeat an evidence quote whose carried copy was redacted', async () => {
+  const { B } = loadReader();
+  await B.ready;
+  const day = '2026-12-25';
+  const bankDir = tmp('hoc-quotes-redacted-');
+  const msg = `Rotate this ${'ghp_' + 'a1B2'.repeat(9)} today`;
+  const ev = storeEvidence(bankDir, 'claude:s1:e1', { msg, before: '' });
+  recordProposalsWithRefs(day, [{
+    op: 'add',
+    targets: [{ group: 'alpha', target: 'me.md', text: '- Use the API', ownerWords: msg }],
+    evidenceIds: [ev],
+  }], { bank: bankDir });
+  const html = B.learnDayHtml(learnDay({ day }, { bank: bankDir }), { expanded: new Set(), busy: false });
+  assert.equal(html.split('Rotate this').length - 1, 1);
+  assert.equal(html.includes('ghp_'), false);
 });
 
 test('card shows Quyết định cũ for a rule rejected earlier in cases.jsonl', async () => {
