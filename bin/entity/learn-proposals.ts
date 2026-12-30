@@ -16,7 +16,7 @@ export const PROPOSAL_STATUSES = ['waiting', 'accepted', 'rejected', 'failed'];
 const PROPOSAL_OPS = ['add', 'edit', 'delete'];
 
 const RECORD_STATUSES = ['waiting', 'accepted'];
-const INDEX_VERSION = 3;
+const INDEX_VERSION = 4;
 const DAY_FILE_RE = /^(\d{4}-\d{2}-\d{2})\.jsonl$/;
 const EXPLAIN_FIELDS = ['title', 'situation', 'rule', 'reason', 'recommendation'];
 
