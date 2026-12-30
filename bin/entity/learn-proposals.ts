@@ -313,6 +313,7 @@ export function hydrateProposal(proposal: Record<string, any>, bank: string = BA
 
   const firstLoadedRef = rawEvRefs.find(ref => loaded.has(ref));
   const firstLoaded = firstLoadedRef ? loaded.get(firstLoadedRef) : null;
+  const fallbackWords = (index: number) => (sources.length ? (distinctOwnerWords[index] ?? '') : distinctOwnerWords.join(' · '));
   const targets = Array.isArray(proposal.targets)
     ? proposal.targets.map((t: any, index: number) => {
       const hasWords = typeof t.ownerWords === 'string' && t.ownerWords !== '';
@@ -321,7 +322,7 @@ export function hydrateProposal(proposal: Record<string, any>, bank: string = BA
       if (!firstLoaded) return t;
       return {
         ...t,
-        ownerWords: hasWords ? t.ownerWords : (distinctOwnerWords[index] ?? ''),
+        ownerWords: hasWords ? t.ownerWords : fallbackWords(index),
         agentReply: hasReply ? t.agentReply : String(firstLoaded.before ?? ''),
       };
     })
