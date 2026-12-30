@@ -29,6 +29,7 @@ import {
 import { casesPath, readCases, withGroupWriteLock } from './group-memory.ts';
 import {
   PROPOSAL_STATUSES,
+  isMeOnly,
   proposalDayPath,
   readDayFile,
   readLearnIndex,
@@ -182,26 +183,28 @@ function matchLineIndex(lines: string[], needle: string) {
   return findLineIndex(lines, exact);
 }
 
-export function proposalEdits(proposal: Record<string, any>, mode: 'apply' | 'revert' = 'apply'): Array<Record<string, any>> {
-  const op = proposal?.op;
-  const seen = new Set<string>();
-  const out: Array<Record<string, any>> = [];
-  for (const entry of proposal?.targets ?? []) {
-    if (!entry || typeof entry !== 'object' || Array.isArray(entry)) continue;
-    const target = String(entry.target ?? '');
-    let key: string;
-    if (op === 'add') {
-      const line = stripDash(entryText(entry));
-      key = mode === 'revert' ? `add\0${target}\0${line}` : `add\0${target}\0${line.replace(/\s+/g, ' ').toLowerCase()}`;
-    }
-    else if (op === 'edit') key = `edit\0${target}\0${matchNeedle(entryBefore(entry))}\0${entryText(entry)}`;
-    else if (op === 'delete') key = `delete\0${target}\0${matchNeedle(deleteLineText(entry))}`;
-    else key = JSON.stringify([op, target, entryText(entry), entryBefore(entry)]);
-    if (seen.has(key)) continue;
-    seen.add(key);
-    out.push(entry);
+function editKey(op: unknown, entry: Record<string, any>, foldCase: boolean) {
+  const target = String(entry.target ?? '');
+  if (op === 'add') {
+    const line = stripDash(entryText(entry));
+    return `add\0${target}\0${foldCase ? line.replace(/\s+/g, ' ').toLowerCase() : line}`;
   }
-  return out;
+  if (op === 'edit') return `edit\0${target}\0${matchNeedle(entryBefore(entry))}\0${entryText(entry)}`;
+  if (op === 'delete') return `delete\0${target}\0${matchNeedle(deleteLineText(entry))}`;
+  return JSON.stringify([op, target, entryText(entry), entryBefore(entry)]);
+}
+
+export function proposalEdits(proposal: Record<string, any>, writer: 'deduped' | 'legacy' = 'deduped'): Array<Record<string, any>> {
+  const op = proposal?.op;
+  const entries: Array<Record<string, any>> = (proposal?.targets ?? []).filter((e: unknown) => e && typeof e === 'object' && !Array.isArray(e));
+  if (writer === 'legacy' && op === 'edit') return entries;
+  const foldCase = writer === 'deduped' && isMeOnly(proposal);
+  const byKey = new Map<string, Record<string, any>>();
+  for (const entry of entries) {
+    const key = editKey(op, entry, foldCase);
+    if (!byKey.has(key)) byKey.set(key, entry);
+  }
+  return [...byKey.values()];
 }
 
 function applyOp(op: string, entry: Record<string, any>, content: string, info: { target: string; kind: string }): { content: string; changed: boolean; alreadyApplied: boolean } {
@@ -253,7 +256,7 @@ function revertOp(op: string, entry: Record<string, any>, content: string, info:
     const before = entryBefore(entry);
     const after = entryText(entry);
     const idx = matchLineIndex(lines, after);
-    if (idx === -1) throw new Error(`${info.target}: target file changed there; cannot revert`);
+    if (idx === -1) return { content, changed: false };
     lines[idx] = before;
     return { content: joinLines(lines, eol, hasTrailingNewline), changed: true };
   }
@@ -442,7 +445,7 @@ function planTargetWrites(proposal: Record<string, any>, mode: 'apply' | 'revert
   if (!Array.isArray(rawTargets) || rawTargets.some((entry: unknown) => !entry || typeof entry !== 'object' || Array.isArray(entry))) {
     throw new Error('invalid proposal target');
   }
-  const targets = proposalEdits(proposal, mode);
+  const targets = proposalEdits(proposal, mode === 'revert' && !proposal.writtenDeduped ? 'legacy' : 'deduped');
   const validated = targets.map((entry: Record<string, any>) => {
     const info = validateWriteTarget(entry?.target, bank);
     assertNoSecrets(entry?.text ?? '', `${entry.target} (text)`);
@@ -463,20 +466,21 @@ function planTargetWrites(proposal: Record<string, any>, mode: 'apply' | 'revert
     }
   }
 
-  let anyChanged = false;
+  const visited = new Set<string>();
   for (const { entry, info } of validated) {
+    const key = editKey(proposal.op, entry, false);
+    const repeat = visited.has(key);
+    visited.add(key);
     const before = workingContents.get(info.fullPath) ?? '';
     const res = mode === 'apply'
       ? applyOp(proposal.op, entry, before, info)
       : revertOp(proposal.op, entry, before, info);
     if (res.changed) {
-      anyChanged = true;
       workingContents.set(info.fullPath, res.content);
       dirtyPaths.add(info.fullPath);
+    } else if (mode === 'revert' && proposal.op !== 'delete' && !repeat) {
+      throw new Error(`${info.target}: target file changed there; cannot revert`);
     }
-  }
-  if (mode === 'revert' && proposal.op === 'add' && validated.length > 0 && !anyChanged) {
-    throw new Error(`${validated[0].info.target}: target file changed there; cannot revert`);
   }
 
   const writes: { path: string; content: string }[] = [];
@@ -537,6 +541,7 @@ function applySingleLocked(day: string, proposal: Record<string, any>, status: s
         : [];
       writeAndCommitDecision(day, proposal, bank, () => planTargetWrites(proposal, 'apply', bank), caseWrites);
       proposal.decision = nextDecision;
+      proposal.writtenDeduped = true;
       return { number: proposal.number, ok: true, status };
     }
 
