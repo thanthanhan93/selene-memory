@@ -16,8 +16,10 @@ import {
   readLearnIndex,
   listProposalDays,
   listProposalsByFile,
+  hydrateProposal,
 } from './learn-proposals.ts';
 import { applyDecisionsBatch } from './learn-decisions.ts';
+import { evRefFor, storeEvidence } from './owner-events.ts';
 
 const DAY = today(new Date('2026-12-20T12:00:00.000Z'));
 const AT = '2026-12-20T12:00:00.000Z';
@@ -785,4 +787,21 @@ test('secret-hit proposal is skipped on stderr while ownerWords/agentReply are r
   assert.equal(stored.length, 1);
   assert.equal(stored[0].targets[0].ownerWords.includes(fakeToken), false);
   assert.equal(stored[0].targets[0].agentReply.includes(fakeToken), false);
+});
+
+test('hydrateProposal collects evidence quotes from both sources and proposal.evidenceIds', () => {
+  const bank = makeBank();
+  const ref1 = evRefFor('claude:s1:e1');
+  const ref2 = evRefFor('claude:s2:e2');
+  storeEvidence(bank, 'claude:s1:e1', { msg: 'quote from source', before: '', at: AT });
+  storeEvidence(bank, 'claude:s2:e2', { msg: 'quote from evidenceIds', before: '', at: AT2 });
+
+  const hydrated = hydrateProposal({
+    op: 'add',
+    targets: [{ group: 'alpha', target: 'groups/alpha/guide.md', text: '- Keep both quotes' }],
+    sources: [{ sourceId: 'claude:s1:e1', evidenceRef: ref1 }],
+    evidenceIds: [ref1, ref2],
+  }, bank);
+
+  assert.equal(hydrated.ownerWords, 'quote from source · quote from evidenceIds');
 });

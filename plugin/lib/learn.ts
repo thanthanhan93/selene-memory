@@ -174,7 +174,7 @@ function mapProposal(raw: Record<string, any>, bank: string = BANK): LearnLine {
     ...(typeof p.ownerWords === 'string' && p.ownerWords ? { ownerWords: p.ownerWords } : {}),
     decision: p.decision ?? { status: 'waiting' },
     targets: withFileState(rawTargets as LearnTarget[], bank),
-    edits: withFileState(proposalEdits(p) as LearnTarget[], bank),
+    edits: withFileState(proposalEdits(p, bank) as LearnTarget[], bank),
   };
 }
 

@@ -271,12 +271,10 @@ export function hydrateProposal(proposal: Record<string, any>, bank: string = BA
       rawEvRefs.push(s.evidenceRef);
     }
   }
-  if (!rawEvRefs.length) {
-    for (const id of proposal.evidenceIds ?? []) {
-      if (typeof id === 'string' && EV_REF_RE.test(id) && !seenRefs.has(id)) {
-        seenRefs.add(id);
-        rawEvRefs.push(id);
-      }
+  for (const id of proposal.evidenceIds ?? []) {
+    if (typeof id === 'string' && EV_REF_RE.test(id) && !seenRefs.has(id)) {
+      seenRefs.add(id);
+      rawEvRefs.push(id);
     }
   }
   if (!rawEvRefs.length) return proposal;

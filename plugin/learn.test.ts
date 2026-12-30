@@ -953,7 +953,7 @@ test('learnDay edits dedupe adds by normalized text and shared undo reverts once
   assert.equal(readFileSync(join(bank, 'me.md'), 'utf8'), before);
 });
 
-test('learnDay edits treat bullet and plain spellings as one edit of the first matching line', async () => {
+test('learnDay edits keep dash-differentiated edits distinct and undo restores both', async () => {
   put('me.md', '# Me\n- Old\nOld\n');
   writeProposalDay('2026-04-23', [{
     op: 'edit',
@@ -967,10 +967,10 @@ test('learnDay edits treat bullet and plain spellings as one edit of the first m
   const before = readFileSync(join(bank, 'me.md'), 'utf8');
   const day = await f.handlers.learnDay({ day: '2026-04-23' });
   assert.equal(day.lines[0].targets.length, 3);
-  assert.deepEqual(day.lines[0].edits.map((e: any) => [e.before, e.text]), [['Old', 'New']]);
+  assert.deepEqual(day.lines[0].edits.map((e: any) => [e.before, e.text]), [['Old', 'New'], ['- Old', '- New']]);
 
   applyDecisionsBatch('2026-04-23', { numbers: [1], status: 'accepted' }, { bank });
-  assert.equal(readFileSync(join(bank, 'me.md'), 'utf8'), '# Me\n- Old\nNew\n');
+  assert.equal(readFileSync(join(bank, 'me.md'), 'utf8'), '# Me\n- New\nNew\n');
 
   applyDecisionsBatch('2026-04-23', { numbers: [1], status: 'rejected' }, { bank });
   assert.equal(readFileSync(join(bank, 'me.md'), 'utf8'), before);

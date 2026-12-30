@@ -269,13 +269,47 @@ function recordedWriter(proposal: Record<string, any>): ProposalEditPlan {
   return 'legacy';
 }
 
-function plannedEdits(proposal: Record<string, any>, writer: ProposalEditPlan): Array<Record<string, any>> {
+function splitEditByMatchedLine(variants: Array<Record<string, any>>, lines: string[] | null) {
+  if (!lines || variants.length < 2) return [variants];
+  const matched = variants.map(entry => ({ entry, idx: matchLineIndex(lines, entryBefore(entry)) }));
+  const lineIndices = new Set(matched.filter(m => m.idx !== -1).map(m => m.idx));
+  if (lineIndices.size <= 1) return [variants];
+  const byLine = new Map<number, Array<Record<string, any>>>();
+  for (const { entry, idx } of matched) {
+    const bucket = byLine.get(idx);
+    if (bucket) bucket.push(entry);
+    else byLine.set(idx, [entry]);
+  }
+  return [...byLine.values()];
+}
+
+function readTargetLines(entry: Record<string, any>, bank: string | undefined, cache: Map<string, string[] | null>) {
+  if (!bank) return null;
+  const target = String(entry.target ?? '');
+  if (cache.has(target)) return cache.get(target)!;
+  let lines: string[] | null = null;
+  try {
+    const info = checkEntry(entry, bank);
+    if (existsSync(info.fullPath)) lines = splitLines(readFileSync(info.fullPath, 'utf8')).lines;
+  } catch {
+    lines = null;
+  }
+  cache.set(target, lines);
+  return lines;
+}
+
+function plannedEdits(proposal: Record<string, any>, writer: ProposalEditPlan, bank?: string): Array<Record<string, any>> {
   const op = proposal?.op;
   const targets: unknown[] = Array.isArray(proposal?.targets) ? proposal.targets : [];
   const entries = targets.filter((e): e is Record<string, any> => Boolean(e) && typeof e === 'object' && !Array.isArray(e));
   const meOnly = isMeOnly(proposal);
   if (writer === 'deduped') {
-    return groupByKey(op, entries, true).flatMap(variants => entriesLike(op, variants[0], variants, meOnly));
+    const groups = groupByKey(op, entries, true);
+    const cache = new Map<string, string[] | null>();
+    const split = op === 'edit' && bank
+      ? groups.flatMap(variants => splitEditByMatchedLine(variants, readTargetLines(variants[0], bank, cache)))
+      : groups;
+    return split.flatMap(variants => entriesLike(op, variants[0], variants, meOnly));
   }
   const everyEntryWritten = (writer === 'legacy' && op === 'edit') || (op !== 'add' && !meOnly);
   if (everyEntryWritten) return entries;
@@ -293,8 +327,8 @@ const acceptedEdits = (proposal: Record<string, any>): Array<Record<string, any>
 };
 
 /** Edits the card shows: what an accepted proposal wrote, or what accepting it would write. */
-export function proposalEdits(proposal: Record<string, any>): Array<Record<string, any>> {
-  return proposal?.decision?.status === 'accepted' ? acceptedEdits(proposal) : plannedEdits(proposal, 'deduped');
+export function proposalEdits(proposal: Record<string, any>, bank?: string): Array<Record<string, any>> {
+  return proposal?.decision?.status === 'accepted' ? acceptedEdits(proposal) : plannedEdits(proposal, 'deduped', bank);
 }
 
 function pickVariant(op: string, variants: Array<Record<string, any>>, content: string): Record<string, any> {
@@ -762,11 +796,15 @@ function editRecord(op: string, res: OpResult): EditRecord {
 function planApply(proposal: Record<string, any>, bank: string): TargetPlan & { entries: Array<Record<string, any>> } {
   assertTargetList(proposal);
   const { op } = proposal;
-  const groups = groupByKey(op, proposal.targets ?? [], true).map(variants => ({
+  const fileGroups = groupByKey(op, proposal.targets ?? [], true).map(variants => ({
     variants,
     info: variants.map(entry => checkEntry(entry, bank))[0],
   }));
-  const files = openTargets(groups.map(g => g.info), bank);
+  const files = openTargets(fileGroups.map(g => g.info), bank);
+  const groups = op === 'edit'
+    ? fileGroups.flatMap(({ variants, info }) => splitEditByMatchedLine(variants, splitLines(files.read(info.fullPath)).lines).map(part => ({ variants: part, info })))
+    : fileGroups;
+  const ordered: Array<{ entry: Record<string, any>; record: EditRecord; index: number }> = [];
   const editsByPath = new Map<string, Array<{ entry: Record<string, any>; record: EditRecord; index: number }>>();
   for (const { variants, info } of groups) {
     const chosen = pickVariant(op, variants, files.read(info.fullPath));
@@ -783,9 +821,13 @@ function planApply(proposal: Record<string, any>, bank: string): TargetPlan & { 
       };
     });
     const changed = results.filter(r => r.changed);
-    editsByPath.set(info.fullPath, [...(editsByPath.get(info.fullPath) ?? []), ...(changed.length ? changed : results)]);
+    const kept = changed.length ? changed : results;
+    if (op === 'edit') editsByPath.set(info.fullPath, [...(editsByPath.get(info.fullPath) ?? []), ...kept]);
+    else ordered.push(...kept);
   }
-  const edits = [...editsByPath.values()].flatMap(list => (op === 'edit' ? list.sort((a, b) => a.index - b.index) : list));
+  const edits = op === 'edit'
+    ? [...editsByPath.values()].flatMap(list => list.sort((a, b) => a.index - b.index))
+    : ordered;
   return { writes: files.writes(), record: edits.map(e => e.record), entries: edits.map(e => e.entry) };
 }
 
