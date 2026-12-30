@@ -304,17 +304,24 @@ export function hydrateProposal(proposal: Record<string, any>, bank: string = BA
     };
   });
 
+  const distinctOwnerWords: string[] = [];
+  for (const ref of rawEvRefs) {
+    const rec = loaded.get(ref);
+    const msg = rec ? String(rec.msg ?? '') : '';
+    if (msg && !distinctOwnerWords.includes(msg)) distinctOwnerWords.push(msg);
+  }
+
   const firstLoadedRef = rawEvRefs.find(ref => loaded.has(ref));
   const firstLoaded = firstLoadedRef ? loaded.get(firstLoadedRef) : null;
   const targets = Array.isArray(proposal.targets)
-    ? proposal.targets.map((t: any) => {
+    ? proposal.targets.map((t: any, index: number) => {
       const hasWords = typeof t.ownerWords === 'string' && t.ownerWords !== '';
       const hasReply = typeof t.agentReply === 'string' && t.agentReply !== '';
       if (hasWords && hasReply) return t;
       if (!firstLoaded) return t;
       return {
         ...t,
-        ownerWords: hasWords ? t.ownerWords : String(firstLoaded.msg ?? ''),
+        ownerWords: hasWords ? t.ownerWords : (distinctOwnerWords[index] ?? ''),
         agentReply: hasReply ? t.agentReply : String(firstLoaded.before ?? ''),
       };
     })

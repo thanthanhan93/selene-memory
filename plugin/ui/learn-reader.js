@@ -96,8 +96,15 @@
   /** @param {import('../protocol.ts').LearnLine} p */
   function ownerWordsOf(p) {
     if (p.ownerWords) return p.ownerWords;
-    if (!Array.isArray(p.targets)) return '';
-    return p.targets.map((/** @type {import('../protocol.ts').LearnTarget} */ t) => t && t.ownerWords).filter(Boolean).join(' · ');
+    /** @type {string[]} */
+    const words = [];
+    /** @type {(w: string | undefined) => void} */
+    const push = w => {
+      if (typeof w === 'string' && w && !words.includes(w)) words.push(w);
+    };
+    for (const t of Array.isArray(p.targets) ? p.targets : []) push(t && t.ownerWords);
+    for (const s of Array.isArray(p.sources) ? p.sources : []) push(s && s.ownerWords);
+    return words.join(' · ');
   }
 
   /** @param {unknown} answers */
