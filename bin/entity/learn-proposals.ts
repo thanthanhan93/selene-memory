@@ -217,6 +217,17 @@ function rebuildLearnIndex({ bank = BANK }: { bank?: string } = {}) {
   return idx;
 }
 
+const sameDayEntry = (a: DayIndexEntry, b: DayIndexEntry) => (
+  a.count === b.count
+  && a.waiting === b.waiting
+  && a.accepted === b.accepted
+  && a.rejected === b.rejected
+  && a.failed === b.failed
+  && a.error === b.error
+  && a.size === b.size
+  && a.mtimeMs === b.mtimeMs
+);
+
 export function readLearnIndex({ bank = BANK }: { bank?: string } = {}) {
   const idx = tryReadRawIndex(bank);
   if (!idx) return rebuildLearnIndex({ bank });
@@ -233,8 +244,9 @@ export function readLearnIndex({ bank = BANK }: { bank?: string } = {}) {
   for (const day of dirDays) {
     const st = statDay(day, bank);
     const cur = idx.days[day];
-    if (cur && cur.size === st.size && cur.mtimeMs === st.mtimeMs) continue;
+    if (cur && !cur.error && cur.size === st.size && cur.mtimeMs === st.mtimeMs) continue;
     const { entry, proposals } = readIndexedDay(day, bank, st);
+    if (cur && sameDayEntry(cur, entry)) continue;
     clearDayFromByFile(idx.byFile, day);
     idx.days[day] = entry;
     if (proposals) addProposalsToByFile(idx.byFile, day, proposals);

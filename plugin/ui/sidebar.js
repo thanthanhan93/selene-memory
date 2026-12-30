@@ -502,6 +502,15 @@
     const key = refreshKey();
     const stale = () => refreshKey() !== key;
     let changed = false;
+    const flushRender = () => {
+      if (!changed) return;
+      B.render();
+      if (!restoredScroll) {
+        const savedScroll = store.get().scroll;
+        if (savedScroll && $('#slist')) $('#slist').scrollTop = savedScroll;
+        restoredScroll = true;
+      }
+    };
     const staleAbort = () => {
       if (!stale()) return false;
       pendingRefresh = true;
@@ -518,6 +527,7 @@
         changed = true;
         if (bankGroup && bankGroup !== GLOBAL && !files.some(f => f.group === bankGroup)) {
           bankGroup = '';
+          results = null;
           persist();
         }
       }
@@ -530,6 +540,7 @@
         changed = true;
         if (learnGroup && !validLearnGroup(learnGroup)) {
           learnGroup = '';
+          learnResults = null;
           persist();
         }
       }
@@ -554,16 +565,12 @@
         lastTab = searchTab;
         changed = true;
       }
-      if (changed) {
-        B.render();
-        if (!restoredScroll) {
-          const savedScroll = store.get().scroll;
-          if (savedScroll && $('#slist')) $('#slist').scrollTop = savedScroll;
-          restoredScroll = true;
-        }
-      }
+      flushRender();
       B.clearFail();
-    } catch (e) { B.fail(e); } finally {
+    } catch (e) {
+      flushRender();
+      B.fail(e);
+    } finally {
       busy = false;
       if (pendingRefresh) {
         const nextForce = pendingForce;
@@ -594,8 +601,12 @@
     if (e.target.id === 'sg') {
       setCurGroup(e.target.value);
       persist();
-      if (q.trim()) B.refresh(true);
-      else B.render();
+      if (q.trim()) {
+        if (tab === 'learn') learnResults = null;
+        else results = null;
+        B.render();
+        B.refresh(true);
+      } else B.render();
     }
   });
 
@@ -634,8 +645,12 @@
       if (next !== tab) {
         tab = next;
         persist();
-        if (q.trim()) B.refresh(true);
-        else B.render();
+        if (q.trim()) {
+          if (tab === 'learn') learnResults = null;
+          else results = null;
+          B.render();
+          B.refresh(true);
+        } else B.render();
       }
     } else if (b.dataset.lmode) {
       learnMode = b.dataset.lmode === 'files' ? 'files' : 'days';

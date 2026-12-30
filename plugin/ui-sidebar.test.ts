@@ -1022,6 +1022,7 @@ test('sidebar clears old search results immediately when switching group while t
   change({ target: { id: 'sg', value: '__me__' } });
   assert.equal(el('#slist').innerHTML.includes('data-learn-num="1"'), false, 'stale result cleared while new search is pending');
 
+  await new Promise(r => setImmediate(r));
   pending[1].reject(new Error('search unavailable'));
   await new Promise(r => setImmediate(r));
   assert.equal(el('#slist').innerHTML.includes('data-learn-num="1"'), false, 'stale result stays cleared when new search fails');
