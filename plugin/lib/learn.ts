@@ -124,14 +124,24 @@ function normalizeFileStatus(v: unknown): LearnFileStatus {
   return v === 'accepted' || v === 'rejected' || v === 'waiting' ? v : 'all';
 }
 
+function targetSearchFields(t: unknown): unknown[] {
+  if (!t || typeof t !== 'object') return [];
+  const entry = t as Record<string, unknown>;
+  return [entry.text, entry.before, entry.ownerWords];
+}
+
+function searchFields(p: Record<string, any>): unknown[] {
+  const fields: unknown[] = [p.title, p.situation, p.rule, p.reason, p.ownerWords];
+  for (const t of Array.isArray(p.targets) ? p.targets : []) fields.push(...targetSearchFields(t));
+  return fields;
+}
+
+function findQueryField(fields: unknown[], q: string): string | undefined {
+  return fields.find(v => typeof v === 'string' && v.toLowerCase().includes(q)) as string | undefined;
+}
+
 function proposalMatchesQuery(p: LearnLine, q: string): boolean {
-  if (!q) return true;
-  const fields: Array<unknown> = [p.title, p.situation, p.rule, p.reason, p.ownerWords];
-  for (const t of p.targets ?? []) {
-    if (!t) continue;
-    fields.push(t.text, t.before, t.ownerWords);
-  }
-  return fields.some(v => typeof v === 'string' && v.toLowerCase().includes(q));
+  return !q || findQueryField(searchFields(p), q) !== undefined;
 }
 
 function targetFileExists(target: unknown, bank: string): boolean | undefined {
@@ -353,7 +363,8 @@ export function learnSearch(input: unknown, { bank = BANK }: { bank?: string } =
   for (const { day } of days) {
     if (!existsSync(proposalDayPath(day, bank))) continue;
     const proposals = readDayProposals(day, { bank });
-    for (const p of proposals) {
+    for (const raw of proposals) {
+      const p = hydrateProposal(raw, bank);
       const targets = Array.isArray(p.targets) ? p.targets : [];
       const matchingTargets = group === '__me__'
         ? targets.filter(t => t?.target === 'me.md')
@@ -362,14 +373,12 @@ export function learnSearch(input: unknown, { bank = BANK }: { bank?: string } =
           : targets;
       if (group && matchingTargets.length === 0) continue;
 
-      const metaFields = [p.title, p.situation, p.rule, p.reason];
-      const metaHit = metaFields.find(v => typeof v === 'string' && v.toLowerCase().includes(q));
+      const metaHit = findQueryField(searchFields({ ...p, targets: [] }), q);
 
       let targetHitEntry: any = null;
       let targetHitText = '';
       for (const t of matchingTargets) {
-        const tFields = [t?.target, t?.before, t?.text, t?.ownerWords];
-        const found = tFields.find(v => typeof v === 'string' && v.toLowerCase().includes(q));
+        const found = findQueryField(targetSearchFields(t), q);
         if (found) {
           targetHitEntry = t;
           targetHitText = found;
