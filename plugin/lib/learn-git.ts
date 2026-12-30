@@ -1,16 +1,19 @@
 import { existsSync, readFileSync, statSync } from 'node:fs';
 import { dirname, isAbsolute, join, resolve } from 'node:path';
-import { git } from '../../bin/infra/git.ts';
+import { gitChecked } from '../../bin/infra/git.ts';
 import { BANK } from '../../bin/infra/roots.ts';
 import { validateWriteTarget } from '../../bin/entity/learn-decisions.ts';
 import { listProposalsByFile } from '../../bin/entity/learn-proposals.ts';
 import type { LearnDiffLine, LearnFileHistoryEntry, LearnUnapprovedEdit } from '../protocol.ts';
 
 const RECORD_SEP = '\x1e';
-const LOG_FORMAT = `%x1e%H%x00%aI%x00%P%x00%s%x00%B%x00`;
+const LOG_FORMAT = `%x1e%H%x00%aI%x00%P%x00%s%x00`;
+const TOUCHED_PAGE_SIZE = 50;
 const FILE_LIST_GLOBS = ['me.md', 'groups/*/guide.md', 'groups/*/howto/*.md'];
 const SHA_RE = /^[0-9a-f]{40}$/i;
-const TRAILER_RE = /^Bank-Learn:\s*(\d{4}-\d{2}-\d{2})#(\d+)\s*$/;
+/** POSIX `[[:space:]]` under a C locale misses the Unicode whitespace JS `\s` matched around a Bank-Learn line. */
+const LEARN_SPACE_ERE = '([[:space:]]|\u00a0|\u1680|\u2000|\u2001|\u2002|\u2003|\u2004|\u2005|\u2006|\u2007|\u2008|\u2009|\u200a|\u2028|\u2029|\u202f|\u205f|\u3000|\ufeff)';
+const LEARN_LINE_ERE = `^Bank-Learn:${LEARN_SPACE_ERE}*[0-9]{4}-[0-9]{2}-[0-9]{2}#[0-9]+${LEARN_SPACE_ERE}*$`;
 const NEWLY_LEARNED_HEADING = '## Newly learned';
 
 interface RawCommit {
@@ -18,11 +21,14 @@ interface RawCommit {
   at: string;
   parents: string;
   subject: string;
-  body: string;
   files: string[];
 }
 
-interface CommitEntry extends RawCommit {
+interface LogCommit extends RawCommit {
+  learn: boolean;
+}
+
+interface CommitEntry extends LogCommit {
   shortSha: string;
   lines: LearnDiffLine[];
 }
@@ -92,15 +98,26 @@ function commitUnapproved(lines: LearnDiffLine[], accepted: AcceptedLine[], comm
   return lines.some(line => !isIgnoredDiffLine(line) && !lineApproved(line, accepted, commitDay));
 }
 
-function hasLearnTrailer(body: string): boolean {
-  return String(body ?? '').split(/\r?\n/).some(line => TRAILER_RE.test(line));
+function gitHistory(bank: string, ...args: unknown[]): string {
+  const res = gitChecked(...args, { cwd: bank });
+  if (!res.ok) throw new Error(`learn history: git ${String(args[0])} failed in ${bank}`);
+  return res.out;
 }
 
 function parseDiffLines(raw: string): LearnDiffLine[] {
   if (!raw) return [];
   const lines: LearnDiffLine[] = [];
+  let inHunk = false;
   for (const line of raw.split('\n')) {
-    if (line.startsWith('+++') || line.startsWith('---') || line.startsWith('@@')) continue;
+    if (line.startsWith('diff --git ')) {
+      inHunk = false;
+      continue;
+    }
+    if (line.startsWith('@@')) {
+      inHunk = true;
+      continue;
+    }
+    if (!inHunk) continue;
     if (line.startsWith('+') || line.startsWith('-')) {
       lines.push({ sign: line[0] as '+' | '-', text: line.slice(1) });
     }
@@ -125,21 +142,33 @@ function parseLogChunks(out: string): RawCommit[] {
     const chunk = rawChunk.replace(/^\r?\n+/, '');
     if (!chunk.trim()) continue;
     const parts = chunk.split('\0');
-    if (parts.length < 6) continue;
-    const [sha = '', at = '', parents = '', subject = '', body = ''] = parts;
+    if (parts.length < 5) continue;
+    const [sha = '', at = '', parents = '', subject = ''] = parts;
     if (!sha) continue;
-    const rest = parts.slice(5).join('\0');
-    const files = rest.split('\n').map(x => x.trim()).filter(Boolean);
-    commits.push({ sha, at, parents, subject, body, files });
+    const files = parts.slice(4).join('\0').split('\n').map(x => x.trim()).filter(Boolean);
+    commits.push({ sha, at, parents, subject, files });
   }
   return commits;
+}
+
+/** Git matches the Bank-Learn line itself, so message bodies of any size never enter the output buffer. */
+function learnShas(bank: string, shas: string[]): Set<string> {
+  if (!shas.length) return new Set();
+  const out = gitHistory(bank, 'log', '--no-walk', '--format=%H', '--extended-regexp', `--grep=${LEARN_LINE_ERE}`, ...shas, '--');
+  return new Set(out.split('\n').filter(Boolean));
+}
+
+function readLogPage(bank: string, args: string[], pathspecs: string[]): LogCommit[] {
+  const commits = parseLogChunks(gitHistory(bank, 'log', ...args, `--format=${LOG_FORMAT}`, '--', ...pathspecs));
+  const learn = learnShas(bank, commits.map(c => c.sha));
+  return commits.map(c => ({ ...c, learn: learn.has(c.sha) }));
 }
 
 function commitDiffLines(bank: string, head: string, sha: string, target: string): LearnDiffLine[] {
   const key = `${bank}\0${head}\0${sha}\0${target}`;
   const cached = diffCache.get(key);
   if (cached) return cached;
-  const raw = git('show', '--format=', '-U0', sha, '--', target, { cwd: bank });
+  const raw = gitHistory(bank, 'show', '--format=', '-U0', sha, '--', target);
   const lines = parseDiffLines(raw);
   diffCache.set(key, lines);
   return lines;
@@ -214,7 +243,7 @@ export function gitHead(bank: string = BANK): string {
 function buildHistoryEntry(c: CommitEntry, target: string, firstDay: string, accepted: AcceptedLine[]): LearnFileHistoryEntry {
   const commitDay = c.at.slice(0, 10);
   const root = !c.parents.trim();
-  const learn = hasLearnTrailer(c.body);
+  const learn = c.learn;
   const beforeData = !firstDay || (Boolean(commitDay) && commitDay < firstDay);
   const { added, removed } = countDiffLines(c.lines);
   const base = { sha: c.sha, shortSha: c.shortSha, at: c.at, subject: c.subject, added, removed };
@@ -260,8 +289,7 @@ export function fileGitHistoryPage(
   const key = `${bank}\0${head}\0${target}\0${off}\0${lim}`;
   let commits = historyCache.get(key);
   if (!commits) {
-    const out = git('log', '-n', String(off + lim + 1), `--format=${LOG_FORMAT}`, '--', target, { cwd: bank });
-    commits = parseLogChunks(out).map(c => ({
+    commits = readLogPage(bank, ['-n', String(off + lim + 1)], [target]).map(c => ({
       ...c,
       shortSha: c.sha.slice(0, 7),
       lines: commitDiffLines(bank, head, c.sha, target),
@@ -283,28 +311,12 @@ export function fileGitHistory(
   return fileGitHistoryPage(target, opts).entries;
 }
 
-/**
- * Detects commits touching learn write targets whose diff lines do not match accepted proposals.
- * Root and Bank-Learn trailer commits are skipped, as are commits before `firstDay` (or when `firstDay` is empty).
- * Raw git data is cached by (bank, HEAD).
- */
-export function listUnapprovedFiles(
-  { bank = BANK, proposalsByFile = null, limit = 30, firstDay = '' }: {
-    bank?: string;
-    proposalsByFile?: Map<string, Array<Record<string, any>>> | ((target: string) => Array<Record<string, any>>) | null;
-    limit?: number;
-    firstDay?: string;
-  } = {},
-): { head: string; files: Array<{ target: string; unapprovedCount: number; latestAt: string }>; byDay: Record<string, LearnUnapprovedEdit[]> } {
-  const head = gitHead(bank);
-  if (!head || !firstDay) return { head, files: [], byDay: {} };
-  const lim = Math.max(1, Math.min(100, Number(limit) || 30));
-  const cacheKey = `${bank}\0${head}\0${lim}`;
-  let entries = touchedCache.get(cacheKey);
-  if (!entries) {
-    const out = git('log', '-n', String(lim), '--name-only', `--format=%x1e%H%x00%aI%x00%P%x00%s%x00%B%x00`, '--', ...FILE_LIST_GLOBS, { cwd: bank });
-    entries = [];
-    for (const commit of parseLogChunks(out)) {
+function readTouchedEntries(bank: string): TouchedEntry[] {
+  const entries: TouchedEntry[] = [];
+  for (let skip = 0; ; skip += TOUCHED_PAGE_SIZE) {
+    const page = readLogPage(bank, ['--name-only', '-n', String(TOUCHED_PAGE_SIZE), `--skip=${skip}`], FILE_LIST_GLOBS);
+    if (!page.length) break;
+    for (const commit of page) {
       const targets: string[] = [];
       for (const file of commit.files) {
         try {
@@ -320,9 +332,31 @@ export function listUnapprovedFiles(
         at: commit.at,
         targets,
         root: !commit.parents.trim(),
-        learn: hasLearnTrailer(commit.body),
+        learn: commit.learn,
       });
     }
+  }
+  return entries;
+}
+
+/**
+ * Detects commits touching learn write targets whose diff lines do not match accepted proposals.
+ * Root and Bank-Learn trailer commits are skipped, as are commits before `firstDay` (or when `firstDay` is empty).
+ * Raw git data is read in bounded pages, cached by (bank, HEAD); a failed git call throws instead of caching an empty result.
+ */
+export function listUnapprovedFiles(
+  { bank = BANK, proposalsByFile = null, firstDay = '' }: {
+    bank?: string;
+    proposalsByFile?: Map<string, Array<Record<string, any>>> | ((target: string) => Array<Record<string, any>>) | null;
+    firstDay?: string;
+  } = {},
+): { head: string; files: Array<{ target: string; unapprovedCount: number; latestAt: string }>; byDay: Record<string, LearnUnapprovedEdit[]> } {
+  const head = gitHead(bank);
+  if (!head || !firstDay) return { head, files: [], byDay: {} };
+  const cacheKey = `${bank}\0${head}`;
+  let entries = touchedCache.get(cacheKey);
+  if (!entries) {
+    entries = readTouchedEntries(bank);
     touchedCache.set(cacheKey, entries);
   }
 
