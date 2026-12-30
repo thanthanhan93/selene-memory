@@ -423,6 +423,41 @@ test('learn card 4A text classes resolve to theme vars and keep WCAG AA contrast
   }
 });
 
+test('selected sidebar rows and lỗi rows keep WCAG AA contrast in every theme', () => {
+  const themeCss = readFileSync(new URL('./ui/theme.css', import.meta.url), 'utf8');
+  const sidebarCss = readFileSync(new URL('./ui/sidebar.css', import.meta.url), 'utf8');
+  const rules = [...cascadeRules(themeCss, 0), ...cascadeRules(sidebarCss, 100000)];
+  const body: CascadeEl = { tag: 'body', classes: [] };
+  const dayButton = (current: boolean): CascadeEl => ({
+    tag: 'button',
+    classes: ['nv', 'lr-day'],
+    attrs: current ? { 'aria-current': 'true' } : {},
+  });
+  const fileButton = (current: boolean): CascadeEl => ({
+    tag: 'button',
+    classes: ['nv', 'lr-file'],
+    attrs: current ? { 'aria-current': 'true' } : {},
+  });
+  const cases: Array<[string, string, CascadeEl[]]> = [
+    ['day meta', '--bg', [body, dayButton(false), { tag: 'div', classes: ['lr-meta'] }]],
+    ['selected day meta', '--sel', [body, dayButton(true), { tag: 'div', classes: ['lr-meta'] }]],
+    ['selected file count', '--sel', [body, fileButton(true), { tag: 'b', classes: [] }, { tag: 'span', classes: ['cnt-wrap'] }, { tag: 'span', classes: ['num'] }]],
+    ['selected ok badge', '--sel', [body, dayButton(true), { tag: 'b', classes: [] }, { tag: 'span', classes: ['rstat', 'ok', 'num'] }]],
+    ['selected wait badge', '--sel', [body, dayButton(true), { tag: 'b', classes: [] }, { tag: 'span', classes: ['rstat', 'wait', 'num'] }]],
+    ['lỗi badge', '--bg', [body, dayButton(false), { tag: 'b', classes: [] }, { tag: 'span', classes: ['rstat', 'err', 'num'] }]],
+    ['selected lỗi badge', '--sel', [body, dayButton(true), { tag: 'b', classes: [] }, { tag: 'span', classes: ['rstat', 'err', 'num'] }]],
+  ];
+  const themes = allThemes(themeCss);
+  for (const [name, t] of Object.entries(themes)) {
+    for (const [label, bgToken, chain] of cases) {
+      const fg = computedProperty('color', chain, rules, t);
+      const bg = colorValue(t, `var(${bgToken})`);
+      const c = contrast(fg, bg);
+      assert.ok(c >= 4.5, `${name}: ${label} (${fg}) on ${bgToken} (${bg}) contrast ${c.toFixed(2)} < 4.5`);
+    }
+  }
+});
+
 test('all 9 fixed themes meet WCAG AA (>= 4.5) for primary text, soft text, and primary button contrast', () => {
   const css = readFileSync(new URL('./ui/theme.css', import.meta.url), 'utf8');
   const themes = parseThemes(css);
