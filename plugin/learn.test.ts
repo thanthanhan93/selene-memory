@@ -891,6 +891,7 @@ test('learnFile filters status and q, returns statusCounts, and paginates git hi
   const f = start();
   const all = await f.handlers.learnFile({ target: 'groups/alpha/guide.md' });
   assert.equal(all.total, 4);
+  assert.equal(all.fileTotal, 4);
   assert.deepEqual(all.statusCounts, { all: 4, accepted: 2, rejected: 1, waiting: 1 });
   assert.deepEqual(all.lines.map((p: LearnLine) => p.number), [1, 2, 3, 4]);
 
@@ -905,6 +906,7 @@ test('learnFile filters status and q, returns statusCounts, and paginates git hi
 
   const byTitle = await f.handlers.learnFile({ target: 'groups/alpha/guide.md', q: 'deploy' });
   assert.deepEqual(byTitle.lines.map((p: LearnLine) => p.number), [1]);
+  assert.equal(byTitle.fileTotal, 4);
   const byOwner = await f.handlers.learnFile({ target: 'groups/alpha/guide.md', q: 'OWNERWORD' });
   assert.deepEqual(byOwner.lines.map((p: LearnLine) => p.number), [1]);
   const byBefore = await f.handlers.learnFile({ target: 'groups/alpha/guide.md', q: 'OLD NEEDLE' });

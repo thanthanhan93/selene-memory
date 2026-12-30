@@ -1123,6 +1123,7 @@ test('file view opens accepted with 10 lines and 10 commits, chips, q search, an
       return {
         target: 'me.md',
         total: filtered.length,
+        fileTotal: all.length,
         offset: Number(input.offset) || 0,
         limit: Number(input.limit) || 20,
         statusCounts,
@@ -1185,8 +1186,52 @@ test('file view opens accepted with 10 lines and 10 commits, chips, q search, an
   assert.deepEqual(selection, [6]);
   html = el('#rmain').innerHTML;
   assert.ok(html.includes('value="needle"'));
-  assert.ok(html.includes('Chưa có đề xuất nào cho file này.'));
+  assert.ok(html.includes('Không có đề xuất nào khớp bộ lọc này.'));
+  assert.equal(html.includes('Chưa có đề xuất nào cho file này.'), false);
   assert.equal(el('#rmain').scrollTop, 210);
+});
+
+test('file view says nothing matches the filter only when the file has proposals, and keeps the no-proposals message for an empty file', async () => {
+  const { B, el } = loadReader(async (name) => {
+    if (name === 'files') return { files: [] };
+    if (name === 'currentView') return null;
+    if (name === 'currentFile') return { path: '' };
+    if (name === 'learnFile') {
+      return {
+        target: 'me.md',
+        total: 0,
+        fileTotal: 0,
+        offset: 0,
+        limit: 10,
+        statusCounts: { all: 0, accepted: 0, rejected: 0, waiting: 0 },
+        lines: [],
+        history: [],
+        historyHasMore: false,
+        hasMore: false,
+      };
+    }
+    return {};
+  });
+  await B.ready;
+  await B.openLearn('file', 'me.md');
+  const emptyHtml = el('#rmain').innerHTML;
+  assert.ok(emptyHtml.includes('Chưa có đề xuất nào cho file này.'));
+  assert.equal(emptyHtml.includes('khớp bộ lọc'), false);
+
+  const filteredHtml = B.learnFileHtml({
+    target: 'me.md',
+    total: 0,
+    fileTotal: 3,
+    offset: 0,
+    limit: 10,
+    statusCounts: { all: 3, accepted: 0, rejected: 0, waiting: 3 },
+    lines: [],
+    history: [],
+    historyHasMore: false,
+    hasMore: false,
+  }, { status: 'accepted' });
+  assert.ok(filteredHtml.includes('Không có đề xuất nào khớp bộ lọc này.'));
+  assert.equal(filteredHtml.includes('Chưa có đề xuất nào cho file này.'), false);
 });
 
 test('file view groups days by month, keeps older months collapsed, expands them, and appends 20 lines', async () => {
