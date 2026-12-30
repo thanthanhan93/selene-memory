@@ -99,8 +99,17 @@ function hasLearnTrailer(body: string): boolean {
 function parseDiffLines(raw: string): LearnDiffLine[] {
   if (!raw) return [];
   const lines: LearnDiffLine[] = [];
+  let inHunk = false;
   for (const line of raw.split('\n')) {
-    if (line.startsWith('+++') || line.startsWith('---') || line.startsWith('@@')) continue;
+    if (line.startsWith('diff --git ')) {
+      inHunk = false;
+      continue;
+    }
+    if (line.startsWith('@@')) {
+      inHunk = true;
+      continue;
+    }
+    if (!inHunk) continue;
     if (line.startsWith('+') || line.startsWith('-')) {
       lines.push({ sign: line[0] as '+' | '-', text: line.slice(1) });
     }
@@ -289,20 +298,18 @@ export function fileGitHistory(
  * Raw git data is cached by (bank, HEAD).
  */
 export function listUnapprovedFiles(
-  { bank = BANK, proposalsByFile = null, limit = 30, firstDay = '' }: {
+  { bank = BANK, proposalsByFile = null, firstDay = '' }: {
     bank?: string;
     proposalsByFile?: Map<string, Array<Record<string, any>>> | ((target: string) => Array<Record<string, any>>) | null;
-    limit?: number;
     firstDay?: string;
   } = {},
 ): { head: string; files: Array<{ target: string; unapprovedCount: number; latestAt: string }>; byDay: Record<string, LearnUnapprovedEdit[]> } {
   const head = gitHead(bank);
   if (!head || !firstDay) return { head, files: [], byDay: {} };
-  const lim = Math.max(1, Math.min(100, Number(limit) || 30));
-  const cacheKey = `${bank}\0${head}\0${lim}`;
+  const cacheKey = `${bank}\0${head}`;
   let entries = touchedCache.get(cacheKey);
   if (!entries) {
-    const out = git('log', '-n', String(lim), '--name-only', `--format=%x1e%H%x00%aI%x00%P%x00%s%x00%B%x00`, '--', ...FILE_LIST_GLOBS, { cwd: bank });
+    const out = git('log', '--name-only', `--format=%x1e%H%x00%aI%x00%P%x00%s%x00%B%x00`, '--', ...FILE_LIST_GLOBS, { cwd: bank });
     entries = [];
     for (const commit of parseLogChunks(out)) {
       const targets: string[] = [];
