@@ -281,6 +281,7 @@ function applyOp(op: string, entry: Record<string, any>, content: string, info: 
       if (matchLineIndex(lines, after) !== -1) return { content, changed: false, alreadyApplied: true };
       throw new Error(`${info.target}: target file changed since run (line not found)`);
     }
+    if (before === after || lines[idx] === after) return { content, changed: false, alreadyApplied: true };
     lines[idx] = after;
     return { content: joinLines(lines, eol, hasTrailingNewline), changed: true, alreadyApplied: false };
   }
@@ -566,26 +567,24 @@ function clampedIndex(index: unknown, length: number) {
     : length;
 }
 
-type Section = { start: number; end: number };
+type Section = { heading: number; end: number };
 
-function recordedSection(lines: string[], heading: string | null, recorded: number): Section | null {
-  const headingIndex = heading === null ? -1 : nearestLineIndex(lines, heading, recorded);
-  if (heading !== null && headingIndex < 0) return null;
-  return { start: headingIndex + 1, end: sectionEnd(lines, headingIndex) };
+function recordedSections(lines: string[], heading: string | null): Section[] {
+  const headings = heading === null ? [-1] : lines.flatMap((l, i) => lineMatchesNeedle(l, heading) ? [i] : []);
+  return headings.map(i => ({ heading: i, end: sectionEnd(lines, i) }));
 }
 
-function anchoredPoint(lines: string[], rec: EditRecord, recorded: number, section: Section | null): number | null {
+function anchoredPoint(lines: string[], rec: EditRecord, recorded: number, sections: Section[]): number | null {
   const anchors = [
-    { line: rec.prevLine, desired: recorded - 1, offset: 1 },
-    { line: rec.nextLine, desired: recorded, offset: 0 },
+    { line: rec.prevLine, offset: 1, range: (s: Section): [number, number] => [Math.max(s.heading, 0), s.end] },
+    { line: rec.nextLine, offset: 0, range: (s: Section): [number, number] => [s.heading + 1, Math.min(s.end + 1, lines.length)] },
   ];
   for (const blank of [false, true]) {
-    const range = blank ? section : { start: 0, end: lines.length };
-    if (!range) continue;
-    for (const { line, desired, offset } of anchors) {
+    for (const { line, offset, range } of anchors) {
       if (typeof line !== 'string' || !line.trim() !== blank) continue;
-      const idx = nearestLineIndex(lines, line, desired, range.start, range.end);
-      if (idx >= 0) return idx + offset;
+      const desired = recorded - offset;
+      const found = sections.map(s => nearestLineIndex(lines, line, desired, ...range(s))).filter(i => i >= 0);
+      if (found.length) return found.sort((a, b) => Math.abs(a - desired) - Math.abs(b - desired))[0] + offset;
     }
   }
   return null;
@@ -595,10 +594,11 @@ function insertionPoint(lines: string[], rec: EditRecord, recorded: number): num
   const hasAnchors = rec.prevLine !== undefined || rec.nextLine !== undefined;
   if (!hasAnchors) return clampedIndex(rec.index, lines.length);
   const heading = rec.heading ?? null;
-  const section = recordedSection(lines, heading, recorded);
-  const anchored = anchoredPoint(lines, rec, recorded, section);
+  const sections = recordedSections(lines, heading);
+  const anchored = anchoredPoint(lines, rec, recorded, sections);
   if (anchored !== null) return anchored;
   if (rec.prevLine === null && rec.nextLine === null) return clampedIndex(rec.index, lines.length);
+  const section = sections.sort((a, b) => Math.abs(a.heading - recorded) - Math.abs(b.heading - recorded))[0];
   if (!section || recorded < lines.length) return null;
   if (heading === null && section.end < lines.length) return null;
   return section.end;

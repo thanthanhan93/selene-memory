@@ -1185,12 +1185,16 @@ test('undoing a delete restores it right below its heading when only the heading
 });
 
 test('accepting an edit that changes nothing writes nothing so undo succeeds after a later manual edit', () => {
-  for (const original of ['# Alpha\n- Same\n', '# Alpha\n  - Same\n']) {
+  for (const [original, before] of [
+    ['# Alpha\n- Same\n', '- Same'],
+    ['# Alpha\n  - Same\n', '- Same'],
+    ['# Alpha\n- Same\n', 'Same'],
+  ]) {
     const { bank } = makeBank();
     const guide = join(bank, 'groups', 'alpha', 'guide.md');
     writeFileSync(guide, original);
     recordProposalsWithRefs(DAY, [
-      { group: 'alpha', op: 'edit', target: 'groups/alpha/guide.md', before: '- Same', text: '- Same' },
+      { group: 'alpha', op: 'edit', target: 'groups/alpha/guide.md', before, text: '- Same' },
     ], { bank, now: AT });
 
     applyDecision(DAY, { numbers: [1], status: 'accepted', at: AT }, { bank });
@@ -1214,4 +1218,13 @@ test('accepting a delete whose line was reworded with other quantifiers fails as
   assert.match(res.results[0].message || '', /changed since run/);
   assert.equal(readFileSync(guide, 'utf8'), original);
   assert.equal(readDayProposals(DAY, { bank })[0].decision.status, 'waiting');
+});
+
+test('undoing a delete on an untouched file restores it when a repeated heading follows closely', () => {
+  const original = '## A\n### Notes\n- a\n- b\n- c\n- d\n- Target\n- z\n## B\n### Notes\n- y\n';
+  const { guide, decide } = decideDelete(original, '- Target');
+  assert.equal(decide('accepted').ok, true);
+
+  assert.equal(decide('waiting').ok, true);
+  assert.equal(readFileSync(guide, 'utf8'), original);
 });

@@ -34,7 +34,7 @@ const tokenRe = /[\p{L}\p{N}]+/gu;
 const wordCharRe = /[\p{L}\p{N}]/u;
 const PREFIX_RATIO_MIN = 0.75;
 const TOKEN_JACCARD_MIN = 0.6;
-const STOPWORDS = new Set('must be to the a an of and or in on at for with is are was were this that it as from do'.split(' '));
+const STOPWORDS = new Set('must be to the a an of and or in on at for with is are was were this that it as from do all every each'.split(' '));
 const SUFFIX_RE = /(?<=.{3})(ing|ed|es|(?<!s)s)$/u;
 const FINAL_E_RE = /(?<=.{3})e$/u;
 const HEADING_RE = /^#{1,6}\s/;
