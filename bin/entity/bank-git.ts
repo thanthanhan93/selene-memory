@@ -1,4 +1,4 @@
-// Bank git entity: owns bank-repo detection, the sync lock, stale index.lock clearing, path-scoped commits and history reads.
+// Bank git entity: owns bank-repo detection, the sync lock, stale index.lock clearing and path-scoped commits.
 import { execFileSync } from 'node:child_process';
 import { realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { join, relative, sep } from 'node:path';
@@ -137,16 +137,6 @@ export function commitPaths(bank: string, relativePaths: string[], message: stri
   const commit = runGitIn(bank, ['commit', '-m', message, '--', ...spec]);
   if (commit.status !== 0) throw new Error(`git commit failed: ${firstLine(commit)}`);
   return true;
-}
-
-export function lastCommitChange(bank: string, relativePath: string, messageLine: string): { before: string; after: string } | null {
-  if (!isBankGitRepo(bank)) return null;
-  const log = runGitIn(bank, ['log', '-1', '--format=%H', `--grep=${messageLine}`, '--', literal(relativePath)]);
-  const sha = log.stdout.trim();
-  if (log.status !== 0 || !sha) return null;
-  const after = runGitIn(bank, ['show', `${sha}:${relativePath}`]);
-  if (after.status !== 0) return null;
-  return { before: runGitIn(bank, ['show', `${sha}^:${relativePath}`]).stdout, after: after.stdout };
 }
 
 export function resetPathsToHead(bank: string, relativePaths: string[]): void {
