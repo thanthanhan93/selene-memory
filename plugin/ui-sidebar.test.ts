@@ -854,6 +854,87 @@ test('each tab keeps its own group filter, both are persisted, and a legacy grou
   assert.equal(legacy.B.getState().bankGroup, '');
 });
 
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  const promise = new Promise<T>(r => { resolve = r; });
+  return { promise, resolve };
+}
+
+test('sidebar discards a stale learn search response after the group changes and runs the new group search', async () => {
+  const calls: Array<{ q: string; group: string }> = [];
+  const pending: Array<(value: unknown) => void> = [];
+  const { B, listeners } = loadSidebar([], async (name, input) => {
+    if (name === 'files') return { rev: '1', pollMs: 60000, files: MIX_FILES };
+    if (name === 'learnDays') return MIX_LEARN_DAYS;
+    if (name === 'learnSearch') {
+      calls.push({ q: String(input.q ?? ''), group: String(input.group ?? '') });
+      const d = deferred<unknown>();
+      pending.push(d.resolve);
+      return d.promise;
+    }
+    return { results: [], total: 0 };
+  });
+  await B.ready;
+  const click = listeners.get('click')[0];
+  const change = listeners.get('change')[0];
+  switchTab(click, 'learn');
+  listeners.get('input')[0]({ target: { id: 'sq', value: 'needle' } });
+  const first = B.refresh(true);
+  await new Promise(r => setImmediate(r));
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].group, '');
+
+  change({ target: { id: 'sg', value: '__me__' } });
+  assert.equal(B.getState().learnGroup, '__me__');
+  pending[0]({ total: 1, results: [{ day: '2026-12-25', number: 9, op: 'add', status: 'waiting', title: 'Old alpha hit', target: 'groups/alpha/guide.md', group: 'alpha', snippet: 'stale' }] });
+  await new Promise(r => setImmediate(r));
+  assert.equal(B.sidebarHtml().includes('data-learn-num="9"'), false);
+  assert.equal(calls.length, 2);
+  assert.equal(calls[1].q, 'needle');
+  assert.equal(calls[1].group, '__me__');
+
+  pending[1]({ total: 1, results: [{ day: '2026-12-25', number: 7, op: 'add', status: 'waiting', title: 'Me hit', target: 'me.md', group: 'me', snippet: 'needle' }] });
+  await first;
+  const html = B.sidebarHtml();
+  assert.ok(html.includes('data-learn-num="7"'));
+  assert.equal(html.includes('data-learn-num="9"'), false);
+});
+
+test('sidebar discards a stale bank search response after switching tab and runs the learn search', async () => {
+  const calls: Array<{ name: string; q: string; group: string }> = [];
+  const pending: Array<(value: unknown) => void> = [];
+  const { B, listeners } = loadSidebar([], async (name, input) => {
+    if (name === 'files') return { rev: '1', pollMs: 60000, files: MIX_FILES };
+    if (name === 'learnDays') return MIX_LEARN_DAYS;
+    if (name === 'bankSearch' || name === 'learnSearch') {
+      calls.push({ name, q: String(input.q ?? ''), group: String(input.group ?? '') });
+      const d = deferred<unknown>();
+      pending.push(d.resolve);
+      return d.promise;
+    }
+    return { results: [], total: 0 };
+  });
+  await B.ready;
+  const click = listeners.get('click')[0];
+  listeners.get('input')[0]({ target: { id: 'sq', value: 'needle' } });
+  const first = B.refresh(true);
+  await new Promise(r => setImmediate(r));
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].name, 'bankSearch');
+
+  switchTab(click, 'learn');
+  pending[0]({ total: 1, results: [{ path: 'groups/alpha/guide.md', kind: 'guide', group: 'alpha', repo: '', name: 'guide', before: '', hit: 'needle', after: '' }] });
+  await new Promise(r => setImmediate(r));
+  assert.equal(B.sidebarHtml().includes('data-f="groups/alpha/guide.md"'), false);
+  assert.equal(calls.length, 2);
+  assert.equal(calls[1].name, 'learnSearch');
+  assert.equal(calls[1].group, '');
+
+  pending[1]({ total: 1, results: [{ day: '2026-12-25', number: 3, op: 'add', status: 'waiting', title: 'Learn needle', target: 'groups/alpha/guide.md', group: 'alpha', snippet: 'needle' }] });
+  await first;
+  assert.ok(B.sidebarHtml().includes('data-learn-num="3"'));
+});
+
 test('sidebar keydown moves focus between #sq and #slist items with ArrowDown and ArrowUp', async () => {
   const { B, document, el, listeners } = loadSidebar(SAMPLE_FILES);
   await B.ready;
