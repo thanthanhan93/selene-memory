@@ -130,6 +130,11 @@ function targetSearchFields(t: unknown): unknown[] {
   return [entry.text, entry.before, entry.ownerWords];
 }
 
+function sidebarTargetSearchFields(t: unknown): unknown[] {
+  if (!t || typeof t !== 'object') return [];
+  return [...targetSearchFields(t), (t as Record<string, unknown>).target];
+}
+
 function searchFields(p: Record<string, any>): unknown[] {
   const fields: unknown[] = [p.title, p.situation, p.rule, p.reason, p.ownerWords];
   for (const t of Array.isArray(p.targets) ? p.targets : []) fields.push(...targetSearchFields(t));
@@ -396,7 +401,7 @@ export function learnSearch(input: unknown, { bank = BANK }: { bank?: string } =
       let targetHitEntry: any = null;
       let targetHitText = '';
       for (const t of matchingTargets) {
-        const found = findQueryField(targetSearchFields(t), q);
+        const found = findQueryField(sidebarTargetSearchFields(t), q);
         if (found) {
           targetHitEntry = t;
           targetHitText = found;
