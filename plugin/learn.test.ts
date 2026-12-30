@@ -551,6 +551,27 @@ test('Bank-Learn trailer commits are marked learn, keep diff lines, and are neve
   assert.deepEqual(unapp.byDay, {});
 });
 
+test('a Bank-Learn line followed by another paragraph is recognized, and a mention inside a sentence is not', () => {
+  initGit(bank);
+  const firstDay = '2026-04-01';
+  put('groups/alpha/guide.md', '# Alpha\n');
+  commitAll(bank, 'init');
+  put('groups/alpha/guide.md', '# Alpha\n- Learned rule\n');
+  commitAllAt(bank, 'learn: apply\n\nBank-Learn: 2026-04-19#4\n\nA later paragraph.', '2026-04-20T10:00:00+00:00');
+  put('groups/alpha/guide.md', '# Alpha\n- Learned rule\n- Outside edit\n');
+  commitAllAt(bank, 'outside edit\n\nFollows Bank-Learn: 2026-04-19#4', '2026-04-21T10:00:00+00:00');
+
+  const hist = fileGitHistory('groups/alpha/guide.md', { bank, firstDay, proposals: [] });
+  assert.deepEqual(hist.map(c => [c.subject, c.learn === true, c.unapproved]), [
+    ['outside edit', false, true],
+    ['learn: apply', true, false],
+    ['init', false, false],
+  ]);
+
+  const unapp = listUnapprovedFiles({ bank, firstDay, proposalsByFile: () => [] });
+  assert.deepEqual(Object.keys(unapp.byDay), ['2026-04-21']);
+});
+
 test('root commits are excluded from unapproved detection and report added/removed with empty lines', () => {
   initGit(bank);
   put('groups/alpha/guide.md', '# Alpha\n- Root line\n');
