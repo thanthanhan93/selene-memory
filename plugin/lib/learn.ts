@@ -357,6 +357,7 @@ export function learnFile(input: unknown, { bank = BANK }: { bank?: string } = {
     historyHasMore: historyPage.hasMore,
     hasMore: offset + limit < total,
     nextMonth,
+    fileTotal: allProposals.length,
   };
 }
 

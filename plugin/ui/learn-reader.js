@@ -460,7 +460,10 @@
     const q = typeof opts.q === 'string' ? opts.q : '';
     let listHtml = '';
     if (!lines.length) {
-      listHtml = '<p class="soft">Chưa có đề xuất nào cho file này.</p>';
+      const fileTotal = Number(data.fileTotal ?? (data.statusCounts && data.statusCounts.all)) || 0;
+      listHtml = fileTotal > 0
+        ? '<p class="soft">Không có đề xuất nào khớp bộ lọc này.</p>'
+        : '<p class="soft">Chưa có đề xuất nào cho file này.</p>';
     } else if (q.trim()) {
       listHtml = dayGroupsHtml(lines, expanded);
     } else {

@@ -510,6 +510,7 @@ export interface LearnFileResponse {
   historyHasMore: boolean;
   hasMore: boolean;
   nextMonth?: string | null;
+  fileTotal?: number;
 }
 
 export interface LearnSearchRequest {
