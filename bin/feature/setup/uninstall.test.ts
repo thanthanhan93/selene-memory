@@ -396,8 +396,10 @@ test('uninstall prints kept lines for bot-souls.json and managed bots SOUL.md', 
   assert.match(r.stdout, /^kept bot soul state: .*\.config\/luna-bank\/bot-souls\.json$/m);
   assert.match(r.stdout, /^kept bot SOUL\.md \(with bank block\): .*\.orca\/bots\/demo-bot\/SOUL\.md$/m);
   assert.match(r.stdout, /^kept bot skill: .*\.orca\/bots\/demo-bot\/skills\/start-lead$/m);
+  assert.match(r.stdout, /^kept bot skill: .*\.orca\/bots\/demo-bot\/skills\/check-pr$/m);
   assert.ok(existsSync(join(botDir, 'skills', 'start-lead', 'SKILL.md')));
   assert.ok(existsSync(join(botDir, 'skills', 'start-lead', 'start-lead.sh')));
+  assert.ok(existsSync(join(botDir, 'skills', 'check-pr', 'SKILL.md')));
 
   const emptyHome = tmp('setup-no-bots-');
   const emptyRun = await run(claudeEnv(emptyHome, { bank: join(emptyHome, 'bank') }), 'uninstall');

@@ -31,25 +31,13 @@ Orca's "no subagents" note is overridden: hiring in-session subagents is this ta
 
 3. **Check and review.**
    - Implementer done: run applicable tests and CI gates on that head, then read the full diff yourself.
-   - Before each review round: `git fetch`; if `origin/<default-branch>` moved, merge it (never rebase) and rerun the tests.
-   - The ticket or the playbook requires an independent reviewer: hire `reviewer`, for at most two independent review rounds on a PR.
-   - Hiring `reviewer`: give resolved SHAs `<base-sha>..<head-sha>` (never refs); `<base-sha>` is the newest `origin/<default-branch>` commit the branch contains, so each round covers the whole PR.
-   - Round 1 returns `CHANGES`: have `implementer` fix (commit on top, never amend), then rerun tests and CI.
-   - After those fixes: hire a second independent review of the whole PR on the new head, with the round 1 findings at the end of the brief.
-   - If round 2 still returns `CHANGES`: stop and report the open findings to the owner without a third fix.
-   - Any review returns `REJECT`: stop and report to the owner.
+   - The ticket or the playbook requires an independent reviewer: Read `~/.config/luna-bank/framework/prompts/skills/utility/review-pr/SKILL.md`, then hire `reviewer`; `implementer` makes the fixes.
 
 4. **Open the PR.**
-   - Before PR: `git fetch`, merge `origin/<default-branch>` if it moved (never rebase).
-   - On the final head, and again whenever the head changes: run the full suite and CI.
-   - Head changed after the reviewer's `APPROVE`: skip further review only when the change is a conflict-free merge of `origin/<default-branch>` that brings in no change to a file the PR touches.
-   - Any other change after `APPROVE`: hire `reviewer` once more on `<base-sha>..<head-sha>`, outside the two-round limit; the brief names `<approved-sha>` and any merge commit, and asks for a check of conflict resolutions, overlapping files and non-merge commits.
-   - That check returns `CHANGES`, or a later change needs review again: stop and report to the owner.
-   - Reviewer findings still open: list them in the PR body.
-   - PR: open ready (`~/.config/luna-bank/framework/prompts/pstack/bank.md`); own until merge-ready (CI green, no conflict, no open thread).
+   - Read `~/.config/luna-bank/framework/prompts/skills/utility/open-pr/SKILL.md`, then open the PR ready and own it until merge-ready.
 
 5. **Close and report.**
-   - Start this step only when step 4 holds in full on the final head, CI green included.
+   - Start this step only when step 4 holds in full on the final head, CI green included, or after stopping per `review-pr`.
    - Read `~/.config/luna-bank/framework/prompts/protocol/kanban.md` (`Todo`, `Review`), run `bank backlog show <id>`, tick finished Todos (`bank backlog todo <id> --done ...`).
    - Read `~/.config/luna-bank/framework/prompts/protocol/log.md`; write log before reporting.
    - Coordinator-spawned: send `worker_done` once with PR URL, final head SHA, reviewer verdict with the SHA it covers and each finding still open (or `no independent review required` with the playbook name), log path, exact checks + results, what was not checked, and one `Knowledge:` line naming each note added, corrected or invalidated with its source (`Knowledge: none` when no note changed).
