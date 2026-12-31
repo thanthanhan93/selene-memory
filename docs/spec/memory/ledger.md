@@ -34,14 +34,14 @@ Entries are only added, never changed.
 | Ticket change | A ticket is added, claimed, assigned, moved, closed or dropped |
 | Merge | Backlog sync closes a ticket because its pull request merged |
 
-Ticket comments, Todo changes, releasing a claim, a waiting ticket that sync moves to Ready, and closing a log are not recorded.
+Ticket comments, Todo changes, releasing a claim, and a waiting ticket that sync moves to Ready are not recorded.
 An entry can also be added by hand. The limits on this page apply to entries recorded automatically.
 
 ## 3. Constraints
 
 These hold in every situation.
 
-- A repeated lead start, finished unit or review is recorded once, unless the ledger stays busy too long to check for repeats.
+- A repeated dispatch, lead start, finished unit or review is recorded once, unless the ledger stays busy too long to check for repeats.
 - A finished unit is counted only when its dispatch is known.
 - A review without a verdict is never recorded as a review.
 - Reading the ledger never changes it.
@@ -56,7 +56,8 @@ These hold in every situation.
 | The same unit reports completion again | No second unit is recorded. |
 | The same review is delivered again | No second review is recorded. |
 | A reviewer gives a new verdict, or reviews a new range | It is recorded as a new review round. |
-| A dispatch or a pull request opening is reported more than once | Each report can add an entry, so these entries do not count helpers or pull requests. |
+| The same dispatch is reported again | No second dispatch is recorded, so the entries count how often work was handed out. |
+| A pull request opening is reported more than once | Each report can add an entry, so these entries do not count pull requests. |
 
 ### Missing information does not become a false record
 

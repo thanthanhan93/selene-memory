@@ -126,6 +126,8 @@ These hold in every situation, including when a run fails.
 
 | When | Then |
 | --- | --- |
+| The owner decides in Học, or tells an agent in chat which proposal to accept, reject or take back | The result is the same. |
+| The owner's words in chat do not make clear which proposal or which decision they mean | The agent asks and changes nothing. |
 | The owner accepts | The approved text is written as shown, under the section the proposal named. |
 | No section in the file fits the topic | The proposal names a new section. The text never goes under an unrelated one. |
 | The owner rejects | The rejection is recorded and no rule changes. |

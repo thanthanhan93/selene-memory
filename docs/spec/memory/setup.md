@@ -9,6 +9,8 @@ The [README](../../../README.md) lists every file and link that setup writes.
 
 ## 2. What an installation consists of
 
+An installation normally uses the framework's main checkout.
+
 | Part | What it gives |
 | --- | --- |
 | The bank | The folder that holds the owner's data; created when there is none |
@@ -71,6 +73,7 @@ These hold in every situation.
 | The framework has a newer version of a part | That part is updated. |
 | A part was removed from the framework | The link or file that setup made for it is removed. |
 | Setup is asked for a preview | It lists what it would change and changes nothing. |
+| Setup runs from a worktree, to test a change | The installation uses that worktree until setup runs again from the main checkout. |
 | Setup finishes | It runs the [bank check](knowledge.md#check-separates-errors-from-warnings) and shows the result. |
 
 ### A conflict is left for the owner

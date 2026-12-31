@@ -44,10 +44,9 @@ These hold in every situation.
 
 | When | Then |
 | --- | --- |
-| Someone lists recent sessions | Each log shows its project, when it opened, and whether it is closed. The current project comes first, then the others by name, with the newest logs first in each. |
+| Someone lists recent sessions | Each log shows its project, when it opened, and when it last changed. The current project comes first, then the others by name, with the newest logs first in each. |
 | There are no logs in the period | The list says that no sessions were logged. |
 | The project name is unknown | The request is refused. |
-| A log is closed | It gets a close time. Closing it again keeps the first time. |
 
 ### A ticket handoff is complete or refused
 
