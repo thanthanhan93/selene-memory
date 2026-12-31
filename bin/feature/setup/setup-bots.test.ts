@@ -358,9 +358,10 @@ test('bank setup --dry prints changed block lines without writing and a real rer
 });
 
 const START_LEAD_SRC = join(ROOT_DIR, 'prompts', 'bots', 'skills', 'start-lead');
+const CHECK_PR_SRC = join(ROOT_DIR, 'prompts', 'bots', 'skills', 'check-pr');
 const sha256 = (data: Buffer | string) => createHash('sha256').update(data).digest('hex');
 
-test('bank setup copies start-lead skill, preserves executable mode, updates tracked stale file, and reruns ok', async () => {
+test('bank setup copies start-lead and check-pr skills, preserves executable mode, updates tracked stale file, and reruns ok', async () => {
   const home = prepareHome();
   const bot = seedBot(home, 'demo', { repos: ['/repos/one'], preset: 'cheap' });
   const env = setupEnv(home);
@@ -368,10 +369,13 @@ test('bank setup copies start-lead skill, preserves executable mode, updates tra
   const first = await run(env, 'setup');
   assert.equal(first.status, 0, first.stdout + first.stderr);
   const skillDir = join(bot, 'skills', 'start-lead');
+  const checkPrDir = join(bot, 'skills', 'check-pr');
   assert.match(first.stdout, /^created ~\/\.orca\/bots\/demo\/skills\/start-lead\/SKILL\.md$/m);
   assert.match(first.stdout, /^created ~\/\.orca\/bots\/demo\/skills\/start-lead\/start-lead\.sh$/m);
+  assert.match(first.stdout, /^created ~\/\.orca\/bots\/demo\/skills\/check-pr\/SKILL\.md$/m);
   assert.deepEqual(readFileSync(join(skillDir, 'SKILL.md')), readFileSync(join(START_LEAD_SRC, 'SKILL.md')));
   assert.deepEqual(readFileSync(join(skillDir, 'start-lead.sh')), readFileSync(join(START_LEAD_SRC, 'start-lead.sh')));
+  assert.deepEqual(readFileSync(join(checkPrDir, 'SKILL.md')), readFileSync(join(CHECK_PR_SRC, 'SKILL.md')));
   assert.equal(lstatSync(join(skillDir, 'start-lead.sh')).mode & 0o777, 0o755);
 
   const before = snapshotTree(home);
@@ -379,6 +383,7 @@ test('bank setup copies start-lead skill, preserves executable mode, updates tra
   assert.equal(second.status, 0, second.stdout + second.stderr);
   assert.match(second.stdout, /^ok ~\/\.orca\/bots\/demo\/skills\/start-lead\/SKILL\.md$/m);
   assert.match(second.stdout, /^ok ~\/\.orca\/bots\/demo\/skills\/start-lead\/start-lead\.sh$/m);
+  assert.match(second.stdout, /^ok ~\/\.orca\/bots\/demo\/skills\/check-pr\/SKILL\.md$/m);
   assert.deepEqual(snapshotTree(home), before);
 
   const stateFile = join(home, '.config', 'luna-bank', 'bot-souls.json');
@@ -422,6 +427,7 @@ test('bank setup --dry reports shared skill actions and writes no dirs or files'
   assert.equal(r.status, 0, r.stdout + r.stderr);
   assert.match(r.stdout, /^would create ~\/\.orca\/bots\/drybot\/skills\/start-lead\/SKILL\.md$/m);
   assert.match(r.stdout, /^would create ~\/\.orca\/bots\/drybot\/skills\/start-lead\/start-lead\.sh$/m);
+  assert.match(r.stdout, /^would create ~\/\.orca\/bots\/drybot\/skills\/check-pr\/SKILL\.md$/m);
   assert.equal(existsSync(join(bot, 'skills')), false);
   assert.deepEqual(snapshotTree(home), before);
 });

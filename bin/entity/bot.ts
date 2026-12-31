@@ -52,7 +52,7 @@ export function parseSoulBlock(text: string): SoulBlockParse {
     after: text.slice(endPos),
   };
 }
-export const BOT_SHARED_SKILLS = ['start-lead'] as const;
+export const BOT_SHARED_SKILLS = ['start-lead', 'check-pr'] as const;
 export const botSharedSkillDir = (skill: string): string => join(ROOT, 'prompts', 'bots', 'skills', skill);
 
 const orcaUserDataPath = () => process.env.ORCA_USER_DATA_PATH || '';
