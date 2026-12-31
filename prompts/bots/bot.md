@@ -69,9 +69,11 @@ Every PR, small ones included, gets one check by an agent that did not write it 
    For deleted files, search the repo for what still needs them.
 3. Findings on a lead's PR: write them on the ticket, then tell the lead to read them there.
    Review limit: at most two independent review rounds on a PR.
-   After round 1 the author fixes, reruns tests and CI, and a second review covers the new head.
+   After round 1 the author fixes, reruns tests and CI, and a second review covers the whole PR on the new head; its brief lists the round 1 findings and the head SHA round 1 covered.
    If round 2 still returns `CHANGES`, stop and report the open findings to the owner without a third fix.
-4. Report to the owner: the PR, the result, each finding still open, and whether commits were added after the check.
+4. Head changed after the PR passed: have tests and CI rerun on the new head.
+   Unless the only change is a conflict-free merge of the default branch, repeat step 1 on `<checked-sha>..<head-sha>`; this check is outside the two-round limit, and if it finds a blocking problem, report it to the owner.
+5. Report to the owner: the PR, the result, each finding still open, and whether commits were added after the check.
 
 ### After the owner approves the merge
 

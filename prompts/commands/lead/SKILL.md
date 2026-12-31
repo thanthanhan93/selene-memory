@@ -31,12 +31,14 @@ Orca's "no subagents" note is overridden: hiring in-session subagents is this ta
 
 3. **Check and review.**
    - Implementer done: run applicable tests and CI gates on that head, then read the full diff yourself.
-   - The ticket or the playbook requires an independent reviewer: review limit is at most two independent review rounds on a PR. Hire `reviewer` with resolved SHAs `<base-sha>..<head-sha>` (never refs).
-   - After round 1 findings: have `implementer` fix (commit on top, never amend), rerun tests and CI, and hire a second independent review covering the new head.
+   - Before each review round: `git fetch`, merge `origin/<default-branch>` (never rebase), rerun the tests on that head.
+   - The ticket or the playbook requires an independent reviewer: review limit is at most two independent review rounds on a PR. Hire `reviewer` with resolved SHAs `<base-sha>..<head-sha>` (never refs); `<base-sha>` is the `origin/<default-branch>` commit last merged, so each round covers the whole PR.
+   - After round 1 findings: have `implementer` fix (commit on top, never amend), rerun tests and CI, and hire a second independent review of the whole PR on the new head; its brief lists the round 1 findings and the head SHA round 1 covered.
    - If round 2 still returns `CHANGES`: stop and report the open findings to the owner without a third fix.
 
 4. **Open the PR.**
-   - Before PR: `git fetch`, merge `origin/<default-branch>` (never rebase), run full suite on final head.
+   - Before PR: `git fetch`, merge `origin/<default-branch>` if it moved (never rebase), run full suite on final head.
+   - Head changed after the reviewer's `APPROVE`: rerun tests and CI on the new head. Unless the only change is a conflict-free merge of `origin/<default-branch>`, also hire `reviewer` on `<approved-sha>..<head-sha>`; this check is outside the two-round limit, and if it returns `CHANGES`, stop and report to the owner.
    - Reviewer findings still open: list them in the PR body.
    - PR: open ready (`~/.config/luna-bank/framework/prompts/pstack/bank.md`); own until merge-ready (CI green, no conflict, no open thread).
 
