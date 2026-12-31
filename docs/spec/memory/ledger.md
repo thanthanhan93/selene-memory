@@ -21,13 +21,14 @@ Each entry shows the time, project, event, and the session, role and ticket when
 | Ticket change | A ticket is added, claimed, assigned, moved, closed or dropped |
 | Merge | Backlog sync closes a ticket because its pull request merged |
 
-Ticket comments, Todo changes and closing a log are not recorded.
+Ticket comments, Todo changes, releasing a claim, a waiting ticket that sync moves to Ready, and closing a log are not recorded.
+An entry can also be added by hand. The limits on this page apply to entries recorded automatically.
 
 ## 3. Constraints
 
 These hold in every situation.
 
-- The same event delivered twice is recorded once.
+- A repeated lead start, finished unit or review is recorded once, unless the ledger stays busy too long to check for repeats.
 - A finished unit is counted only when its dispatch is known.
 - A review without a verdict is never recorded as a review.
 - Reading the ledger never changes it.
@@ -42,6 +43,7 @@ These hold in every situation.
 | The same unit reports completion again | No second unit is recorded. |
 | The same review is delivered again | No second review is recorded. |
 | A reviewer gives a new verdict, or reviews a new range | It is recorded as a new review round. |
+| A dispatch or a pull request opening is reported more than once | Each report can add an entry, so these entries do not count helpers or pull requests. |
 
 ### Missing information does not become a false record
 
@@ -57,7 +59,7 @@ These hold in every situation.
 
 | When | Then |
 | --- | --- |
-| Someone filters by ticket, event, role, person or time | Only matching entries are shown, in time order. |
+| Someone filters by ticket, event, role, agent, session or time | Only matching entries are shown, in time order. |
 | The ticket was dropped | Its entries can still be found by its key. |
 | Nothing matches | The result says that there are no events. |
 | Pull request details cannot be looked up | Entries are shown without them. |

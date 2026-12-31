@@ -26,7 +26,8 @@ Pstack supplies the working method for a task, such as fixing a bug or designing
 
 ## 3. Constraints
 
-These hold in every situation.
+Agents must keep to these in every situation.
+Memory removes the file-editing and helper-starting tools from helper roles where the tool supports it. It does not block edits made through the shell, and the last rule rests on the agent alone.
 
 - A reviewer, researcher or thinker never edits files.
 - A helper never starts helpers of its own.
@@ -38,7 +39,8 @@ These hold in every situation.
 
 | When | Then |
 | --- | --- |
-| The owner names nothing | The default preset in the [dispatch protocol](../../../prompts/protocol/dispatch.md) applies. |
+| The owner names nothing, outside a bot | The default preset in the [dispatch protocol](../../../prompts/protocol/dispatch.md) applies. |
+| A bot starts a lead | It uses the preset set for that bot. With none set, it proposes one and waits for the owner. |
 | The owner names a preset | That preset decides the tool for every role. |
 | The owner names a tool or model for a role | It is used for that role. |
 | A preset or role points to something that does not exist | The [bank check](knowledge.md#4-behavior) reports an error. |

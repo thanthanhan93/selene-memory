@@ -23,8 +23,8 @@ A guard either blocks an action or adds a message for the agent.
 | --- | --- |
 | Host load | Blocks a command that keeps the machine busy without doing work, such as a busy loop or a stress tool |
 | Pull after merge | After a merge command, tells the agent to update the main checkout |
-| Subagent read limit | Tells a subagent its limit at the start, warns it at 80 percent, and blocks further reads at the limit |
-| Git guard | Blocks two unsafe Git actions and gives one reminder, listed under Behavior |
+| Read limit | Tells a subagent its limit at the start, warns a helper at 80 percent, and blocks further reads at the limit |
+| Git guard | Blocks two unsafe Git actions and gives one reminder, listed under Behavior. It is built in, so it can also add a message before a tool runs. |
 
 ## 3. Constraints
 
@@ -33,7 +33,7 @@ These hold in every situation.
 - A guard never gives permission for an action.
 - A guard that fails never blocks an action because of that failure.
 - One guard's failure never cancels another guard's decision.
-- The subagent read limit never applies to a main session.
+- The read limit applies to subagents and to helpers dispatched into their own session. It never applies to a lead, a bot or an ordinary session.
 
 ## 4. Behavior
 
@@ -51,7 +51,8 @@ These hold in every situation.
 | --- | --- |
 | A guard is invalid, crashes or takes too long | That guard is skipped. Other guards still decide. |
 | Time runs out for the whole event | Decisions already made apply. Undecided guards do not block. |
-| A guard reports an error for the first time in a session | The user can see one notice, unless that guard is declared quiet. |
+| A guard reports an error for the first time in a session | The user can see one notice. |
+| A guard is declared for an effect its moment does not support | It is skipped without a notice. The bank check reports it. |
 | The event cannot be read | The action continues. |
 
 ### Git work stays off finished and shared branches
@@ -60,7 +61,7 @@ These hold in every situation.
 | --- | --- |
 | An agent switches the main checkout away from the default branch | The command is blocked. |
 | An agent pushes from a checked-out branch whose pull request has merged, and no other one is open for it | The push is blocked. |
-| The pull request cannot be looked up | The push is allowed. |
+| The push only deletes a branch, or the pull request cannot be looked up | The push is allowed. |
 | An agent creates a worktree on a new branch that has no ticket claim | The agent is reminded to create or claim a ticket. |
 
 ### A guard is tested before it is trusted

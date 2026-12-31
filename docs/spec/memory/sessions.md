@@ -23,7 +23,7 @@ The state of the code means the branch, the last commit, the worktree, and any u
 These hold in every situation.
 
 - Listing sessions never changes a log.
-- A refused handoff leaves the log and the ticket as they were.
+- A handoff refused because its log is incomplete leaves the log and the ticket as they were.
 - A subagent never gets a context warning or a handoff request.
 - A context check that cannot read its input never asks for a handoff.
 - A worker handoff file never enters a commit through a normal add of all files, unless the local exclude could not be written.
@@ -34,10 +34,10 @@ These hold in every situation.
 
 | When | Then |
 | --- | --- |
-| Someone lists recent sessions | Each log shows its project, when it opened, and whether it is closed. The current project comes first, then the newest logs. |
+| Someone lists recent sessions | Each log shows its project, when it opened, and whether it is closed. The current project comes first, then the others by name, with the newest logs first in each. |
 | There are no logs in the period | The list says that no sessions were logged. |
 | The project name is unknown | The request is refused. |
-| A log is closed | It gets a close time once. |
+| A log is closed | It gets a close time. Closing it again keeps the first time. |
 
 ### A ticket handoff is complete or refused
 
@@ -55,13 +55,16 @@ These hold in every situation.
 | A dispatched worker reaches the same limit | It must write a worker handoff and send it to the coordinator. If the current unit completes the task, it reports completion instead. |
 | Any other main session nears that limit | It is warned earlier, and told to write its log and ask the owner to compact. |
 | Orca cannot confirm that a session has an active dispatch | The session is treated as an ordinary main session. |
-| A lead or worker over its limit tries to stop without handing over | Where the tool supports blocking a stop, the stop is blocked once with the handoff request. |
+| A lead or worker over its limit stops before it was told to hand over | Where the tool supports blocking a stop, the stop is blocked once with the handoff request. |
+| It was already told, for example after a tool call | The stop is not blocked. Memory does not check whether the handoff was made. |
 
 ### Warnings do not repeat without a reason
 
 | When | Then |
 | --- | --- |
-| The session was already warned and nothing changed | It is not warned again. |
+| A worker was already told and nothing changed | It is not told again. |
+| On Claude or agy, the owner sends a new prompt to a lead or main session that is still over its limit | It is told again with each prompt. |
+| A lead or main session keeps working between prompts | It is told at most once. |
 | The context was compacted, or dropped below the limit | The next time it reaches the limit, it is warned again. |
 | The session becomes a worker, or stops being one | The warning for its new kind can appear. |
 | A main session or lead runs for many turns without a new log | It is reminded to write one. A worker is not. |

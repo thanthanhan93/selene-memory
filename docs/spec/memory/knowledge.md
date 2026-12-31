@@ -19,7 +19,7 @@ It does not decide what is worth keeping; the [knowledge protocol](../../../prom
 
 These hold in every situation.
 
-- A note or fact marked as no longer true never appears in search results.
+- A note or fact marked as no longer true never appears in search results once the index has been updated.
 - Note text is never sent to an embedding service on another machine.
 - A detected secret is never committed by sync, and its value is never printed.
 - Only one sync changes the bank at a time.
@@ -34,6 +34,9 @@ These hold in every situation.
 | --- | --- |
 | Everything works | Results combine keyword and meaning matches. |
 | A note changed since the last search | The new text is searched. |
+| The search is only in Vietnamese | Results use meaning only. |
+| The search mixes Vietnamese and English | Keywords use only the English words. Meaning uses the whole search. |
+| Another process keeps the index busy | Search warns and uses the index as it was, so a recent change can be missing. |
 | Nothing matches | The result says so. |
 | The embedding service is down, slow or replies wrongly | Results use keywords only and say why. |
 | The embedding service is not on this machine | Results use keywords only. |
@@ -63,4 +66,6 @@ These hold in every situation.
 | Fetching or pushing fails | The commit stays local, and the next sync tries again. |
 | Local and remote changes conflict | Sync stops, names the files and pushes nothing. Local changes are kept for someone to resolve by hand. |
 | The bank is in the middle of a merge | Sync commits nothing until the merge is resolved. |
+| The bank is not a Git repo, or has no branch checked out | Sync reports an error and changes nothing. |
+| A stopped Git process left an old lock behind | Sync removes it when no Git process is using the bank. Otherwise the changes wait for the next sync. |
 | Sync runs in the background | It returns at once and does not report a later failure. The next sync in the foreground shows the problem if it is still there. |

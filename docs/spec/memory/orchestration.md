@@ -7,7 +7,8 @@ Orchestration takes a ticket the owner has approved to a result the owner can ac
 This page covers who does what, and what happens when work finishes, stops or changes hands.
 [Kanban](kanban.md) covers ticket states, and [Agents](agents.md) covers what each role may do.
 Orca runs the workers; this page covers only what Memory records and expects about them.
-The agents carry out most of this page by following the [Kanban protocol](../../../prompts/protocol/kanban.md) and the [lead command](../../../prompts/commands/lead/SKILL.md). Memory does not enforce those parts.
+Agents follow this page through the [Kanban protocol](../../../prompts/protocol/kanban.md) and the [lead command](../../../prompts/commands/lead/SKILL.md).
+Memory itself enforces only the claim, the recorded dispatch, the context limits and the marks in the ticket list. It does not block an agent that breaks another rule here.
 
 ## 2. Responsibilities
 
@@ -22,7 +23,7 @@ When no coordinator runs the ticket, the session that holds the claim moves it.
 
 ## 3. Constraints
 
-These hold in every situation.
+Agents must keep to these in every situation.
 
 - Only one session moves a ticket's state. Others add comments and update its Todo.
 - A ticket never has two leads at the same time.
@@ -45,7 +46,9 @@ These hold in every situation.
 
 | When | Then |
 | --- | --- |
-| The pull request opens | The ticket moves to Review and stays there while it waits for merge approval. |
+| The pull request opens, and no bot runs the ticket | The ticket moves to Review. |
+| A bot runs the ticket | The bot moves it to Review once the pull request is open and the completion report is complete. |
+| The ticket waits for merge approval | It stays in Review. |
 | The lead reports completion | The report names the pull request, the version checked, the review result, open findings, and what was not checked. |
 | The report is missing something | The coordinator sends it back to the same lead. |
 | A review is required | Its result names what was reviewed. |
@@ -59,4 +62,4 @@ These hold in every situation.
 | A lead reaches its context limit | It writes a [ticket handoff](sessions.md#4-behavior), and the next lead starts from it. |
 | A dispatched worker reaches its context limit | It sends its handoff to the coordinator, then starts no new unit while it waits. |
 | A worker is replaced | The coordinator confirms that the old one stopped. The new one continues in the same worktree. |
-| A lead or worker dies without a handoff | The ticket list marks it. The ticket stays open, and its claim and worktree are kept. |
+| A lead or worker dies without a handoff | The ticket stays open, and its claim and worktree are kept. The ticket list marks it when it ran in Orca and the ticket is Running. |

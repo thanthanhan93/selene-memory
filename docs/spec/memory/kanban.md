@@ -23,15 +23,15 @@ The [Kanban protocol](../../../prompts/protocol/kanban.md) says which agent move
 
 The usual path is Triage or Todo, then Ready, Running, Review and Done.
 Triage, Todo and Ready follow from the intent and what the ticket waits on.
-An agent sets Running, Review and Blocked.
+An agent, or the owner on the board, sets Running, Review and Blocked.
 
 ## 3. Constraints
 
-These hold in every situation.
+These hold in every situation on one machine.
 
 - A ticket key is never used twice, even after the ticket is dropped.
 - At most one branch holds the claim on a ticket.
-- A ticket leaves Triage only with an intent.
+- A ticket enters any state other than Triage and Done only with an intent.
 - A ticket is never its own parent, nor the child of one of its descendants.
 - A refused change leaves the ticket as it was.
 - Two writers at the same time never lose each other's change.
@@ -64,16 +64,18 @@ These hold in every situation.
 | When | Then |
 | --- | --- |
 | The ticket it waits on is done | The next sync moves it to Ready. |
-| It waits on the owner or another condition | It stays in Todo until an agent moves it. |
+| The ticket it waits on is dropped | It stays in Todo until someone changes what it waits on. |
+| It waits on the owner or another condition | It stays in Todo until someone moves it. |
 | Its parent changes | Its state stays the same. |
 
 ### A ticket closes only when its work is finished
 
 | When | Then |
 | --- | --- |
-| Its pull request merged into the default branch after the claim, with no open Todo and no open child | Sync closes it and records the merge once. |
+| Its pull request merged into the default branch after the claim, with no other pull request open for the branch, no open Todo and no open child | Sync closes it and records the merge once. |
 | The pull request merged, but a Todo is open | It stays open and shows the merged pull request and the number of open Todo lines. |
 | The pull request merged, but a child ticket is open | It stays open, and sync names the open children. |
+| One pull request merged, but another into the default branch is open for the same branch | It stays open until that one is settled. |
 | The pull request merged before the claim, or into another branch | It stays open. |
 | The pull request cannot be checked | It stays open, and the list shows how old its last known state is. Sync continues with other tickets. |
 | A fix closes without its cause recorded | It closes with a warning. |
@@ -97,7 +99,15 @@ These hold in every situation.
 
 | When | Then |
 | --- | --- |
-| A ticket is Running, but no worker is alive | The list marks it as having no live worker. |
-| Its lead stopped, or an Orca worker under the lead died | The list marks the stopped lead and counts the dead workers. |
+| A ticket is Running, but no Orca worker for it is alive | The list marks it as having no live worker, also when the work runs outside Orca. |
+| A ticket is Running, and its Orca lead stopped or a worker under it died | The list marks the stopped lead and counts the dead workers. |
+| Orca cannot be reached | The list shows no worker marks. A missing mark does not show that a worker is alive. |
 | A ticket's state disagrees with its claim, pull request or worktree | The list marks the difference and does not change the state. |
 | A ticket has not changed for a long time | The list shows how many days it has been idle. |
+
+### Two machines need a sync between them
+
+| When | Then |
+| --- | --- |
+| Two machines add or claim tickets before they sync | Neither sees the other's change, so a key or a claim can be used twice. |
+| Their changes conflict at the next sync | [Sync](knowledge.md#sync-shares-what-is-safe) stops, and someone resolves it by hand. |
