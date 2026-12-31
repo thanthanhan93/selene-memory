@@ -32,11 +32,12 @@ Orca's "no subagents" note is overridden: hiring in-session subagents is this ta
 3. **Check and review.**
    - Implementer done: run applicable tests and CI gates on that head, then read the full diff yourself.
    - Before each review round: `git fetch`; if `origin/<default-branch>` moved, merge it (never rebase) and rerun the tests.
-   - The ticket or the playbook requires an independent reviewer: review limit is at most two independent review rounds on a PR.
+   - The ticket or the playbook requires an independent reviewer: hire `reviewer`, for at most two independent review rounds on a PR.
    - Hiring `reviewer`: give resolved SHAs `<base-sha>..<head-sha>` (never refs); `<base-sha>` is the newest `origin/<default-branch>` commit the branch contains, so each round covers the whole PR.
    - Round 1 returns `CHANGES`: have `implementer` fix (commit on top, never amend), then rerun tests and CI.
    - After those fixes: hire a second independent review of the whole PR on the new head, with the round 1 findings at the end of the brief.
    - If round 2 still returns `CHANGES`: stop and report the open findings to the owner without a third fix.
+   - Any review returns `REJECT`: stop and report to the owner.
 
 4. **Open the PR.**
    - Before PR: `git fetch`, merge `origin/<default-branch>` if it moved (never rebase).
