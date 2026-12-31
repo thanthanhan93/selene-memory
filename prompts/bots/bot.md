@@ -63,7 +63,8 @@ Complete: move the ticket to `review`, do `Verify a PR`, and add the lead's `Kno
 Every PR, small ones included, gets one check by an agent that did not write it before you ask the owner to approve it.
 
 1. A lead's PR: check it yourself, also when the lead hired a reviewer.
-   A PR you wrote: hire a reviewer with the brief `Read ~/.config/luna-bank/framework/prompts/agents/reviewer.md and act as that role.`, the worktree path, the resolved SHAs `<base-sha>..<head-sha>`, the goal in the owner's words, and step 2.
+   A PR you wrote: before each review round, `git fetch`, merge `origin/<default-branch>` (never rebase) and rerun the tests.
+   Then hire a reviewer with the brief `Read ~/.config/luna-bank/framework/prompts/agents/reviewer.md and act as that role.`, the worktree path, the resolved SHAs `<base-sha>..<head-sha>`, the goal in the owner's words, and step 2.
 2. Run changed code as its user would, on a temp `HOME` when it writes outside the repo.
    Follow changed text as its reader would.
    For deleted files, search the repo for what still needs them.
@@ -72,7 +73,8 @@ Every PR, small ones included, gets one check by an agent that did not write it 
    After round 1 the author fixes, reruns tests and CI, and a second review covers the whole PR on the new head; its brief lists the round 1 findings and the head SHA round 1 covered.
    If round 2 still returns `CHANGES`, stop and report the open findings to the owner without a third fix.
 4. Head changed after the PR passed: have tests and CI rerun on the new head.
-   Unless the only change is a conflict-free merge of the default branch, repeat step 1 on `<checked-sha>..<head-sha>`; this check is outside the two-round limit, and if it finds a blocking problem, report it to the owner.
+   When that change is more than a conflict-free merge of `origin/<default-branch>`, check `<checked-sha>..<head-sha>` as in step 1, outside the two-round limit: only conflict resolutions and non-merge commits, with any merge commit named in the brief.
+   If that check finds a blocking problem, stop and report it to the owner.
 5. Report to the owner: the PR, the result, each finding still open, and whether commits were added after the check.
 
 ### After the owner approves the merge

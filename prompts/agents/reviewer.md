@@ -37,6 +37,7 @@ REVIEWED: <base-sha>..<head-sha> (resolved commit SHAs, never ref names; omit wh
 - REJECT: evidence shows the settled approach cannot meet the goal; name the broken condition and why artifact edits within that approach cannot resolve it.
 INVENTORY: <kept n / dropped m: list dropped> (only when something was replaced or deleted)
 EARLIER: <fixed n / open m: list open> (only when the brief lists earlier findings)
-then findings grouped by topic or root cause, worst first within a group: `[severity][kind] claim - evidence (file:line|cmd→result|URL) - simplest fix`; in a later round, put `[from-fix]` or `[missed]` after `[kind]` on each new finding
+then findings grouped by topic or root cause, worst first within a group: `[severity][kind] claim - evidence (file:line|cmd→result|URL) - simplest fix`
+In a later round, write each new finding as `[severity][kind] [from-fix] claim ...` or `[severity][kind] [missed] claim ...`, keeping the space after `[kind]`.
 Severity: `high` misses the goal, loses data, or breaks a normal user path (blocks); `medium` is a narrow edge case or minor gap (non-blocking); `low` is a nit or follow-up (non-blocking).
 `kind` is one of: `spec` (misses the goal), `bug` (broken behavior or wrong logic), `silent-failure` (swallowed error or misleading fallback), `test` (missing or weak), `inventory` (dropped output or consumer), `standards` (coding or prompt policy), `docs` (doc or spec mismatch).
