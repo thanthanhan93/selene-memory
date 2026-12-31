@@ -2,12 +2,12 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { join } from 'node:path';
 import { chmodSync, mkdirSync } from 'node:fs';
-import { tmp, put, g, mkbank, mkrepo, spawnBank, note } from '../../testkit.ts';
+import { tmp, put, g, mkbank, mkrepo, note } from '../../testkit.ts';
+import { runBank } from '../../testkit/cli.ts';
 import { ROOT } from '../../infra/roots.ts';
 import { check, checkData, formatCheck, protocolProblems } from './check.ts';
 
 const envOf = (home: string | undefined, bank: string, extra: Record<string, string> = {}): NodeJS.ProcessEnv => ({ ...process.env, HOME: home, MEMORY_BANK: bank, ...extra });
-const checkSpawn = (bank: string, { cwd = process.cwd(), home = process.env.HOME, env = {} }: { cwd?: string; home?: string; env?: Record<string, string> } = {}) => spawnBank(['check'], { env: envOf(home, bank, env), cwd });
 
 function checkRun(bank: string, { cwd = process.cwd(), home = process.env.HOME, env = {} }: { cwd?: string; home?: string; env?: Record<string, string> } = {}) {
   const prevEnv = { ...process.env };
@@ -51,19 +51,19 @@ function noteText({ source = 'src/a.ts', created = '2026-01-01', summary = 'ok',
   return lines.join('\n') + '\n';
 }
 
-test('check: clean bank prints ok and SIZE table, exit 0', () => {
+test('check: clean bank prints ok and SIZE table, exit 0', async () => {
   const bank = tmp('chk-clean-');
   put(bank, 'knowledge/p/x.md', note('ok'));
-  const r = checkSpawn(bank);
+  const r = await runBank(['check'], { env: envOf(tmp('chk-home-'), bank) });
   assert.equal(r.status, 0, r.stdout + r.stderr);
   assert.equal(r.stderr, '');
   assert.match(r.stdout, /^bank check: ok\n/);
   assert.match(r.stdout, /SIZE \(chars\)\n {2}group {2}session \/ limit\n$/);
 });
 
-test('check: missing bank prints NO_BANK and exits 1', () => {
+test('check: missing bank prints NO_BANK and exits 1', async () => {
   const bank = join(tmp('chk-nobank-'), 'missing-bank');
-  const r = checkSpawn(bank);
+  const r = await runBank(['check'], { env: envOf(tmp('chk-home-'), bank) });
   assert.equal(r.status, 1);
   assert.equal(r.stdout, '');
   assert.match(r.stderr, /bank: no bank at .*missing-bank/);

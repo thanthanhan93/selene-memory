@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
-import { SCRIPT, tmp, g, mkrepo } from '../../testkit.ts';
+import { tmp, g, mkrepo } from '../../testkit.ts';
 import { runBank } from '../../testkit/cli.ts';
 import { KINDS } from '../../entity/backlog.ts';
 
@@ -18,13 +18,12 @@ writeFileSync(join(STUB_BIN, 'gh'), `#!/bin/sh\nprintf 'gh %s\\n' "$*" >> "${STU
 writeFileSync(join(STUB_BIN, 'orca'), `#!/bin/sh\nprintf 'orca %s\\n' "$*" >> "${STUB_LOG}"\nexit 1\n`, { mode: 0o755 });
 process.env.PATH = `${STUB_BIN}:${process.env.PATH}`;
 
-test('git-guard: blocks checkout/switch away from main in main checkout, allows in worktrees, file restore, self-switch; allows push on main and in worktree through the gh stub', () => {
+test('git-guard: blocks checkout/switch away from main in main checkout, allows in worktrees, file restore, self-switch; allows push on main and in worktree through the gh stub', async () => {
   const repo = mkrepo('r', 'main');
   const wt = join(tmp(), 'wt');
   g(repo, 'worktree', 'add', '-q', wt, '-b', 'feat');
-  const gg = (input: string | Record<string, unknown>) => spawnSync('node', [SCRIPT, 'git-guard'], { input: typeof input === 'string' ? input : JSON.stringify(input), encoding: 'utf8' });
-  const hook = (command: string, cwd: string = repo, tool_name: string = 'Bash') => {
-    const r = gg({ hook_event_name: 'PreToolUse', tool_name, tool_input: { command }, cwd });
+  const hook = async (command: string, cwd: string = repo, tool_name: string = 'Bash') => {
+    const r = await ggRun({ hook_event_name: 'PreToolUse', tool_name, tool_input: { command }, cwd });
     assert.equal(r.status, 0);
     return r.stdout;
   };
@@ -34,20 +33,20 @@ test('git-guard: blocks checkout/switch away from main in main checkout, allows 
     assert.equal(o.hookSpecificOutput?.permissionDecision, 'deny');
     if (pat) assert.match(o.hookSpecificOutput?.permissionDecisionReason, pat);
   };
-  assert.equal(hook('git checkout feat', repo, 'Edit'), '');
-  isDeny(hook('git checkout feat', repo), /main checkout stays on main/);
-  assert.equal(hook('git checkout -- f.txt', repo), '');
-  assert.equal(hook('git switch main', repo), '');
-  isDeny(hook('git checkout -b x', repo), /main checkout stays on main/);
-  assert.equal(hook('git checkout other', wt), '');
-  assert.equal(hook('ls', repo), '');
-  const bad = gg('{bad json');
+  assert.equal(await hook('git checkout feat', repo, 'Edit'), '');
+  isDeny(await hook('git checkout feat', repo), /main checkout stays on main/);
+  assert.equal(await hook('git checkout -- f.txt', repo), '');
+  assert.equal(await hook('git switch main', repo), '');
+  isDeny(await hook('git checkout -b x', repo), /main checkout stays on main/);
+  assert.equal(await hook('git checkout other', wt), '');
+  assert.equal(await hook('ls', repo), '');
+  const bad = await ggRun('{bad json');
   assert.equal(bad.status, 0); assert.equal(bad.stdout, '');
-  assert.equal(hook('git push', repo), '');
-  assert.equal(hook('git push', wt), '');
+  assert.equal(await hook('git push', repo), '');
+  assert.equal(await hook('git push', wt), '');
   assert.ok(existsSync(STUB_LOG), 'gh calls recorded in stub log');
   assert.match(readFileSync(STUB_LOG, 'utf8'), /^gh pr list --head feat --state all --json number,state,baseRefName,mergedAt$/m);
-  isDeny(hook('echo hi && git switch feat', repo), /main checkout stays on main/);
+  isDeny(await hook('echo hi && git switch feat', repo), /main checkout stays on main/);
 });
 
 test('git-guard: main checkout left on another branch may switch back to main, every other switch or create stays denied', async () => {

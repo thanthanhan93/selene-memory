@@ -2,6 +2,7 @@
 import { mkdirSync, writeFileSync, chmodSync, symlinkSync, readFileSync, accessSync, statSync, constants } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { SCRIPT, snapshotTree, tmp as kitTmp, spawnBank } from '../../testkit.ts';
+import { runBank } from '../../testkit/cli.ts';
 
 export { SCRIPT };
 export const ROOT_DIR = join(dirname(SCRIPT), '..');
@@ -66,6 +67,7 @@ export const mkEnv = (home: string, extra: Record<string, string> = {}, path: st
 };
 
 export const run = (env: NodeJS.ProcessEnv, ...a: string[]) => spawnBank(a, { env });
+export const runAsync = (env: NodeJS.ProcessEnv, ...a: string[]) => runBank(a, { env });
 
 type ClaudeEnvOpts = {
   bank?: string;
