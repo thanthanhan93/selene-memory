@@ -13,7 +13,7 @@ This page covers what is worth keeping, finding a note, checking that the bank i
 | --- | --- | --- |
 | Search | Search words and the knowledge notes | A ranked list of notes, each with its path, summary, match strength and an excerpt |
 | Check | The whole bank, plus the framework prompts and guards it depends on | Errors, warnings, and the size of what each group's session loads |
-| Sync | Changed bank files and the configured remote | A commit, the changes pulled and pushed, and the name of any file held back |
+| Bank sync | Changed bank files and the configured remote | A commit, the changes pulled and pushed, and the name of any file held back |
 
 ## 3. Constraints
 
@@ -21,9 +21,9 @@ These hold in every situation.
 
 - A note or fact marked as no longer true never appears in search results once the index has been updated.
 - Note text is never sent to an embedding service on another machine.
-- A detected secret is never committed by sync, and its value is never printed.
-- Only one sync changes the bank at a time.
-- A failed sync never discards local changes.
+- A detected secret is never committed by bank sync, and its value is never printed.
+- Only one bank sync changes the bank at a time.
+- A failed bank sync never discards local changes.
 - Check never changes a file.
 
 ## 4. Behavior
@@ -71,8 +71,12 @@ Agents follow this table. Memory checks a note's form, not whether the fact belo
 
 ### Sync shares what is safe
 
+In this table, sync means bank sync.
+[Ticket sync](kanban.md#a-ticket-closes-only-when-its-work-is-finished) is a different check.
+
 | When | Then |
 | --- | --- |
+| A session ends, or someone asks for it | Sync runs. The exact moment [depends on the tool](setup.md#3-what-works-in-each-tool). |
 | Files changed | They are committed, remote changes are pulled in, and the result is pushed. |
 | A file contains a possible secret | That version is held back and named, and the working file stays as it is. Other files are shared. |
 | Sync cannot inspect what it would commit | It stops before it commits or pushes anything. |

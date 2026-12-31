@@ -41,7 +41,13 @@ It does not cover how the code stores temporary state, and the exact file templa
 | The folder is a worktree | It belongs to the same project as the main checkout. |
 | The folder is not in a repo | The session has no project. |
 
-Renaming a folder therefore keeps its tickets, knowledge and logs.
+When a repo that has a remote is renamed or moved on disk:
+
+| Part | What happens |
+| --- | --- |
+| Tickets, knowledge and logs | They stay with the project. |
+| Claims | They still hold, and their tickets can still close. |
+| Group | `group.json` lists the full path, so the path must be updated there. Until then the repo's sessions have no group guide. |
 
 ### How a folder finds its group
 
@@ -62,7 +68,7 @@ bank/
     howto/<topic>.md          rules for one topic
     inbox.jsonl               what the owner said, waiting for Learning
     cases.jsonl               rules the owner rejected
-  groups/learn/<day>.jsonl    proposals and decisions
+  groups/learn/<day>.jsonl    proposals and decisions; a reserved name, not a group
   knowledge/<project>/
     overview.md               what the project is and where to look
     decisions.md              what the owner decided about it
@@ -82,6 +88,8 @@ bank/
 | --- | --- | --- |
 | How to work, in every repo | `me.md` | Reply in Vietnamese |
 | How to work, in one group | The group's `guide.md` | Wait for approval before merging |
+| How to work, in one repo of a group | That repo's section in the group's `guide.md` | Run the smoke test before opening a pull request |
+| How one bot works | The bot's own lines in `SOUL.md`, or its own memory | Which tickets this bot runs |
 | How to work, for one topic in a group | A topic page in `howto/` | What to check before deleting a worktree |
 | What the owner decided about one repo | That project's `decisions.md` | Keep `autoApply` although it has no effect today |
 | What a repo is, and where to look | That project's `overview.md` | The repo's purpose, documents and related repos |
@@ -91,6 +99,8 @@ bank/
 | What one session did | Its session log | The pull request it opened, and what is still open |
 
 ## 4. Rules
+
+A repo's `AGENTS.md` wins over the group protocol and the group guide when they disagree.
 
 ### `me.md`
 
@@ -133,7 +143,7 @@ Memory shares them between machines and does not read them.
 - Every repo has an overview. A decision log exists only once the owner has settled something about the repo.
 - An overview points to where the answer is. It does not repeat the repo's documents.
 - The overview can also set the project's ticket key prefix. Without one, the prefix is the initials of the project name.
-- Only a session that talks to the owner writes `decisions.md`. A lead or worker quotes the owner in its report instead.
+- A session that a bot or coordinator started never writes `decisions.md`. It quotes the owner in its report, and whoever started it writes the decision.
 - A fact that is no longer true is marked with the date and reason, and its text stays. A decision that no longer applies is edited or removed after the owner confirms.
 
 The [repo protocol](../../../prompts/protocol/repo.md) and [knowledge protocol](../../../prompts/protocol/knowledge.md) hold the templates.

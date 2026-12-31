@@ -16,9 +16,13 @@ This page covers what a session receives, what it must look up itself, and what 
 | The group's guide | Yes | Yes | Yes |
 | The group's inbox lines, as "Said today" | Yes | No | No |
 | The group protocol: how to use the bank | Yes | No | No |
+| Its read limit | No | When it is a helper | Yes |
 
-A lead that Orca started begins as a worker.
+Setup also gives each tool the general instructions and the list of models, which the tool loads by itself.
+
+A lead whose task was already dispatched when its session started begins as a worker.
 When it takes its ticket, it also receives the group protocol, the two missing parts of `me.md` and the inbox lines.
+A lead whose terminal was opened before its task was handed over begins as a main session.
 Every lead then receives the model for each helper role.
 
 ### What a session looks up itself
@@ -49,9 +53,9 @@ These hold in every situation.
 | When | Then |
 | --- | --- |
 | The folder belongs to one group | The session receives that group's guide. |
-| The folder belongs to several groups, as a shared bot's home does | A main session or subagent receives the list of groups and their repos instead. It opens a group's guide before it answers about that group. |
+| The folder belongs to several groups, as a shared bot's home does | A main session or subagent receives the list of groups and their repos instead. It opens a group's guide before it answers about that group, and gets that group's inbox lines with it. |
 | The folder belongs to no group | The session receives `me.md`, and a main session also receives the group protocol. |
-| A worker is started outside the repo it works on | Its brief names the group, and the worker opens that guide itself. |
+| A worker is started outside the repo it works on, or in a folder that several groups share | Its brief names the group, and the worker opens that guide itself. |
 
 ### Context is given again when the session loses it
 

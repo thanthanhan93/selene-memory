@@ -9,6 +9,9 @@ Kanban covers the state of a ticket, the claim that ties it to a branch, its lin
 It does not assign workers or run reviews; [Orchestration](orchestration.md) covers those.
 The [Kanban protocol](../../../prompts/protocol/kanban.md) says which agent moves a ticket and when.
 
+Ticket sync is the check that looks up pull requests and moves or closes tickets.
+It is separate from [bank sync](knowledge.md#sync-shares-what-is-safe), which shares the bank's files between machines.
+
 ## 2. Ticket
 
 ### What a ticket holds
@@ -60,7 +63,7 @@ The [backlog protocol](../../../prompts/protocol/backlog.md) holds the file form
 | Running | An agent is working on it | An intent, an assignee, and no open ticket to wait on |
 | Review | The pull request is open, or a plan is ready, and it is being checked | An intent |
 | Blocked | An obstacle stops it from finishing | An intent and a comment naming the obstacle |
-| Done | Finished and kept in the finished backlog | Closed by sync or by hand, never by a plain state change |
+| Done | Finished and kept in the finished backlog | Closed by ticket sync or by hand, never by a plain state change |
 
 The usual path is Triage or Todo, then Ready, Running, Review and Done.
 Triage, Todo and Ready follow from the intent and what the ticket waits on.
@@ -77,7 +80,7 @@ These hold in every situation on one machine.
 - A refused change leaves the ticket as it was.
 - Two writers at the same time never lose each other's change.
 - Existing comments are never edited by a later change.
-- Sync never closes a ticket when it cannot confirm that the pull request merged.
+- Ticket sync never closes a ticket when it cannot confirm that the pull request merged.
 
 ## 4. Behavior
 
@@ -104,7 +107,7 @@ These hold in every situation on one machine.
 
 | When | Then |
 | --- | --- |
-| The ticket it waits on is done | The next sync moves it to Ready. |
+| The ticket it waits on is done | The next ticket sync moves it to Ready. |
 | The ticket it waits on is dropped | It stays in Todo until someone changes what it waits on. |
 | It waits on the owner or another condition | It stays in Todo until someone moves it. |
 | Its parent changes | Its state stays the same. |
@@ -113,12 +116,13 @@ These hold in every situation on one machine.
 
 | When | Then |
 | --- | --- |
-| Its pull request merged into the default branch after the claim, with no other pull request into the default branch open for the same branch, no open Todo and no open child | Sync closes it and records the merge once. |
-| The pull request merged, but a Todo is open | It stays open and shows the merged pull request and the number of open Todo lines. |
-| The pull request merged, but a child ticket is open | It stays open, and sync names the open children. |
+| A session starts in a project, or someone asks for it | Ticket sync checks that project's tickets. |
+| Its pull request merged into the default branch after the claim, with no other pull request into the default branch open for the same branch, no open Todo and no open child | The next ticket sync closes it and records the merge once. |
+| The pull request merged, but a Todo is open | It stays open and shows the merged pull request and the number of open Todo lines. Once they are done, the next ticket sync closes it. |
+| The pull request merged, but a child ticket is open | It stays open, and ticket sync names the open children. |
 | One pull request merged, but another into the default branch is open for the same branch | It stays open until that one is settled. |
 | The pull request merged before the claim, or into another branch | It stays open. |
-| The pull request cannot be checked | It stays open, and the list shows how old its last known state is. Sync continues with other tickets. |
+| The pull request cannot be checked | It stays open, and the list shows how old its last known state is. Ticket sync continues with other tickets. |
 | A fix closes without its cause recorded | It closes with a warning. |
 
 ### Closing by hand is the agent's responsibility
@@ -147,9 +151,9 @@ These hold in every situation on one machine.
 | A claim has no worktree or open pull request behind it, all children of a parent are done, or a recently closed ticket still has open Todo lines | The list names it under Cleanup. |
 | A ticket has not changed for a long time | The list shows how many days it has been idle. |
 
-### Two machines need a sync between them
+### Two machines need a bank sync between them
 
 | When | Then |
 | --- | --- |
-| Two machines add or claim tickets before they sync | Neither sees the other's change, so a key or a claim can be used twice. |
-| Their changes conflict at the next sync | [Sync](knowledge.md#sync-shares-what-is-safe) stops, and someone resolves it by hand. |
+| Two machines add or claim tickets before a bank sync | Neither sees the other's change, so a key or a claim can be used twice. |
+| Their changes conflict at the next bank sync | [Bank sync](knowledge.md#sync-shares-what-is-safe) stops, and someone resolves it by hand. |

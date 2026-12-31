@@ -9,6 +9,13 @@ Learning covers finding a lesson, proposing it, applying the owner's decision, a
 It does not decide for the owner, store facts about systems or repos, or fix the agent that made the mistake.
 The [plugin spec](../plugin/README.md) covers what the Học screen shows.
 
+### When it runs
+
+One bot runs Learning for every group once a day, at the time the owner set.
+After each run, that bot checks that every group finished and that each new proposal can be read, and keeps the run report in its own folder.
+This page calls that the scheduled check.
+The owner can also start a run for one group at any time.
+
 ## 2. Inputs
 
 Each run works for one group: a set of repos and bots that share rules.
@@ -54,7 +61,7 @@ A proposal is identified by its day and number.
 
 | State | Meaning | Can become |
 | --- | --- | --- |
-| Waiting | The owner has not decided, or the accepted text could not be written | Accepted or Rejected |
+| Waiting | The owner has not decided, or the accepted text could not be written. It never expires. | Accepted or Rejected |
 | Accepted | The text is in the rule files | Waiting or Rejected, and the text is removed again |
 | Rejected | No rule changed | Waiting or Accepted, and the rejection is removed |
 
@@ -151,7 +158,7 @@ These hold in every situation, including when a run fails.
 | When | Then |
 | --- | --- |
 | A proposal uses a message as evidence | The copy of that message is kept with the proposal. |
-| No proposal uses a message | Its copy is deleted after 30 days, which leaves time to check whether Learning missed a lesson. |
+| No proposal uses a message | Its copy is deleted after a [set time](setup.md#4-limits-the-owner-chose), which leaves time to check whether Learning missed a lesson. |
 | A copy is kept | It stays on this machine and is never shared through the bank's remote. |
 
 ### An interrupted run loses no input

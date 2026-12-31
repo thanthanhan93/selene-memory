@@ -32,9 +32,9 @@ Entries are only added, never changed.
 | Review | A reviewer gives a verdict |
 | Pull request opened | An agent opens a pull request |
 | Ticket change | A ticket is added, claimed, assigned, moved, closed or dropped |
-| Merge | Backlog sync closes a ticket because its pull request merged |
+| Merge | Ticket sync closes a ticket because its pull request merged |
 
-Ticket comments, Todo changes, releasing a claim, and a waiting ticket that sync moves to Ready are not recorded.
+Ticket comments, Todo changes, releasing a claim, and a waiting ticket that ticket sync moves to Ready are not recorded.
 An entry can also be added by hand. The limits on this page apply to entries recorded automatically.
 
 ## 3. Constraints
