@@ -16,7 +16,7 @@ When a lead's terminal fails to become ready, retry in an Orca terminal; never r
 1. Re-read the ticket with `bank backlog show <id>`.
    Start only when it holds `Intent:`, Todo lines with their checks, settled decisions, scope and limits, and has no open `waits-on:`.
    What the lead must know goes into the ticket, never only into a message.
-2. Settle the preset so `<icon>` is known (`✨` cheap, `🧠` claude-only, `🏢` company).
+2. Settle the preset so `<icon>` is known.
    Take the CLI from `~/.config/luna-bank/framework/prompts/protocol/dispatch.md` `Presets` and the model from `~/.config/luna-bank/framework/prompts/pstack/models.md`.
 3. In the ticket's repo, run `bank backlog start <id> --assignee <cli>-lead`; it prints the worktree path.
 4. On `agy` running Claude models: check quota first:
