@@ -15,7 +15,7 @@ It does not cover how the code stores temporary state, and the exact file templa
 | --- | --- | --- |
 | Owner | The person whose preferences and decisions Memory keeps | There is one owner per bank |
 | Bank | The folder that holds everything Memory keeps, as a Git repo | One bank per installation |
-| Project | One repo, as the bank sees it | The folder name of the main checkout; every worktree of the repo shares it |
+| Project | One repo, as the bank sees it | A fixed name in the bank, tied to the repo's remote address |
 | Group | Repos and bots that share working rules | Its folder name |
 | Bot | A lasting assistant that looks after a set of repos | Its home folder |
 | Session | One run of an agent in Claude Code, OpenCode or agy | The tool's session id |
@@ -30,6 +30,18 @@ It does not cover how the code stores temporary state, and the exact file templa
 - A project can exist without a group. It still has knowledge, tickets and logs, but no shared guide.
 - A ticket belongs to one project. It can have one parent ticket and can wait on one other ticket or condition.
 - A session works in one folder, and that folder decides its project and group.
+
+### How a folder finds its project
+
+| When | Then |
+| --- | --- |
+| The repo has a remote, and a project has that address | The session belongs to that project, whatever the folder is called. |
+| The repo has a remote that no project has yet | A new project gets the folder's name and keeps the address. If another repo already has that name, the bank check reports an error and the two are not mixed. |
+| The repo has no remote | The folder name of the main checkout is the project's name. |
+| The folder is a worktree | It belongs to the same project as the main checkout. |
+| The folder is not in a repo | The session has no project. |
+
+Renaming a folder therefore keeps its tickets, knowledge and logs.
 
 ### How a folder finds its group
 
@@ -159,4 +171,4 @@ These hold in every situation.
 - A topic page that no guide names is an error.
 - A group with a missing or invalid `group.json` is an error, and no session is matched to it.
 - Everything under `.cache/` is local, and no rule, fact or ticket exists only there.
-- Two repos with the same folder name count as one project. Memory does not detect this.
+- Two repos with different remote addresses never share a project.
