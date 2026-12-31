@@ -32,6 +32,7 @@ This table is the only place in the Memory spec that lists differences between t
 | Context at the start of a session | Yes | Yes | Yes |
 | Context again after compaction | Yes | Yes | Not confirmed |
 | A guard blocks a prompt or a tool | Yes | Yes | Yes |
+| A helper dispatched into its own session is told its read limit at the start | Yes | Yes | No |
 | The Git guard's reminder before a command runs is shown | Yes | No | No |
 | A guard's message after a tool runs is shown | Yes | Yes | No |
 | A guard blocks compaction | Yes | No | No |

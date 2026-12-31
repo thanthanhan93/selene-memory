@@ -49,6 +49,8 @@ When a repo that has a remote is renamed or moved on disk:
 | Claims | They still hold, and their tickets can still close. |
 | Group | `group.json` lists the full path, so the path must be updated there. Until then the repo's sessions have no group guide. |
 
+A repo without a remote starts a new project under its new folder name.
+
 ### How a folder finds its group
 
 | When | Then |

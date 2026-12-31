@@ -18,7 +18,7 @@ This page covers what a session receives, what it must look up itself, and what 
 | The group protocol: how to use the bank | Yes | No | No |
 | Its read limit | No | When it is a helper | Yes |
 
-Setup also gives each tool the general instructions and the list of models, which the tool loads by itself.
+Setup also gives Claude and agy the general instructions, and each tool the list of models. The tool loads them by itself.
 
 A lead whose task was already dispatched when its session started begins as a worker.
 When it takes its ticket, it also receives the group protocol, the two missing parts of `me.md` and the inbox lines.
