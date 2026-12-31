@@ -2,7 +2,8 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdirSync, writeFileSync, rmSync, readFileSync, symlinkSync, chmodSync } from 'node:fs';
 import { join } from 'node:path';
-import { tmp, mkput, spawnBank } from '../../testkit.ts';
+import { tmp, mkput } from '../../testkit.ts';
+import { runBank } from '../../testkit/cli.ts';
 import { spawnProc } from '../../testkit/proc.ts';
 import { DatabaseSync } from 'node:sqlite';
 import { search, searchFull, indexAll, formatPlain, ftsQuery, VI_ONLY, hasTerms, rrf, chunkNote } from './search.ts';
@@ -20,7 +21,8 @@ const mk = () => {
   return b;
 };
 const stub = () => { const f = async (ts: string[]) => { f.n += ts.length; return ts.map(t => [/pool/i.test(t) ? 1 : 0, /backoff/i.test(t) ? 1 : 0, 0.1]); }; f.n = 0; return f; };
-const cli = (b: string, args: string[], env: Record<string, string>= {}) => spawnBank(['search', ...args], { env: { ...process.env, MEMORY_BANK: b, ...env } });
+const TEST_HOME = tmp('search-home-');
+const cli = (b: string, args: string[], env: Record<string, string>= {}) => runBank(['search', ...args], { env: { ...process.env, HOME: TEST_HOME, MEMORY_BANK: b, ...env } });
 
 test('fts-only: ranks, summary returned, source: field searchable, diacritics folded', async () => {
   const b = mk();
@@ -81,14 +83,14 @@ test('fallback: embed throws -> fts results, warning, no throw', async () => {
   rmSync(b, { recursive: true });
 });
 
-test('cli: dead ollama -> exit 0, stderr warning, results on stdout; --json; --k; --fts-only', () => {
+test('cli: dead ollama -> exit 0, stderr warning, results on stdout; --json; --k; --fts-only', async () => {
   const b = mk();
   const env = { OLLAMA_HOST: 'http://127.0.0.1:1' };
-  const r = cli(b, ['backoff', 'jitter'], env);
+  const r = await cli(b, ['backoff', 'jitter'], env);
   assert.equal(r.status, 0); assert.match(r.stderr, /keyword only/); assert.match(r.stdout, /^# mode: fts-only \(embeddings unavailable: /); assert.match(r.stdout, /\nknowledge\/p\/retry\.md\tfts\t/);
-  assert.equal(JSON.parse(cli(b, ['pool', '--json', '--k', '1'], env).stdout).results.length, 1);
-  assert.equal(cli(b, ['pool', '--fts-only']).stderr, '');
-  assert.equal(cli(b, ['"', '(']).status, 2);
+  assert.equal(JSON.parse((await cli(b, ['pool', '--json', '--k', '1'], env)).stdout).results.length, 1);
+  assert.equal((await cli(b, ['pool', '--fts-only'])).stderr, '');
+  assert.equal((await cli(b, ['"', '('])).status, 2);
   rmSync(b, { recursive: true });
 });
 
@@ -178,9 +180,9 @@ test('degraded mode on stdout: mode fts or partial index prints # mode: ...', as
   rmSync(b, { recursive: true });
 });
 
-test('cli: unreachable ollama prints exact fts-only fallback line', () => {
+test('cli: unreachable ollama prints exact fts-only fallback line', async () => {
   const b = tmp(); put(b, 'knowledge/p/a.md', note('A', 's', 'alpha'));
-  const r = cli(b, ['alpha'], { OLLAMA_HOST: '127.0.0.1:1' });
+  const r = await cli(b, ['alpha'], { OLLAMA_HOST: '127.0.0.1:1' });
   assert.match(r.stdout.split('\n')[0], /^# mode: fts-only \(embeddings unavailable: .+\)$/);
   rmSync(b, { recursive: true });
 });
@@ -244,24 +246,24 @@ test('plain columns: fts, sem, fts+sem strength shape; cos for fts hits when vec
   rmSync(b, { recursive: true });
 });
 
-test('cli: no matches prints "# no matches"; operator-only query prints usage on stderr, exit 2', () => {
+test('cli: no matches prints "# no matches"; operator-only query prints usage on stderr, exit 2', async () => {
   const b = mk();
-  const r = cli(b, ['zzzznomatch', '--fts-only']);
+  const r = await cli(b, ['zzzznomatch', '--fts-only']);
   assert.equal(r.status, 0); assert.equal(r.stdout.trim(), '# no matches');
-  const u = cli(b, ['AND', 'OR', 'NOT']);
+  const u = await cli(b, ['AND', 'OR', 'NOT']);
   assert.equal(u.status, 2); assert.match(u.stderr, /usage/); assert.equal(u.stdout, '');
   assert.ok(!hasTerms('AND OR NOT')); assert.ok(hasTerms('AND git'));
   rmSync(b, { recursive: true });
 });
 
-test('--k: non-integer or < 1 uses 5 with a stderr warning', () => {
+test('--k: non-integer or < 1 uses 5 with a stderr warning', async () => {
   const b = tmp();
   for (let i = 0; i < 8; i++) put(b, `knowledge/p/n${i}.md`, note(`N${i}`, 's', 'common'));
   for (const v of ['abc', '0', '-2', '2.5']) {
-    const r = cli(b, ['common', '--fts-only', '--json', '--k', v]);
+    const r = await cli(b, ['common', '--fts-only', '--json', '--k', v]);
     assert.equal(JSON.parse(r.stdout).results.length, 5, v); assert.match(r.stderr, /--k needs an integer/, v);
   }
-  const ok = cli(b, ['common', '--fts-only', '--json', '--k', '2']); assert.equal(JSON.parse(ok.stdout).results.length, 2); assert.equal(ok.stderr, '');
+  const ok = await cli(b, ['common', '--fts-only', '--json', '--k', '2']); assert.equal(JSON.parse(ok.stdout).results.length, 2); assert.equal(ok.stderr, '');
   rmSync(b, { recursive: true });
 });
 
@@ -367,10 +369,10 @@ test('indexAll: BANK_EMBED_INDEX_TIMEOUT_MS is the embed timeout', async () => {
   } finally { rmSync(b, { recursive: true }); }
 });
 
-test('cli: no usable terms (empty, punctuation, operators only) prints usage on stderr and exits 2', () => {
+test('cli: no usable terms (empty, punctuation, operators only) prints usage on stderr and exits 2', async () => {
   const b = mk();
   for (const args of [[], ['...'], ['AND', 'OR', 'NOT']]) {
-    const r = cli(b, args);
+    const r = await cli(b, args);
     assert.equal(r.status, 2, JSON.stringify(args));
     assert.equal(r.stdout, '', JSON.stringify(args));
     assert.match(r.stderr, /^usage: bank search /, JSON.stringify(args));
@@ -379,10 +381,10 @@ test('cli: no usable terms (empty, punctuation, operators only) prints usage on 
   rmSync(b, { recursive: true });
 });
 
-test('cli: unknown -- flags exit 2 with an error naming the command help', () => {
+test('cli: unknown -- flags exit 2 with an error naming the command help', async () => {
   const b = mk();
   for (const args of [['topic', '--bogus'], ['--bogus'], ['topic', '--k', '3', '--bogus']]) {
-    const r = cli(b, args);
+    const r = await cli(b, args);
     assert.equal(r.status, 2, JSON.stringify(args));
     assert.equal(r.stdout, '', JSON.stringify(args));
     assert.match(r.stderr, /^bank: search: unknown flag --bogus; run "bank search --help"\n$/, JSON.stringify(args));
@@ -485,7 +487,7 @@ test('symlinks: loop symlink bank yields each note once', async () => {
   const res = await search(b, 'real', { mode: 'fts' });
   assert.equal(res.length, 1);
   assert.equal(res[0].path, 'knowledge/p/real.md');
-  const r = cli(b, ['real', '--fts-only']);
+  const r = await cli(b, ['real', '--fts-only']);
   assert.equal(r.status, 0);
   assert.equal(r.stdout.trim().split('\n').filter(l => l.startsWith('knowledge/')).length, 1);
   rmSync(b, { recursive: true });

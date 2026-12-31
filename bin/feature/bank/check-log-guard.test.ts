@@ -3,15 +3,16 @@ import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { tmp, put, putGuard, spawnBank } from '../../testkit.ts';
+import { tmp, put, putGuard } from '../../testkit.ts';
+import { runBank } from '../../testkit/cli.ts';
 import { checkData } from './check.ts';
 
 const ROOT = fileURLToPath(new URL('../../../', import.meta.url));
 const CHECK_URL = pathToFileURL(join(ROOT, 'bin', 'feature', 'bank', 'check.ts')).href;
 
-const checkRun = (bank: string, env: Record<string, string> = {}) => spawnBank(['check'], {
+const checkRun = (bank: string, env: Record<string, string> = {}) => runBank(['check'], {
   cwd: ROOT,
-  env: { ...process.env, MEMORY_BANK: bank, ...env },
+  env: { ...process.env, HOME: tmp('chk-home-'), MEMORY_BANK: bank, ...env },
 });
 
 function checkFixtures(root: string) {
@@ -59,21 +60,21 @@ const repoRoot = () => {
   return root;
 };
 
-test('check: a bad log heading order or markdown heading warns under Log format and exits 0; a well-formed log adds no warn', () => {
+test('check: a bad log heading order or markdown heading warns under Log format and exits 0; a well-formed log adds no warn', async () => {
   const bank = tmp('chk-log-');
   const log = 'work/p/log/2026-01-01-0100-a.md';
   put(bank, log, 'Open:\n- none\n\nDone:\n- x\n');
-  let r = checkRun(bank);
+  let r = await checkRun(bank);
   assert.equal(r.status, 0, r.stdout + r.stderr);
   assert.match(r.stdout, /\[Log format\] 1/);
   assert.match(r.stdout, /warn: work\/p\/log\/2026-01-01-0100-a\.md headings: need Done:, Open:/);
   put(bank, log, '## Done:\n- x\n\nOpen:\n- none\n');
-  r = checkRun(bank);
+  r = await checkRun(bank);
   assert.equal(r.status, 0, r.stdout + r.stderr);
   assert.match(r.stdout, /\[Log format\] 1/);
   assert.match(r.stdout, /warn: work\/p\/log\/2026-01-01-0100-a\.md markdown heading:/);
   put(bank, log, 'Done:\n- x\n\nOpen:\n- none\n');
-  r = checkRun(bank);
+  r = await checkRun(bank);
   assert.equal(r.status, 0, r.stdout + r.stderr);
   assert.doesNotMatch(r.stdout, /\[Log format\]/);
   assert.doesNotMatch(r.stdout, /warn: work\/p\/log\//);
@@ -135,8 +136,8 @@ test('checkWithFixtures: a well-formed guard with a fire and a pass fixture pass
   assert.match(r.stdout, /^bank check: ok\n/);
 });
 
-test('check: bank check on a clean temp bank with the real repo guards is ok and exits 0', () => {
-  const r = checkRun(tmp('chk-clean-guards-'));
+test('check: bank check on a clean temp bank with the real repo guards is ok and exits 0', async () => {
+  const r = await checkRun(tmp('chk-clean-guards-'));
   assert.equal(r.status, 0, r.stdout + r.stderr);
   assert.match(r.stdout, /^bank check: ok\n/);
   assert.doesNotMatch(r.stdout, /guards\//);

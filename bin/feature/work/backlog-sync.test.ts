@@ -3,7 +3,8 @@ import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { existsSync, readFileSync, realpathSync, writeFileSync, mkdirSync, chmodSync, rmSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
-import { mkrepo, put, tmp, SCRIPT, spawnBank } from '../../testkit.ts';
+import { mkrepo, put, tmp, SCRIPT } from '../../testkit.ts';
+import { runBank } from '../../testkit/cli.ts';
 import { today } from '../../infra/time.ts';
 const BASE = process.env.PATH || '/usr/bin:/bin';
 
@@ -102,7 +103,7 @@ test('sync: a landing PR merged after link time moves the item to done/ with the
   assert.equal('p/a' in cacheOf(s), false);
 });
 
-test('sync: a merged item with open Todo lines stays in the backlog with its claim, prints not moved, and stays visible in list without idle release', () => {
+test('sync: a merged item with open Todo lines stays in the backlog with its claim, prints not moved, and stays visible in list without idle release', async () => {
   const s = setup({ item: '# a\n\nTodo:\n- [ ] merge step\n- [ ] other\n- [x] done\n', cache: { 'p/a': { pr: 7, prState: 'OPEN', base: 'main', at: 'x', ghOk: true } } });
   const r = sync(s, { GH_PR: JSON.stringify([pr(7, 'MERGED', 'main', '2026-11-05T10:00:00Z')]) });
   assert.deepEqual(r.moved, []);
@@ -115,7 +116,7 @@ test('sync: a merged item with open Todo lines stays in the backlog with its cla
   assert.equal(e.prState, 'MERGED');
   assert.equal(e.openTodos, 2);
   assert.equal(e.ghOk, true);
-  const listed = spawnBank(['backlog', 'list', '--project', 'p'], { env: envOf(s), cwd: s.repo });
+  const listed = await runBank(['backlog', 'list', '--project', 'p'], { env: envOf(s), cwd: s.repo });
   assert.equal(listed.status, 0, listed.stderr);
   assert.match(listed.stdout, /PR 7 merged, 2 open todos/);
   assert.doesNotMatch(listed.stdout, /idle link: a /);
@@ -200,11 +201,11 @@ test('sync: gh failure with no prior entry writes a ghOk:false entry', () => {
   assert.ok(Math.abs(Date.now() - Date.parse(e.at)) < 120000, e.at);
 });
 
-test('sync: released item (no link) loses its stale OPEN cache entry and lists open', () => {
+test('sync: released item (no link) loses its stale OPEN cache entry and lists open', async () => {
   const s = setup({ link: false, cache: { 'p/a': { pr: 7, prState: 'OPEN', base: 'main', at: new Date().toISOString(), ghOk: true } } });
   sync(s);
   assert.equal('p/a' in cacheOf(s), false);
-  const r = spawnBank(['backlog', 'list', '--project', 'p'], { env: envOf(s), cwd: s.repo });
+  const r = await runBank(['backlog', 'list', '--project', 'p'], { env: envOf(s), cwd: s.repo });
   assert.match(r.stdout, /^- a$/m);
   assert.doesNotMatch(r.stdout, /in review/);
 });
@@ -426,10 +427,10 @@ test('sync: records the merge date in the local time zone in the Done line, ledg
   assert.equal(merges[0].detail, 'PR 7 merged 2026-11-06');
 });
 
-test('sync: gh failure marks the cache entry and backlog list shows the gh as of flag', () => {
+test('sync: gh failure marks the cache entry and backlog list shows the gh as of flag', async () => {
   const s = setup();
   sync(s, { GH_RC: '1' });
-  const r = spawnBank(['backlog', 'list', '--project', 'p'], { env: envOf(s), cwd: s.repo });
+  const r = await runBank(['backlog', 'list', '--project', 'p'], { env: envOf(s), cwd: s.repo });
   assert.equal(r.status, 0, r.stderr);
   assert.match(r.stdout, /^- a .*\[gh as of \d+[mhd]\]/m);
 });

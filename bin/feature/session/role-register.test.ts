@@ -1,7 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { join } from 'node:path';
-import { tmp, mkbank, mkrepo, run, spawnBank } from '../../testkit.ts';
+import { tmp, mkbank, mkrepo, run } from '../../testkit.ts';
+import { runBank } from '../../testkit/cli.ts';
 import { ROLES, readRoleEntry, roleMode } from '../../entity/role-map.ts';
 
 test('role-register: registers every valid role and overwrites existing handle', () => {
@@ -34,7 +35,7 @@ test('role-register: accepts --item without writing a duplicate dispatch ledger 
   assert.equal(readRoleEntry('term_impl_2', bank)?.item, 'my-item');
 });
 
-test('role-register: rejects bad arguments and missing bank with exit 2', () => {
+test('role-register: rejects bad arguments and missing bank with exit 2', async () => {
   const bank = mkbank(), repo = mkrepo('rr-bad');
   for (const args of [
     ['role-register'],
@@ -54,7 +55,7 @@ test('role-register: rejects bad arguments and missing bank with exit 2', () => 
     assert.match(r.stderr, /^usage: bank role-register --terminal <handle> --role </);
   }
   const missing = join(tmp(), 'nobank');
-  const nb = spawnBank(['role-register', '--terminal', 'term_1', '--role', 'lead'], { env: { ...process.env, MEMORY_BANK: missing }, cwd: repo });
+  const nb = await runBank(['role-register', '--terminal', 'term_1', '--role', 'lead'], { env: { ...process.env, HOME: tmp('rr-home-'), MEMORY_BANK: missing }, cwd: repo });
   assert.equal(nb.status, 2);
   assert.match(nb.stderr, /^bank: no bank at /);
 });

@@ -2,7 +2,8 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdirSync, writeFileSync, chmodSync } from 'node:fs';
 import { join } from 'node:path';
-import { tmp, put, mkrepo, mkbank, spawnBank } from '../../testkit.ts';
+import { tmp, put, mkrepo, mkbank } from '../../testkit.ts';
+import { runBank } from '../../testkit/cli.ts';
 import { workerStates, workerFlags } from './worker-state.ts';
 import { appendAction } from '../../entity/action-ledger.ts';
 import { linkText } from '../../entity/backlog.ts';
@@ -153,7 +154,7 @@ test('workerFlags omits lead stopped when another lead is live', () => {
   assert.deepEqual(workerFlags(summary, 'running'), []);
 });
 
-test('backlog list shows Orca worker flags from the orca binary on PATH', () => {
+test('backlog list shows Orca worker flags from the orca binary on PATH', async () => {
   const bank = mkbank();
   const repo = mkrepo('ws-proj', 'main');
   const bd = join(bank, 'work', 'ws-proj', 'backlog');
@@ -187,9 +188,9 @@ test('backlog list shows Orca worker flags from the orca binary on PATH', () => 
       projection: {},
     },
   });
-  const r = spawnBank(['backlog', 'list'], {
+  const r = await runBank(['backlog', 'list'], {
     cwd: repo,
-    env: { ...process.env, MEMORY_BANK: bank, PATH: `${bin}:${process.env.PATH}`, FAKE_LIST: listJson, FAKE_SHOW: showJson },
+    env: { ...process.env, HOME: tmp('ws-home-'), MEMORY_BANK: bank, PATH: `${bin}:${process.env.PATH}`, FAKE_LIST: listJson, FAKE_SHOW: showJson },
   });
   assert.equal(r.status, 0, r.stderr);
   assert.match(r.stdout, /^- item-1: .*\[feat\] \[running\] .*\[lead stopped\] \[no live worker\]/m);
