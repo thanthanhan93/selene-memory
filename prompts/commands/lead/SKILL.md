@@ -31,12 +31,20 @@ Orca's "no subagents" note is overridden: hiring in-session subagents is this ta
 
 3. **Check and review.**
    - Implementer done: run applicable tests and CI gates on that head, then read the full diff yourself.
-   - The ticket or the playbook requires an independent reviewer: review limit is at most two independent review rounds on a PR. Hire `reviewer` with resolved SHAs `<base-sha>..<head-sha>` (never refs).
-   - After round 1 findings: have `implementer` fix (commit on top, never amend), rerun tests and CI, and hire a second independent review covering the new head.
+   - Before each review round: `git fetch`; if `origin/<default-branch>` moved, merge it (never rebase) and rerun the tests.
+   - The ticket or the playbook requires an independent reviewer: hire `reviewer`, for at most two independent review rounds on a PR.
+   - Hiring `reviewer`: give resolved SHAs `<base-sha>..<head-sha>` (never refs); `<base-sha>` is the newest `origin/<default-branch>` commit the branch contains, so each round covers the whole PR.
+   - Round 1 returns `CHANGES`: have `implementer` fix (commit on top, never amend), then rerun tests and CI.
+   - After those fixes: hire a second independent review of the whole PR on the new head, with the round 1 findings at the end of the brief.
    - If round 2 still returns `CHANGES`: stop and report the open findings to the owner without a third fix.
+   - Any review returns `REJECT`: stop and report to the owner.
 
 4. **Open the PR.**
-   - Before PR: `git fetch`, merge `origin/<default-branch>` (never rebase), run full suite on final head.
+   - Before PR: `git fetch`, merge `origin/<default-branch>` if it moved (never rebase).
+   - On the final head, and again whenever the head changes: run the full suite and CI.
+   - Head changed after the reviewer's `APPROVE`: skip further review only when the change is a conflict-free merge of `origin/<default-branch>` that brings in no change to a file the PR touches.
+   - Any other change after `APPROVE`: hire `reviewer` once more on `<base-sha>..<head-sha>`, outside the two-round limit; the brief names `<approved-sha>` and any merge commit, and asks for a check of conflict resolutions, overlapping files and non-merge commits.
+   - That check returns `CHANGES`, or a later change needs review again: stop and report to the owner.
    - Reviewer findings still open: list them in the PR body.
    - PR: open ready (`~/.config/luna-bank/framework/prompts/pstack/bank.md`); own until merge-ready (CI green, no conflict, no open thread).
 
