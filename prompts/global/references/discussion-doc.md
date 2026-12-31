@@ -23,7 +23,7 @@ Goal: the owner follows the topic by reading one file that stays current, not by
 
 - Rewrite Hiện trạng and the body each round so the file reads as the current picture; history lives in Lịch sử vòng.
 - Pick each block's form for scanning: a table to compare, before/after side by side, a list for steps.
-- Content rules for options and questions: bank rule `present-decisions`.
+- For options and questions, follow `~/bank/me.md` `Presenting options & questions`.
 
 ## Chat reply
 
