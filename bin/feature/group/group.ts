@@ -30,7 +30,7 @@ function pickGroup(explicit: string): { error?: string; name: string } {
   return { error: 'bank: no group for this directory; pass --group <name>', name: '' };
 }
 
-export async function groupMain(args: string[] = []): Promise<number> {
+export async function groupMain(args: string[] = [], stdin?: string): Promise<number> {
   const [sub, ...rest] = args;
   if (sub === 'inbox' || sub === 'drop') {
     const parsed = parseGroupFlag(rest);
@@ -66,7 +66,7 @@ export async function groupMain(args: string[] = []): Promise<number> {
     return 0;
   }
   if (sub === 'learn') return await runLearn(rest);
-  if (sub === 'explain') return runExplain(rest);
+  if (sub === 'explain') return runExplain(rest, { stdin });
   if (sub === 'decide') return runDecide(rest);
   if (sub === 'proposals') return runProposals(rest);
   if (sub === 'report') return runReport(rest);

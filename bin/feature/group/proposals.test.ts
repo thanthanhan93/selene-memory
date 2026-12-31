@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmp, spawnBank } from '../../testkit.ts';
+import { runBank } from '../../testkit/cli.ts';
 import { recordProposalsWithRefs, readDayProposals } from '../../entity/learn-proposals.ts';
 import { today } from '../../infra/time.ts';
 
@@ -36,7 +37,7 @@ function setup() {
   return { dir, bank, env: { ...process.env, MEMORY_BANK: bank } };
 }
 
-test('CLI explain (file JSON array and stdin JSONL), decide, and proposals', () => {
+test('CLI explain (file JSON array and stdin JSONL), decide, and proposals', async () => {
   const { dir, bank, env } = setup();
   const explainFile = join(dir, 'explain.json');
   writeFileSync(explainFile, JSON.stringify([
@@ -61,10 +62,10 @@ test('CLI explain (file JSON array and stdin JSONL), decide, and proposals', () 
     reason: 'Easier to scan.',
     recommendation: 'accept',
   }) + '\n';
-  const rExplainStdin = spawnBank(['group', 'explain', '--day', DAY], { env, input: jsonl });
+  const rExplainStdin = await runBank(['group', 'explain', '--day', DAY], { env, input: jsonl, stdinIsTerminal: false });
   assert.equal(rExplainStdin.status, 0, rExplainStdin.stderr);
 
-  const rDecide = spawnBank([
+  const rDecide = await runBank([
     'group', 'decide',
     '--day', DAY,
     '--status', 'rejected',
@@ -79,26 +80,26 @@ test('CLI explain (file JSON array and stdin JSONL), decide, and proposals', () 
   assert.equal(stored[1].title, 'Concise replies');
   assert.deepEqual(stored[1].decision, { status: 'rejected', at: AT, reason: 'already covered' });
 
-  const rDays = spawnBank(['group', 'proposals', '--days', '--json'], { env });
+  const rDays = await runBank(['group', 'proposals', '--days', '--json'], { env });
   assert.equal(rDays.status, 0, rDays.stderr);
   assert.deepEqual(JSON.parse(rDays.stdout), [{ day: DAY, count: 2, waiting: 1 }]);
 
-  const rDay = spawnBank(['group', 'proposals', '--day', DAY, '--json'], { env });
+  const rDay = await runBank(['group', 'proposals', '--day', DAY, '--json'], { env });
   assert.equal(rDay.status, 0, rDay.stderr);
   assert.equal(JSON.parse(rDay.stdout).length, 2);
 
-  const rFile = spawnBank(['group', 'proposals', '--file', 'groups/alpha/guide.md', '--json'], { env });
+  const rFile = await runBank(['group', 'proposals', '--file', 'groups/alpha/guide.md', '--json'], { env });
   assert.equal(rFile.status, 0, rFile.stderr);
   const byFile = JSON.parse(rFile.stdout);
   assert.equal(byFile.length, 1);
   assert.equal(byFile[0].number, 1);
 
-  const rPlain = spawnBank(['group', 'proposals', '--days'], { env });
+  const rPlain = await runBank(['group', 'proposals', '--days'], { env });
   assert.equal(rPlain.status, 0, rPlain.stderr);
   assert.match(rPlain.stdout, new RegExp(`${DAY}\\t2 total\\t1 waiting`));
 });
 
-test('CLI error cases exit 2', () => {
+test('CLI error cases exit 2', async () => {
   const { dir, env } = setup();
   const badFile = join(dir, 'bad.json');
   writeFileSync(badFile, '{not json');
@@ -115,12 +116,12 @@ test('CLI error cases exit 2', () => {
     ['group', 'proposals', '--bogus'],
   ];
   for (const args of cases) {
-    const r = spawnBank(args, { env });
+    const r = await runBank(args, { env, input: '', stdinIsTerminal: false });
     assert.equal(r.status, 2, `${args.join(' ')}: expected 2, got ${r.status} (${r.stderr})`);
   }
 });
 
-test('CLI decide --numbers continues past failure, prints one result per number, and exits 2', () => {
+test('CLI decide --numbers continues past failure, prints one result per number, and exits 2', async () => {
   const { bank, env } = setup();
   const guide = join(bank, 'groups', 'alpha', 'guide.md');
   mkdirSync(join(bank, 'groups', 'alpha'), { recursive: true });
@@ -130,7 +131,7 @@ test('CLI decide --numbers continues past failure, prints one result per number,
     { group: 'alpha', op: 'edit', target: 'groups/alpha/guide.md', before: '- Missing line.', text: '- Won t apply.' },
   ], { bank, now: AT });
 
-  const r = spawnBank([
+  const r = await runBank([
     'group', 'decide',
     '--day', DAY,
     '--status', 'accepted',

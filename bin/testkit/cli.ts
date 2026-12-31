@@ -46,12 +46,22 @@ export async function runBank(args: string[], opts: RunBankOpts = {}): Promise<R
   const outChunks: string[] = [];
   const errChunks: string[] = [];
 
-  const makeCapture = (buf: string[]): typeof process.stdout.write => {
+  const isTestRunnerFrame = (chunk: string | Uint8Array): boolean =>
+    typeof chunk !== 'string' && chunk.length >= 2 && chunk[0] === 0xff && chunk[1] === 0x0f;
+
+  const makeCapture = (
+    buf: string[],
+    stream: NodeJS.WriteStream,
+    origWrite: typeof process.stdout.write,
+  ): typeof process.stdout.write => {
     return ((
       chunk: string | Uint8Array,
       encodingOrCb?: BufferEncoding | ((err?: Error | null) => void),
       cb?: (err?: Error | null) => void,
     ): boolean => {
+      if (isTestRunnerFrame(chunk)) {
+        return origWrite.call(stream, chunk, encodingOrCb as BufferEncoding, cb);
+      }
       const encoding = typeof encodingOrCb === 'string' ? encodingOrCb : undefined;
       const done = typeof encodingOrCb === 'function' ? encodingOrCb : cb;
       buf.push(typeof chunk === 'string' ? chunk : Buffer.from(chunk).toString(encoding ?? 'utf8'));
@@ -68,8 +78,8 @@ export async function runBank(args: string[], opts: RunBankOpts = {}): Promise<R
       }
     }
     if (opts.cwd !== undefined) process.chdir(opts.cwd);
-    process.stdout.write = makeCapture(outChunks);
-    process.stderr.write = makeCapture(errChunks);
+    process.stdout.write = makeCapture(outChunks, process.stdout, prevStdoutWrite);
+    process.stderr.write = makeCapture(errChunks, process.stderr, prevStderrWrite);
 
     const status = await runCli(args, {
       rawStdin: opts.input,

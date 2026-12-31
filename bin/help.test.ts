@@ -6,6 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { COMMANDS } from './registry.ts';
 import { formatCommandHelp } from './infra/help.ts';
 import { spawnBank, tmp, mkbank, mkrepo, snapshotTree } from './testkit.ts';
+import { runBank } from './testkit/cli.ts';
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
 const AGENT_HOOK_COMMANDS = ['context', 'group', 'guard', 'ledger', 'role-register', 'log-close', 'handoff', 'ledger-hook', 'context-check', 'git-guard', 'agent-isolation'];
@@ -36,12 +37,12 @@ const ACCEPTED_FLAGS: Record<string, string[]> = {
   'agent-isolation': [],
 };
 
-test('every command answers --help and -h with help on stdout, exit 0, without a bank', () => {
+test('every command answers --help and -h with help on stdout, exit 0, without a bank', async () => {
   for (const cmd of COMMANDS) {
     for (const flag of ['--help', '-h']) {
       const home = tmp('help-home-');
       const bank = join(tmp('help-nobank-'), 'bank');
-      const r = spawnBank([cmd.name, flag], { cwd: ROOT, env: envFor(home, bank) });
+      const r = await runBank([cmd.name, flag], { cwd: ROOT, env: envFor(home, bank) });
       assert.equal(r.status, 0, `${cmd.name} ${flag}: ${r.stderr}`);
       assert.equal(r.stderr, '', `${cmd.name} ${flag}`);
       assert.match(r.stdout, new RegExp(`^bank ${cmd.name} - `), `${cmd.name} ${flag}`);
@@ -62,7 +63,7 @@ test('every command answers --help and -h with help on stdout, exit 0, without a
   }
 });
 
-test('--help for setup, sync and uninstall leaves temp HOME and bank unchanged', () => {
+test('--help for setup, sync and uninstall leaves temp HOME and bank unchanged', async () => {
   for (const cmd of ['setup', 'sync', 'uninstall']) {
     for (const flag of ['--help', '-h']) {
       const home = tmp('help-home-');
@@ -71,7 +72,7 @@ test('--help for setup, sync and uninstall leaves temp HOME and bank unchanged',
       writeFileSync(join(home, '.local/bin/bank'), 'keep');
       writeFileSync(join(bank, 'sentinel.txt'), 'keep');
       const beforeHome = snapshotTree(home), beforeBank = snapshotTree(bank);
-      const r = spawnBank([cmd, flag], { cwd: ROOT, env: envFor(home, bank) });
+      const r = await runBank([cmd, flag], { cwd: ROOT, env: envFor(home, bank) });
       assert.equal(r.status, 0, `${cmd} ${flag}: ${r.stderr}`);
       assert.deepEqual(snapshotTree(home), beforeHome, `${cmd} ${flag} changed HOME`);
       assert.deepEqual(snapshotTree(bank), beforeBank, `${cmd} ${flag} changed bank`);
@@ -79,7 +80,7 @@ test('--help for setup, sync and uninstall leaves temp HOME and bank unchanged',
   }
 });
 
-test('hook help never reads or processes stdin', () => {
+test('hook help never reads or processes stdin', async () => {
   const home = tmp('help-home-');
   const bank = mkbank();
   const repo = mkrepo('help-hook-proj', 'main');
@@ -92,20 +93,20 @@ test('hook help never reads or processes stdin', () => {
     tool_name: 'Bash',
     tool_input: { command: `orca orchestration worker-start --agent claude --worktree path:${repo} --spec "x" --json` },
   };
-  const ledger = spawnBank(['ledger-hook', '--cli', 'claude', '--help'], { cwd: repo, env, input: JSON.stringify(ledgerEvent) });
+  const ledger = await runBank(['ledger-hook', '--cli', 'claude', '--help'], { cwd: repo, env, input: JSON.stringify(ledgerEvent), stdinIsTerminal: false });
   assert.equal(ledger.status, 0, ledger.stderr);
   assert.match(ledger.stdout, /^bank ledger-hook - /);
   assert.equal(ledger.stderr, '');
   const agentEvent = { hook_event_name: 'PreToolUse', tool_name: 'Agent', tool_input: { subagent_type: 'explore', isolation: 'worktree', prompt: 'x' } };
-  const isolation = spawnBank(['agent-isolation', '--help'], { cwd: repo, env, input: JSON.stringify(agentEvent) });
+  const isolation = await runBank(['agent-isolation', '--help'], { cwd: repo, env, input: JSON.stringify(agentEvent), stdinIsTerminal: false });
   assert.equal(isolation.status, 0, isolation.stderr);
   assert.match(isolation.stdout, /^bank agent-isolation - /);
   assert.equal(isolation.stderr, '');
-  const context = spawnBank(['context-check', '--help'], { cwd: repo, env, input: JSON.stringify({ tokens: 999999 }) });
+  const context = await runBank(['context-check', '--help'], { cwd: repo, env, input: JSON.stringify({ tokens: 999999 }), stdinIsTerminal: false });
   assert.equal(context.status, 0, context.stderr);
   assert.match(context.stdout, /^bank context-check - /);
   assert.equal(context.stderr, '');
-  const git = spawnBank(['git-guard', '--help'], { cwd: repo, env, input: JSON.stringify({ hook_event_name: 'PreToolUse', tool_name: 'Bash', tool_input: { command: 'git checkout -b x' } }) });
+  const git = await runBank(['git-guard', '--help'], { cwd: repo, env, input: JSON.stringify({ hook_event_name: 'PreToolUse', tool_name: 'Bash', tool_input: { command: 'git checkout -b x' } }), stdinIsTerminal: false });
   assert.equal(git.status, 0, git.stderr);
   assert.match(git.stdout, /^bank git-guard - /);
   assert.equal(git.stderr, '');
@@ -153,24 +154,24 @@ test('command help aligns subcommand descriptions and wraps a long usage', () =>
   }
 });
 
-test('help after a subcommand prints the command help', () => {
+test('help after a subcommand prints the command help', async () => {
   for (const args of [['backlog', 'show', '--help'], ['backlog', 'add', '-h'], ['guard', 'run', '--help'], ['guard', 'show', '-h'], ['group', 'learn', '--help'], ['ledger', 'add', '--help'], ['context', 'subagent', '--help']]) {
-    const r = spawnBank(args, { cwd: ROOT, env: missingBankEnv() });
+    const r = await runBank(args, { cwd: ROOT, env: missingBankEnv() });
     assert.equal(r.status, 0, `${args.join(' ')}: ${r.stderr}`);
     assert.match(r.stdout, new RegExp(`^bank ${args[0]} - `), args.join(' '));
     assert.equal(r.stderr, '', args.join(' '));
   }
 });
 
-test('quoted text containing --help reaches the command', () => {
+test('quoted text containing --help reaches the command', async () => {
   const bank = mkbank();
   const repo = mkrepo('help-text-proj', 'main');
   const env = envFor(tmp('help-home-'), bank);
-  const add = spawnBank(['backlog', 'add', 'Text item', '--kind', 'feat', '--id', 'text-item', '--intent', 'track text'], { cwd: repo, env });
+  const add = await runBank(['backlog', 'add', 'Text item', '--kind', 'feat', '--id', 'text-item', '--intent', 'track text'], { cwd: repo, env });
   assert.equal(add.status, 0, add.stderr);
-  const comment = spawnBank(['backlog', 'comment', 'text-item', 'fix --help'], { cwd: repo, env });
+  const comment = await runBank(['backlog', 'comment', 'text-item', 'fix --help'], { cwd: repo, env });
   assert.equal(comment.status, 0, comment.stderr);
-  const show = spawnBank(['backlog', 'show', 'text-item'], { cwd: repo, env });
+  const show = await runBank(['backlog', 'show', 'text-item'], { cwd: repo, env });
   assert.equal(show.status, 0, show.stderr);
   assert.match(show.stdout, /fix --help/);
 });
@@ -193,8 +194,8 @@ test('main help shows everyday commands first with aligned columns', () => {
   assert.ok(!lines.includes('Hooks'));
 });
 
-test('main help --all includes every command with aligned columns', () => {
-  const r = spawnBank(['--help', '--all'], { cwd: ROOT, env: missingBankEnv() });
+test('main help --all includes every command with aligned columns', async () => {
+  const r = await runBank(['--help', '--all'], { cwd: ROOT, env: missingBankEnv() });
   assert.equal(r.status, 0, r.stderr);
   assert.equal(r.stderr, '');
   assert.equal(r.stdout.split('\n')[0], 'bank - memory and kanban for agents');
@@ -243,7 +244,7 @@ test('unknown and missing commands print a short error naming bank --help and ex
   }
 });
 
-test('wrong arguments print a short error naming the command help and exit non-zero', () => {
+test('wrong arguments print a short error naming the command help and exit non-zero', async () => {
   const repo = mkrepo('help-err-proj', 'main');
   const cases = [
     { args: ['backlog', 'bogus'], code: 2 },
@@ -280,7 +281,7 @@ test('wrong arguments print a short error naming the command help and exit non-z
   ];
   for (const c of cases) {
     const bank = tmp('help-err-bank-');
-    const r = spawnBank(c.args, { cwd: repo, env: envFor(tmp('help-home-'), bank), input: '' });
+    const r = await runBank(c.args, { cwd: repo, env: envFor(tmp('help-home-'), bank), input: '', stdinIsTerminal: false });
     const name = c.args[0];
     assert.equal(r.status, c.code, `${c.args.join(' ')}: ${r.stderr}`);
     assert.equal(r.stdout, '', c.args.join(' '));
@@ -288,31 +289,31 @@ test('wrong arguments print a short error naming the command help and exit non-z
   }
 });
 
-test('state and duplicate errors from backlog name the command help and exit 2', () => {
+test('state and duplicate errors from backlog name the command help and exit 2', async () => {
   const bank = mkbank();
   const repo = mkrepo('help-state-proj', 'main');
   const env = envFor(tmp('help-home-'), bank);
-  const run = (...args: string[]) => spawnBank(['backlog', ...args], { cwd: repo, env });
-  assert.equal(run('add', 'State item', '--kind', 'feat', '--id', 'state-item', '--intent', 'state checks pass').status, 0);
-  assert.equal(run('todo', 'state-item', '--add', 'one step').status, 0);
+  const run = (...args: string[]) => runBank(['backlog', ...args], { cwd: repo, env });
+  assert.equal((await run('add', 'State item', '--kind', 'feat', '--id', 'state-item', '--intent', 'state checks pass')).status, 0);
+  assert.equal((await run('todo', 'state-item', '--add', 'one step')).status, 0);
   const cases = [
     ['status', 'state-item', 'blocked'],
     ['todo', 'state-item', '--done', '5'],
     ['add', 'State item', '--kind', 'feat', '--id', 'state-item', '--intent', 'duplicate id'],
   ];
   for (const args of cases) {
-    const r = run(...args);
+    const r = await run(...args);
     assert.equal(r.status, 2, args.join(' '));
     assert.equal(r.stdout, '', args.join(' '));
     assert.ok(r.stderr.includes('bank backlog --help'), `${args.join(' ')}: ${r.stderr}`);
   }
-  const noProject = spawnBank(['backlog', 'list'], { cwd: tmp(), env });
+  const noProject = await runBank(['backlog', 'list'], { cwd: tmp(), env });
   assert.equal(noProject.status, 2);
   assert.equal(noProject.stdout, '');
   assert.ok(noProject.stderr.includes('bank backlog --help'), noProject.stderr);
 });
 
-test('setup, uninstall and sync reject bad args without touching HOME or bank', () => {
+test('setup, uninstall and sync reject bad args without touching HOME or bank', async () => {
   for (const cmd of ['setup', 'uninstall', 'sync']) {
     const home = tmp('help-home-');
     const bank = mkbank();
@@ -320,7 +321,7 @@ test('setup, uninstall and sync reject bad args without touching HOME or bank', 
     writeFileSync(join(home, '.local/bin/bank'), 'keep');
     writeFileSync(join(bank, 'sentinel.txt'), 'keep');
     const beforeHome = snapshotTree(home), beforeBank = snapshotTree(bank);
-    const r = spawnBank([cmd, '--bogus'], { cwd: ROOT, env: envFor(home, bank) });
+    const r = await runBank([cmd, '--bogus'], { cwd: ROOT, env: envFor(home, bank) });
     assert.equal(r.status, 2, `${cmd}: ${r.stderr}`);
     assert.ok(r.stderr.includes(`bank ${cmd} --help`), `${cmd}: ${r.stderr}`);
     assert.deepEqual(snapshotTree(home), beforeHome, `${cmd} changed HOME`);
@@ -328,55 +329,55 @@ test('setup, uninstall and sync reject bad args without touching HOME or bank', 
   }
 });
 
-test('hook exit codes stay 0 and context usage errors stay exit 0', () => {
+test('hook exit codes stay 0 and context usage errors stay exit 0', async () => {
   const home = tmp('help-home-');
   const bank = mkbank();
   const repo = mkrepo('help-hook-exit-proj', 'main');
   const env = envFor(home, bank);
-  const silentZero = (args: string[], input?: string) => {
-    const r = spawnBank(args, { cwd: repo, env, input });
+  const silentZero = async (args: string[], input?: string) => {
+    const r = await runBank(args, { cwd: repo, env, input, stdinIsTerminal: false });
     assert.equal(r.status, 0, `${args.join(' ')}: ${r.stderr}`);
     assert.equal(r.stdout, '', args.join(' '));
     assert.equal(r.stderr, '', args.join(' '));
   };
-  silentZero(['guard', 'run', 'before-tool', '--cli', 'claude'], 'not json');
-  silentZero(['guard', 'run', 'before-tool', '--cli', 'claude'], '[]');
-  silentZero(['guard', 'run', 'before-tool'], '');
-  silentZero(['guard', 'run', 'bogus', '--cli', 'claude'], JSON.stringify({ hook_event_name: 'PreToolUse', session_id: 's', cwd: repo, tool_name: 'Bash', tool_input: { command: 'echo ok' } }));
+  await silentZero(['guard', 'run', 'before-tool', '--cli', 'claude'], 'not json');
+  await silentZero(['guard', 'run', 'before-tool', '--cli', 'claude'], '[]');
+  await silentZero(['guard', 'run', 'before-tool'], '');
+  await silentZero(['guard', 'run', 'bogus', '--cli', 'claude'], JSON.stringify({ hook_event_name: 'PreToolUse', session_id: 's', cwd: repo, tool_name: 'Bash', tool_input: { command: 'echo ok' } }));
   for (const args of [['ledger-hook', '--cli', 'claude'], ['git-guard'], ['agent-isolation'], ['context-check']]) {
-    silentZero(args, '');
-    silentZero(args, 'not json');
-    silentZero(args, '[]');
+    await silentZero(args, '');
+    await silentZero(args, 'not json');
+    await silentZero(args, '[]');
   }
-  const usage = spawnBank(['context', 'bogus'], { cwd: repo, env });
+  const usage = await runBank(['context', 'bogus'], { cwd: repo, env });
   assert.equal(usage.status, 0);
   assert.match(usage.stderr, /^usage: bank context </);
   assert.ok(usage.stderr.includes('bank context --help'));
-  const noBank = spawnBank(['context', 'rules'], { cwd: repo, env: envFor(home, join(tmp(), 'no-bank')) });
+  const noBank = await runBank(['context', 'rules'], { cwd: repo, env: envFor(home, join(tmp(), 'no-bank')) });
   assert.equal(noBank.status, 0);
   assert.match(noBank.stderr, /^bank: no bank at /);
-  const bgBacklog = spawnBank(['backlog', 'sync', '--bg'], { cwd: repo, env: envFor(home, join(tmp(), 'no-bank')) });
+  const bgBacklog = await runBank(['backlog', 'sync', '--bg'], { cwd: repo, env: envFor(home, join(tmp(), 'no-bank')) });
   assert.equal(bgBacklog.status, 0);
-  const bgSync = spawnBank(['sync', '--bg'], { cwd: repo, env: envFor(home, join(tmp(), 'no-bank')) });
+  const bgSync = await runBank(['sync', '--bg'], { cwd: repo, env: envFor(home, join(tmp(), 'no-bank')) });
   assert.equal(bgSync.status, 0);
 });
 
-test('context, search and log-close --help document their flags, positional args and output columns', () => {
-  const ctx = spawnBank(['context', '--help'], { cwd: ROOT, env: missingBankEnv() });
+test('context, search and log-close --help document their flags, positional args and output columns', async () => {
+  const ctx = await runBank(['context', '--help'], { cwd: ROOT, env: missingBankEnv() });
   assert.equal(ctx.status, 0, ctx.stderr);
   assert.ok(ctx.stdout.includes('--inbox'), ctx.stdout);
   assert.ok(ctx.stdout.includes('--part'), ctx.stdout);
   assert.ok(!ctx.stdout.includes('--group'), ctx.stdout);
   assert.ok(!ctx.stdout.includes('--global'), ctx.stdout);
 
-  const search = spawnBank(['search', '--help'], { cwd: ROOT, env: missingBankEnv() });
+  const search = await runBank(['search', '--help'], { cwd: ROOT, env: missingBankEnv() });
   assert.equal(search.status, 0, search.stderr);
   assert.ok(search.stdout.includes('<terms...>'), search.stdout);
   for (const col of ['path', 'via', 'cos=<n>|bm25=<n>', 'summary', '  > <snippet>']) {
     assert.ok(search.stdout.includes(col), `${col} missing from:\n${search.stdout}`);
   }
 
-  const logClose = spawnBank(['log-close', '--help'], { cwd: ROOT, env: missingBankEnv() });
+  const logClose = await runBank(['log-close', '--help'], { cwd: ROOT, env: missingBankEnv() });
   assert.equal(logClose.status, 0, logClose.stderr);
   assert.ok(logClose.stdout.includes('<file>'), logClose.stdout);
 });
