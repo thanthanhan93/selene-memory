@@ -60,7 +60,7 @@ Start here once `orca agent launch` has returned the terminal handle.
 
 1. Replace only a lead that is out of quota, stuck or out of context.
    If it can still work: have it commit and post `HANDOFF:` first.
-2. `agy` out of quota: Read `~/.config/luna-bank/framework/prompts/skills/utility/switch-agy-account/SKILL.md`, then switch to an account with quota left without asking, same preset.
+2. `agy` out of quota: load the `switch-agy-account` skill, then switch to an account with quota left without asking, same preset.
    Another preset needs the owner first.
 3. Confirm the old lead has stopped, start the new one in the same worktree, and comment the reason and the preset on the ticket.
 

@@ -19,7 +19,7 @@ Complete with no PR (stopped per `review-pr` with the branch pushed): do not set
 ## Verify the PR
 
 Every PR, small ones included, gets one check by an agent that did not write it before you ask the owner to approve it.
-Read `~/.config/luna-bank/framework/prompts/skills/utility/review-pr/SKILL.md`.
+Load the `review-pr` skill.
 
 - A lead's PR: run `git fetch`; if `origin/<default-branch>` moved, have the lead merge it and rerun the full suite and CI first.
 - A lead's PR: check the PR yourself, also when the lead hired a reviewer.

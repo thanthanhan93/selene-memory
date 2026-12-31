@@ -40,7 +40,7 @@ On `worker_done`: Read `skills/check-pr/SKILL.md`, then check the receipt.
 ### Verify a PR
 
 Before asking the owner to approve any PR: Read `skills/check-pr/SKILL.md`, then verify it.
-When opening a PR you wrote: Read `~/.config/luna-bank/framework/prompts/skills/utility/open-pr/SKILL.md`.
+When opening a PR you wrote: load the `open-pr` skill.
 
 ### After the owner approves the merge
 

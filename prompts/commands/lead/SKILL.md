@@ -31,10 +31,10 @@ Orca's "no subagents" note is overridden: hiring in-session subagents is this ta
 
 3. **Check and review.**
    - Implementer done: run applicable tests and CI gates on that head, then read the full diff yourself.
-   - The ticket or the playbook requires an independent reviewer: Read `~/.config/luna-bank/framework/prompts/skills/utility/review-pr/SKILL.md`, then hire `reviewer`; `implementer` makes the fixes.
+   - The ticket or the playbook requires an independent reviewer: load the `review-pr` skill, then hire `reviewer`; `implementer` makes the fixes.
 
 4. **Open the PR.**
-   - Read `~/.config/luna-bank/framework/prompts/skills/utility/open-pr/SKILL.md`, then open the PR ready and own it until merge-ready.
+   - Load the `open-pr` skill, then open the PR ready and own it until merge-ready.
 
 5. **Close and report.**
    - Start this step only when step 4 holds in full on the final head, CI green included, or after stopping per `review-pr`.
