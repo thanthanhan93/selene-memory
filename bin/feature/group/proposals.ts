@@ -1,6 +1,6 @@
 // Group proposals: handles the explain, decide and proposals subcommands.
 import { readFileSync } from 'node:fs';
-import { BANK } from '../../infra/roots.ts';
+import { bankDir } from '../../infra/roots.ts';
 import { usageError } from '../../infra/help.ts';
 import {
   PROPOSAL_STATUSES,
@@ -121,7 +121,7 @@ function parseProposalsArgs(args: string[]): { ok: true; mode: 'days' | 'day' | 
   return { ok: true, mode: (mode || 'days') as 'days' | 'day' | 'file', day, file, json };
 }
 
-export function runExplain(args: string[] = [], { bank = BANK, stdin }: { bank?: string; stdin?: string } = {}) {
+export function runExplain(args: string[] = [], { bank = bankDir(), stdin }: { bank?: string; stdin?: string } = {}) {
   const parsed = parseExplainArgs(args);
   if ('error' in parsed) { console.error(usageError('group', parsed.error)); return 2; }
   try {
@@ -136,7 +136,7 @@ export function runExplain(args: string[] = [], { bank = BANK, stdin }: { bank?:
   }
 }
 
-export function runDecide(args: string[] = [], { bank = BANK }: { bank?: string } = {}) {
+export function runDecide(args: string[] = [], { bank = bankDir() }: { bank?: string } = {}) {
   const parsed = parseDecideArgs(args);
   if ('error' in parsed) { console.error(usageError('group', parsed.error)); return 2; }
   try {
@@ -166,7 +166,7 @@ function formatProposalLine(p: Record<string, any>, includeDay: boolean): string
   return `${prefix}#${p.number} [${p.decision?.status ?? 'waiting'}] ${p.op} ${targetPart}${p.title || head.text || head.before || ''}`;
 }
 
-export function runProposals(args: string[] = [], { bank = BANK }: { bank?: string } = {}) {
+export function runProposals(args: string[] = [], { bank = bankDir() }: { bank?: string } = {}) {
   const parsed = parseProposalsArgs(args);
   if ('error' in parsed) { console.error(usageError('group', parsed.error)); return 2; }
   try {

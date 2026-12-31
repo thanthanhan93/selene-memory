@@ -1,6 +1,6 @@
 // Ledger command: queries ledger rows and appends one entry.
 import { existsSync } from 'node:fs';
-import { BANK, NO_BANK } from '../../infra/roots.ts';
+import { bankDir, noBankMsg } from '../../infra/roots.ts';
 import { project } from '../../infra/git.ts';
 import { prsByHead } from '../../infra/gh.ts';
 import { isProjectName } from '../../entity/project.ts';
@@ -27,7 +27,7 @@ function parseFlags(args: string[]): ParseResult {
   return { ok: true, flags: out };
 }
 
-function addSubcommand(args: string[], { bank = BANK, cwd = process.cwd(), env = process.env }: { bank?: string; cwd?: string; env?: NodeJS.ProcessEnv } = {}) {
+function addSubcommand(args: string[], { bank = bankDir(), cwd = process.cwd(), env = process.env }: { bank?: string; cwd?: string; env?: NodeJS.ProcessEnv } = {}) {
   const parsed = parseFlags(args);
   if (parsed.ok === false) { console.error(usageError('ledger', `bank: ledger add: ${parsed.error}`)); return 2; }
   const { action, item, detail, branch: br, cli, session, project: proj, actor, role } = parsed.flags;
@@ -87,8 +87,8 @@ export function formatLedgerLines(rows: Array<{ t?: string; cli?: string; sessio
   });
 }
 
-function readSubcommand(args: string[], { bank = BANK, cwd = process.cwd(), lookupPrs = prsByHead }: { bank?: string; cwd?: string; lookupPrs?: PrLookup } = {}) {
-  if (!existsSync(bank)) { console.error(NO_BANK); return 2; }
+function readSubcommand(args: string[], { bank = bankDir(), cwd = process.cwd(), lookupPrs = prsByHead }: { bank?: string; cwd?: string; lookupPrs?: PrLookup } = {}) {
+  if (!existsSync(bank)) { console.error(noBankMsg()); return 2; }
   const parsed = parseFlags(args);
   if (parsed.ok === false) { console.error(usageError('ledger', `bank: ledger: ${parsed.error}\n${USAGE}`)); return 2; }
   const { item = '', action = '', role = '', since = '', actor = '', session = '', project: rawProj = '' } = parsed.flags;

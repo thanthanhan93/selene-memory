@@ -3,8 +3,14 @@ import assert from 'node:assert/strict';
 import { existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
-import { SCRIPT, tmp, g, mkrepo } from '../../testkit.ts';
+import { tmp, g, mkrepo } from '../../testkit.ts';
+import { runBank } from '../../testkit/cli.ts';
 import { KINDS } from '../../entity/backlog.ts';
+
+const GG_BANK = tmp('gg-bank-');
+const ggEnv = (extra: NodeJS.ProcessEnv = {}): NodeJS.ProcessEnv => ({ ...process.env, MEMORY_BANK: GG_BANK, ...extra });
+const ggRun = (input: string | Record<string, unknown>, env?: NodeJS.ProcessEnv) =>
+  runBank(['git-guard'], { input: typeof input === 'string' ? input : JSON.stringify(input), env: env ?? ggEnv(), stdinIsTerminal: false });
 
 const STUB_BIN = tmp('gg-stub-');
 const STUB_LOG = join(STUB_BIN, 'stub.log');
@@ -12,13 +18,12 @@ writeFileSync(join(STUB_BIN, 'gh'), `#!/bin/sh\nprintf 'gh %s\\n' "$*" >> "${STU
 writeFileSync(join(STUB_BIN, 'orca'), `#!/bin/sh\nprintf 'orca %s\\n' "$*" >> "${STUB_LOG}"\nexit 1\n`, { mode: 0o755 });
 process.env.PATH = `${STUB_BIN}:${process.env.PATH}`;
 
-test('git-guard: blocks checkout/switch away from main in main checkout, allows in worktrees, file restore, self-switch; allows push on main and in worktree through the gh stub', () => {
+test('git-guard: blocks checkout/switch away from main in main checkout, allows in worktrees, file restore, self-switch; allows push on main and in worktree through the gh stub', async () => {
   const repo = mkrepo('r', 'main');
   const wt = join(tmp(), 'wt');
   g(repo, 'worktree', 'add', '-q', wt, '-b', 'feat');
-  const gg = (input: string | Record<string, unknown>) => spawnSync('node', [SCRIPT, 'git-guard'], { input: typeof input === 'string' ? input : JSON.stringify(input), encoding: 'utf8' });
-  const hook = (command: string, cwd: string = repo, tool_name: string = 'Bash') => {
-    const r = gg({ hook_event_name: 'PreToolUse', tool_name, tool_input: { command }, cwd });
+  const hook = async (command: string, cwd: string = repo, tool_name: string = 'Bash') => {
+    const r = await ggRun({ hook_event_name: 'PreToolUse', tool_name, tool_input: { command }, cwd });
     assert.equal(r.status, 0);
     return r.stdout;
   };
@@ -28,26 +33,26 @@ test('git-guard: blocks checkout/switch away from main in main checkout, allows 
     assert.equal(o.hookSpecificOutput?.permissionDecision, 'deny');
     if (pat) assert.match(o.hookSpecificOutput?.permissionDecisionReason, pat);
   };
-  assert.equal(hook('git checkout feat', repo, 'Edit'), '');
-  isDeny(hook('git checkout feat', repo), /main checkout stays on main/);
-  assert.equal(hook('git checkout -- f.txt', repo), '');
-  assert.equal(hook('git switch main', repo), '');
-  isDeny(hook('git checkout -b x', repo), /main checkout stays on main/);
-  assert.equal(hook('git checkout other', wt), '');
-  assert.equal(hook('ls', repo), '');
-  const bad = gg('{bad json');
+  assert.equal(await hook('git checkout feat', repo, 'Edit'), '');
+  isDeny(await hook('git checkout feat', repo), /main checkout stays on main/);
+  assert.equal(await hook('git checkout -- f.txt', repo), '');
+  assert.equal(await hook('git switch main', repo), '');
+  isDeny(await hook('git checkout -b x', repo), /main checkout stays on main/);
+  assert.equal(await hook('git checkout other', wt), '');
+  assert.equal(await hook('ls', repo), '');
+  const bad = await ggRun('{bad json');
   assert.equal(bad.status, 0); assert.equal(bad.stdout, '');
-  assert.equal(hook('git push', repo), '');
-  assert.equal(hook('git push', wt), '');
+  assert.equal(await hook('git push', repo), '');
+  assert.equal(await hook('git push', wt), '');
   assert.ok(existsSync(STUB_LOG), 'gh calls recorded in stub log');
   assert.match(readFileSync(STUB_LOG, 'utf8'), /^gh pr list --head feat --state all --json number,state,baseRefName,mergedAt$/m);
-  isDeny(hook('echo hi && git switch feat', repo), /main checkout stays on main/);
+  isDeny(await hook('echo hi && git switch feat', repo), /main checkout stays on main/);
 });
 
-test('git-guard: main checkout left on another branch may switch back to main, every other switch or create stays denied', () => {
+test('git-guard: main checkout left on another branch may switch back to main, every other switch or create stays denied', async () => {
   const repo = mkrepo('r-left', 'main');
-  const hook = (command: string) => {
-    const r = spawnSync('node', [SCRIPT, 'git-guard'], { input: JSON.stringify({ hook_event_name: 'PreToolUse', tool_name: 'Bash', tool_input: { command }, cwd: repo }), encoding: 'utf8' });
+  const hook = async (command: string) => {
+    const r = await ggRun({ hook_event_name: 'PreToolUse', tool_name: 'Bash', tool_input: { command }, cwd: repo });
     assert.equal(r.status, 0);
     return r.stdout;
   };
@@ -56,20 +61,20 @@ test('git-guard: main checkout left on another branch may switch back to main, e
     assert.equal(o.hookSpecificOutput?.permissionDecision, 'deny');
     assert.match(o.hookSpecificOutput?.permissionDecisionReason, pat);
   };
-  isDeny(hook('git checkout feat'), /main checkout stays on main/);
+  isDeny(await hook('git checkout feat'), /main checkout stays on main/);
   g(repo, 'checkout', '-q', '-b', 'left');
-  assert.equal(hook('git checkout main'), '');
-  assert.equal(hook('git switch main'), '');
-  isDeny(hook('git checkout other'), /switch back to main/);
-  isDeny(hook('git switch other'), /switch back to main/);
-  isDeny(hook('git checkout -b x'), /switch back to main/);
-  isDeny(hook('git switch -c main'), /switch back to main/);
-  isDeny(hook('git checkout -B main'), /switch back to main/);
-  isDeny(hook('git switch --force-create main'), /switch back to main/);
-  isDeny(hook('git switch --create y'), /switch back to main/);
+  assert.equal(await hook('git checkout main'), '');
+  assert.equal(await hook('git switch main'), '');
+  isDeny(await hook('git checkout other'), /switch back to main/);
+  isDeny(await hook('git switch other'), /switch back to main/);
+  isDeny(await hook('git checkout -b x'), /switch back to main/);
+  isDeny(await hook('git switch -c main'), /switch back to main/);
+  isDeny(await hook('git checkout -B main'), /switch back to main/);
+  isDeny(await hook('git switch --force-create main'), /switch back to main/);
+  isDeny(await hook('git switch --create y'), /switch back to main/);
 });
 
-test('git-guard: push is denied only when gh lists a MERGED PR and no OPEN one; gh failure allows', () => {
+test('git-guard: push is denied only when gh lists a MERGED PR and no OPEN one; gh failure allows', async () => {
   const repo = mkrepo('r-merged', 'main');
   const wt = join(tmp(), 'wt');
   g(repo, 'worktree', 'add', '-q', wt, '-b', 'feat');
@@ -80,80 +85,79 @@ test('git-guard: push is denied only when gh lists a MERGED PR and no OPEN one; 
   const shim = tmp('ghshim-'), argsLog = join(shim, 'args.log');
   writeFileSync(join(shim, 'gh'), `#!/bin/sh\necho "$@" >> "${argsLog}"\nprintf '%s' "$GH_JSON"\n`, { mode: 0o755 });
   const pr = (...states: string[]) => JSON.stringify(states.map((state, i) => ({ number: i + 1, state, baseRefName: 'main', mergedAt: state === 'MERGED' ? '2026-11-01T00:00:00Z' : null })));
-  const push = (json: string, cwd: string, command: string = 'git push', env: Record<string, string> = {}) => {
-    const r = spawnSync(process.execPath, [SCRIPT, 'git-guard'], {
-      input: JSON.stringify({ hook_event_name: 'PreToolUse', tool_name: 'Bash', tool_input: { command }, cwd }),
-      env: { ...process.env, PATH: `${shim}:${process.env.PATH}`, GH_JSON: json, ...env },
-      encoding: 'utf8'
-    });
+  const push = async (json: string, cwd: string, command: string = 'git push', env: Record<string, string> = {}) => {
+    const r = await ggRun(
+      { hook_event_name: 'PreToolUse', tool_name: 'Bash', tool_input: { command }, cwd },
+      ggEnv({ PATH: `${shim}:${process.env.PATH}`, GH_JSON: json, ...env }),
+    );
     assert.equal(r.status, 0);
     return r.stdout;
   };
-  const out = push(pr('MERGED'), wt);
+  const out = await push(pr('MERGED'), wt);
   assert.match(readFileSync(argsLog, 'utf8'), /^pr list --head feat --state all --json number,state,baseRefName,mergedAt$/m);
   const o = JSON.parse(out);
   assert.equal(o.hookSpecificOutput.hookEventName, 'PreToolUse');
   assert.equal(o.hookSpecificOutput.permissionDecision, 'deny');
   assert.match(o.hookSpecificOutput.permissionDecisionReason, /PR for feat is merged/);
-  assert.equal(push(pr('OPEN'), wt), '');
-  assert.equal(push(pr('MERGED', 'OPEN'), wt), '', 'a newer open PR on the same head allows');
-  assert.notEqual(push(pr('MERGED', 'CLOSED'), wt), '', 'merged plus closed, no open: denies (changed from allow)');
-  assert.equal(push('not json', wt), '', 'gh failure allows');
-  assert.equal(push(pr('MERGED'), repo), '', 'main branch is never gh-checked');
+  assert.equal(await push(pr('OPEN'), wt), '');
+  assert.equal(await push(pr('MERGED', 'OPEN'), wt), '', 'a newer open PR on the same head allows');
+  assert.notEqual(await push(pr('MERGED', 'CLOSED'), wt), '', 'merged plus closed, no open: denies (changed from allow)');
+  assert.equal(await push('not json', wt), '', 'gh failure allows');
+  assert.equal(await push(pr('MERGED'), repo), '', 'main branch is never gh-checked');
   const gitPath = (process.env.PATH ?? '').split(':').map(d => join(d, 'git')).find(p => existsSync(p)) || '';
   assert.ok(gitPath, 'git resolved on the test PATH');
   const isolated = tmp('gg-path-');
   symlinkSync(gitPath, join(isolated, 'git'));
-  assert.equal(push(pr('MERGED'), wt, 'git push', { PATH: isolated }), '', 'gh missing from PATH allows');
+  assert.equal(await push(pr('MERGED'), wt, 'git push', { PATH: isolated }), '', 'gh missing from PATH allows');
   rmSync(argsLog, { force: true });
-  assert.equal(push(pr('MERGED'), dash), '', 'branch starting with - allows');
+  assert.equal(await push(pr('MERGED'), dash), '', 'branch starting with - allows');
   assert.equal(existsSync(argsLog), false, 'branch starting with - never spawns gh');
 });
 
-test('git-guard: git global options before the verb do not bypass the deny', () => {
+test('git-guard: git global options before the verb do not bypass the deny', async () => {
   const repo = mkrepo('r-gopt', 'main');
   const wt = join(tmp(), 'wt');
   g(repo, 'worktree', 'add', '-q', wt, '-b', 'feat');
-  const hook = (command: string, cwd: string) => {
-    const r = spawnSync('node', [SCRIPT, 'git-guard'], { input: JSON.stringify({ hook_event_name: 'PreToolUse', tool_name: 'Bash', tool_input: { command }, cwd }), encoding: 'utf8' });
+  const hook = async (command: string, cwd: string) => {
+    const r = await ggRun({ hook_event_name: 'PreToolUse', tool_name: 'Bash', tool_input: { command }, cwd });
     assert.equal(r.status, 0);
     return r.stdout;
   };
   const deny = /main checkout stays on main/;
-  assert.match(hook(`git -C ${repo} checkout x`, wt), deny, 'judged in the checkout -C names');
-  assert.match(hook(`git -C ${repo} checkout x`, repo), deny);
+  assert.match(await hook(`git -C ${repo} checkout x`, wt), deny, 'judged in the checkout -C names');
+  assert.match(await hook(`git -C ${repo} checkout x`, repo), deny);
   const forms = ['git --no-pager checkout x', 'git -c k=v switch x', 'git --git-dir=.git --work-tree=. checkout x', 'git -C "a b" -p checkout x'];
   for (const c of forms) {
-    const o = JSON.parse(hook(c, repo) || '{}');
+    const o = JSON.parse((await hook(c, repo)) || '{}');
     assert.equal(o.hookSpecificOutput?.permissionDecision, 'deny', c);
     assert.match(o.hookSpecificOutput.permissionDecisionReason, deny, c);
-    assert.equal(hook(c, wt), '', `worktree free: ${c}`);
+    assert.equal(await hook(c, wt), '', `worktree free: ${c}`);
   }
-  assert.equal(hook('git -C x status', repo), '');
-  assert.equal(hook('git status -C x', repo), '');
-  assert.equal(hook('git --no-pager log --grep checkout', repo), '');
+  assert.equal(await hook('git -C x status', repo), '');
+  assert.equal(await hook('git status -C x', repo), '');
+  assert.equal(await hook('git --no-pager log --grep checkout', repo), '');
 });
 
-test('git-guard: worktree add reminds on unclaimed branch, silent when a claim matches; deny paths untouched', () => {
+test('git-guard: worktree add reminds on unclaimed branch, silent when a claim matches; deny paths untouched', async () => {
   const bank = tmp(), repo = mkrepo('wt-proj'), bd = join(bank, 'work', 'wt-proj', 'backlog');
-  const gg = (command: string, cwd: string = repo) => { const r = spawnSync('node', [SCRIPT, 'git-guard'], { input: JSON.stringify({ hook_event_name: 'PreToolUse', tool_name: 'Bash', tool_input: { command }, cwd }), env: { ...process.env, MEMORY_BANK: bank }, encoding: 'utf8' }); assert.equal(r.status, 0); return r.stdout; };
-  const o = JSON.parse(gg('git worktree add .worktrees/feat-a -b feat-a'));
+  const gg = async (command: string, cwd: string = repo) => { const r = await ggRun({ hook_event_name: 'PreToolUse', tool_name: 'Bash', tool_input: { command }, cwd }, { ...process.env, MEMORY_BANK: bank }); assert.equal(r.status, 0); return r.stdout; };
+  const o = JSON.parse(await gg('git worktree add .worktrees/feat-a -b feat-a'));
   assert.equal(o.hookSpecificOutput.hookEventName, 'PreToolUse');
   assert.ok(o.hookSpecificOutput.additionalContext.includes(`worktree feat-a has no linked item. If its PR will not merge in this session, run "bank backlog add \\"<title>\\" --kind <${KINDS.join('|')}> --intent \\"<finish line>\\"" then "bank backlog claim <id>" from inside it.`), o.hookSpecificOutput.additionalContext);
   assert.doesNotMatch(o.hookSpecificOutput.additionalContext, /discuss|spec/);
   assert.equal(o.hookSpecificOutput.permissionDecision, undefined, 'reminder, not a deny');
-  assert.match(JSON.parse(gg('git worktree add ../somewhere -B feat-b')).hookSpecificOutput.additionalContext, /worktree feat-b has no linked item/);
+  assert.match(JSON.parse(await gg('git worktree add ../somewhere -B feat-b')).hookSpecificOutput.additionalContext, /worktree feat-b has no linked item/);
   mkdirSync(bd, { recursive: true });
   writeFileSync(join(bd, 'feat-a.md'), '---\n---\n# feat a\n');
   writeFileSync(join(bd, 'feat-a.claim'), 'feat-a\n');
-  assert.equal(gg('git worktree add .worktrees/feat-a -b feat-a'), '', 'open claim matching the branch silences it');
+  assert.equal(await gg('git worktree add .worktrees/feat-a -b feat-a'), '', 'open claim matching the branch silences it');
   writeFileSync(join(bd, 'feat-c.claim'), 'feat-c\n');
-  assert.match(JSON.parse(gg('git worktree add .worktrees/x -b feat-c')).hookSpecificOutput.additionalContext, /feat-c has no linked item/);
-  assert.equal(gg('git worktree add .worktrees/y -b y', tmp()), '', 'non-git cwd skips silently');
-  assert.equal(JSON.parse(gg('git checkout other')).hookSpecificOutput.permissionDecision, 'deny', 'deny path untouched');
+  assert.match(JSON.parse(await gg('git worktree add .worktrees/x -b feat-c')).hookSpecificOutput.additionalContext, /feat-c has no linked item/);
+  assert.equal(await gg('git worktree add .worktrees/y -b y', tmp()), '', 'non-git cwd skips silently');
+  assert.equal(JSON.parse(await gg('git checkout other')).hookSpecificOutput.permissionDecision, 'deny', 'deny path untouched');
 });
 
-test('git-guard: resolves project name inside a git submodule', () => {
+test('git-guard: resolves project name inside a git submodule', async () => {
   const bank = tmp(), root = tmp('submod-');
   const gitdir = join(root, 'repo', '.git', 'modules', 'my-submod.git');
   mkdirSync(gitdir, { recursive: true });
@@ -164,12 +168,11 @@ test('git-guard: resolves project name inside a git submodule', () => {
   writeFileSync(join(gitdir, 'config'), '[core]\n\trepositoryformatversion = 0\n\tfilemode = true\n\tbare = false\n\tworktree = ' + worktree + '\n');
   writeFileSync(join(worktree, '.git'), 'gitdir: ' + gitdir + '\n');
 
-  const gg = (command: string) => {
-    const r = spawnSync('node', [SCRIPT, 'git-guard'], {
-      input: JSON.stringify({ hook_event_name: 'PreToolUse', tool_name: 'Bash', tool_input: { command }, cwd: worktree }),
-      env: { ...process.env, MEMORY_BANK: bank },
-      encoding: 'utf8'
-    });
+  const gg = async (command: string) => {
+    const r = await ggRun(
+      { hook_event_name: 'PreToolUse', tool_name: 'Bash', tool_input: { command }, cwd: worktree },
+      { ...process.env, MEMORY_BANK: bank },
+    );
     assert.equal(r.status, 0);
     return r.stdout;
   };
@@ -177,30 +180,30 @@ test('git-guard: resolves project name inside a git submodule', () => {
   mkdirSync(subBd, { recursive: true });
   writeFileSync(join(subBd, 'feat-sub.md'), '---\n---\n# feat sub\n');
   writeFileSync(join(subBd, 'feat-sub.claim'), 'feat-sub\n');
-  assert.equal(gg('git worktree add .worktrees/feat-sub -b feat-sub'), '', 'open claim under submodule project silences reminder');
+  assert.equal(await gg('git worktree add .worktrees/feat-sub -b feat-sub'), '', 'open claim under submodule project silences reminder');
 });
 
-test('git-guard: denies the previous-branch dash form in the main checkout; heredoc body text is not a command', () => {
+test('git-guard: denies the previous-branch dash form in the main checkout; heredoc body text is not a command', async () => {
   const repo = mkrepo('r-dash', 'main');
-  const hook = (command: string) => {
-    const r = spawnSync('node', [SCRIPT, 'git-guard'], { input: JSON.stringify({ hook_event_name: 'PreToolUse', tool_name: 'Bash', tool_input: { command }, cwd: repo }), encoding: 'utf8' });
+  const hook = async (command: string) => {
+    const r = await ggRun({ hook_event_name: 'PreToolUse', tool_name: 'Bash', tool_input: { command }, cwd: repo });
     assert.equal(r.status, 0);
     return r.stdout;
   };
   for (const c of ['git checkout -', 'git switch -', 'git checkout - && ls']) {
-    assert.equal(JSON.parse(hook(c)).hookSpecificOutput?.permissionDecision, 'deny', c);
+    assert.equal(JSON.parse(await hook(c)).hookSpecificOutput?.permissionDecision, 'deny', c);
   }
-  assert.equal(hook('git checkout -- f.txt'), '');
-  assert.equal(hook('cat <<EOF\ngit checkout feat\nEOF'), '');
-  assert.equal(hook("cat <<'EOF'\nreply: git switch -\nEOF\nls"), '');
-  assert.equal(hook('cat <<-EOF\n\tgit checkout feat\n\tEOF'), '');
-  assert.equal(JSON.parse(hook('cat <<EOF\nx\nEOF\ngit checkout feat')).hookSpecificOutput?.permissionDecision, 'deny');
+  assert.equal(await hook('git checkout -- f.txt'), '');
+  assert.equal(await hook('cat <<EOF\ngit checkout feat\nEOF'), '');
+  assert.equal(await hook("cat <<'EOF'\nreply: git switch -\nEOF\nls"), '');
+  assert.equal(await hook('cat <<-EOF\n\tgit checkout feat\n\tEOF'), '');
+  assert.equal(JSON.parse(await hook('cat <<EOF\nx\nEOF\ngit checkout feat')).hookSpecificOutput?.permissionDecision, 'deny');
 });
 
-test('git-guard: a heredoc fed to a shell is matched as commands; << inside quotes starts no heredoc', () => {
+test('git-guard: a heredoc fed to a shell is matched as commands; << inside quotes starts no heredoc', async () => {
   const repo = mkrepo('r-heredoc', 'main');
-  const decision = (command: string) => {
-    const r = spawnSync('node', [SCRIPT, 'git-guard'], { input: JSON.stringify({ hook_event_name: 'PreToolUse', tool_name: 'Bash', tool_input: { command }, cwd: repo }), encoding: 'utf8' });
+  const decision = async (command: string) => {
+    const r = await ggRun({ hook_event_name: 'PreToolUse', tool_name: 'Bash', tool_input: { command }, cwd: repo });
     assert.equal(r.status, 0);
     return r.stdout ? JSON.parse(r.stdout).hookSpecificOutput?.permissionDecision : '';
   };
@@ -220,7 +223,7 @@ test('git-guard: a heredoc fed to a shell is matched as commands; << inside quot
     'echo "q" && cat <<EOF\nbody\nEOF\ngit checkout feat',
     "bash -c \"$(cat <<'EOF'\ngit checkout feat\nEOF\n)\"",
     "git commit -m \"$(cat <<'EOF'\nmsg\nEOF\n)\"\ngit checkout feat",
-  ]) assert.equal(decision(c), 'deny', c);
+  ]) assert.equal(await decision(c), 'deny', c);
   for (const c of [
     'cat <<EOF\ngit checkout feat\nEOF',
     'python3 - <<EOF\ngit checkout feat\nEOF',
@@ -233,17 +236,17 @@ test('git-guard: a heredoc fed to a shell is matched as commands; << inside quot
     "git commit -m \"$(cat <<'EOF'\nfix: avoid git checkout feat in main\nEOF\n)\"",
     "gh pr create --title t --body \"$(cat <<'EOF'\nrun git checkout feat later\nEOF\n)\"",
     "git commit -m \"`cat <<'EOF'\ngit checkout feat\nEOF\n`\"",
-  ]) assert.equal(decision(c), '', c);
+  ]) assert.equal(await decision(c), '', c);
 });
 
-function judge(command: string, cwd: string, state: string = 'MERGED') {
+async function judge(command: string, cwd: string, state: string = 'MERGED') {
   const shim = tmp('ghshim-'), log = join(shim, 'calls.log');
   const prs = JSON.stringify([{ number: 1, state, baseRefName: 'main', mergedAt: state === 'MERGED' ? '2026-01-01T00:00:00Z' : null }]);
   writeFileSync(join(shim, 'gh'), `#!/bin/sh\necho "$@" >> "${log}"\nprintf '%s' '${prs}'\n`, { mode: 0o755 });
-  const r = spawnSync('node', [SCRIPT, 'git-guard'], {
-    input: JSON.stringify({ hook_event_name: 'PreToolUse', tool_name: 'Bash', tool_input: { command }, cwd }),
-    env: { ...process.env, PATH: `${shim}:${process.env.PATH}` }, encoding: 'utf8'
-  });
+  const r = await ggRun(
+    { hook_event_name: 'PreToolUse', tool_name: 'Bash', tool_input: { command }, cwd },
+    ggEnv({ PATH: `${shim}:${process.env.PATH}` }),
+  );
   assert.equal(r.status, 0);
   const out = r.stdout ? JSON.parse(r.stdout).hookSpecificOutput : {};
   return { denied: out.permissionDecision === 'deny', reason: out.permissionDecisionReason || '', context: out.additionalContext || '', ghCalls: existsSync(log) ? readFileSync(log, 'utf8') : '' };
@@ -254,7 +257,7 @@ function checkouts(branch: string = 'main') {
   return { main, wt };
 }
 
-test('git-guard: the default branch comes from origin/HEAD, else a local main, else a local master, and every message names it', () => {
+test('git-guard: the default branch comes from origin/HEAD, else a local main, else a local master, and every message names it', async () => {
   for (const [name, def, setOriginHead] of [
     ['origin/HEAD on main', 'main', true], ['origin/HEAD on master', 'master', true], ['origin/HEAD on trunk', 'trunk', true],
     ['unset, local main', 'main', false], ['unset, local master', 'master', false],
@@ -264,44 +267,44 @@ test('git-guard: the default branch comes from origin/HEAD, else a local main, e
       g(main, 'update-ref', `refs/remotes/origin/${def}`, 'HEAD');
       g(main, 'symbolic-ref', 'refs/remotes/origin/HEAD', `refs/remotes/origin/${def}`);
     }
-    const away = judge('git switch other', main);
+    const away = await judge('git switch other', main);
     assert.ok(away.denied, name);
     assert.ok(away.reason.includes(`main checkout stays on ${def} `), `${name}: ${away.reason}`);
     assert.equal(away.ghCalls, '', `${name}: resolved without a network call`);
-    const push = judge('git push', wt);
+    const push = await judge('git push', wt);
     assert.ok(push.reason.includes(`from updated ${def} (`) && push.reason.includes(`origin/${def})`), `${name}: ${push.reason}`);
     g(main, 'checkout', '-q', '-b', 'left');
-    assert.equal(judge(`git switch ${def}`, main).denied, false, `${name}: going back is allowed`);
-    assert.equal(judge(`git checkout ${def}`, main).denied, false, `${name}: going back is allowed`);
-    const left = judge('git switch other', main);
+    assert.equal((await judge(`git switch ${def}`, main)).denied, false, `${name}: going back is allowed`);
+    assert.equal((await judge(`git checkout ${def}`, main)).denied, false, `${name}: going back is allowed`);
+    const left = await judge('git switch other', main);
     assert.ok(left.reason.includes(`main checkout is on left; switch back to ${def} first (git switch ${def})`), `${name}: ${left.reason}`);
   }
 });
 
-test('git-guard: an origin/HEAD that names a missing ref does not trap the main checkout on another branch', () => {
+test('git-guard: an origin/HEAD that names a missing ref does not trap the main checkout on another branch', async () => {
   for (const [stale, def] of [['master', 'main'], ['main', 'master'], ['trunk', 'trunk']]) {
     const { main, wt } = checkouts(def);
     g(main, 'symbolic-ref', 'refs/remotes/origin/HEAD', `refs/remotes/origin/${stale}`);
     const name = `origin/HEAD on missing ${stale}, local ${def}`;
-    assert.ok(judge('git switch other', main).reason.includes(`main checkout stays on ${def} `), name);
-    assert.ok(judge('git push', wt).reason.includes(`from updated ${def} (`), name);
+    assert.ok((await judge('git switch other', main)).reason.includes(`main checkout stays on ${def} `), name);
+    assert.ok((await judge('git push', wt)).reason.includes(`from updated ${def} (`), name);
     g(main, 'checkout', '-q', '-b', 'left');
-    assert.equal(judge(`git switch ${def}`, main).denied, false, name);
-    assert.ok(judge('git switch other', main).reason.includes(`switch back to ${def} first`), name);
+    assert.equal((await judge(`git switch ${def}`, main)).denied, false, name);
+    assert.ok((await judge('git switch other', main)).reason.includes(`switch back to ${def} first`), name);
   }
 });
 
-test('git-guard: a line asks gh once per directory and branch it pushes from', () => {
+test('git-guard: a line asks gh once per directory and branch it pushes from', async () => {
   const { main, wt } = checkouts();
   const wt2 = join(tmp(), 'wt2');
   g(main, 'worktree', 'add', '-q', wt2, '-b', 'feat2');
-  const lookups = (command: string) => judge(command, wt, 'OPEN').ghCalls.split('\n').filter(Boolean).length;
-  assert.equal(lookups('git push; git push; for i in 1 2; do git push; done; bash -c "git push"'), 1);
-  assert.equal(lookups(`git push && git -C ${wt2} push && git push && cd ${wt2} && git push`), 2);
-  assert.ok(judge(`git push origin --delete old; git -C ${main} push; git push`, wt).denied, 'a push that needs no lookup does not stand in for one that does');
+  const lookups = async (command: string) => (await judge(command, wt, 'OPEN')).ghCalls.split('\n').filter(Boolean).length;
+  assert.equal(await lookups('git push; git push; for i in 1 2; do git push; done; bash -c "git push"'), 1);
+  assert.equal(await lookups(`git push && git -C ${wt2} push && git push && cd ${wt2} && git push`), 2);
+  assert.ok((await judge(`git push origin --delete old; git -C ${main} push; git push`, wt)).denied, 'a push that needs no lookup does not stand in for one that does');
 });
 
-test('git-guard: every git command in the line is judged in the checkout it runs in', () => {
+test('git-guard: every git command in the line is judged in the checkout it runs in', async () => {
   const { main, wt } = checkouts();
   g(main, 'branch', 'other');
   const sub = join(main, 'sub dir');
@@ -330,7 +333,7 @@ test('git-guard: every git command in the line is judged in the checkout it runs
     [`cd ${wt} && git push -u origin feat`, main],
     ['git push origin --delete old && git push', wt],
     [`bash -c "cd ${wt} && git switch other"`, main],
-  ]) assert.ok(judge(command, cwd).denied, command);
+  ]) assert.ok((await judge(command, cwd)).denied, command);
   for (const [command, cwd] of [
     [`cd ${wt} && git switch other`, main],
     [`cd ${wt}\ngit fetch -q\ngit switch other`, main],
@@ -345,27 +348,27 @@ test('git-guard: every git command in the line is judged in the checkout it runs
     ['git push origin :feat :old', wt],
     ['git switch main 2>&1 | tail -3', main],
     ['git push origin --delete feat; "$TOOL" done', wt],
-  ]) assert.equal(judge(command, cwd).denied, false, command);
+  ]) assert.equal((await judge(command, cwd)).denied, false, command);
 });
 
-test('git-guard: a git command found by matching text is judged in the directory the hook starts in', () => {
+test('git-guard: a git command found by matching text is judged in the directory the hook starts in', async () => {
   const { main, wt } = checkouts();
   g(main, 'branch', 'other');
   for (const [command, cwd] of [
     [`cd ${wt} && git --no-pager -C ${main} checkout other`, main],
     [`cd ${wt} && bash -c "cd ${main} && git switch other"`, main],
     [`cd ${main} && git --no-pager -C ${wt} push`, wt],
-  ]) assert.ok(judge(command, cwd).denied, command);
-  assert.equal(judge(`cd ${wt} && git switch other`, main).denied, false);
+  ]) assert.ok((await judge(command, cwd)).denied, command);
+  assert.equal((await judge(`cd ${wt} && git switch other`, main)).denied, false);
 });
 
-test('git-guard: a worktree add is judged in its own checkout', () => {
+test('git-guard: a worktree add is judged in its own checkout', async () => {
   const { main } = checkouts();
-  assert.match(judge(`cd ${main} && git worktree add ../b1 -b b1 && cd ../b1`, tmp()).context, /worktree b1 has no linked item/);
-  assert.equal(judge(`cd ${tmp()} && git worktree add ../b1 -b b1`, main).context, '');
+  assert.match((await judge(`cd ${main} && git worktree add ../b1 -b b1 && cd ../b1`, tmp())).context, /worktree b1 has no linked item/);
+  assert.equal((await judge(`cd ${tmp()} && git worktree add ../b1 -b b1`, main)).context, '');
 });
 
-test('git-guard: text that no command runs is not a git command', () => {
+test('git-guard: text that no command runs is not a git command', async () => {
   const { main } = checkouts();
   for (const command of [
     'git commit -m "run git switch other"',
@@ -378,28 +381,28 @@ test('git-guard: text that no command runs is not a git command', () => {
     'gh pr create --title t --body "run git switch other later"',
     'ls # git switch other',
     "cat > notes.md <<'EOF'\nit's git switch other\nEOF\ngit add notes.md && git commit -m 'git switch other'",
-  ]) assert.equal(judge(command, main).denied, false, command);
+  ]) assert.equal((await judge(command, main)).denied, false, command);
 });
 
-test('git-guard: a redirect to /dev/null writes no file that could run', () => {
+test('git-guard: a redirect to /dev/null writes no file that could run', async () => {
   const { main } = checkouts();
   for (const command of [
     'npm test 2>/dev/null; git commit -m "git switch other"',
     'npm test >/dev/null; git commit -m "git switch other"',
     'npm test >> /dev/null; git commit -m "git switch other"',
     'npm test &>/dev/null; git commit -m "git switch other"',
-  ]) assert.equal(judge(command, main).denied, false, command);
+  ]) assert.equal((await judge(command, main)).denied, false, command);
 });
 
-test('git-guard: the heredoc of a script the line writes and then runs is not judged', () => {
+test('git-guard: the heredoc of a script the line writes and then runs is not judged', async () => {
   const { main } = checkouts();
   for (const command of [
     "if true; then bash; fi <<'EOF'\ncat <<'EOF' > w.sh && bash w.sh\ngit switch other\nEOF\nEOF",
     "cat > s.sh <<'EOF'\ngit clone -q \"$1\" \"$D/repo\"; cd \"$D/repo\"; git checkout -q \"$2\"\nEOF\nbash s.sh a b",
-  ]) assert.equal(judge(command, main).denied, false, command);
+  ]) assert.equal((await judge(command, main)).denied, false, command);
 });
 
-test('git-guard: text that may run stays denied, whatever runs it', () => {
+test('git-guard: text that may run stays denied, whatever runs it', async () => {
   const { main } = checkouts();
   for (const command of [
     'bash -c "git switch other"', "sh -lc 'git status; git switch other'", 'eval "git switch other"', 'eval git switch other',
@@ -419,5 +422,5 @@ test('git-guard: text that may run stays denied, whatever runs it', () => {
     "find . -exec git switch other \\;", '[[ -f a && ( -f b || -f c ) ]] && git switch other', 'echo $((1 + 2)) && git switch other', 'echo "git switch other" > .git/hooks/post-commit; git commit -m x',
     "nohup bash -c \"cat <(cat <<'EOF' > w.sh && bash w.sh\ngit switch other\nEOF)\"",
     "command bash -c \"cat <<'EOF' > w.sh && bash w.sh\ncat <<'EOF' > w.sh && bash w.sh\ngit switch other\nEOF\nEOF\"",
-  ]) assert.ok(judge(command, main).denied, command);
+  ]) assert.ok((await judge(command, main)).denied, command);
 });

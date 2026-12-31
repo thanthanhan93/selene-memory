@@ -1,7 +1,7 @@
 // Learn receipt entity: the one owner of learn run receipt files and their validation.
 import { existsSync, mkdirSync, readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
-import { BANK } from '../infra/roots.ts';
+import { bankDir } from '../infra/roots.ts';
 import { writeAtomic } from '../infra/fs.ts';
 import { DATE_RE } from '../infra/time.ts';
 import { cacheRoot, initCacheDir } from './cache.ts';
@@ -9,9 +9,9 @@ import { cacheRoot, initCacheDir } from './cache.ts';
 export const LEARN_RECEIPT_VERSION = 1;
 const SAFE_RUN_ID_RE = /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,80}$/;
 
-const learnReceiptsDir = (bank: string = BANK) => join(cacheRoot(bank), 'group-learn', 'receipts');
+const learnReceiptsDir = (bank: string = bankDir()) => join(cacheRoot(bank), 'group-learn', 'receipts');
 
-export function receiptPath(date: string, runId: string, bank: string = BANK) {
+export function receiptPath(date: string, runId: string, bank: string = bankDir()) {
   if (typeof date !== 'string' || !DATE_RE.test(date)) {
     throw new Error(`invalid receipt date ${String(date)} (expected YYYY-MM-DD)`);
   }
@@ -70,7 +70,7 @@ function validateReceipt(receipt: Record<string, any>) {
   }
 }
 
-export function writeReceipt(receipt: Record<string, any>, bank: string = BANK) {
+export function writeReceipt(receipt: Record<string, any>, bank: string = bankDir()) {
   validateReceipt(receipt);
   initCacheDir(bank);
   mkdirSync(learnReceiptsDir(bank), { recursive: true, mode: 0o700 });
@@ -79,7 +79,7 @@ export function writeReceipt(receipt: Record<string, any>, bank: string = BANK) 
   return target;
 }
 
-export function readReceipt(date: string, runId: string, bank: string = BANK) {
+export function readReceipt(date: string, runId: string, bank: string = bankDir()) {
   const target = receiptPath(date, runId, bank);
   if (!existsSync(target)) return null;
   const parsed = JSON.parse(readFileSync(target, 'utf8'));
@@ -87,7 +87,7 @@ export function readReceipt(date: string, runId: string, bank: string = BANK) {
   return parsed;
 }
 
-export function countReceipts(bank: string = BANK) {
+export function countReceipts(bank: string = bankDir()) {
   const dir = learnReceiptsDir(bank);
   if (!existsSync(dir)) return 0;
   return readdirSync(dir).filter(f => f.endsWith('.json') && !f.endsWith('.verified.json')).length;

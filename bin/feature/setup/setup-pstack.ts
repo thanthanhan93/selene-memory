@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { basename, join, dirname, resolve, relative, sep } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { isDeepStrictEqual } from 'node:util';
-import { HOME, ROOT } from '../../infra/roots.ts';
+import { homeDir, ROOT } from '../../infra/roots.ts';
 import { gitLongMs } from '../../infra/git.ts';
 import { cfg } from '../../infra/config.ts';
 import { isRecord } from '../../infra/util.ts';
@@ -23,11 +23,11 @@ export type SetupCtx = {
 };
 
 export function pstackStep(ctx: SetupCtx) {
-  ctx.link(join(HOME, '.agents', 'playbooks', 'bank.md'), join(ROOT, 'prompts', 'pstack', 'bank.md'));
-  ctx.unlinkStale(join(HOME, '.agents', 'playbooks', 'orca.md'), join(ROOT, 'prompts', 'pstack', 'orca.md'));
+  ctx.link(join(homeDir(), '.agents', 'playbooks', 'bank.md'), join(ROOT, 'prompts', 'pstack', 'bank.md'));
+  ctx.unlinkStale(join(homeDir(), '.agents', 'playbooks', 'orca.md'), join(ROOT, 'prompts', 'pstack', 'orca.md'));
 }
 
-const claudeConfigDir = () => cfg('paths.claude_config_dir') || join(HOME, '.claude');
+const claudeConfigDir = () => cfg('paths.claude_config_dir') || join(homeDir(), '.claude');
 const PSTACK_REPO = 'michael-denyer/pstack-claude';
 const PSTACK_MKT = 'pstack-claude';
 const PSTACK_CLAUDE_URL = `https://github.com/${PSTACK_REPO}.git`;
@@ -306,7 +306,7 @@ export function pstackPinStep(ctx: SetupCtx): string {
     ctx.say('failed', PSTACK_VERSION_REL);
     return '';
   }
-  const claudeDir = claudeConfigDir(), geminiDir = join(HOME, '.gemini');
+  const claudeDir = claudeConfigDir(), geminiDir = join(homeDir(), '.gemini');
   if (ctx.dry) {
     const scriptDir = resolveLocalPstackDir(claudeDir, ver, 'check', geminiDir);
     runCheckPlaybooks(scriptDir ? checkScriptOf(scriptDir) : '', ctx);
@@ -386,12 +386,12 @@ function syncOpencodeJson(ocJson: string, sheetPath: string, pstackRef: string, 
   ctx.say('updated', ocJson);
 }
 
-const opencodeDir = () => join(HOME, '.config', 'opencode');
+const opencodeDir = () => join(homeDir(), '.config', 'opencode');
 export const opencodeSheet = () => join(opencodeDir(), 'pstack-models.md');
 export const opencodeJson = () => join(opencodeDir(), 'opencode.json');
 export const PSTACK_RULES_LINK_TARGET = '../pstack-models.md';
 export const claudeRulesSheet = () => join(claudeConfigDir(), 'rules', 'pstack-models.md');
-export const ORCA_PROFILE_SHEET_TARGET = join(HOME, '.claude', 'pstack-models.md');
+export const orcaProfileSheetTarget = (): string => join(homeDir(), '.claude', 'pstack-models.md');
 export { orcaClaudeProfilesDir };
 
 export function orcaClaudeProfileHomes(): string[] {
@@ -405,14 +405,14 @@ function claudeSheetPaths(): string[] {
   const configDir = claudeConfigDir();
   const rel = relative(resolve(orcaClaudeProfilesDir()), resolve(configDir));
   const inProfile = !rel.startsWith('..') && rel.split(sep).length === 2 && rel.endsWith(`${sep}home`);
-  return inProfile ? [ORCA_PROFILE_SHEET_TARGET] : [join(configDir, 'pstack-models.md')];
+  return inProfile ? [orcaProfileSheetTarget()] : [join(configDir, 'pstack-models.md')];
 }
 
 export function pstackSheets(): Array<{ path: string; content: string }> {
   const parsed = parseModels(readFileSync(join(ROOT, PSTACK_MODELS_REL), 'utf8'), readFileSync(join(ROOT, DISPATCH_REL), 'utf8'));
   const sheets = claudeSheetPaths().map(path => ({ path, content: renderSheet(parsed, 'claude') }));
   if (existsSync(opencodeDir())) sheets.push({ path: opencodeSheet(), content: renderSheet(parsed, 'opencode') });
-  const geminiDir = join(HOME, '.gemini');
+  const geminiDir = join(homeDir(), '.gemini');
   if (existsSync(geminiDir)) sheets.push({ path: join(geminiDir, 'config', 'pstack-models.md'), content: renderSheet(parsed, 'agy') });
   return sheets;
 }
@@ -435,7 +435,7 @@ function syncClaudeRulesLink(ctx: SetupCtx) {
 }
 
 function syncOrcaProfileSheet(home: string, ctx: SetupCtx) {
-  const dest = join(home, 'pstack-models.md'), target = ORCA_PROFILE_SHEET_TARGET;
+  const dest = join(home, 'pstack-models.md'), target = orcaProfileSheetTarget();
   if (!existsSync(target) && !claudeSheetPaths().some(p => resolve(p) === resolve(target))) {
     return ctx.say('skipped', dest, target);
   }

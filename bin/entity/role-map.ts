@@ -2,7 +2,7 @@
 import { appendFileSync, existsSync, readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { isAbsolute, join, relative, resolve, sep } from 'node:path';
-import { BANK } from '../infra/roots.ts';
+import { bankDir } from '../infra/roots.ts';
 import { cfg } from '../infra/config.ts';
 import { writeAtomic } from '../infra/fs.ts';
 import { orcaJson } from '../infra/orca.ts';
@@ -84,18 +84,18 @@ export function isOrcaDispatched({ handle = '', sessionId = '' }: { handle?: str
   return false;
 }
 
-const roleMapDir = (bank: string = BANK) => join(cacheRoot(bank), 'role-map');
-const roleEntryPath = (handle: string, bank: string = BANK) => (isValidHandle(handle) ? join(roleMapDir(bank), `${handle}.json`) : '');
-const roleMissLogPath = (bank: string = BANK) => join(cacheRoot(bank), 'role-map-misses.jsonl');
-const spawningMarkerPath = (bank: string = BANK) => join(cacheRoot(bank), 'role-map-spawning');
-const workerSessionsPath = (bank: string = BANK) => join(cacheRoot(bank), 'role-map-worker-sessions');
+const roleMapDir = (bank: string = bankDir()) => join(cacheRoot(bank), 'role-map');
+const roleEntryPath = (handle: string, bank: string = bankDir()) => (isValidHandle(handle) ? join(roleMapDir(bank), `${handle}.json`) : '');
+const roleMissLogPath = (bank: string = bankDir()) => join(cacheRoot(bank), 'role-map-misses.jsonl');
+const spawningMarkerPath = (bank: string = bankDir()) => join(cacheRoot(bank), 'role-map-spawning');
+const workerSessionsPath = (bank: string = bankDir()) => join(cacheRoot(bank), 'role-map-worker-sessions');
 
-export function writeSpawningMarker({ bank = BANK, now = Date.now() }: { bank?: string; now?: number } = {}) {
+export function writeSpawningMarker({ bank = bankDir(), now = Date.now() }: { bank?: string; now?: number } = {}) {
   initCacheDir(bank);
   writeAtomic(spawningMarkerPath(bank), `${new Date(now).toISOString()}\n`);
 }
 
-function spawningMarkerFresh({ bank = BANK, now = Date.now(), windowMs = cfg('timeouts.role_map_spawning_ms') }: { bank?: string; now?: number; windowMs?: number } = {}) {
+function spawningMarkerFresh({ bank = bankDir(), now = Date.now(), windowMs = cfg('timeouts.role_map_spawning_ms') }: { bank?: string; now?: number; windowMs?: number } = {}) {
   let raw = '';
   try { raw = readFileSync(spawningMarkerPath(bank), 'utf8').trim(); } catch {}
   if (!raw) return false;
@@ -103,7 +103,7 @@ function spawningMarkerFresh({ bank = BANK, now = Date.now(), windowMs = cfg('ti
   return Number.isFinite(t) && now - t < Math.max(0, Number(windowMs) || 0);
 }
 
-export function writeRoleEntry(handle: string, role: string, { bank = BANK, now = Date.now(), item = '' }: { bank?: string; now?: number; item?: string } = {}) {
+export function writeRoleEntry(handle: string, role: string, { bank = bankDir(), now = Date.now(), item = '' }: { bank?: string; now?: number; item?: string } = {}) {
   if (!isValidHandle(handle)) throw new Error(`invalid terminal handle: ${String(handle || '')}`);
   const mode = roleMode(role);
   if (!mode) throw new Error(`unknown role: ${String(role || '')}; use ${ROLES.join(' | ')}`);
@@ -114,7 +114,7 @@ export function writeRoleEntry(handle: string, role: string, { bank = BANK, now 
   return entry;
 }
 
-export function readRoleEntry(handle: string, bank: string = BANK) {
+export function readRoleEntry(handle: string, bank: string = bankDir()) {
   const file = roleEntryPath(handle, bank);
   if (!file) return null;
   const v = tryJson(file);
@@ -132,9 +132,9 @@ export function readRoleEntry(handle: string, bank: string = BANK) {
   };
 }
 
-const launchEntryPath = (handle: string, bank: string = BANK) => (isValidHandle(handle) ? join(roleMapDir(bank), `${handle}.launch.json`) : '');
+const launchEntryPath = (handle: string, bank: string = bankDir()) => (isValidHandle(handle) ? join(roleMapDir(bank), `${handle}.launch.json`) : '');
 
-export function writeLaunchEntry(handle: string, { cli = '', model = '', worktree = '', bank = BANK, now = Date.now() }: { cli?: string; model?: string; worktree?: string; bank?: string; now?: number } = {}) {
+export function writeLaunchEntry(handle: string, { cli = '', model = '', worktree = '', bank = bankDir(), now = Date.now() }: { cli?: string; model?: string; worktree?: string; bank?: string; now?: number } = {}) {
   if (!isValidHandle(handle)) throw new Error(`invalid terminal handle: ${String(handle || '')}`);
   initCacheDir(bank);
   const entry = {
@@ -148,7 +148,7 @@ export function writeLaunchEntry(handle: string, { cli = '', model = '', worktre
   return entry;
 }
 
-export function readLaunchEntry(handle: string, bank: string = BANK) {
+export function readLaunchEntry(handle: string, bank: string = bankDir()) {
   const file = launchEntryPath(handle, bank);
   if (!file) return null;
   const v = tryJson(file);
@@ -162,7 +162,7 @@ export function readLaunchEntry(handle: string, bank: string = BANK) {
   };
 }
 
-function recordRoleMiss({ handle, waitedMs = 0, source = '', bank = BANK, now = Date.now() }: { handle?: string; waitedMs?: number; source?: string; bank?: string; now?: number } = {}) {
+function recordRoleMiss({ handle, waitedMs = 0, source = '', bank = bankDir(), now = Date.now() }: { handle?: string; waitedMs?: number; source?: string; bank?: string; now?: number } = {}) {
   console.error(`bank: role-map: miss for ${handle || '(empty)'} after ${waitedMs}ms${source ? ` (${source})` : ''}; failing open to main`);
   if (!existsSync(bank)) return;
   try {
@@ -174,7 +174,7 @@ function recordRoleMiss({ handle, waitedMs = 0, source = '', bank = BANK, now = 
 const sleep = (ms: number) => new Promise(r => setTimeout(r, ms));
 
 async function resolveHandleRole(handle: string, {
-  bank = BANK,
+  bank = bankDir(),
   waitMs = cfg('timeouts.role_map_wait_ms'),
   pollMs = cfg('timeouts.role_map_poll_ms'),
   spawningMs = cfg('timeouts.role_map_spawning_ms'),
@@ -228,7 +228,7 @@ export async function resolveSessionRole({
   handle = orcaTerminalHandle(),
   cwd = process.cwd(),
   home = homedir(),
-  bank = BANK,
+  bank = bankDir(),
   waitMs = cfg('timeouts.role_map_wait_ms'),
   pollMs = cfg('timeouts.role_map_poll_ms'),
   poll = isOrcaLaunch(),
@@ -243,10 +243,10 @@ export async function resolveSessionRole({
 
 const SID_RE = /^[A-Za-z0-9_.:-]{4,128}$/;
 
-export const sessionHandleDir = (bank: string = BANK) => join(cacheRoot(bank), 'opencode-session-handles');
-export const sessionHandlePath = (sid: string, bank: string = BANK) => (typeof sid === 'string' && SID_RE.test(sid) ? join(sessionHandleDir(bank), `${sid}.json`) : '');
+export const sessionHandleDir = (bank: string = bankDir()) => join(cacheRoot(bank), 'opencode-session-handles');
+export const sessionHandlePath = (sid: string, bank: string = bankDir()) => (typeof sid === 'string' && SID_RE.test(sid) ? join(sessionHandleDir(bank), `${sid}.json`) : '');
 
-export function readSessionHandle(sid: string, bank: string = BANK) {
+export function readSessionHandle(sid: string, bank: string = bankDir()) {
   const file = sessionHandlePath(sid, bank);
   if (!file) return '';
   const v = tryJson(file);
@@ -256,7 +256,7 @@ export function readSessionHandle(sid: string, bank: string = BANK) {
 
 const isSessionWorkerRole = (role: unknown) => role === 'worker' || isWorkerRole(role);
 
-export function readSessionRoles(bank: string = BANK) {
+export function readSessionRoles(bank: string = bankDir()) {
   const roles = new Map<string, string>();
   let raw = '';
   try { raw = readFileSync(workerSessionsPath(bank), 'utf8'); } catch { return roles; }
@@ -274,7 +274,7 @@ export function readSessionRoles(bank: string = BANK) {
   return roles;
 }
 
-export function markWorkerSession(sid: any, bank: string = BANK, role: string = '') {
+export function markWorkerSession(sid: any, bank: string = bankDir(), role: string = '') {
   if (typeof sid !== 'string' || !SID_RE.test(sid) || !existsSync(bank)) return;
   try {
     initCacheDir(bank);

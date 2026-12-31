@@ -2,7 +2,7 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { BANK, NO_BANK, ROOT } from '../../infra/roots.ts';
+import { bankDir, noBankMsg, ROOT } from '../../infra/roots.ts';
 import { cfg } from '../../infra/config.ts';
 import { load2, clip, cap } from '../../infra/fs.ts';
 import { orcaTerminalHandle, isOrcaDispatched, isValidHandle, readSessionHandle, resolveSessionRole, writeRoleEntry, markWorkerSession, botRoleFromCwd } from '../../entity/role-map.ts';
@@ -14,7 +14,7 @@ import { usageError } from '../../infra/help.ts';
 const GROUP_PROTOCOL = new URL('../../../prompts/group-protocol.md', import.meta.url);
 const BANK_BIN = fileURLToPath(new URL('../../bank.ts', import.meta.url));
 const BANK_REF = fileURLToPath(new URL('../../../prompts/protocol', import.meta.url)).replace(/\/$/, '');
-const resolve = (t: string) => t.trim().replaceAll('${MEMORY_BANK:-$HOME/bank}', BANK).replaceAll('${BANK_BIN}', BANK_BIN).replaceAll('${BANK_REF}', BANK_REF);
+const resolve = (t: string) => t.trim().replaceAll('${MEMORY_BANK:-$HOME/bank}', bankDir()).replaceAll('${BANK_BIN}', BANK_BIN).replaceAll('${BANK_REF}', BANK_REF);
 export const groupProtocol = () => resolve(load2(GROUP_PROTOCOL));
 const PROTOCOL_PART_LIMIT = 10000;
 
@@ -81,10 +81,10 @@ function blockLabel(block: string) {
 function subagentMain(args: string[]) {
   const cli = args[args.indexOf('--cli') + 1], worker = args.includes('--worker');
   if (!args.includes('--cli') || !CLIS.includes(cli)) { console.error(usageError('context', `usage: bank context subagent --cli <${CLIS.join('|')}> [--worker]`)); return 0; }
-  if (!existsSync(BANK)) return 0;
+  if (!existsSync(bankDir())) return 0;
   try {
     const claude = cli === 'claude', sliceMax = cfg('context.slice_max_chars');
-    const blocks = groupContextBlocks({ cwd: process.cwd(), mode: worker ? 'worker' : 'subagent', bank: BANK });
+    const blocks = groupContextBlocks({ cwd: process.cwd(), mode: worker ? 'worker' : 'subagent', bank: bankDir() });
     let text = blocks.join('\n\n');
     if (!text) return 0;
     if (claude) {
@@ -104,9 +104,9 @@ function subagentMain(args: string[]) {
 function groupNotebookMain(rest: string[]) {
   const name = rest[0];
   if (!name) { console.error(usageError('context', 'usage: bank context group <name>')); return 0; }
-  if (!existsSync(BANK)) return 0;
-  if (!existsSync(groupDir(name, BANK))) { console.error(`bank: context group: unknown group ${name}`); return 0; }
-  const text = groupNotebook(name, BANK);
+  if (!existsSync(bankDir())) return 0;
+  if (!existsSync(groupDir(name, bankDir()))) { console.error(`bank: context group: unknown group ${name}`); return 0; }
+  const text = groupNotebook(name, bankDir());
   if (text) process.stdout.write(text + '\n');
   return 0;
 }
@@ -125,14 +125,14 @@ function defaultWorkerWhenOrca(roleInfo: RoleInfo, handle: string, cwd: string, 
 
 async function roleMain(args: string[]) {
   const si = args.indexOf('--session'), sid = si >= 0 ? (args[si + 1] || '') : '';
-  if (!existsSync(BANK)) {
+  if (!existsSync(bankDir())) {
     process.stdout.write(JSON.stringify({ hit: false, role: null, mode: 'main' }) + '\n');
     return 0;
   }
-  const handle = (sid ? readSessionHandle(sid, BANK) : '') || orcaTerminalHandle();
+  const handle = (sid ? readSessionHandle(sid, bankDir()) : '') || orcaTerminalHandle();
   const sessionId = String(process.env.ORCA_AGENT_SESSION_ID || '').trim();
-  const r = defaultWorkerWhenOrca(await resolveSessionRole({ handle, cwd: process.cwd(), bank: BANK, source: 'opencode' }), handle, process.cwd(), sessionId);
-  if (r.hit && r.role && sid) markWorkerSession(sid, BANK, r.role);
+  const r = defaultWorkerWhenOrca(await resolveSessionRole({ handle, cwd: process.cwd(), bank: bankDir(), source: 'opencode' }), handle, process.cwd(), sessionId);
+  if (r.hit && r.role && sid) markWorkerSession(sid, bankDir(), r.role);
   const botCtx = !handle && r.hit && r.role && r.mode !== 'worker' && botRoleFromCwd(process.cwd()) === r.role ? botContext(r.role) : null;
   process.stdout.write(JSON.stringify({ hit: r.hit, role: r.role, mode: r.mode, ...(botCtx ? { context: botCtx } : {}) }) + '\n');
   return 0;
@@ -148,14 +148,14 @@ function leadModelBlocks() {
 }
 
 async function leadMain() {
-  if (!existsSync(BANK)) return 0;
+  if (!existsSync(bankDir())) return 0;
   const handle = orcaTerminalHandle();
   const sessionId = String(process.env.ORCA_AGENT_SESSION_ID || '').trim();
-  const prev = defaultWorkerWhenOrca(await resolveSessionRole({ handle, cwd: process.cwd(), bank: BANK, source: 'context lead', logMiss: false }), handle, process.cwd(), sessionId);
-  if (handle && isValidHandle(handle)) writeRoleEntry(handle, 'lead', { bank: BANK });
+  const prev = defaultWorkerWhenOrca(await resolveSessionRole({ handle, cwd: process.cwd(), bank: bankDir(), source: 'context lead', logMiss: false }), handle, process.cwd(), sessionId);
+  if (handle && isValidHandle(handle)) writeRoleEntry(handle, 'lead', { bank: bankDir() });
   const modelBlocks = leadModelBlocks();
   const parts = prev.mode === 'worker'
-    ? [groupProtocol().trim(), meDroppedSectionsText(BANK), inboxText(process.cwd(), BANK), ...modelBlocks].filter(Boolean)
+    ? [groupProtocol().trim(), meDroppedSectionsText(bankDir()), inboxText(process.cwd(), bankDir()), ...modelBlocks].filter(Boolean)
     : modelBlocks;
   if (parts.length) process.stdout.write(parts.join('\n\n') + '\n');
   return 0;
@@ -175,11 +175,11 @@ export async function contextMain([sub, ...rest]: string[]) {
     console.error(usageError('context', 'usage: bank context protocol [--part 1|2]'));
     return 0;
   }
-  if (sub === 'rules' && !existsSync(BANK)) { console.error(NO_BANK); return 0; }
-  if (!existsSync(BANK)) return 0;
+  if (sub === 'rules' && !existsSync(bankDir())) { console.error(noBankMsg()); return 0; }
+  if (!existsSync(bankDir())) return 0;
   const handle = orcaTerminalHandle();
   const sessionId = String(process.env.ORCA_AGENT_SESSION_ID || '').trim();
-  const roleInfo = defaultWorkerWhenOrca(await resolveSessionRole({ handle, cwd: process.cwd(), bank: BANK, source: `context ${sub}` }), handle, process.cwd(), sessionId);
+  const roleInfo = defaultWorkerWhenOrca(await resolveSessionRole({ handle, cwd: process.cwd(), bank: bankDir(), source: `context ${sub}` }), handle, process.cwd(), sessionId);
   if (roleInfo.mode === 'worker') {
     if (!WORKER_SUBS.includes(sub)) return 0;
   } else {
@@ -196,16 +196,16 @@ export async function contextMain([sub, ...rest]: string[]) {
     };
     if (sub === 'glossary') {
       if (rest.includes('--inbox')) {
-        const text = inboxText(process.cwd(), BANK);
+        const text = inboxText(process.cwd(), bankDir());
         if (text) writeGroup(text, 'inbox');
       } else {
-        const me = groupContextBlocks({ cwd: process.cwd(), mode: 'main', bank: BANK }).find(b => b.startsWith('# How I work (me.md)'));
-        const list = roleInfo.mode === 'worker' ? '' : groupListText(process.cwd(), BANK);
+        const me = groupContextBlocks({ cwd: process.cwd(), mode: 'main', bank: bankDir() }).find(b => b.startsWith('# How I work (me.md)'));
+        const list = roleInfo.mode === 'worker' ? '' : groupListText(process.cwd(), bankDir());
         const parts = [me, list].filter(Boolean);
         if (parts.length) writeGroup(parts.join('\n\n'), parts.length > 1 ? 'me.md and group list' : 'me.md');
       }
     } else if (sub === 'protocol') {
-      const guide = guideText(process.cwd(), BANK);
+      const guide = guideText(process.cwd(), bankDir());
       const out = roleInfo.mode === 'worker'
         ? (partArg === '1' ? '' : (guide ? guide + '\n' : ''))
         : partArg === '1' ? groupProtocol() : partArg === '2' ? (guide ? guide + '\n' : '') : [groupProtocol().trim(), guide].filter(Boolean).join('\n\n') + '\n';
@@ -216,7 +216,7 @@ export async function contextMain([sub, ...rest]: string[]) {
       if (out) writeGroup(out, label, false);
     } else if (sub === 'rules') {
       if (roleInfo.mode === 'worker') {
-        const me = groupContextBlocks({ cwd: process.cwd(), mode: 'worker', bank: BANK }).find(b => b.startsWith('# How I work (me.md)'));
+        const me = groupContextBlocks({ cwd: process.cwd(), mode: 'worker', bank: bankDir() }).find(b => b.startsWith('# How I work (me.md)'));
         if (me) writeGroup(me, 'me.md');
       }
     }

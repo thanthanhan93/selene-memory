@@ -1,5 +1,5 @@
 // Role register command: records a terminal handle's role and optional item in the role map.
-import { BANK } from '../../infra/roots.ts';
+import { bankDir } from '../../infra/roots.ts';
 import { okId } from '../../entity/backlog.ts';
 import { ROLES, isValidHandle, roleMode, writeRoleEntry } from '../../entity/role-map.ts';
 import { usageError } from '../../infra/help.ts';
@@ -20,7 +20,7 @@ function parseArgs(args: string[]): { ok: true; terminal: string; role: string; 
   return { ok: true, terminal, role, item };
 }
 
-export function roleRegisterMain(args: string[] = [], { bank = BANK }: { bank?: string } = {}) {
+export function roleRegisterMain(args: string[] = [], { bank = bankDir() }: { bank?: string } = {}) {
   const parsed = parseArgs(args);
   if (!parsed.ok) {
     console.error(usageError('role-register', ROLE_REGISTER_USAGE));

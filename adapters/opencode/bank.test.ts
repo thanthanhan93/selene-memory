@@ -570,7 +570,7 @@ process.stdout.write(JSON.stringify({ system: e.system }));
   assert.match(r.stderr, /bank: config:.*config\/defaults\.json/);
 
   const roots = pathToFileURL(join(root, 'bin/infra/roots.ts')).href;
-  const c = spawnSync(process.execPath, ['--input-type=module', '-e', `await import(${JSON.stringify(roots)});`], { cwd: root, env, encoding: 'utf8', timeout: 15000 });
+  const c = spawnSync(process.execPath, ['--input-type=module', '-e', `const m = await import(${JSON.stringify(roots)}); m.bankDir();`], { cwd: root, env, encoding: 'utf8', timeout: 15000 });
   assert.notEqual(c.status, 0);
   assert.match(c.stderr, /config\/defaults\.json missing or unparsable/);
 });

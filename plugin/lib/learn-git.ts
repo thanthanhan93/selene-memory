@@ -1,7 +1,7 @@
 import { existsSync, readFileSync, statSync } from 'node:fs';
 import { dirname, isAbsolute, join, resolve } from 'node:path';
 import { gitChecked } from '../../bin/infra/git.ts';
-import { BANK } from '../../bin/infra/roots.ts';
+import { bankDir } from '../../bin/infra/roots.ts';
 import { validateWriteTarget } from '../../bin/entity/learn-decisions.ts';
 import { listProposalsByFile } from '../../bin/entity/learn-proposals.ts';
 import type { LearnDiffLine, LearnFileHistoryEntry, LearnUnapprovedEdit } from '../protocol.ts';
@@ -200,7 +200,7 @@ function readPackedRef(dir: string, ref: string): string {
  * Resolves git HEAD directly from `.git` files (HEAD, loose ref, packed-refs) without spawning git.
  * Handles both normal `.git` directories and worktree `.git` pointer files.
  */
-export function gitHead(bank: string = BANK): string {
+export function gitHead(bank: string = bankDir()): string {
   try {
     const dotGit = join(bank, '.git');
     if (!existsSync(dotGit)) return '';
@@ -276,7 +276,7 @@ function buildHistoryEntry(c: CommitEntry, target: string, firstDay: string, acc
  */
 export function fileGitHistoryPage(
   target: string,
-  { bank = BANK, proposals = [], limit = 20, offset = 0, firstDay = '' }: { bank?: string; proposals?: Array<Record<string, any>>; limit?: number; offset?: number; firstDay?: string } = {},
+  { bank = bankDir(), proposals = [], limit = 20, offset = 0, firstDay = '' }: { bank?: string; proposals?: Array<Record<string, any>>; limit?: number; offset?: number; firstDay?: string } = {},
 ): { entries: LearnFileHistoryEntry[]; hasMore: boolean } {
   validateWriteTarget(target, bank);
   const head = gitHead(bank);
@@ -343,7 +343,7 @@ function readTouchedEntries(bank: string): TouchedEntry[] {
  * Raw git data is read in bounded pages, cached by (bank, HEAD); a failed git call throws instead of caching an empty result.
  */
 export function listUnapprovedFiles(
-  { bank = BANK, proposalsByFile = null, firstDay = '' }: {
+  { bank = bankDir(), proposalsByFile = null, firstDay = '' }: {
     bank?: string;
     proposalsByFile?: Map<string, Array<Record<string, any>>> | ((target: string) => Array<Record<string, any>>) | null;
     firstDay?: string;

@@ -1,7 +1,7 @@
 // Learn proposals entity: the one owner of proposal day files, the learn index and proposal statuses.
 import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
 import { join } from 'node:path';
-import { BANK } from '../infra/roots.ts';
+import { bankDir } from '../infra/roots.ts';
 import { cfg } from '../infra/config.ts';
 import { writeAtomic } from '../infra/fs.ts';
 import { withLock } from '../infra/lock.ts';
@@ -20,9 +20,9 @@ const INDEX_VERSION = 4;
 const DAY_FILE_RE = /^(\d{4}-\d{2}-\d{2})\.jsonl$/;
 const EXPLAIN_FIELDS = ['title', 'situation', 'rule', 'reason', 'recommendation'];
 
-export const learnProposalsDir = (bank: string = BANK) => join(groupsRoot(bank), LEARN_DIR_NAME);
-export const proposalDayPath = (day: string, bank: string = BANK) => join(learnProposalsDir(bank), `${day}.jsonl`);
-export const learnIndexPath = (bank: string = BANK) => join(cacheRoot(bank), 'learn-index.json');
+export const learnProposalsDir = (bank: string = bankDir()) => join(groupsRoot(bank), LEARN_DIR_NAME);
+export const proposalDayPath = (day: string, bank: string = bankDir()) => join(learnProposalsDir(bank), `${day}.jsonl`);
+export const learnIndexPath = (bank: string = bankDir()) => join(cacheRoot(bank), 'learn-index.json');
 
 function assertDay(day: string) {
   if (typeof day !== 'string' || !DATE_RE.test(day)) {
@@ -189,7 +189,7 @@ export function updateIndexForDay(day: string, proposals: Array<Record<string, a
   return idx;
 }
 
-export function readDayProposals(day: string, { bank = BANK }: { bank?: string } = {}) {
+export function readDayProposals(day: string, { bank = bankDir() }: { bank?: string } = {}) {
   assertDay(day);
   const file = proposalDayPath(day, bank);
   if (!existsSync(file)) throw new Error(`no proposals for day ${day}`);
@@ -205,7 +205,7 @@ function readIndexedDay(day: string, bank: string, stat: { size: number; mtimeMs
   }
 }
 
-function rebuildLearnIndex({ bank = BANK }: { bank?: string } = {}) {
+function rebuildLearnIndex({ bank = bankDir() }: { bank?: string } = {}) {
   const idx: LearnIndex = { version: INDEX_VERSION, days: {}, byFile: {} };
   for (const day of listDayFiles(bank)) {
     const { entry, proposals } = readIndexedDay(day, bank, statDay(day, bank));
@@ -228,7 +228,7 @@ const sameDayEntry = (a: DayIndexEntry, b: DayIndexEntry) => (
   && a.mtimeMs === b.mtimeMs
 );
 
-export function readLearnIndex({ bank = BANK }: { bank?: string } = {}) {
+export function readLearnIndex({ bank = bankDir() }: { bank?: string } = {}) {
   const idx = tryReadRawIndex(bank);
   if (!idx) return rebuildLearnIndex({ bank });
   const dirDays = listDayFiles(bank);
@@ -259,14 +259,14 @@ export function readLearnIndex({ bank = BANK }: { bank?: string } = {}) {
   return idx;
 }
 
-export function listProposalDays({ bank = BANK }: { bank?: string } = {}) {
+export function listProposalDays({ bank = bankDir() }: { bank?: string } = {}) {
   const idx = readLearnIndex({ bank });
   return Object.entries(idx.days)
     .map(([day, info]) => ({ day, count: Number(info?.count) || 0, waiting: Number(info?.waiting) || 0 }))
     .sort((a, b) => b.day.localeCompare(a.day));
 }
 
-export function listProposalsByFile(target: string, { bank = BANK }: { bank?: string } = {}) {
+export function listProposalsByFile(target: string, { bank = bankDir() }: { bank?: string } = {}) {
   if (typeof target !== 'string' || !target) throw new Error('target file is required');
   const idx = readLearnIndex({ bank });
   const refs = Array.isArray(idx.byFile[target]) ? idx.byFile[target] : [];
@@ -292,7 +292,7 @@ const EV_REF_RE = /^ev:[0-9a-f]{16}$/;
 
 const distinctWords = (words: unknown[]): string[] => [...new Set(words.filter((w): w is string => typeof w === 'string' && w !== '').map(w => redact(w)))];
 
-export function hydrateProposal(proposal: Record<string, any>, bank: string = BANK) {
+export function hydrateProposal(proposal: Record<string, any>, bank: string = bankDir()) {
   if (!proposal || typeof proposal !== 'object') return proposal;
   const sources = Array.isArray(proposal.sources) ? proposal.sources : [];
   const rawEvRefs: string[] = [];
@@ -456,7 +456,7 @@ function itemDedupKey(item: Record<string, any>, primaryEntry: Record<string, an
   return scoped;
 }
 
-export function recordProposalsWithRefs(day: string, items: Array<Record<string, any>>, { bank = BANK, now = new Date().toISOString() }: { bank?: string; now?: string } = {}) {
+export function recordProposalsWithRefs(day: string, items: Array<Record<string, any>>, { bank = bankDir(), now = new Date().toISOString() }: { bank?: string; now?: string } = {}) {
   assertDay(day);
   if (!Array.isArray(items)) throw new Error('proposals items must be an array');
   for (const item of items) {
@@ -608,7 +608,7 @@ export function recordProposalsWithRefs(day: string, items: Array<Record<string,
   });
 }
 
-export function listAllProposals({ bank = BANK }: { bank?: string } = {}) {
+export function listAllProposals({ bank = bankDir() }: { bank?: string } = {}) {
   const out: Array<Record<string, any>> = [];
   for (const day of listDayFiles(bank)) {
     const file = proposalDayPath(day, bank);
@@ -675,7 +675,7 @@ export function resolveDecisionHistory(proposals: Array<Record<string, any>>, { 
   };
 }
 
-export function orderDayProposals(day: string, { bank = BANK }: { bank?: string } = {}) {
+export function orderDayProposals(day: string, { bank = bankDir() }: { bank?: string } = {}) {
   assertDay(day);
   return withProposalsLock(bank, () => {
     const file = proposalDayPath(day, bank);
@@ -709,7 +709,7 @@ export function orderDayProposals(day: string, { bank = BANK }: { bank?: string 
   });
 }
 
-export function explainProposals(day: string, entries: unknown[], { bank = BANK }: { bank?: string } = {}) {
+export function explainProposals(day: string, entries: unknown[], { bank = bankDir() }: { bank?: string } = {}) {
   assertDay(day);
   if (!Array.isArray(entries)) throw new Error('explain entries must be an array');
   return withProposalsLock(bank, () => {

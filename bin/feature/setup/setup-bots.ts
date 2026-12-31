@@ -2,7 +2,7 @@
 import { createHash } from 'node:crypto';
 import { chmodSync, lstatSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
-import { CFG } from '../../infra/roots.ts';
+import { cfgDir } from '../../infra/roots.ts';
 import { isRecord, tryJson } from '../../infra/util.ts';
 import { BOT_SHARED_SKILLS, botSharedSkillDir, discoverManagedBots, orcaBotsDir, parseSoulBlock, renderBotSoul } from '../../entity/bot.ts';
 
@@ -15,7 +15,7 @@ type BotSetupCtx = {
 
 type SoulStateEntry = string | { hash: string; block: string };
 
-export const soulStateFile = () => join(CFG, 'bot-souls.json');
+export const soulStateFile = () => join(cfgDir(), 'bot-souls.json');
 
 const sha256 = (data: string | Buffer) => createHash('sha256').update(data).digest('hex');
 
@@ -39,7 +39,7 @@ function readSoulState(): Record<string, SoulStateEntry> {
 }
 
 function writeSoulState(state: Record<string, SoulStateEntry>) {
-  mkdirSync(CFG, { recursive: true });
+  mkdirSync(cfgDir(), { recursive: true });
   writeFileSync(soulStateFile(), JSON.stringify(state, null, 2) + '\n');
 }
 

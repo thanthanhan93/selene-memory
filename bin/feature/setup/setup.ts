@@ -3,7 +3,7 @@ import { existsSync, lstatSync, mkdirSync, readdirSync, readlinkSync, realpathSy
 import { basename, join, dirname, resolve, sep } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { styleText } from 'node:util';
-import { BANK, HOME, CFG, ROOT } from '../../infra/roots.ts';
+import { bankDir, homeDir, cfgDir, ROOT } from '../../infra/roots.ts';
 import { cfg } from '../../infra/config.ts';
 import { realOrSelf, underDir } from '../../infra/fs.ts';
 import { gitMs, worktrees } from '../../infra/git.ts';
@@ -25,10 +25,10 @@ const OPENCODE_SESSION_HANDLE_PLUGIN = './bank-session-handle';
 let dryMode = false;
 let conflicts = 0;
 
-const useColor = Boolean(process.stdout.isTTY && !process.env.NO_COLOR && process.env.NODE_DISABLE_COLORS !== '1');
+const useColor = () => Boolean(process.stdout.isTTY && !process.env.NO_COLOR && process.env.NODE_DISABLE_COLORS !== '1');
 type ColorFormat = Parameters<typeof styleText>[0];
 
-const color = (fmt: ColorFormat, txt: string) => (useColor ? styleText(fmt, txt) : txt);
+const color = (fmt: ColorFormat, txt: string) => (useColor() ? styleText(fmt, txt) : txt);
 
 const FRAMEWORK_BIN_ENTRIES = ['bank.ts', 'bank.mjs'];
 
@@ -87,7 +87,7 @@ function staleFrameworkLink(path: string, nameOf: (target: string) => string = b
   return Boolean(frameworkRootOf(raw)) && ownedFrameworkLink(path) && nameOf(raw) === basename(path);
 }
 
-function realBankPath(dir: string = BANK) {
+function realBankPath(dir: string = bankDir()) {
   try { if (existsSync(dir)) return realpathSync(dir); } catch {}
   return '';
 }
@@ -108,16 +108,16 @@ function shortPath(p: string) {
     const s = replacePrefix(p, realBank, '<bank>');
     if (s !== p) return s;
   }
-  if (BANK) {
-    const s = replacePrefix(p, BANK, '<bank>');
+  if (bankDir()) {
+    const s = replacePrefix(p, bankDir(), '<bank>');
     if (s !== p) return s;
   }
   if (ROOT) {
     const s = replacePrefix(p, ROOT, '<repo>');
     if (s !== p) return s;
   }
-  if (HOME) {
-    const s = replacePrefix(p, HOME, '~');
+  if (homeDir()) {
+    const s = replacePrefix(p, homeDir(), '~');
     if (s !== p) return s;
   }
   return p;
@@ -204,21 +204,21 @@ function unlinkStale(path: string, target: string) {
 
 function bankSkeleton() {
   section('Core & Bank');
-  if (existsSync(BANK)) say('ok', BANK);
-  else if (dryMode) say('would create', BANK);
+  if (existsSync(bankDir())) say('ok', bankDir());
+  else if (dryMode) say('would create', bankDir());
   else {
-    mkdirSync(BANK, { recursive: true });
-    spawnSync('git', ['init', '-q', BANK], { stdio: 'ignore', timeout: gitMs() });
-    say('created', BANK);
+    mkdirSync(bankDir(), { recursive: true });
+    spawnSync('git', ['init', '-q', bankDir()], { stdio: 'ignore', timeout: gitMs() });
+    say('created', bankDir());
   }
 }
 
 function configAndCliLinks() {
-  link(join(CFG, 'framework'), ROOT, true);
-  if (existsSync(BANK)) link(join(CFG, 'bank'), realpathSync(BANK), true);
-  else say('would create', join(CFG, 'bank'), BANK);
-  link(join(HOME, '.local', 'bin', 'bank'), join(ROOT, 'bin', 'bank.ts'));
-  const lb = join(HOME, '.local', 'bin');
+  link(join(cfgDir(), 'framework'), ROOT, true);
+  if (existsSync(bankDir())) link(join(cfgDir(), 'bank'), realpathSync(bankDir()), true);
+  else say('would create', join(cfgDir(), 'bank'), bankDir());
+  link(join(homeDir(), '.local', 'bin', 'bank'), join(ROOT, 'bin', 'bank.ts'));
+  const lb = join(homeDir(), '.local', 'bin');
   if (!(process.env.PATH || '').split(process.platform === 'win32' ? ';' : ':').includes(lb)) console.log('add to your shell profile: export PATH="$HOME/.local/bin:$PATH"');
 }
 
@@ -251,10 +251,10 @@ function globalInstructionsStep() {
   section('Global Instructions');
   const target = join(ROOT, 'prompts', 'global', 'CLAUDE.md');
   if (!existsSync(target)) { say('skipped', 'global instructions', 'this checkout has no prompts/global/CLAUDE.md'); return; }
-  const bankFile = join(BANK, 'config', 'CLAUDE.md');
-  const geminiMd = join(HOME, '.gemini', 'GEMINI.md');
-  for (const dest of [join(HOME, '.claude', 'CLAUDE.md'), geminiMd]) {
-    if (dest === geminiMd && !existsSync(join(HOME, '.gemini'))) { say('skipped', dest, '~/.gemini absent'); continue; }
+  const bankFile = join(bankDir(), 'config', 'CLAUDE.md');
+  const geminiMd = join(homeDir(), '.gemini', 'GEMINI.md');
+  for (const dest of [join(homeDir(), '.claude', 'CLAUDE.md'), geminiMd]) {
+    if (dest === geminiMd && !existsSync(join(homeDir(), '.gemini'))) { say('skipped', dest, '~/.gemini absent'); continue; }
     let st = null;
     try { st = lstatSync(dest); } catch {}
     if (!st) {
@@ -306,7 +306,7 @@ export const opencodeAgentLinks = (): Map<string, string> => {
 
 export const opencodeCommandLinks = (): Map<string, string> => new Map(frameworkSkills(FRAMEWORK_COMMANDS_DIR).map(([name, dir]) => [`${name}.md`, join(dir, 'SKILL.md')]));
 
-export const skillsHome = (env: NodeJS.ProcessEnv = process.env, home: string = HOME) => {
+export const skillsHome = (env: NodeJS.ProcessEnv = process.env, home: string = homeDir()) => {
   const d = cfg('paths.claude_config_dir', env);
   return d ? join(d, 'skills') : join(home, '.claude', 'skills');
 };
@@ -344,24 +344,24 @@ function removeLinksPointingAt(dirs: string[], targets: string[], skip: Set<stri
 }
 
 function removeLegacyRulesLink() {
-  const p = join(HOME, '.claude', 'rules', 'bank');
+  const p = join(homeDir(), '.claude', 'rules', 'bank');
   let st: ReturnType<typeof lstatSync>; try { st = lstatSync(p); } catch { return; }
   if (!st.isSymbolicLink()) return;
   const raw = linkTargetOf(p);
   if (!raw) return;
-  if (!ownedFrameworkLink(p) && !underDir(raw, join(BANK, 'rules', 'global'))) return;
+  if (!ownedFrameworkLink(p) && !underDir(raw, join(bankDir(), 'rules', 'global'))) return;
   if (dryMode) return say('would remove', p);
   unlinkSync(p);
   say('removed', p);
 }
 
 function learnedSkillDirs(): string[] {
-  const checkouts = readGroups(BANK).flatMap(g => g.repos).flatMap(repo => [repo, ...(worktrees(repo) ?? []).map(w => w.path)]);
+  const checkouts = readGroups(bankDir()).flatMap(g => g.repos).flatMap(repo => [repo, ...(worktrees(repo) ?? []).map(w => w.path)]);
   return [...new Set([skillsHome(), ...checkouts.map(c => join(c, '.claude', 'skills'))])];
 }
 
 function removeLearnedSkillLinks() {
-  const learned = join(BANK, 'skills');
+  const learned = join(bankDir(), 'skills');
   for (const dir of learnedSkillDirs()) {
     if (!existsSync(dir) || underDir(dir, learned)) continue;
     for (const name of readdirSync(dir)) {
@@ -385,13 +385,13 @@ function claudeLinks() {
   removeLearnedSkillLinks();
   for (const [n, d] of skills) link(join(skillsHome(), n), d, true);
   const removedSkillLinks = removeStaleFrameworkLinks(skillsHome(), new Set(skills.keys()));
-  removeStaleFrameworkLinks(join(HOME, '.claude', 'agents'), new Set());
+  removeStaleFrameworkLinks(join(homeDir(), '.claude', 'agents'), new Set());
   removeLegacyRulesLink();
   return { skills, agents: [], removedSkillLinks };
 }
 
 function agySkillsStep(skills: Map<string, string>) {
-  const gemini = join(HOME, '.gemini');
+  const gemini = join(homeDir(), '.gemini');
   if (!existsSync(gemini)) return;
   section('Antigravity');
   const dest = join(gemini, 'config', 'skills');
@@ -435,9 +435,9 @@ function removeStaleGeneratedFiles(dir: string, live: Set<string>, marker: strin
 }
 
 function agyAgentsStep() {
-  if (!existsSync(join(HOME, '.gemini'))) return;
+  if (!existsSync(join(homeDir(), '.gemini'))) return;
   const srcDir = join(ROOT, 'prompts', 'agents');
-  const destDir = agyAgentsDir(HOME);
+  const destDir = agyAgentsDir(homeDir());
   const files = readdirSync(srcDir).filter(f => f.endsWith('.md')).sort();
   for (const file of files) {
     const content = renderAgyAgent(file, readFileSync(join(srcDir, file), 'utf8'));
@@ -478,7 +478,7 @@ function syncOpencodeCliJson(cliJson: string) {
 }
 
 function opencodeStep(removedSkillLinks: string[]) {
-  const oc = join(HOME, '.config', 'opencode');
+  const oc = join(homeDir(), '.config', 'opencode');
   if (!existsSync(oc)) return;
   section('OpenCode');
   link(join(oc, 'plugins', 'memory-bank.js'), join(ROOT, 'adapters', 'opencode', 'bank.js'));
@@ -493,7 +493,7 @@ function opencodeStep(removedSkillLinks: string[]) {
 }
 
 function agyHooksStep() {
-  const file = agyHooksFile(HOME);
+  const file = agyHooksFile(homeDir());
   if (!existsSync(dirname(file))) return;
   section('agy');
   let parsed: unknown = {};
@@ -509,7 +509,7 @@ function agyHooksStep() {
   catch (e) { const err = (e as Error); say('failed', file); console.error('bank: agy hooks:', err.message); conflicts++; }
 }
 
-export const setupLockDir = (cfgDir: string = CFG) => join(cfgDir, 'setup-lock');
+export const setupLockDir = (dir: string = cfgDir()) => join(dir, 'setup-lock');
 
 async function withSetupLock<T>(fn: () => Promise<T>): Promise<T> {
   const dir = setupLockDir();
@@ -553,8 +553,8 @@ async function runSetup() {
   botsStep(pstackCtx);
   agySkillsStep(claude.skills);
   agyAgentsStep();
-  if (existsSync(BANK)) console.log();
-  const bad = existsSync(BANK) ? check() : 0;
+  if (existsSync(bankDir())) console.log();
+  const bad = existsSync(bankDir()) ? check() : 0;
   return conflicts || bad ? 1 : 0;
 }
 

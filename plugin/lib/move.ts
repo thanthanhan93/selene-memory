@@ -1,7 +1,7 @@
 import { execFile } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
-import { BANK, ROOT } from '../../bin/infra/roots.ts';
+import { bankDir, ROOT } from '../../bin/infra/roots.ts';
 import { cfg } from '../../bin/infra/config.ts';
 import { load2 } from '../../bin/infra/fs.ts';
 import { parse } from '../../bin/infra/frontmatter.ts';
@@ -30,7 +30,7 @@ function moveArgs(input: unknown): { project: string; id: string; status: string
 function commandEnv(): NodeJS.ProcessEnv {
   const env = { ...process.env };
   delete env.ORCA_TERMINAL_HANDLE;
-  return { ...env, MEMORY_BANK: BANK, ...(process.versions.electron ? { ELECTRON_RUN_AS_NODE: '1' } : {}) };
+  return { ...env, MEMORY_BANK: bankDir(), ...(process.versions.electron ? { ELECTRON_RUN_AS_NODE: '1' } : {}) };
 }
 
 function runBank(args: string[]): Promise<MoveResponse> {

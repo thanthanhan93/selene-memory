@@ -1,13 +1,13 @@
 // Owner messages entity: the one owner of reading owner messages from the Claude, opencode and agy stores.
 import { readFileSync, readdirSync, statSync } from 'node:fs';
 import { join } from 'node:path';
-import { HOME } from '../infra/roots.ts';
+import { homeDir } from '../infra/roots.ts';
 import { cfg } from '../infra/config.ts';
 import { opencodeDbPath } from '../infra/opencode-db.ts';
 import { orcaClaudeProfilesDir } from './bot.ts';
 
-const claudeProjectsDir = () => join(cfg('paths.claude_config_dir') || join(HOME, '.claude'), 'projects');
-const agyDir = () => cfg('paths.agy_dir') || join(HOME, '.gemini', 'antigravity-cli');
+const claudeProjectsDir = () => join(cfg('paths.claude_config_dir') || join(homeDir(), '.claude'), 'projects');
+const agyDir = () => cfg('paths.agy_dir') || join(homeDir(), '.gemini', 'antigravity-cli');
 
 const HARD_SYSTEM = /^\s*(?:<(?:task-notification|command-name|command-message|command-args|local-command-caveat|local-command-stdout|local-command-stderr|system-reminder|bash-input|bash-stdout|bash-stderr)(?:\s|>|\/)|This session is being continued from a previous conversation|Base directory for this skill:|## First run\b|\[(?:Request from bot|Orca rules update:|Orca sent this automation run|Conversation context carried over)|You have \d+ orchestration|You are working inside Orca, a multi-agent IDE|You are the dispatcher\b|You are responding in the shared group\b|Generate a short git branch name|─+ ?From:|From: (?:ORCA_|TERM_)|TASK_ID(?:\s*[:=]|\s*$)|Dispatch ID(?:\s*[:=]|\s*$)|worker_done(?:\s+id\s*=|\s*[:=]|\s*$)|spawned by another session)/;
 
@@ -486,7 +486,7 @@ function readAgyRows(agyPath: string, inGroup: (cwd: string) => boolean, sinceMs
   return out;
 }
 
-export function readOwnerMessages({ inGroup, sinceMs = 0, untilMs = Date.now() + 1, claudeRoots, opencodeDb, agyDirPath, home = HOME, retry = [], onIssue = () => {} }: {
+export function readOwnerMessages({ inGroup, sinceMs = 0, untilMs = Date.now() + 1, claudeRoots, opencodeDb, agyDirPath, home = homeDir(), retry = [], onIssue = () => {} }: {
   inGroup: (cwd: string) => boolean;
   sinceMs?: number;
   untilMs?: number;

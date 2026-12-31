@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { BANK } from '../../bin/infra/roots.ts';
+import { bankDir } from '../../bin/infra/roots.ts';
 import { invalid } from './clip.ts';
 import { mask } from './mask.ts';
 import { dayOf, listBankFiles, readBankFile } from './bank-list.ts';
@@ -22,7 +22,7 @@ export function files(input: unknown): FilesResponse {
   const want = a.rev ?? '';
   if (typeof want !== 'string' || want.length > 64) throw invalid('files: bad rev');
   const list = listBankFiles();
-  const rev = createHash('sha1').update(BANK).update(list.map(f => `${f.path}:${f.mtimeMs}:${f.size}`).join('\n')).digest('hex').slice(0, 16);
+  const rev = createHash('sha1').update(bankDir()).update(list.map(f => `${f.path}:${f.mtimeMs}:${f.size}`).join('\n')).digest('hex').slice(0, 16);
   if (want === rev) return { unchanged: true };
   const when = howtoWhen([...new Set(list.filter(f => f.kind === 'guide').map(f => f.group))]);
   return {

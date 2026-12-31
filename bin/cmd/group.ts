@@ -5,8 +5,8 @@ import type { CommandEntry } from '../infra/help.ts';
 const command: CommandEntry = {
   needsBank: false,
   stdin: false,
-  run(args) {
-    return groupMain(args);
+  run(args, ctx) {
+    return groupMain(args, ctx?.rawStdin);
   },
 };
 

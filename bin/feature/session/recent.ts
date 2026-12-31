@@ -1,7 +1,7 @@
 // Recent command: lists recent session logs across projects or for one project.
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
-import { BANK, NO_BANK } from '../../infra/roots.ts';
+import { bankDir, noBankMsg } from '../../infra/roots.ts';
 import { cap } from '../../infra/fs.ts';
 import { recentLines } from '../../entity/log-list.ts';
 import { isProjectName, projectList } from '../../entity/project.ts';
@@ -39,8 +39,8 @@ function recent(days: number, projectFilter?: string) {
 export function recentMain(args: string[]) {
   const parsed = parseArgs(args.filter(Boolean));
   if (!parsed.ok) { console.error(usageError('recent', USAGE)); return 2; }
-  if (!existsSync(BANK)) { console.error(NO_BANK); return 2; }
-  if (parsed.projectFilter && !projectList(BANK).includes(parsed.projectFilter) && !existsSync(join(BANK, 'work', parsed.projectFilter))) {
+  if (!existsSync(bankDir())) { console.error(noBankMsg()); return 2; }
+  if (parsed.projectFilter && !projectList(bankDir()).includes(parsed.projectFilter) && !existsSync(join(bankDir(), 'work', parsed.projectFilter))) {
     console.error(`bank: recent: unknown project '${parsed.projectFilter}'`);
     return 2;
   }

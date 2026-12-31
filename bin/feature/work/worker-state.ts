@@ -1,7 +1,7 @@
 // Worker state: derives Orca worker states and flags from ledger rows, backlog items and Orca.
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { BANK } from '../../infra/roots.ts';
+import { bankDir } from '../../infra/roots.ts';
 import { cfg } from '../../infra/config.ts';
 import { writeAtomic } from '../../infra/fs.ts';
 import { orcaJsonAsync } from '../../infra/orca.ts';
@@ -196,7 +196,7 @@ function foldFollowUpChains(records: WorkerRecord[], metaByDispatch: Map<string,
   return { sessions, rootByMember };
 }
 
-export async function workerStates(proj: string, { bank = BANK, orca = orcaJsonAsync, items }: { bank?: string; orca?: (args: string[]) => Promise<unknown>; items?: ItemLike[] } = {}) {
+export async function workerStates(proj: string, { bank = bankDir(), orca = orcaJsonAsync, items }: { bank?: string; orca?: (args: string[]) => Promise<unknown>; items?: ItemLike[] } = {}) {
   const itemList = items ?? readBacklogItems(proj, { states: false });
   const byCheckout = new Map<string, string>();
   const byOwner = new Map<string, string>();

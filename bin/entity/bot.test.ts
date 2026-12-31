@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmp } from '../testkit.ts';
-import { HOME } from '../infra/roots.ts';
+import { homeDir } from '../infra/roots.ts';
 import {
   BOT_CONFIG_FILE,
   BOT_SOUL_BLOCK_NOTE,
@@ -125,15 +125,15 @@ test('orcaBotsDir: uses ORCA_USER_DATA_PATH/bots when the variable is set and th
 
 test('orcaBotsDir: uses ~/.orca/bots when ORCA_USER_DATA_PATH is unset', () => {
   withEnv({ BANK_ORCA_BOTS_DIR: undefined, ORCA_USER_DATA_PATH: undefined }, () => {
-    assert.equal(orcaBotsDir(), join(HOME, '.orca', 'bots'));
+    assert.equal(orcaBotsDir(), join(homeDir(), '.orca', 'bots'));
   });
 });
 
 test('orcaBotsDir: keeps ~/.orca/bots when ORCA_USER_DATA_PATH is set but has no bots folder', () => {
   const data = tmp('orca-data-');
-  mkdirSync(join(HOME, '.orca', 'bots'), { recursive: true });
+  mkdirSync(join(homeDir(), '.orca', 'bots'), { recursive: true });
   withEnv({ BANK_ORCA_BOTS_DIR: undefined, ORCA_USER_DATA_PATH: data }, () => {
-    assert.equal(orcaBotsDir(), join(HOME, '.orca', 'bots'));
+    assert.equal(orcaBotsDir(), join(homeDir(), '.orca', 'bots'));
   });
 });
 

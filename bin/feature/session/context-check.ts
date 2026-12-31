@@ -2,7 +2,7 @@
 import { rmSync, existsSync, writeFileSync, openSync, fstatSync, readSync, closeSync, readFileSync, readdirSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { BANK } from '../../infra/roots.ts';
+import { bankDir } from '../../infra/roots.ts';
 import { ensureGitExclude, project } from '../../infra/git.ts';
 import { say, stopBlock } from '../../infra/hook.ts';
 import { botRoleFromCwd, isOrcaDispatched, isValidHandle, isWorkerRole, markWorkerSession, orcaTerminalHandle, parseLeadKickoff, readRoleEntry, readSessionRoles, writeRoleEntry } from '../../entity/role-map.ts';
@@ -68,7 +68,7 @@ function turnNudge(h: Record<string, unknown>, san: string, out: string[]) {
   if ((n + 1) % every !== 0) return;
   const proj = project(typeof h.cwd === 'string' ? h.cwd : undefined);
   if (!proj) return;
-  const d = join(BANK, 'work', proj, 'log');
+  const d = join(bankDir(), 'work', proj, 'log');
   let ents: string[]; try { ents = readdirSync(d); } catch { ents = []; }
   const logged = ents.some(x => { try { return statSync(join(d, x)).mtimeMs > born; } catch { return false; } });
   if (!logged) out.push(`bank: ${every} user turns this session, no bank log written yet. If a decision was settled or a piece of work finished, write the log now and update the claimed backlog item's Todo (protocol ## Write).`);
@@ -96,15 +96,15 @@ function collectEvent(h: Record<string, unknown>, out: string[], san: string, ma
   if (h.agent_id) return;
   if (h.hook_event_name === 'UserPromptSubmit') clearDispatchCache(san);
   const handle = orcaTerminalHandle();
-  const entry = handle ? readRoleEntry(handle, BANK) : null;
+  const entry = handle ? readRoleEntry(handle, bankDir()) : null;
   const roleWorker = handle ? entry?.mode === 'worker' : isWorkerRole(botRoleFromCwd(typeof h.cwd === 'string' && h.cwd ? h.cwd : process.cwd()));
   const turn = typeof h.hook_event_name === 'string' && TURN_EVENTS.has(h.hook_event_name);
-  const sessionRole = typeof h.session_id === 'string' && h.session_id ? readSessionRoles(BANK).get(h.session_id) : undefined;
+  const sessionRole = typeof h.session_id === 'string' && h.session_id ? readSessionRoles(bankDir()).get(h.session_id) : undefined;
   let lead = entry?.role === 'lead' || sessionRole === 'lead';
   if (!lead && turn && typeof h.prompt === 'string' && parseLeadKickoff(h.prompt) !== null) {
     lead = true;
-    if (typeof h.session_id === 'string' && h.session_id) markWorkerSession(h.session_id, BANK, 'lead');
-    if (handle && !entry && isValidHandle(handle) && existsSync(BANK)) writeRoleEntry(handle, 'lead', { bank: BANK });
+    if (typeof h.session_id === 'string' && h.session_id) markWorkerSession(h.session_id, bankDir(), 'lead');
+    if (handle && !entry && isValidHandle(handle) && existsSync(bankDir())) writeRoleEntry(handle, 'lead', { bank: bankDir() });
   }
   if (!handle && roleWorker && !lead) return;
   const orcaHandle = handle && isValidHandle(handle) ? handle : '';

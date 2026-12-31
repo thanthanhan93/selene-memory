@@ -2,7 +2,7 @@
 import { randomUUID } from 'node:crypto';
 import { chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, writeFileSync, appendFileSync, renameSync, realpathSync, rmSync } from 'node:fs';
 import { basename, dirname, join, resolve, sep } from 'node:path';
-import { BANK } from '../infra/roots.ts';
+import { bankDir } from '../infra/roots.ts';
 import { cfg } from '../infra/config.ts';
 import { load2, writeAtomic } from '../infra/fs.ts';
 import { withLock } from '../infra/lock.ts';
@@ -11,13 +11,13 @@ import { readJson } from '../infra/util.ts';
 import { initCacheDir, cacheRoot } from './cache.ts';
 import { isRecord } from '../infra/util.ts';
 
-export const groupsRoot = (bank: string = BANK) => join(bank, 'groups');
-export const mePath = (bank: string = BANK) => join(bank, 'me.md');
-export const groupDir = (name: string, bank: string = BANK) => join(groupsRoot(bank), name);
-export const guidePath = (name: string, bank: string = BANK) => join(groupDir(name, bank), 'guide.md');
-export const inboxPath = (name: string, bank: string = BANK) => join(groupDir(name, bank), 'inbox.jsonl');
-export const casesPath = (name: string, bank: string = BANK) => join(groupDir(name, bank), 'cases.jsonl');
-export const howtoDir = (name: string, bank: string = BANK) => join(groupDir(name, bank), 'howto');
+export const groupsRoot = (bank: string = bankDir()) => join(bank, 'groups');
+export const mePath = (bank: string = bankDir()) => join(bank, 'me.md');
+export const groupDir = (name: string, bank: string = bankDir()) => join(groupsRoot(bank), name);
+export const guidePath = (name: string, bank: string = bankDir()) => join(groupDir(name, bank), 'guide.md');
+export const inboxPath = (name: string, bank: string = bankDir()) => join(groupDir(name, bank), 'inbox.jsonl');
+export const casesPath = (name: string, bank: string = bankDir()) => join(groupDir(name, bank), 'cases.jsonl');
+export const howtoDir = (name: string, bank: string = bankDir()) => join(groupDir(name, bank), 'howto');
 
 const canon = (p: string) => {
   try { return realpathSync(p); }
@@ -50,7 +50,7 @@ export interface GroupConfig {
   autoApply: boolean;
 }
 
-export function readGroups(bank: string = BANK): GroupConfig[] {
+export function readGroups(bank: string = bankDir()): GroupConfig[] {
   const root = groupsRoot(bank);
   if (!existsSync(root)) return [];
   const entries = readdirSync(root, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name));
@@ -88,7 +88,7 @@ function matchedGroups(cwd: string, bank: string): GroupConfig[] {
 
 type GroupResolution = { kind: 'group'; group: GroupConfig } | { kind: 'multi'; groups: string[] } | { kind: 'none' };
 
-export function resolveGroup(cwd: string, bank: string = BANK): GroupResolution {
+export function resolveGroup(cwd: string, bank: string = bankDir()): GroupResolution {
   const groups = matchedGroups(cwd, bank);
   if (groups.length === 1) return { kind: 'group', group: groups[0] };
   if (groups.length > 1) return { kind: 'multi', groups: groups.map(g => g.name).sort() };
@@ -133,7 +133,7 @@ function normalizeSourceLink(value: unknown) {
   return null;
 }
 
-export function appendInbox(name: string, text: string, { bank = BANK, now = Date.now(), meta }: { bank?: string; now?: number; meta?: { sourceEventId?: string; session?: string; repo?: string; sourceLink?: { sourceId?: string; session?: string; sourceEventId?: string } } } = {}) {
+export function appendInbox(name: string, text: string, { bank = bankDir(), now = Date.now(), meta }: { bank?: string; now?: number; meta?: { sourceEventId?: string; session?: string; repo?: string; sourceLink?: { sourceId?: string; session?: string; sourceEventId?: string } } } = {}) {
   const entry = { at: new Date(now).toISOString(), text } as Record<string, any>;
   if (meta && typeof meta === 'object') {
     entry.source = 'inbox';
@@ -167,7 +167,7 @@ export function appendInbox(name: string, text: string, { bank = BANK, now = Dat
   return entry;
 }
 
-export function readInbox(name: string, bank: string = BANK) {
+export function readInbox(name: string, bank: string = bankDir()) {
   const f = inboxPath(name, bank);
   if (!existsSync(f)) return [];
   const out = [];
@@ -188,7 +188,7 @@ function readTextStrict(f: string, label = '') {
   catch (e) { throw new Error(`${label ? `bank: ${label} ` : ''}${f}: ${(e as Error).message}`); }
 }
 
-export function readCases(name: string, bank: string = BANK) {
+export function readCases(name: string, bank: string = bankDir()) {
   const f = casesPath(name, bank);
   if (!existsSync(f)) return [];
   const out = [];
@@ -206,13 +206,13 @@ export function readCases(name: string, bank: string = BANK) {
   return out;
 }
 
-export function snapshotInboxRaw(name: string, bank: string = BANK) {
+export function snapshotInboxRaw(name: string, bank: string = bankDir()) {
   const f = inboxPath(name, bank);
   if (!existsSync(f)) return [];
   return readTextStrict(f, 'group inbox').split('\n').filter(l => l !== '');
 }
 
-export function clearProcessedInbox(name: string, rawSnapshot: string[], bank: string = BANK) {
+export function clearProcessedInbox(name: string, rawSnapshot: string[], bank: string = bankDir()) {
   return withInboxLock(name, bank, () => {
     const f = inboxPath(name, bank);
     const counts = new Map<string, number>();
@@ -304,7 +304,7 @@ function directoryExists(path: string) {
   return st !== undefined;
 }
 
-export function dropLesson(name: string, text: string, { bank = BANK, now = Date.now() }: { bank?: string; now?: number } = {}) {
+export function dropLesson(name: string, text: string, { bank = bankDir(), now = Date.now() }: { bank?: string; now?: number } = {}) {
   const target = String(text).trim();
   if (!target) return { removed: 0, files: [] };
   return withGroupWriteLock(name, bank, () => {
@@ -368,7 +368,7 @@ function keepSubagentSections(text: string) {
   }
   return out.join('\n').trim();
 }
-export function meDroppedSectionsText(bank: string = BANK) {
+export function meDroppedSectionsText(bank: string = bankDir()) {
   const p = mePath(bank);
   if (!existsSync(p)) return '';
   const text = keepSubagentSections(load2(p).trim());
@@ -394,7 +394,7 @@ const inboxBlock = (name: string, bank: string) => {
 };
 const multiBlock = (groups: GroupConfig[]) => `# Groups\n\nYou look after several groups. Before you answer about one, run \`bank context group <name>\`:\n` + groups.map(g => `- ${g.name}: ${g.repos.map(r => basename(r)).join(', ')}`).join('\n');
 
-export function groupContextBlocks({ cwd, mode, bank = BANK }: { cwd?: string; mode?: string; bank?: string } = {}) {
+export function groupContextBlocks({ cwd, mode, bank = bankDir() }: { cwd?: string; mode?: string; bank?: string } = {}) {
   const me = meBlock(bank, mode), groups = matchedGroups(cwd as string, bank);
   const blocks = [me];
   if (groups.length === 1) blocks.push(mode === 'main' ? inboxBlock(groups[0].name, bank) : guideBlock(groups[0].name, bank));
@@ -402,22 +402,22 @@ export function groupContextBlocks({ cwd, mode, bank = BANK }: { cwd?: string; m
   return blocks.filter(Boolean);
 }
 
-export function guideText(cwd: string, bank: string = BANK) {
+export function guideText(cwd: string, bank: string = bankDir()) {
   const groups = matchedGroups(cwd, bank);
   return groups.length === 1 ? guideBlock(groups[0].name, bank) : '';
 }
 
-export function inboxText(cwd: string, bank: string = BANK) {
+export function inboxText(cwd: string, bank: string = bankDir()) {
   const groups = matchedGroups(cwd, bank);
   return groups.length === 1 ? inboxBlock(groups[0].name, bank) : '';
 }
 
-export function groupListText(cwd: string, bank: string = BANK) {
+export function groupListText(cwd: string, bank: string = bankDir()) {
   const groups = matchedGroups(cwd, bank);
   return groups.length > 1 ? multiBlock(groups) : '';
 }
 
-export function groupNotebook(name: string, bank: string = BANK) {
+export function groupNotebook(name: string, bank: string = bankDir()) {
   if (!existsSync(groupDir(name, bank))) return '';
   return [guideBlock(name, bank), inboxBlock(name, bank)].filter(Boolean).join('\n\n');
 }

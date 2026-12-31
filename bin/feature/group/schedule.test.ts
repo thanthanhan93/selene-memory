@@ -3,7 +3,8 @@ import assert from 'node:assert/strict';
 import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { spawnBank, tmp } from '../../testkit.ts';
+import { tmp } from '../../testkit.ts';
+import { runBank } from '../../testkit/cli.ts';
 import { TEST_ORCA_TIMEOUT_MS } from '../../testkit/env.ts';
 
 const ROOT = fileURLToPath(new URL('../../..', import.meta.url));
@@ -141,14 +142,14 @@ process.exit(1);
   const readOrcaLog = () => readFileSync(logFile, 'utf8').trim().split('\n').filter(Boolean).map(l => JSON.parse(l));
   const resetOrcaLog = () => writeFileSync(logFile, '');
   const readGroupState = () => JSON.parse(readFileSync(groupStateFile, 'utf8'));
-  const run = (args: string[]) => spawnBank(['group', 'schedule', ...args], { cwd: ROOT, env });
+  const run = (args: string[]) => runBank(['group', 'schedule', ...args], { cwd: ROOT, env });
 
   return { home, bank, env, groupStateFile, readOrcaState, readOrcaLog, resetOrcaLog, readGroupState, run };
 }
 
-test('create when none exists, then second run edits the same id', () => {
+test('create when none exists, then second run edits the same id', async () => {
   const s = setupEnv();
-  const r1 = s.run(['--bot', 'demo-bot', '--time', '07:30']);
+  const r1 = await s.run(['--bot', 'demo-bot', '--time', '07:30']);
   assert.equal(r1.status, 0, r1.stderr);
   assert.match(r1.stdout, /schedule: created auto-1 for demo-bot \(07:30 Europe\/Berlin\)/);
 
@@ -167,7 +168,7 @@ test('create when none exists, then second run edits the same id', () => {
   assert.equal(gs1.version, 1);
   assert.deepEqual(gs1.schedules['bot-1'], { id: 'auto-1', bot: 'demo-bot', botId: 'bot-1' });
 
-  const r2 = s.run(['--bot', 'demo-bot', '--time', '08:15']);
+  const r2 = await s.run(['--bot', 'demo-bot', '--time', '08:15']);
   assert.equal(r2.status, 0, r2.stderr);
   assert.match(r2.stdout, /schedule: updated auto-1 for demo-bot \(08:15\)/);
 
@@ -177,7 +178,7 @@ test('create when none exists, then second run edits the same id', () => {
   assert.equal(st2.automations[0].time, '08:15');
 });
 
-test('adopts existing matching scheduled automation and ignores event-only automation', () => {
+test('adopts existing matching scheduled automation and ignores event-only automation', async () => {
   const s = setupEnv({
     automations: [
       {
@@ -200,7 +201,7 @@ test('adopts existing matching scheduled automation and ignores event-only autom
     ],
   });
 
-  const r = s.run(['--bot', 'demo-bot', '--time', '09:00']);
+  const r = await s.run(['--bot', 'demo-bot', '--time', '09:00']);
   assert.equal(r.status, 0, r.stderr);
   assert.match(r.stdout, /schedule: updated legacy-1 for demo-bot \(09:00\)/);
 
@@ -215,7 +216,7 @@ test('adopts existing matching scheduled automation and ignores event-only autom
   assert.deepEqual(gs.schedules['bot-1'], { id: 'legacy-1', bot: 'demo-bot', botId: 'bot-1' });
 });
 
-test('edit preserves display name, enabled state, timezone, and omits --model when not provided', () => {
+test('edit preserves display name, enabled state, timezone, and omits --model when not provided', async () => {
   const s = setupEnv({
     automations: [
       {
@@ -230,7 +231,7 @@ test('edit preserves display name, enabled state, timezone, and omits --model wh
     ],
   });
 
-  const r = s.run(['--bot', 'demo-bot', '--time', '07:45']);
+  const r = await s.run(['--bot', 'demo-bot', '--time', '07:45']);
   assert.equal(r.status, 0, r.stderr);
 
   const editCall = s.readOrcaLog().find(args => args[0] === 'automations' && args[1] === 'edit');
@@ -250,9 +251,9 @@ test('edit preserves display name, enabled state, timezone, and omits --model wh
   assert.equal(updated.timezone, 'America/New_York');
 });
 
-test('--dry prints plan without writing to Orca or state file for create, edit, and remove', () => {
+test('--dry prints plan without writing to Orca or state file for create, edit, and remove', async () => {
   const s = setupEnv();
-  const rCreate = s.run(['--bot', 'demo-bot', '--time', '07:30', '--dry']);
+  const rCreate = await s.run(['--bot', 'demo-bot', '--time', '07:30', '--dry']);
   assert.equal(rCreate.status, 0, rCreate.stderr);
   assert.match(rCreate.stdout, /dry-run: would create schedule for demo-bot at 07:30 \(Europe\/Berlin\)/);
   assert.equal(existsSync(s.groupStateFile), false);
@@ -272,21 +273,21 @@ test('--dry prints plan without writing to Orca or state file for create, edit, 
       },
     ],
   });
-  const rEdit = s2.run(['--bot', 'demo-bot', '--time', '08:00', '--dry']);
+  const rEdit = await s2.run(['--bot', 'demo-bot', '--time', '08:00', '--dry']);
   assert.equal(rEdit.status, 0, rEdit.stderr);
   assert.match(rEdit.stdout, /dry-run: would edit schedule existing-1 for demo-bot at 08:00 \(adopted\)/);
   assert.equal(existsSync(s2.groupStateFile), false);
   assert.equal(s2.readOrcaLog().some(a => ['create', 'edit', 'remove'].includes(a[1])), false);
 
   s2.resetOrcaLog();
-  const rRemove = s2.run(['--bot', 'demo-bot', '--remove', '--dry']);
+  const rRemove = await s2.run(['--bot', 'demo-bot', '--remove', '--dry']);
   assert.equal(rRemove.status, 0, rRemove.stderr);
   assert.match(rRemove.stdout, /dry-run: would remove schedule existing-1 for demo-bot/);
   assert.equal(s2.readOrcaState().automations.length, 1);
   assert.equal(s2.readOrcaLog().some(a => ['create', 'edit', 'remove'].includes(a[1])), false);
 });
 
-test('--remove removes only this schedule, clears state entry, and second remove is a no-op', () => {
+test('--remove removes only this schedule, clears state entry, and second remove is a no-op', async () => {
   const s = setupEnv({
     automations: [
       {
@@ -299,29 +300,29 @@ test('--remove removes only this schedule, clears state entry, and second remove
       },
     ],
   });
-  assert.equal(s.run(['--bot', 'demo-bot', '--time', '07:30']).status, 0);
+  assert.equal((await s.run(['--bot', 'demo-bot', '--time', '07:30'])).status, 0);
   assert.equal(s.readOrcaState().automations.length, 2);
 
-  const r1 = s.run(['--bot', 'demo-bot', '--remove']);
+  const r1 = await s.run(['--bot', 'demo-bot', '--remove']);
   assert.equal(r1.status, 0, r1.stderr);
   assert.match(r1.stdout, /schedule: removed auto-1 for demo-bot/);
   assert.deepEqual(s.readOrcaState().automations.map((a: { id: string }) => a.id), ['other-1']);
   assert.deepEqual(s.readGroupState().schedules, {});
 
-  const r2 = s.run(['--bot', 'demo-bot', '--remove']);
+  const r2 = await s.run(['--bot', 'demo-bot', '--remove']);
   assert.equal(r2.status, 0, r2.stderr);
   assert.match(r2.stdout, /schedule: no morning learn schedule found for demo-bot/);
 });
 
-test('error cases exit 2 and change nothing', () => {
+test('error cases exit 2 and change nothing', async () => {
   const missingOrca = setupEnv({ withOrca: false });
-  const rMissing = missingOrca.run(['--bot', 'demo-bot', '--time', '07:30']);
+  const rMissing = await missingOrca.run(['--bot', 'demo-bot', '--time', '07:30']);
   assert.equal(rMissing.status, 2);
   assert.match(rMissing.stderr, /orca CLI not found on PATH/);
   assert.equal(existsSync(missingOrca.groupStateFile), false);
 
   const s = setupEnv();
-  const rUnknown = s.run(['--bot', 'no-such-bot', '--time', '07:30']);
+  const rUnknown = await s.run(['--bot', 'no-such-bot', '--time', '07:30']);
   assert.equal(rUnknown.status, 2);
   assert.match(rUnknown.stderr, /unknown bot/i);
 
@@ -331,7 +332,7 @@ test('error cases exit 2 and change nothing', () => {
     ['--bot', 'demo-bot', '--time', 'abc'],
     ['--bot', 'demo-bot'],
   ]) {
-    const r = s.run(badArgs);
+    const r = await s.run(badArgs);
     assert.equal(r.status, 2, badArgs.join(' '));
   }
   assert.equal(s.readOrcaState().automations.length, 0);
@@ -343,19 +344,19 @@ test('error cases exit 2 and change nothing', () => {
       { id: 'dup-2', name: 'M2', bot: { botId: 'bot-1', name: 'demo-bot' }, prompt: 'bank group learn', rrule: 'FREQ=DAILY' },
     ],
   });
-  const rDup = dup.run(['--bot', 'demo-bot', '--time', '07:30']);
+  const rDup = await dup.run(['--bot', 'demo-bot', '--time', '07:30']);
   assert.equal(rDup.status, 2);
   assert.match(rDup.stderr, /dup-1/);
   assert.match(rDup.stderr, /dup-2/);
   assert.equal(existsSync(dup.groupStateFile), false);
 });
 
-test('resolves report folder from bot.json id and fails when missing', () => {
+test('resolves report folder from bot.json id and fails when missing', async () => {
   const s = setupEnv({
     bots: [{ id: 'bot-1', name: 'demo-bot' }],
     botFolders: [{ folder: 'custom-folder', json: { id: 'bot-1', name: 'demo-bot' } }],
   });
-  const r = s.run(['--bot', 'demo-bot', '--time', '07:30']);
+  const r = await s.run(['--bot', 'demo-bot', '--time', '07:30']);
   assert.equal(r.status, 0, r.stderr);
   assert.match(
     s.readOrcaState().automations[0].precheck,
@@ -366,7 +367,7 @@ test('resolves report folder from bot.json id and fails when missing', () => {
     bots: [{ id: 'bot-1', name: 'demo-bot' }],
     botFolders: [],
   });
-  const rMissing = missing.run(['--bot', 'demo-bot', '--time', '07:30']);
+  const rMissing = await missing.run(['--bot', 'demo-bot', '--time', '07:30']);
   assert.equal(rMissing.status, 2);
   assert.match(rMissing.stderr, /demo-bot/);
   assert.match(rMissing.stderr, /--report-dir/);
@@ -374,14 +375,14 @@ test('resolves report folder from bot.json id and fails when missing', () => {
   assert.equal(existsSync(missing.groupStateFile), false);
 });
 
-test('ignores paired-server bots and rejects ambiguous local bot names', () => {
+test('ignores paired-server bots and rejects ambiguous local bot names', async () => {
   const remote = setupEnv({
     bots: [
       { id: 'remote-bot', name: 'demo-bot', server: 'remote-1' },
       { id: 'bot-1', name: 'demo-bot' },
     ],
   });
-  const rRemote = remote.run(['--bot', 'demo-bot', '--time', '07:30']);
+  const rRemote = await remote.run(['--bot', 'demo-bot', '--time', '07:30']);
   assert.equal(rRemote.status, 0, rRemote.stderr);
   assert.equal(remote.readOrcaState().automations[0].bot.botId, 'bot-1');
   assert.deepEqual(remote.readGroupState().schedules['bot-1'], { id: 'auto-1', bot: 'demo-bot', botId: 'bot-1' });
@@ -392,7 +393,7 @@ test('ignores paired-server bots and rejects ambiguous local bot names', () => {
       { id: 'bot-b', name: 'demo-bot' },
     ],
   });
-  const rAmbig = ambig.run(['--bot', 'demo-bot', '--time', '07:30']);
+  const rAmbig = await ambig.run(['--bot', 'demo-bot', '--time', '07:30']);
   assert.equal(rAmbig.status, 2);
   assert.match(rAmbig.stderr, /bot-a/);
   assert.match(rAmbig.stderr, /bot-b/);
@@ -400,21 +401,21 @@ test('ignores paired-server bots and rejects ambiguous local bot names', () => {
   assert.equal(existsSync(ambig.groupStateFile), false);
 });
 
-test('fails loudly when group-schedules.json is invalid JSON', () => {
+test('fails loudly when group-schedules.json is invalid JSON', async () => {
   const s = setupEnv();
   mkdirSync(join(s.home, '.config', 'luna-bank'), { recursive: true });
   writeFileSync(s.groupStateFile, '{not json');
-  const r = s.run(['--bot', 'demo-bot', '--time', '07:30']);
+  const r = await s.run(['--bot', 'demo-bot', '--time', '07:30']);
   assert.notEqual(r.status, 0);
   assert.ok(r.stderr.includes(s.groupStateFile), `expected stderr to include ${s.groupStateFile}, got: ${r.stderr}`);
   assert.equal(readFileSync(s.groupStateFile, 'utf8'), '{not json');
   assert.equal(s.readOrcaState().automations.length, 0);
 });
 
-test('a slow orca past BANK_ORCA_TIMEOUT_MS exits 2 with ETIMEDOUT and changes no state', () => {
+test('a slow orca past BANK_ORCA_TIMEOUT_MS exits 2 with ETIMEDOUT and changes no state', async () => {
   const s = setupEnv({ orcaDelayMs: 300 });
   s.env.BANK_ORCA_TIMEOUT_MS = '100';
-  const r = s.run(['--bot', 'demo-bot', '--time', '07:30']);
+  const r = await s.run(['--bot', 'demo-bot', '--time', '07:30']);
   assert.equal(r.status, 2, r.stderr);
   assert.match(r.stderr, /ETIMEDOUT/);
   assert.equal(existsSync(s.groupStateFile), false);

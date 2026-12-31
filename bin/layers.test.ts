@@ -179,8 +179,8 @@ function walkAst(node: unknown, fn: (node: AstNode) => void): void {
   }
 }
 
-function analyzeModule(file: string, rel: string): { imports: Array<{ spec: string; names: string[]; line: number }>; exports: string[] } {
-  if (rel.startsWith('plugin/ui/')) return { imports: [], exports: [] };
+function analyzeModule(file: string, rel: string): { imports: Array<{ spec: string; names: string[]; line: number }>; exports: string[]; processExits: number[] } {
+  if (rel.startsWith('plugin/ui/')) return { imports: [], exports: [], processExits: [] };
   const code = readFileSync(file, 'utf8');
   const { ast } = parseForESLint(code, {
     requireConfigFile: false,
@@ -224,12 +224,23 @@ function analyzeModule(file: string, rel: string): { imports: Array<{ spec: stri
       exports.push('default');
     }
   }
+  const processExits: number[] = [];
   walkAst(ast, node => {
     if (node.type === 'ImportExpression' && node.source?.value && typeof node.source === 'object' && typeof node.source.value === 'string') {
       imports.push({ spec: node.source.value, names: ['*'], line: node.loc?.start.line ?? 0 });
     }
+    if (
+      node.type === 'MemberExpression' &&
+      !node.computed &&
+      (node.object as AstNode | undefined)?.type === 'Identifier' &&
+      (node.object as AstNode | undefined)?.name === 'process' &&
+      (node.property as AstNode | undefined)?.type === 'Identifier' &&
+      (node.property as AstNode | undefined)?.name === 'exit'
+    ) {
+      processExits.push(node.loc?.start.line ?? 0);
+    }
   });
-  return { imports, exports };
+  return { imports, exports, processExits };
 }
 
 function layerRank(rel: string): { rank: number; name: string } | null {
@@ -363,6 +374,11 @@ export function checkLayers(rootDir: string, { allowlist = EXPORT_ALLOWLIST }: {
       }
       if (targetRel.startsWith('bin/') && !isTestHelper(targetRel)) {
         edges.push(targetRel);
+      }
+    }
+    if (rel !== 'bin/bank.ts') {
+      for (const line of info.processExits) {
+        violations.push(`${rel}:${line}: forbidden process.exit outside bin/bank.ts`);
       }
     }
     graph.set(rel, [...new Set(edges)].sort());
@@ -602,6 +618,19 @@ test('layers: rejects stale allowlist entries for missing file, missing export, 
     'stale allowlist entry (missing export): bin/entity/m.mjs::absent',
     'stale allowlist entry (used by production code): bin/entity/m.mjs::used',
   ]);
+});
+
+test('layers: bans process.exit in production bin/ files except bin/bank.ts and stringified RUNNER', t => {
+  const dir = makeFixture(t, {
+    'bin/bank.ts': "import { r } from './cmd/ok.ts';\nexport const main = () => { if (r()) process.exit(0); };\n",
+    'bin/cmd/ok.ts': 'export const r = () => true;\n',
+    'bin/cmd/bad.ts': 'export const bad = () => process.exit(1);\n',
+    'bin/feature/guard/guard-check.ts': 'export const RUNNER = `process.exit(0);`;\nexport const outside = () => process.exit(2);\n',
+  });
+  const v = checkLayers(dir, { allowlist: [] });
+  assert.ok(v.some(s => s === 'bin/cmd/bad.ts:1: forbidden process.exit outside bin/bank.ts'), v.join('\n'));
+  assert.ok(v.some(s => s === 'bin/feature/guard/guard-check.ts:2: forbidden process.exit outside bin/bank.ts'), v.join('\n'));
+  assert.ok(!v.some(s => s.includes('bin/bank.ts:')), v.join('\n'));
 });
 
 test('layers: current repository satisfies all layer and export rules', () => {

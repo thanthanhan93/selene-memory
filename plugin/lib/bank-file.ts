@@ -1,7 +1,7 @@
 import { dayOf, describePath, locatePath, readBankFile } from './bank-list.ts';
 import { statSync } from 'node:fs';
 import { join } from 'node:path';
-import { BANK } from '../../bin/infra/roots.ts';
+import { bankDir } from '../../bin/infra/roots.ts';
 import { cfg } from '../../bin/infra/config.ts';
 import { invalid, maskedClip } from './clip.ts';
 import { mask } from './mask.ts';
@@ -25,7 +25,7 @@ export function file(input: unknown): FileResponse {
     title: heading ? mask(heading[1]) : '',
     summary: mask(typeof fm.summary === 'string' ? fm.summary : ''),
     invalidAt: typeof fm.invalid_at === 'string' || fm.invalid_at instanceof Date ? String(fm.invalid_at) : '',
-    date: dayOf(statSync(join(BANK, d.path)).mtimeMs),
+    date: dayOf(statSync(join(bankDir(), d.path)).mtimeMs),
     body: clipped.text,
     truncated: clipped.truncated,
     raw: raw.text,

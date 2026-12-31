@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { existsSync, readFileSync, readdirSync, realpathSync, statSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { ROOT_DIR, claudeEnv, run, seedPinnedPstack, tmp as setupTmp } from './feature/setup/setup-helpers.ts';
+import { ROOT_DIR, claudeEnv, runAsync as run, seedPinnedPstack, tmp as setupTmp } from './feature/setup/setup-helpers.ts';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const SCAN_TARGETS = ['CLAUDE.md', 'docs/policies', 'prompts'];
@@ -213,10 +213,10 @@ test('prompt-refs: every repo file path in CLAUDE.md, docs/policies and prompts 
   assert.deepEqual(bad, []);
 });
 
-test('prompt-refs: after bank setup every framework path resolves through the temp HOME to this repo', t => {
+test('prompt-refs: after bank setup every framework path resolves through the temp HOME to this repo', async t => {
   const home = setupTmp();
   seedPinnedPstack(home);
-  const r = run(claudeEnv(home), 'setup');
+  const r = await run(claudeEnv(home), 'setup');
   assert.equal(r.status, 0, r.stdout + r.stderr);
   const framework = join(home, '.config/luna-bank/framework');
   const repoReal = realpathSync(ROOT_DIR);

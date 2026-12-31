@@ -9,7 +9,7 @@ import { TEST_ORCA_TIMEOUT_MS } from '../bin/testkit/env.ts';
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const SKIP = new Set(['node_modules', '.cache', '.worktrees', '.git']);
 
-export function buildTestEnv({ baseEnv = process.env, home, bank }: { baseEnv?: NodeJS.ProcessEnv; home?: string; bank?: string } = {}): Record<string, string | undefined> {
+export function buildTestEnv({ baseEnv = process.env, home, bank, cache }: { baseEnv?: NodeJS.ProcessEnv; home?: string; bank?: string; cache?: string } = {}): Record<string, string | undefined> {
   const env: Record<string, string | undefined> = {};
   for (const [k, v] of Object.entries(baseEnv)) {
     if (/^(BANK_|ORCA_|XDG_|CLAUDE_CONFIG_DIR$|NODE_TEST_CONTEXT$)/.test(k)) continue;
@@ -18,6 +18,7 @@ export function buildTestEnv({ baseEnv = process.env, home, bank }: { baseEnv?: 
   env.HOME = home;
   env.MEMORY_BANK = bank;
   env.BANK_ORCA_TIMEOUT_MS = TEST_ORCA_TIMEOUT_MS;
+  if (cache) env.NODE_COMPILE_CACHE = cache;
   return env;
 }
 
@@ -37,7 +38,8 @@ function main() {
   for (const top of ['bin', 'tools', 'guards', 'adapters', 'plugin']) collectTests(join(ROOT, top), top, tests);
   const home = mkdtempSync(join(tmpdir(), 'selene-test-home-'));
   const bank = mkdtempSync(join(tmpdir(), 'selene-test-bank-'));
-  const env = buildTestEnv({ baseEnv: process.env, home, bank });
+  const cache = mkdtempSync(join(tmpdir(), 'selene-test-cache-'));
+  const env = buildTestEnv({ baseEnv: process.env, home, bank, cache });
   try {
     if (process.argv.includes('--print-env')) {
       process.stdout.write(JSON.stringify(env) + '\n');
@@ -54,7 +56,7 @@ function main() {
     }
     return r.status ?? (r.signal ? 1 : 0);
   } finally {
-    for (const d of [home, bank]) {
+    for (const d of [home, bank, cache]) {
       try { rmSync(d, { recursive: true, force: true }); } catch {}
     }
   }

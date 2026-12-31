@@ -4,7 +4,7 @@ import { basename, join } from 'node:path';
 import { readGuards, checkFile } from '../../entity/guard.ts';
 import { readSignals } from '../../entity/guard-signal.ts';
 import { findGuard, tally, byVersion, eventsOf } from '../../entity/guard-view.ts';
-import { BANK, NO_BANK, ROOT } from '../../infra/roots.ts';
+import { bankDir, noBankMsg, ROOT } from '../../infra/roots.ts';
 import { load2 } from '../../infra/fs.ts';
 import { one } from '../../infra/util.ts';
 import { usageError } from '../../infra/help.ts';
@@ -51,9 +51,9 @@ export async function main(args: string[], ctx: { bank?: string; root?: string }
     else { console.error(usageError('guard', USAGE)); return 2; }
   }
   if (!id) { console.error(usageError('guard', USAGE)); return 2; }
-  const bank = ctx.bank ?? BANK;
+  const bank = ctx.bank ?? bankDir();
   const root = ctx.root ?? ROOT;
-  if (!existsSync(bank)) { console.error(NO_BANK); return 2; }
+  if (!existsSync(bank)) { console.error(noBankMsg()); return 2; }
   const found = findGuard(readGuards(root), id, scope);
   if (found.error === 'unknown') { console.error(usageError('guard', `bank: guard show: unknown guard ${id}`)); return 2; }
   if (found.error === 'ambiguous') { console.error(usageError('guard', `bank: guard show: ${id} is declared in scopes ${found.scopes.join(', ')}; pass --scope <scope>`)); return 2; }

@@ -1,5 +1,5 @@
 // Guard dispatcher: runs the guards of one hook event, fails open, records every run and fire.
-import { BANK, ROOT } from '../../infra/roots.ts';
+import { bankDir, ROOT } from '../../infra/roots.ts';
 import { cfg } from '../../infra/config.ts';
 import { project } from '../../infra/git.ts';
 import { readGuards, CELLS, CLIS, MOMENT_OF } from '../../entity/guard.ts';
@@ -130,7 +130,7 @@ async function run(x: DispatchCtx) {
   }
 }
 
-export async function dispatch({ moment, cli, event, bank = BANK, root = ROOT, now = new Date() }: { moment?: string; cli?: string; event?: Record<string, unknown>; bank?: string; root?: string; now?: Date } = {}, deps: DispatchDeps = {}) {
+export async function dispatch({ moment, cli, event, bank = bankDir(), root = ROOT, now = new Date() }: { moment?: string; cli?: string; event?: Record<string, unknown>; bank?: string; root?: string; now?: Date } = {}, deps: DispatchDeps = {}) {
   const m = moment ?? MOMENT_OF[event?.hook_event_name as keyof typeof MOMENT_OF];
   if (!Object.hasOwn(CELLS, m) || !CLIS.includes(cli as string) || !isObj(event)) return none();
   let ev = event, waitedMs = 0;

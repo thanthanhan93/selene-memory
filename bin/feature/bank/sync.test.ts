@@ -2,7 +2,8 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { basename, join } from 'node:path';
 import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
-import { tmp, mkput, g, run, mkrepo, spawnBank, SCRIPT } from '../../testkit.ts';
+import { tmp, mkput, g, run, mkrepo, SCRIPT } from '../../testkit.ts';
+import { runBank } from '../../testkit/cli.ts';
 import { spawnProc } from '../../testkit/proc.ts';
 import { takeLock, lockToken, releaseLock } from '../../infra/lock.ts';
 import { cfg } from '../../infra/config.ts';
@@ -286,7 +287,7 @@ test('bank sync: two concurrent syncs make one commit and leave a valid repo', a
   g(env.bank, 'fsck', '--no-progress');
 });
 
-test('bank sync: a held lock makes a waiting sync skip with exit 0', () => {
+test('bank sync: a held lock makes a waiting sync skip with exit 0', async () => {
   const repo = mkrepo('lockwait');
   const dir = join(repo, '.cache/sync');
   put(repo, 'knowledge/k.md', '# K\n');
@@ -294,7 +295,7 @@ test('bank sync: a held lock makes a waiting sync skip with exit 0', () => {
   assert.equal(takeLock(dir, Date.now(), process.pid), true);
   const token = lockToken(dir);
   try {
-    const r = spawnBank(['sync'], { env: envOf(repo, { BANK_LOCK_WAIT_MS: '80', BANK_LOCK_POLL_MS: '10' }), cwd: repo });
+    const r = await runBank(['sync'], { env: envOf(repo, { HOME: tmp('sync-home-'), BANK_LOCK_WAIT_MS: '80', BANK_LOCK_POLL_MS: '10' }), cwd: repo });
     assert.equal(r.status, 0, r.stderr);
     assert.match(r.stderr, /bank sync: another sync is running, skipped/);
     assert.equal(g(repo, 'rev-parse', 'HEAD').trim(), head);
@@ -407,14 +408,14 @@ test('bank sync: push failure keeps the local commit and exits 0 naming the reas
   assert.equal(g(env.bank, 'ls-tree', '-r', '--name-only', 'HEAD', '--', 'knowledge/').trim(), 'knowledge/k.md');
 });
 
-test('bank sync: git status cut by the buffer limit fails closed with one stderr line', () => {
+test('bank sync: git status cut by the buffer limit fails closed with one stderr line', async () => {
   const env = mkSyncRepos();
   const token = 'ghp_' + 'a'.repeat(36);
   putBulkFiles(env.bank, 59);
   put(env.bank, 'work/bulk/secret.md', `token ${token}\n`);
   const localBefore = g(env.bank, 'rev-parse', 'HEAD').trim();
   const remoteBefore = g(env.remote, 'rev-parse', 'main').trim();
-  const r = spawnBank(['sync'], { env: envOf(env.bank, { BANK_SYNC_GIT_MAX_BUFFER_BYTES: '1000' }), cwd: env.bank });
+  const r = await runBank(['sync'], { env: envOf(env.bank, { HOME: tmp('sync-home-'), BANK_SYNC_GIT_MAX_BUFFER_BYTES: '1000' }), cwd: env.bank });
   assert.equal(r.status, 1, r.stderr);
   assert.equal(r.stderr.trimEnd().split('\n').length, 1, r.stderr);
   assert.match(r.stderr, /^bank sync: cannot read git status: /);
@@ -424,14 +425,14 @@ test('bank sync: git status cut by the buffer limit fails closed with one stderr
   assert.ok(!g(env.remote, 'log', '-p', '--all', '--format=%s').includes(token));
 });
 
-test('bank sync: staged git show cut by the buffer limit fails closed with one stderr line', () => {
+test('bank sync: staged git show cut by the buffer limit fails closed with one stderr line', async () => {
   const env = mkSyncRepos();
   const token = 'ghp_' + 'a'.repeat(36);
   put(env.bank, 'work/big.md', `${'x'.repeat(1500)}\ntoken ${token}\n`);
   g(env.bank, 'add', 'work/big.md');
   const localBefore = g(env.bank, 'rev-parse', 'HEAD').trim();
   const remoteBefore = g(env.remote, 'rev-parse', 'main').trim();
-  const r = spawnBank(['sync'], { env: envOf(env.bank, { BANK_SYNC_GIT_MAX_BUFFER_BYTES: '1000' }), cwd: env.bank });
+  const r = await runBank(['sync'], { env: envOf(env.bank, { HOME: tmp('sync-home-'), BANK_SYNC_GIT_MAX_BUFFER_BYTES: '1000' }), cwd: env.bank });
   assert.equal(r.status, 1, r.stderr);
   assert.equal(r.stderr.trimEnd().split('\n').length, 1, r.stderr);
   assert.match(r.stderr, /^bank sync: cannot read staged work\/big\.md: /);
@@ -441,13 +442,13 @@ test('bank sync: staged git show cut by the buffer limit fails closed with one s
   assert.ok(!g(env.remote, 'log', '-p', '--all', '--format=%s').includes(token));
 });
 
-test('bank sync: a large buffer holds back the secret and pushes the other many files', () => {
+test('bank sync: a large buffer holds back the secret and pushes the other many files', async () => {
   const env = mkSyncRepos();
   const token = 'ghp_' + 'a'.repeat(36);
   putBulkFiles(env.bank, 59);
   put(env.bank, 'work/bulk/secret.md', `token ${token}\n`);
   const remoteBefore = g(env.remote, 'rev-parse', 'main').trim();
-  const r = spawnBank(['sync'], { env: envOf(env.bank, { BANK_SYNC_GIT_MAX_BUFFER_BYTES: '100000' }), cwd: env.bank });
+  const r = await runBank(['sync'], { env: envOf(env.bank, { HOME: tmp('sync-home-'), BANK_SYNC_GIT_MAX_BUFFER_BYTES: '100000' }), cwd: env.bank });
   assert.equal(r.status, 0, r.stderr);
   assert.match(r.stderr, /bank sync: held back work\/bulk\/secret\.md \(possible secret github token\)/);
   const snaps = snapshots(env.bank);

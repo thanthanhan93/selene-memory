@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { readdirSync, statSync } from 'node:fs';
 import { join } from 'node:path';
-import { BANK } from '../../bin/infra/roots.ts';
+import { bankDir } from '../../bin/infra/roots.ts';
 import { bdir } from '../../bin/entity/backlog.ts';
 import { syncCachePath } from '../../bin/entity/cache.ts';
 import { groupsRoot } from '../../bin/entity/group-memory.ts';
@@ -26,7 +26,7 @@ function projectStamps(project: string): string[] {
 }
 
 function groupStamps(): string[] {
-  const root = groupsRoot(BANK);
+  const root = groupsRoot(bankDir());
   return [stamp(root), ...names(root).map(n => stamp(join(root, n, 'group.json')))];
 }
 
@@ -34,9 +34,9 @@ export function bankFingerprint(): string {
   const parts = [
     ...backlogProjects().flatMap(projectStamps),
     ...groupStamps(),
-    stamp(syncCachePath(BANK)),
-    stamp(learnIndexPath(BANK)),
-    stamp(learnProposalsDir(BANK)),
+    stamp(syncCachePath(bankDir())),
+    stamp(learnIndexPath(bankDir())),
+    stamp(learnProposalsDir(bankDir())),
   ];
   return createHash('sha1').update(parts.join('\n')).digest('hex').slice(0, 16);
 }

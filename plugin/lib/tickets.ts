@@ -1,5 +1,5 @@
 import { existsSync } from 'node:fs';
-import { BANK } from '../../bin/infra/roots.ts';
+import { bankDir } from '../../bin/infra/roots.ts';
 import { projectList } from '../../bin/entity/project.ts';
 import { bdir, deriveLane, doneChecker, items } from '../../bin/entity/backlog.ts';
 import { readSyncCache, syncKey } from '../../bin/entity/cache.ts';
@@ -31,10 +31,10 @@ export interface OpenTicket {
   haystack: string;
 }
 
-export const backlogProjects = (): string[] => projectList(BANK).filter(p => existsSync(bdir(p)));
+export const backlogProjects = (): string[] => projectList(bankDir()).filter(p => existsSync(bdir(p)));
 
 export function readTickets(): OpenTicket[] {
-  const cache = readSyncCache(BANK) as Record<string, { pr?: number | null; prState?: string | null }>;
+  const cache = readSyncCache(bankDir()) as Record<string, { pr?: number | null; prState?: string | null }>;
   return backlogProjects().flatMap(project => {
     const isDone = doneChecker(project);
     return items(project, { states: false }).map(it => {

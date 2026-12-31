@@ -2,7 +2,7 @@
 import { existsSync, readdirSync, mkdirSync, writeFileSync, rmSync, linkSync, unlinkSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { randomUUID } from 'node:crypto';
-import { BANK } from '../infra/roots.ts';
+import { bankDir } from '../infra/roots.ts';
 import { branch, worktrees } from '../infra/git.ts';
 import { cacheRoot, initCacheDir, readSyncCache, syncKey } from './cache.ts';
 import { overviewPath } from './note.ts';
@@ -57,9 +57,9 @@ export interface Ticket {
   cachedAt?: string;
 }
 
-export const bdir = (proj: string, bank: string = BANK) => (bank === BANK ? join(BANK, 'work', proj, 'backlog') : join(bank, 'work', proj, 'backlog'));
-export const itemPath = (proj: string, id: string, bank: string = BANK) => join(bdir(proj, bank), id + '.md');
-export const claimPath = (proj: string, id: string, bank: string = BANK) => join(bdir(proj, bank), id + '.claim');
+export const bdir = (proj: string, bank: string = bankDir()) => (bank === bankDir() ? join(bankDir(), 'work', proj, 'backlog') : join(bank, 'work', proj, 'backlog'));
+export const itemPath = (proj: string, id: string, bank: string = bankDir()) => join(bdir(proj, bank), id + '.md');
+export const claimPath = (proj: string, id: string, bank: string = bankDir()) => join(bdir(proj, bank), id + '.claim');
 const donePath = (proj: string, id: string, date: string) => join(bdir(proj), 'done', `${id}-${date}.md`);
 const itemRel = (proj: string, id: string) => `work/${proj}/backlog/${id}.md`;
 const bdirRel = (proj: string) => `work/${proj}/backlog/`;
@@ -118,7 +118,7 @@ export const donePr = (text?: string): number | null => {
   const m = lastDoneLine(text).match(DONE_PR);
   return m ? Number(m[1]) : null;
 };
-export const ownerOf = (proj: string, id: string, bank: string = BANK) => load2(claimPath(proj, id, bank)).split('\n')[0].trim();
+export const ownerOf = (proj: string, id: string, bank: string = bankDir()) => load2(claimPath(proj, id, bank)).split('\n')[0].trim();
 export const linkOf = (proj: string, id: string): BacklogLink | null => {
   if (!existsSync(claimPath(proj, id))) return null;
   const lines = load2(claimPath(proj, id)).split(/\r?\n/);
@@ -126,7 +126,7 @@ export const linkOf = (proj: string, id: string): BacklogLink | null => {
   const branch = ownerOf(proj, id), checkout = val('checkout'), linked = val('linked');
   return branch && checkout && linked ? { branch, checkout, linked } : null;
 };
-export const claimedBy = (proj: string, owner: string, bank: string = BANK): string => {
+export const claimedBy = (proj: string, owner: string, bank: string = bankDir()): string => {
   const d = bdir(proj, bank);
   let ents: string[]; try { ents = readdirSync(d); } catch { ents = []; }
   const f = ents.find(f => f.endsWith('.claim') && ents.includes(`${f.slice(0, -6)}.md`)
@@ -325,7 +325,7 @@ export function formatShow(content: string, id: string, { maxComments = cfg('bac
   }
   return out.join('\n') + '\n';
 }
-function withBacklogLock<T>(dir: string, label: string, fn: () => T, { failOpenSetup = false, bank = BANK }: { failOpenSetup?: boolean; bank?: string } = {}): T {
+function withBacklogLock<T>(dir: string, label: string, fn: () => T, { failOpenSetup = false, bank = bankDir() }: { failOpenSetup?: boolean; bank?: string } = {}): T {
   let setupOk = true;
   try {
     initCacheDir(bank);
@@ -343,11 +343,11 @@ function withBacklogLock<T>(dir: string, label: string, fn: () => T, { failOpenS
   });
 }
 export function withItemLock<T>(proj: string, id: string, fn: () => T, opts?: { failOpenSetup?: boolean; bank?: string }): T {
-  const bank = opts?.bank ?? BANK;
+  const bank = opts?.bank ?? bankDir();
   return withBacklogLock(join(cacheRoot(bank), 'backlog', proj, id), itemRel(proj, id), fn, opts);
 }
 export function withKeyLock<T>(proj: string, fn: () => T, opts?: { failOpenSetup?: boolean; bank?: string }): T {
-  return withBacklogLock(join(cacheRoot(opts?.bank ?? BANK), 'backlog', proj, '_key'), bdirRel(proj), fn, opts);
+  return withBacklogLock(join(cacheRoot(opts?.bank ?? bankDir()), 'backlog', proj, '_key'), bdirRel(proj), fn, opts);
 }
 function mutateFile(path: string, fn: (content: string) => Record<string, any>): Record<string, any> {
   const content = readFileSync(path, 'utf8');
@@ -356,7 +356,7 @@ function mutateFile(path: string, fn: (content: string) => Record<string, any>):
   if (res.content !== undefined && res.content !== content) writeAtomic(path, setFm(res.content, { touched: new Date().toISOString() }));
   return res;
 }
-export function mutateItem(proj: string, id: string, fn: (content: string) => Record<string, any>, { failOpenSetup = false, bank = BANK }: { failOpenSetup?: boolean; bank?: string } = {}): Record<string, any> {
+export function mutateItem(proj: string, id: string, fn: (content: string) => Record<string, any>, { failOpenSetup = false, bank = bankDir() }: { failOpenSetup?: boolean; bank?: string } = {}): Record<string, any> {
   return withItemLock(proj, id, () => {
     const path = itemPath(proj, id, bank);
     if (!existsSync(path)) return { ok: false, code: 2, error: `unknown item ${id}; run backlog list` };
@@ -366,7 +366,7 @@ export function mutateItem(proj: string, id: string, fn: (content: string) => Re
 /**
  * Resolves a ref to one item file, open or done: an open id or key first, then a done item's key, then the latest done file of that id.
  */
-export function resolveItemFile(proj: string, ref: string, bank: string = BANK): { id: string; file: string; done: boolean } | null {
+export function resolveItemFile(proj: string, ref: string, bank: string = bankDir()): { id: string; file: string; done: boolean } | null {
   const open = resolveItemId(proj, ref, bank);
   if (open) return { id: open, file: itemPath(proj, open, bank), done: false };
   const raw = String(ref || '').trim(), dd = join(bdir(proj, bank), 'done');
@@ -376,7 +376,7 @@ export function resolveItemFile(proj: string, ref: string, bank: string = BANK):
   return hit ? { id: hit[1], file: join(dd, hit[0]), done: true } : null;
 }
 /** Mutates the exact open or done file a ref names, re-resolved under the item lock so a concurrent close cannot redirect the write. */
-export function mutateItemRef(proj: string, ref: string, fn: (content: string) => Record<string, any>, { bank = BANK }: { bank?: string } = {}): Record<string, any> {
+export function mutateItemRef(proj: string, ref: string, fn: (content: string) => Record<string, any>, { bank = bankDir() }: { bank?: string } = {}): Record<string, any> {
   const unknown = { ok: false, code: 2, error: `unknown item ${ref}; run backlog list` };
   const first = resolveItemFile(proj, ref, bank);
   if (!first) return unknown;
@@ -434,7 +434,7 @@ export const parentOf = (item: { body?: string }): string | null => {
   return null;
 };
 /** Ids named by Parent: above id, across open and done records. */
-export function parentAncestors(proj: string, id: string, bank: string = BANK): string[] {
+export function parentAncestors(proj: string, id: string, bank: string = bankDir()): string[] {
   const out: string[] = [];
   const seen = new Set([id]);
   let cur = id;
@@ -449,7 +449,7 @@ export function parentAncestors(proj: string, id: string, bank: string = BANK): 
   }
   return out;
 }
-function parentRecords(proj: string, bank: string = BANK) {
+function parentRecords(proj: string, bank: string = bankDir()) {
   const dir = bdir(proj, bank);
   if (!existsSync(dir)) return [];
   const open = readdirSync(dir).filter(f => f.endsWith('.md') && f !== 'README.md').sort().map(f => ({ id: f.slice(0, -3), file: join(dir, f), done: false }));
@@ -460,7 +460,7 @@ function parentRecords(proj: string, bank: string = BANK) {
   });
 }
 
-function planParentColors(proj: string, target: string | null = null, bank: string = BANK): { assignments: { id: string; file: string; color: string }[]; errors: string[] } {
+function planParentColors(proj: string, target: string | null = null, bank: string = bankDir()): { assignments: { id: string; file: string; color: string }[]; errors: string[] } {
   const records = parentRecords(proj, bank), byId = new Map(records.map(record => [record.id, record]));
   const parentIds = new Set(records.map(r => r.parent).filter((r): r is string => r !== null));
   const active = new Set(records.filter(r => !r.done).map(r => r.parent).filter((r): r is string => r !== null));
@@ -488,7 +488,7 @@ function planParentColors(proj: string, target: string | null = null, bank: stri
   }
   return { assignments, errors };
 }
-function writeParentColors(proj: string, assignments: { id: string; file: string; color: string }[], bank: string = BANK) {
+function writeParentColors(proj: string, assignments: { id: string; file: string; color: string }[], bank: string = bankDir()) {
   for (const assignment of assignments) withItemLock(proj, assignment.id, () => {
     const file = existsSync(assignment.file) ? assignment.file : resolveItemFile(proj, assignment.id, bank)?.file;
     if (!file) return;
@@ -496,7 +496,7 @@ function writeParentColors(proj: string, assignments: { id: string; file: string
     if (!colorOf(parse(raw).fm)) writeAtomic(file, setFm(raw, { color: assignment.color }));
   }, { bank });
 }
-export function assignParentColors(proj: string, target: string | null = null, bank: string = BANK) {
+export function assignParentColors(proj: string, target: string | null = null, bank: string = bankDir()) {
   const { assignments, errors } = planParentColors(proj, target, bank);
   if (errors.length) throw new Error(errors.join('; '));
   writeParentColors(proj, assignments, bank);
@@ -573,7 +573,7 @@ export function nextKeyNum(proj: string) {
   }
   return max + 1;
 }
-export function resolveItemId(proj: string, ref: string, bank: string = BANK): string | null {
+export function resolveItemId(proj: string, ref: string, bank: string = bankDir()): string | null {
   if (okId(ref) && existsSync(itemPath(proj, ref, bank))) return ref;
   const raw = String(ref || '').trim();
   if (!ITEM_KEY_RE.test(raw)) return null;
@@ -624,7 +624,7 @@ export const titleOf = (body: string, id: string) => body.split('\n').find(l => 
 export function items(proj: string, { states = true }: { states?: boolean } = {}): Ticket[] {
   const d = bdir(proj);
   if (!existsSync(d)) return [];
-  const cache: Record<string, SyncCacheEntry> = states ? readSyncCache(BANK) : {};
+  const cache: Record<string, SyncCacheEntry> = states ? readSyncCache(bankDir()) : {};
   const wts = new Map<string, WorktreeInfo[] | null>();
   const fs = readdirSync(d);
   const open = fs.filter(x => x.endsWith('.md') && x !== 'README.md' && !isDir(join(d, x)));

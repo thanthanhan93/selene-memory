@@ -5,10 +5,10 @@ import { dirname, join } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { pathToFileURL } from 'node:url';
 import { g, mkrepo, note, put, snapshotTree, tmp } from '../../testkit.ts';
-import { HOME } from '../../infra/roots.ts';
+import { homeDir } from '../../infra/roots.ts';
 import { readPstackVersion } from '../../entity/pstack-models.ts';
 import { orcaClaudeProfilesDir } from './setup-pstack.ts';
-import { ROOT_DIR, callerConfig, claudeEnv, run, seedAgyPstack, seedPinnedPstack, tmp as setupTmp } from './setup-helpers.ts';
+import { ROOT_DIR, callerConfig, claudeEnv, runAsync as run, seedAgyPstack, seedPinnedPstack, tmp as setupTmp } from './setup-helpers.ts';
 
 function withEnv(vars: Record<string, string | undefined>, fn: () => void) {
   const saved: Record<string, string | undefined> = {};
@@ -26,7 +26,7 @@ function withEnv(vars: Record<string, string | undefined>, fn: () => void) {
 }
 
 test('orcaClaudeProfilesDir: uses ORCA_USER_DATA_PATH/claude-profiles when set and present, else the Mac path', () => {
-  const mac = join(HOME, 'Library', 'Application Support', 'orca', 'claude-profiles');
+  const mac = join(homeDir(), 'Library', 'Application Support', 'orca', 'claude-profiles');
   const data = tmp('orca-data-');
   const profiles = join(data, 'claude-profiles');
   mkdirSync(profiles, { recursive: true });
@@ -43,11 +43,11 @@ const copiedFramework = () => {
   return root;
 };
 
-test('Claude wiring: links, plugin staging, hooks, playbook and model sheets', () => {
+test('Claude wiring: links, plugin staging, hooks, playbook and model sheets', async () => {
   const home = setupTmp(), log = join(tmp('setup-log-'), 'calls.txt');
   seedPinnedPstack(home);
   const env = claudeEnv(home, { log });
-  const r = run(env, 'setup');
+  const r = await run(env, 'setup');
   assert.equal(r.status, 0, r.stdout + r.stderr);
 
   const cfg = join(home, '.config/luna-bank');
@@ -72,14 +72,14 @@ test('Claude wiring: links, plugin staging, hooks, playbook and model sheets', (
   assert.match(r.stdout, /^ok plugin pstack@/m);
 });
 
-test('opencode wiring: plugin, session handle, agents, commands, cli and opencode config', () => {
+test('opencode wiring: plugin, session handle, agents, commands, cli and opencode config', async () => {
   const home = setupTmp();
   seedPinnedPstack(home);
   const oc = join(home, '.config/opencode');
   mkdirSync(oc, { recursive: true });
   writeFileSync(join(oc, 'cli.json'), JSON.stringify({ plugins: ['./statusline'], theme: { name: 'matrix' } }, null, 2) + '\n');
   writeFileSync(join(oc, 'opencode.json'), JSON.stringify({ instructions: ['~/mine.md'], plugins: ['other@latest'] }, null, 2) + '\n');
-  const r = run(claudeEnv(home), 'setup');
+  const r = await run(claudeEnv(home), 'setup');
   assert.equal(r.status, 0, r.stdout + r.stderr);
 
   assert.equal(realpathSync(join(oc, 'plugins/memory-bank.js')), realpathSync(join(ROOT_DIR, 'adapters/opencode/bank.js')));
@@ -98,13 +98,13 @@ test('opencode wiring: plugin, session handle, agents, commands, cli and opencod
   assert.match(readFileSync(join(oc, 'pstack-models.md'), 'utf8'), /^# pstack model configuration$/m);
 });
 
-test('opencode setup writes a model sheet whose role lines carry effort levels, and a second run changes nothing', () => {
+test('opencode setup writes a model sheet whose role lines carry effort levels, and a second run changes nothing', async () => {
   const home = setupTmp();
   seedPinnedPstack(home);
   const oc = join(home, '.config/opencode');
   mkdirSync(oc, { recursive: true });
   const env = claudeEnv(home);
-  const first = run(env, 'setup');
+  const first = await run(env, 'setup');
   assert.equal(first.status, 0, first.stdout + first.stderr);
 
   const sheetPath = join(oc, 'pstack-models.md');
@@ -117,14 +117,14 @@ test('opencode setup writes a model sheet whose role lines carry effort levels, 
   assert.equal(short(cell('arena runners')), 'gpt-6.1-terra#medium, deepseek-v4p1-flash-1214#high');
   assert.match(sheet, /^default effort: high$/m);
 
-  const second = run(env, 'setup');
+  const second = await run(env, 'setup');
   assert.equal(second.status, 0, second.stdout + second.stderr);
   assert.equal(readFileSync(sheetPath, 'utf8'), sheet);
   assert.match(second.stdout, /^ok .*opencode\/pstack-models\.md$/m);
   assert.doesNotMatch(second.stdout, /^(created|updated|relinked|removed) /m);
 });
 
-test('agy wiring: GEMINI instructions, hooks entry preserving other hooks, skills and model sheet', () => {
+test('agy wiring: GEMINI instructions, hooks entry preserving other hooks, skills and model sheet', async () => {
   const home = setupTmp();
   seedPinnedPstack(home);
   seedAgyPstack(home);
@@ -133,7 +133,7 @@ test('agy wiring: GEMINI instructions, hooks entry preserving other hooks, skill
   const other = { PreInvocation: [{ command: 'orca-status' }] };
   const hooksFile = join(gemini, 'config/hooks.json');
   writeFileSync(hooksFile, JSON.stringify({ 'orca-status': other }));
-  const r = run(claudeEnv(home), 'setup');
+  const r = await run(claudeEnv(home), 'setup');
   assert.equal(r.status, 0, r.stdout + r.stderr);
 
   assert.equal(realpathSync(join(gemini, 'GEMINI.md')), realpathSync(join(ROOT_DIR, 'prompts/global/CLAUDE.md')));
@@ -148,7 +148,7 @@ test('agy wiring: GEMINI instructions, hooks entry preserving other hooks, skill
   assert.match(r.stdout, /^ok agy plugin pstack@/m);
 });
 
-test('setup --dry writes nothing anywhere in the temp HOME', () => {
+test('setup --dry writes nothing anywhere in the temp HOME', async () => {
   const home = setupTmp();
   seedPinnedPstack(home);
   seedAgyPstack(home);
@@ -158,34 +158,34 @@ test('setup --dry writes nothing anywhere in the temp HOME', () => {
   writeFileSync(join(oc, 'cli.json'), JSON.stringify({ plugins: ['./statusline'] }, null, 2) + '\n');
   writeFileSync(join(oc, 'opencode.json'), JSON.stringify({ instructions: ['~/mine.md'] }, null, 2) + '\n');
   const before = snapshotTree(home);
-  const r = run(claudeEnv(home), 'setup', '--dry');
+  const r = await run(claudeEnv(home), 'setup', '--dry');
   assert.equal(r.status, 0, r.stdout + r.stderr);
   assert.match(r.stdout, /would create/);
   assert.match(r.stdout, /^would update .*opencode\/cli\.json$/m);
   assert.deepEqual(snapshotTree(home), before);
 });
 
-test('setup second run changes nothing and reports no change', () => {
+test('setup second run changes nothing and reports no change', async () => {
   const home = setupTmp();
   seedPinnedPstack(home);
   seedAgyPstack(home);
   mkdirSync(join(home, '.config/opencode'), { recursive: true });
   mkdirSync(join(home, '.gemini/config'), { recursive: true });
   const env = claudeEnv(home);
-  const first = run(env, 'setup');
+  const first = await run(env, 'setup');
   assert.equal(first.status, 0, first.stdout + first.stderr);
   const before = snapshotTree(home);
-  const second = run(env, 'setup');
+  const second = await run(env, 'setup');
   assert.equal(second.status, 0, second.stdout + second.stderr);
   assert.deepEqual(snapshotTree(home), before);
   assert.doesNotMatch(second.stdout, /^(created|updated|relinked|removed) /m);
 });
 
-test('setup installs a bank command that runs from the shell', () => {
+test('setup installs a bank command that runs from the shell', async () => {
   const home = setupTmp();
   seedPinnedPstack(home);
   const env = claudeEnv(home);
-  const r = run(env, 'setup');
+  const r = await run(env, 'setup');
   assert.equal(r.status, 0, r.stdout + r.stderr);
   const h = spawnSync(join(home, '.local/bin/bank'), ['--help'], { env, encoding: 'utf8' });
   assert.equal(h.status, 0, h.stdout + h.stderr + (h.error?.message ?? ''));
@@ -193,7 +193,7 @@ test('setup installs a bank command that runs from the shell', () => {
   assert.match(h.stdout, /^\s+setup\s+install into Claude, opencode and agy$/m);
 });
 
-test('setup relinks an old ~/.local/bin/bank link to an old framework bin/bank.mjs onto bin/bank.ts', () => {
+test('setup relinks an old ~/.local/bin/bank link to an old framework bin/bank.mjs onto bin/bank.ts', async () => {
   const home = setupTmp();
   seedPinnedPstack(home);
   const old = tmp('old-framework-');
@@ -205,7 +205,7 @@ test('setup relinks an old ~/.local/bin/bank link to an old framework bin/bank.m
   mkdirSync(dirname(linkPath), { recursive: true });
   symlinkSync(join(old, 'bin/bank.mjs'), linkPath);
   const env = claudeEnv(home);
-  const r = run(env, 'setup');
+  const r = await run(env, 'setup');
   assert.equal(r.status, 0, r.stdout + r.stderr);
   assert.match(r.stdout, /^relinked ~\/\.local\/bin\/bank /m);
   assert.equal(readlinkSync(linkPath), join(ROOT_DIR, 'bin/bank.ts'));
@@ -244,13 +244,13 @@ const seedOldSystem = (home: string) => {
   return { claudeSkill, staleLinks, userLinks };
 };
 
-test('setup rerun keeps user-created symlinks into this repo and still removes stale framework links', () => {
+test('setup rerun keeps user-created symlinks into this repo and still removes stale framework links', async () => {
   const home = setupTmp(), oc = join(home, '.config/opencode'), old = copiedFramework();
   seedPinnedPstack(home);
   seedAgyPstack(home);
   mkdirSync(oc, { recursive: true });
   const env = claudeEnv(home);
-  const first = run(env, 'setup');
+  const first = await run(env, 'setup');
   assert.equal(first.status, 0, first.stdout + first.stderr);
 
   const userLinks: Array<[string, string]> = [
@@ -275,52 +275,52 @@ test('setup rerun keeps user-created symlinks into this repo and still removes s
   ];
   seedLinks([...userLinks, ...stale]);
 
-  const second = run(env, 'setup');
+  const second = await run(env, 'setup');
   assert.equal(second.status, 0, second.stdout + second.stderr);
   assert.deepEqual(lostLinks(home, userLinks), []);
   for (const [p] of stale) assert.throws(() => lstatSync(p), { code: 'ENOENT' }, p);
 });
 
-test('setup removes old-system opencode links pointing at a removed Claude skill link, and keeps user links', () => {
+test('setup removes old-system opencode links pointing at a removed Claude skill link, and keeps user links', async () => {
   const home = setupTmp();
   seedPinnedPstack(home);
   const { staleLinks, userLinks } = seedOldSystem(home);
   const env = claudeEnv(home);
-  const r = run(env, 'setup');
+  const r = await run(env, 'setup');
   assert.equal(r.status, 0, r.stdout + r.stderr);
   for (const [p] of staleLinks) assert.throws(() => lstatSync(p), { code: 'ENOENT' }, p);
   assert.deepEqual(lostLinks(home, userLinks), []);
 });
 
-test('setup --dry lists old-system opencode links to removed Claude skill links and writes nothing', () => {
+test('setup --dry lists old-system opencode links to removed Claude skill links and writes nothing', async () => {
   const home = setupTmp();
   seedPinnedPstack(home);
   const { staleLinks, userLinks } = seedOldSystem(home);
   const env = claudeEnv(home);
   const before = snapshotTree(home);
-  const r = run(env, 'setup', '--dry');
+  const r = await run(env, 'setup', '--dry');
   assert.equal(r.status, 0, r.stdout + r.stderr);
   for (const [p] of staleLinks) assert.ok(r.stdout.includes(`would remove ${p.replace(home, '~')}\n`), `${p}\n${r.stdout}`);
   for (const [p] of userLinks) assert.ok(!r.stdout.includes(`would remove ${p.replace(home, '~')}\n`), `${p}\n${r.stdout}`);
   assert.deepEqual(snapshotTree(home), before);
 });
 
-test('setup second run with old-system links present changes nothing and reports no change', () => {
+test('setup second run with old-system links present changes nothing and reports no change', async () => {
   const home = setupTmp();
   seedPinnedPstack(home);
   const { staleLinks } = seedOldSystem(home);
   const env = claudeEnv(home);
-  const first = run(env, 'setup');
+  const first = await run(env, 'setup');
   assert.equal(first.status, 0, first.stdout + first.stderr);
   for (const [p] of staleLinks) assert.throws(() => lstatSync(p), { code: 'ENOENT' }, p);
   const before = snapshotTree(home);
-  const second = run(env, 'setup');
+  const second = await run(env, 'setup');
   assert.equal(second.status, 0, second.stdout + second.stderr);
   assert.deepEqual(snapshotTree(home), before);
   assert.doesNotMatch(second.stdout, /^(created|updated|relinked|removed) /m);
 });
 
-test('setup reports a conflict for a user symlink into this repo under a name setup provides, and keeps it', () => {
+test('setup reports a conflict for a user symlink into this repo under a name setup provides, and keeps it', async () => {
   const home = setupTmp();
   seedPinnedPstack(home);
   const userLinks: Array<[string, string]> = [
@@ -328,14 +328,14 @@ test('setup reports a conflict for a user symlink into this repo under a name se
     [join(home, '.claude/CLAUDE.md'), join(ROOT_DIR, 'prompts/global/references/final-report.md')],
   ];
   seedLinks(userLinks);
-  const r = run(claudeEnv(home), 'setup');
+  const r = await run(claudeEnv(home), 'setup');
   assert.deepEqual(lostLinks(home, userLinks), []);
   assert.equal(r.status, 1, r.stdout + r.stderr);
   assert.match(r.stdout, /^conflict ~\/\.claude\/skills\/handoff /m);
   assert.match(r.stdout, /^conflict ~\/\.claude\/CLAUDE\.md /m);
 });
 
-test('setup removes learned-skill links from the global and repo skills folders, and --dry only lists them', () => {
+test('setup removes learned-skill links from the global and repo skills folders, and --dry only lists them', async () => {
   const home = setupTmp(), bank = join(home, 'bank'), repo = mkrepo('proj'), elsewhere = tmp('elsewhere-');
   const worktree = join(tmp('proj-wt-'), 'wt');
   g(repo, 'worktree', 'add', '-q', worktree, '-b', 'wt');
@@ -366,11 +366,11 @@ test('setup removes learned-skill links from the global and repo skills folders,
   seedLinks([[join(home, '.config/luna-bank/bank'), bank], ...learned, ...userLinks]);
   const env = claudeEnv(home, { bank }), before = [home, repo, worktree].map(d => snapshotTree(d));
 
-  const dry = run(env, 'setup', '--dry');
+  const dry = await run(env, 'setup', '--dry');
   assert.deepEqual([home, repo, worktree].map(d => snapshotTree(d)), before);
   assert.deepEqual(learned.filter(([p]) => !dry.stdout.includes(`would remove ${p.replace(home, '~')}\n`)), [], dry.stdout);
 
-  const bankBefore = snapshotTree(join(bank, 'skills')), r = run(env, 'setup');
+  const bankBefore = snapshotTree(join(bank, 'skills')), r = await run(env, 'setup');
   assert.equal(r.status, 0, r.stdout + r.stderr);
   for (const [p] of learned) assert.throws(() => lstatSync(p), { code: 'ENOENT' }, p);
   assert.deepEqual(lostLinks(home, userLinks), []);
@@ -378,13 +378,13 @@ test('setup removes learned-skill links from the global and repo skills folders,
   assert.deepEqual(snapshotTree(join(bank, 'skills')), bankBefore);
 });
 
-test('setup writes only below the temp HOME and MEMORY_BANK, and a conflict is reported and not overwritten', () => {
+test('setup writes only below the temp HOME and MEMORY_BANK, and a conflict is reported and not overwritten', async () => {
   const base = tmp('setup-scope-'), home = join(base, 'home'), bank = join(base, 'bank');
   mkdirSync(home, { recursive: true });
   seedPinnedPstack(home);
   const env = claudeEnv(home, { bank });
   const before = snapshotTree(base);
-  const ok = run(env, 'setup');
+  const ok = await run(env, 'setup');
   assert.equal(ok.status, 0, ok.stdout + ok.stderr);
   const after = snapshotTree(base);
   for (const key of Object.keys(after)) {
@@ -397,7 +397,7 @@ test('setup writes only below the temp HOME and MEMORY_BANK, and a conflict is r
   seedPinnedPstack(conflictHome);
   mkdirSync(join(conflictHome, '.local/bin'), { recursive: true });
   writeFileSync(join(conflictHome, '.local/bin/bank'), 'mine\n');
-  const r = run(claudeEnv(conflictHome), 'setup');
+  const r = await run(claudeEnv(conflictHome), 'setup');
   assert.equal(r.status, 1, r.stdout + r.stderr);
   assert.match(r.stdout, /^conflict ~\/\.local\/bin\/bank/m);
   assert.equal(readFileSync(join(conflictHome, '.local/bin/bank'), 'utf8'), 'mine\n');
@@ -407,10 +407,12 @@ test('setup and uninstall through the setup test helpers write nothing to the ca
   const caller = callerConfig(), before = caller.snapshot(), home = tmp('helper-home-');
   seedPinnedPstack(home);
   const helpers = pathToFileURL(join(ROOT_DIR, 'bin/feature/setup/setup-helpers.ts')).href;
-  const code = `const { claudeEnv, run } = await import(${JSON.stringify(helpers)});
+  const code = `const { claudeEnv, runAsync: run } = await import(${JSON.stringify(helpers)});
     const env = claudeEnv(${JSON.stringify(home)});
     const left = Object.keys({ ...process.env, ...env }).filter(k => k === 'CLAUDE_CONFIG_DIR' || k.startsWith('XDG_'));
-    process.stdout.write(JSON.stringify({ left, codes: ['setup', 'uninstall'].map(c => run(env, c).status) }) + '\\n');`;
+    const codes = [];
+    for (const c of ['setup', 'uninstall']) codes.push((await run(env, c)).status);
+    process.stdout.write(JSON.stringify({ left, codes }) + '\\n');`;
   const env: Record<string, string | undefined> = { ...process.env, ...caller.vars };
   delete env.NODE_TEST_CONTEXT;
   const r = spawnSync(process.execPath, ['--input-type=module', '-e', code], { env, encoding: 'utf8' });
@@ -418,7 +420,7 @@ test('setup and uninstall through the setup test helpers write nothing to the ca
   assert.deepEqual(JSON.parse(r.stdout.split('\n')[0]), { left: [], codes: [0, 0] }, r.stdout + r.stderr);
 });
 
-test('setup repoints a symlink that goes through another symlink to the direct target, and uninstall removes it', () => {
+test('setup repoints a symlink that goes through another symlink to the direct target, and uninstall removes it', async () => {
   const home = setupTmp(), bank = join(home, 'bank');
   seedPinnedPstack(home);
   const indirect = join(home, 'indirect-framework');
@@ -428,22 +430,22 @@ test('setup repoints a symlink that goes through another symlink to the direct t
   symlinkSync(indirect, linkPath);
   const env = claudeEnv(home, { bank });
 
-  const dry = run(env, 'setup', '--dry');
+  const dry = await run(env, 'setup', '--dry');
   assert.equal(dry.status, 0, dry.stdout + dry.stderr);
   assert.match(dry.stdout, /^would relink ~\/\.config\/luna-bank\/framework /m);
   assert.equal(readlinkSync(linkPath), indirect);
 
-  const r = run(env, 'setup');
+  const r = await run(env, 'setup');
   assert.equal(r.status, 0, r.stdout + r.stderr);
   assert.match(r.stdout, /^relinked ~\/\.config\/luna-bank\/framework /m);
   assert.equal(readlinkSync(linkPath), ROOT_DIR);
 
-  const un = run(env, 'uninstall');
+  const un = await run(env, 'uninstall');
   assert.equal(un.status, 0, un.stdout + un.stderr);
   assert.throws(() => lstatSync(linkPath), { code: 'ENOENT' });
 });
 
-test('setup keeps foreign Claude and opencode model sheets without GENERATED_LINE and reports conflict', () => {
+test('setup keeps foreign Claude and opencode model sheets without GENERATED_LINE and reports conflict', async () => {
   const home = setupTmp(), bank = join(home, 'bank');
   seedPinnedPstack(home);
   const oc = join(home, '.config/opencode');
@@ -454,7 +456,7 @@ test('setup keeps foreign Claude and opencode model sheets without GENERATED_LIN
   writeFileSync(claudeSheet, '# custom claude sheet\n');
   writeFileSync(ocSheet, '# custom opencode sheet\n');
 
-  const r = run(claudeEnv(home, { bank }), 'setup');
+  const r = await run(claudeEnv(home, { bank }), 'setup');
   assert.equal(r.status, 1, r.stdout + r.stderr);
   assert.match(r.stdout, /^conflict ~\/\.claude\/pstack-models\.md$/m);
   assert.match(r.stdout, /^conflict ~\/\.config\/opencode\/pstack-models\.md$/m);
@@ -462,7 +464,7 @@ test('setup keeps foreign Claude and opencode model sheets without GENERATED_LIN
   assert.equal(readFileSync(ocSheet, 'utf8'), '# custom opencode sheet\n');
 });
 
-test('setup updates stale Claude and opencode model sheets that still carry GENERATED_LINE', () => {
+test('setup updates stale Claude and opencode model sheets that still carry GENERATED_LINE', async () => {
   const home = setupTmp(), bank = join(home, 'bank');
   seedPinnedPstack(home);
   const oc = join(home, '.config/opencode');
@@ -474,7 +476,7 @@ test('setup updates stale Claude and opencode model sheets that still carry GENE
   writeFileSync(claudeSheet, `# old\n\n${marker}\nold: model\n`);
   writeFileSync(ocSheet, `# old\n\n${marker}\nold: model\n`);
 
-  const r = run(claudeEnv(home, { bank }), 'setup');
+  const r = await run(claudeEnv(home, { bank }), 'setup');
   assert.equal(r.status, 0, r.stdout + r.stderr);
   assert.match(r.stdout, /^updated ~\/\.claude\/pstack-models\.md$/m);
   assert.match(r.stdout, /^updated ~\/\.config\/opencode\/pstack-models\.md$/m);
@@ -482,14 +484,14 @@ test('setup updates stale Claude and opencode model sheets that still carry GENE
   assert.match(readFileSync(ocSheet, 'utf8'), /default effort: high/);
 });
 
-test('agy setup generates role agents with read-only tools for reviewer/researcher/thinker and write tools for implementer', () => {
+test('agy setup generates role agents with read-only tools for reviewer/researcher/thinker and write tools for implementer', async () => {
   const home = setupTmp();
   seedPinnedPstack(home);
   seedAgyPstack(home);
   const agentsDir = join(home, '.gemini/config/agents');
   mkdirSync(agentsDir, { recursive: true });
   const env = claudeEnv(home);
-  const first = run(env, 'setup');
+  const first = await run(env, 'setup');
   assert.equal(first.status, 0, first.stdout + first.stderr);
 
   const readOnly = '[read_file, run_command, manage_task, search_web]';
@@ -503,13 +505,13 @@ test('agy setup generates role agents with read-only tools for reviewer/research
   }
 
   const before = snapshotTree(agentsDir);
-  const second = run(env, 'setup');
+  const second = await run(env, 'setup');
   assert.equal(second.status, 0, second.stdout + second.stderr);
   assert.deepEqual(snapshotTree(agentsDir), before);
   assert.doesNotMatch(second.stdout, /^(created|updated|relinked|removed) /m);
 });
 
-test('agy setup keeps foreign agent files, reports conflict on colliding name, and removes stale generated agent files', () => {
+test('agy setup keeps foreign agent files, reports conflict on colliding name, and removes stale generated agent files', async () => {
   const home = setupTmp();
   seedPinnedPstack(home);
   seedAgyPstack(home);
@@ -522,7 +524,7 @@ test('agy setup keeps foreign agent files, reports conflict on colliding name, a
   writeFileSync(collided, '---\nname: reviewer\n---\nuser reviewer\n');
   writeFileSync(stale, '---\n# Generated by bank setup from prompts/agents/; edit that file, not this one.\nname: retired\n---\nold\n');
 
-  const r = run(claudeEnv(home), 'setup');
+  const r = await run(claudeEnv(home), 'setup');
   assert.equal(r.status, 1, r.stdout + r.stderr);
   assert.match(r.stdout, /^conflict ~\/\.gemini\/config\/agents\/reviewer\.md$/m);
   assert.equal(readFileSync(collided, 'utf8'), '---\nname: reviewer\n---\nuser reviewer\n');

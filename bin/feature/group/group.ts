@@ -1,5 +1,5 @@
 // Group command: routes inbox, drop, learn, explain, decide, proposals, report and schedule subcommands.
-import { BANK } from '../../infra/roots.ts';
+import { bankDir } from '../../infra/roots.ts';
 import { repoRoot } from '../../infra/git.ts';
 import { readGroups, resolveGroup, appendInbox, dropLesson } from '../../entity/group-memory.ts';
 import { runLearn } from './learn.ts';
@@ -24,13 +24,13 @@ function parseGroupFlag(args: string[]): { error?: string; group: string; text: 
 
 function pickGroup(explicit: string): { error?: string; name: string } {
   if (explicit) return { name: explicit };
-  const r = resolveGroup(process.cwd(), BANK);
+  const r = resolveGroup(process.cwd(), bankDir());
   if (r.kind === 'group') return { name: r.group.name };
   if (r.kind === 'multi') return { error: `bank: this directory belongs to several groups (${r.groups.join(', ')}); pass --group <name>`, name: '' };
   return { error: 'bank: no group for this directory; pass --group <name>', name: '' };
 }
 
-export async function groupMain(args: string[] = []): Promise<number> {
+export async function groupMain(args: string[] = [], stdin?: string): Promise<number> {
   const [sub, ...rest] = args;
   if (sub === 'inbox' || sub === 'drop') {
     const parsed = parseGroupFlag(rest);
@@ -39,7 +39,7 @@ export async function groupMain(args: string[] = []): Promise<number> {
     const picked = pickGroup(parsed.group);
     if (picked.error) { console.error(usageError('group', picked.error)); return 2; }
     try {
-      if (!readGroups(BANK).some(g => g.name === picked.name)) {
+      if (!readGroups(bankDir()).some(g => g.name === picked.name)) {
         console.error(usageError('group', `bank: group ${sub}: unknown group ${picked.name}`));
         return 2;
       }
@@ -48,7 +48,7 @@ export async function groupMain(args: string[] = []): Promise<number> {
         const cwd = process.cwd();
         const repo = repoRoot(cwd) || cwd;
         appendInbox(picked.name, parsed.text, {
-          bank: BANK,
+          bank: bankDir(),
           meta: {
             ...(session ? { session } : {}),
             ...(repo ? { repo } : {}),
@@ -56,7 +56,7 @@ export async function groupMain(args: string[] = []): Promise<number> {
         });
         console.log(`inbox: appended to ${picked.name}`);
       } else {
-        const r = dropLesson(picked.name, parsed.text, { bank: BANK });
+        const r = dropLesson(picked.name, parsed.text, { bank: bankDir() });
         console.log(`dropped: removed ${r.removed} line(s) from ${picked.name}`);
       }
     } catch (e) {
@@ -66,7 +66,7 @@ export async function groupMain(args: string[] = []): Promise<number> {
     return 0;
   }
   if (sub === 'learn') return await runLearn(rest);
-  if (sub === 'explain') return runExplain(rest);
+  if (sub === 'explain') return runExplain(rest, { stdin });
   if (sub === 'decide') return runDecide(rest);
   if (sub === 'proposals') return runProposals(rest);
   if (sub === 'report') return runReport(rest);

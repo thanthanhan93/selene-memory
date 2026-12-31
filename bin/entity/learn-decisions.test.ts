@@ -439,14 +439,25 @@ test('applyDecisionsBatch acquires group write lock and does not overwrite while
     { group: 'alpha', op: 'add', target: 'groups/alpha/guide.md', before: '', text: '- Locked write.' },
   ], { bank, now: AT });
 
-  withGroupWriteLock('alpha', bank, () => {
-    assert.throws(
-      () => applyDecisionsBatch(DAY, { numbers: [1], status: 'accepted', at: AT }, { bank }),
-      /group write alpha|lock held/i
-    );
-    assert.equal(readFileSync(guide, 'utf8'), '# Alpha\n');
-    assert.equal(readDayProposals(DAY, { bank })[0].decision.status, 'waiting');
-  });
+  const prevInboxWait = process.env.BANK_GROUP_INBOX_LOCK_WAIT_MS;
+  const prevLockWait = process.env.BANK_LOCK_WAIT_MS;
+  process.env.BANK_GROUP_INBOX_LOCK_WAIT_MS = '100';
+  process.env.BANK_LOCK_WAIT_MS = '100';
+  try {
+    withGroupWriteLock('alpha', bank, () => {
+      assert.throws(
+        () => applyDecisionsBatch(DAY, { numbers: [1], status: 'accepted', at: AT }, { bank }),
+        /group write alpha|lock held/i
+      );
+      assert.equal(readFileSync(guide, 'utf8'), '# Alpha\n');
+      assert.equal(readDayProposals(DAY, { bank })[0].decision.status, 'waiting');
+    });
+  } finally {
+    if (prevInboxWait === undefined) delete process.env.BANK_GROUP_INBOX_LOCK_WAIT_MS;
+    else process.env.BANK_GROUP_INBOX_LOCK_WAIT_MS = prevInboxWait;
+    if (prevLockWait === undefined) delete process.env.BANK_LOCK_WAIT_MS;
+    else process.env.BANK_LOCK_WAIT_MS = prevLockWait;
+  }
 });
 
 test('paired new howto page and guide pointer share one proposal and apply or revert together', () => {

@@ -1,6 +1,6 @@
 import { readdirSync, statSync } from 'node:fs';
 import { join } from 'node:path';
-import { BANK } from '../../bin/infra/roots.ts';
+import { bankDir } from '../../bin/infra/roots.ts';
 import { parse } from '../../bin/infra/frontmatter.ts';
 import { KINDS, bdir, colorOf, donePr, listDoneIn, parentOf, titleOf } from '../../bin/entity/backlog.ts';
 import { readSyncCache, syncCachePath, syncKey } from '../../bin/entity/cache.ts';
@@ -27,8 +27,8 @@ function doneStamp(project: string): string {
 }
 
 function readDone(project: string): DoneRecord[] {
-  const cache = readSyncCache(BANK) as Record<string, { pr?: number | null; prState?: string | null }>;
-  return listDoneIn(BANK, project).map(d => {
+  const cache = readSyncCache(bankDir()) as Record<string, { pr?: number | null; prState?: string | null }>;
+  return listDoneIn(bankDir(), project).map(d => {
     const p = parse(d.text);
     const kind = String(p.fm?.kind ?? '');
     const sync = cache[syncKey(project, d.id)];
@@ -57,5 +57,5 @@ export function doneRecords(project: string): DoneRecord[] {
 }
 
 function readSyncCacheStamp(): string {
-  try { return `${statSync(syncCachePath(BANK)).mtimeMs}`; } catch { return '-'; }
+  try { return `${statSync(syncCachePath(bankDir())).mtimeMs}`; } catch { return '-'; }
 }

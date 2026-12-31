@@ -1,7 +1,7 @@
 // Handoff command: validates a session log handoff, records git code state and posts HANDOFF on the ticket.
 import { existsSync, readFileSync, realpathSync, statSync } from 'node:fs';
 import { isAbsolute, join, relative, resolve, sep } from 'node:path';
-import { BANK, NO_BANK } from '../../infra/roots.ts';
+import { bankDir, noBankMsg } from '../../infra/roots.ts';
 import { branch, git, gitChecked, project, repoRoot } from '../../infra/git.ts';
 import { parse } from '../../infra/frontmatter.ts';
 import { writeAtomic } from '../../infra/fs.ts';
@@ -41,14 +41,14 @@ function parseArgs(args: string[]): { ok: true; ticket: string; logArg: string; 
 
 function resolveLogFile(logArg: string): string {
   if (isAbsolute(logArg)) return logArg;
-  const inBank = join(BANK, logArg);
+  const inBank = join(bankDir(), logArg);
   if (existsSync(inBank)) return inBank;
   return resolve(logArg);
 }
 
 function commentPathFor(logFile: string, logArg: string): string {
   try {
-    const rel = relative(realpathSync(BANK), realpathSync(logFile));
+    const rel = relative(realpathSync(bankDir()), realpathSync(logFile));
     if (rel && !rel.startsWith('..') && !isAbsolute(rel)) return rel.split(sep).join('/');
   } catch {}
   return logArg;
@@ -85,8 +85,8 @@ export function handoffMain(args: string[]): number {
     console.error(usageError('handoff', USAGE));
     return 2;
   }
-  if (!existsSync(BANK)) {
-    console.error(NO_BANK);
+  if (!existsSync(bankDir())) {
+    console.error(noBankMsg());
     return 2;
   }
   const proj = parsedArgs.projFlag || project();
@@ -130,7 +130,7 @@ export function handoffMain(args: string[]): number {
   const worktreeRoot = git('rev-parse', '--show-toplevel') || repoRoot() || process.cwd();
   const broken = brokenHandoffLinks(sectionLines, {
     logFile,
-    bankRoot: BANK,
+    bankRoot: bankDir(),
     repoRoot: worktreeRoot,
   });
   for (const link of broken) errors.push(`broken local link in Handoff: ${link}`);

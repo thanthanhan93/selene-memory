@@ -3,7 +3,7 @@ import { existsSync, lstatSync, readdirSync, readFileSync, statSync } from 'node
 import { basename, join, resolve } from 'node:path';
 import { cfg } from '../infra/config.ts';
 import { bodyOf, parse } from '../infra/frontmatter.ts';
-import { HOME, ROOT } from '../infra/roots.ts';
+import { homeDir, ROOT } from '../infra/roots.ts';
 
 export const BOTS = [
   { name: 'reviewer', title: 'Reviewer', behaviour: 'prompts/agents/reviewer.md' },
@@ -57,7 +57,7 @@ export const botSharedSkillDir = (skill: string): string => join(ROOT, 'prompts'
 
 const orcaUserDataPath = () => process.env.ORCA_USER_DATA_PATH || '';
 
-export const orcaBotsDir = (home: string = HOME): string => {
+export const orcaBotsDir = (home: string = homeDir()): string => {
   const configured = cfg('paths.orca_bots_dir');
   if (configured) return configured;
   const data = orcaUserDataPath();
@@ -65,7 +65,7 @@ export const orcaBotsDir = (home: string = HOME): string => {
   return bots && existsSync(bots) ? bots : join(home, '.orca', 'bots');
 };
 
-export const orcaClaudeProfilesDir = (home: string = HOME): string => {
+export const orcaClaudeProfilesDir = (home: string = homeDir()): string => {
   const data = orcaUserDataPath();
   const profiles = data ? join(data, 'claude-profiles') : '';
   return profiles && existsSync(profiles) ? profiles : join(home, 'Library', 'Application Support', 'orca', 'claude-profiles');

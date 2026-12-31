@@ -11,8 +11,8 @@ const asRecord = (v: unknown): JsonObject => (isRecord(v) ? v : {});
 const errorMessage = (e: unknown): string => (e instanceof Error ? e.message : String(e));
 const num = (v: unknown): number => (typeof v === 'number' ? v : 0);
 
-let BANK = '';
-try { ({ BANK } = await import('../../bin/infra/roots.ts')); } catch {}
+let getBank: () => string = () => '';
+try { ({ bankDir: getBank } = await import('../../bin/infra/roots.ts')); } catch {}
 
 const REAL_URL = pathToFileURL(realpathSync(fileURLToPath(import.meta.url))).href;
 const SCRIPT = fileURLToPath(new URL('../../bin/bank.ts', REAL_URL));
@@ -104,7 +104,7 @@ const dump = (kind: string, data: unknown) => {
 
 const HANDLE_RE = /^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$/;
 const SID_RE = /^[A-Za-z0-9_.:-]{4,128}$/;
-const readSessionHandle = (sid: unknown, bankDir: string = BANK): string => {
+const readSessionHandle = (sid: unknown, bankDir: string = getBank()): string => {
   if (typeof sid !== 'string' || !SID_RE.test(sid) || !bankDir) return '';
   const file = join(bankDir, '.cache', 'opencode-session-handles', `${sid}.json`);
   let raw: string;
