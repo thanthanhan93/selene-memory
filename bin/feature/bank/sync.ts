@@ -19,10 +19,10 @@ import { isRecord } from '../../infra/util.ts';
 const secretIn = (text: string) => secretHits(text)[0]?.name;
 export const secretOf = (rel: string) => { try { return secretIn(readFileSync(join(bankDir(), rel), 'utf8')); } catch {} };
 const firstLine = (r: { stdout: string; stderr: string }) => (r.stderr || r.stdout || '').split(/\r?\n/).map(s => s.trim()).filter(Boolean)[0] || 'failed';
-const GIT_ENV = { ...process.env, GIT_TERMINAL_PROMPT: '0', LC_ALL: 'C' };
+const gitEnv = () => ({ ...process.env, GIT_TERMINAL_PROMPT: '0', LC_ALL: 'C' });
 const runGit = async (args: string[], timeout = gitLongMs()): Promise<{ status: number; stdout: string; stderr: string; error?: Error }> => {
   try {
-    const { stdout, stderr } = await promisify(execFileCb)('git', args, { cwd: bankDir(), env: GIT_ENV, encoding: 'utf8', timeout, maxBuffer: cfg('sync.git_max_buffer_bytes') });
+    const { stdout, stderr } = await promisify(execFileCb)('git', args, { cwd: bankDir(), env: gitEnv(), encoding: 'utf8', timeout, maxBuffer: cfg('sync.git_max_buffer_bytes') });
     return { status: 0, stdout, stderr };
   } catch (e) { const err = (e as NodeJS.ErrnoException & { stdout?: string, stderr?: string }); return { status: typeof err.code === 'number' ? err.code : 1, stdout: err.stdout || '', stderr: err.stderr || err.message }; }
 };
@@ -49,7 +49,7 @@ const NET_BUF_CAP = 1 << 20;
  */
 const runGitNet = (args: string[], step: string): Promise<{ status: number; stdout: string; stderr: string; timedOut: boolean; error?: Error }> => new Promise(resolve => {
   const limit = gitNetworkMs();
-  const child = spawnDetached('git', args, { cwd: bankDir(), env: GIT_ENV, stdio: ['ignore', 'pipe', 'pipe'] });
+  const child = spawnDetached('git', args, { cwd: bankDir(), env: gitEnv(), stdio: ['ignore', 'pipe', 'pipe'] });
   let out = '', err = '', timedOut = false, settled = false;
   child.stdout?.on('data', d => { if (out.length < NET_BUF_CAP) out += d; });
   child.stderr?.on('data', d => { if (err.length < NET_BUF_CAP) err += d; });

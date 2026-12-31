@@ -25,10 +25,10 @@ const OPENCODE_SESSION_HANDLE_PLUGIN = './bank-session-handle';
 let dryMode = false;
 let conflicts = 0;
 
-const useColor = Boolean(process.stdout.isTTY && !process.env.NO_COLOR && process.env.NODE_DISABLE_COLORS !== '1');
+const useColor = () => Boolean(process.stdout.isTTY && !process.env.NO_COLOR && process.env.NODE_DISABLE_COLORS !== '1');
 type ColorFormat = Parameters<typeof styleText>[0];
 
-const color = (fmt: ColorFormat, txt: string) => (useColor ? styleText(fmt, txt) : txt);
+const color = (fmt: ColorFormat, txt: string) => (useColor() ? styleText(fmt, txt) : txt);
 
 const FRAMEWORK_BIN_ENTRIES = ['bank.ts', 'bank.mjs'];
 

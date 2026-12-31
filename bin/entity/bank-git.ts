@@ -7,13 +7,13 @@ import { gitLongMs, gitProcessIn } from '../infra/git.ts';
 import { takeLock, lockToken, releaseLock } from '../infra/lock.ts';
 import { cacheRoot } from './cache.ts';
 
-const GIT_ENV = { ...process.env, GIT_TERMINAL_PROMPT: '0', LC_ALL: 'C' };
+const gitEnv = () => ({ ...process.env, GIT_TERMINAL_PROMPT: '0', LC_ALL: 'C' });
 
 function runGitIn(bank: string, args: string[]) {
   try {
     const stdout = execFileSync('git', args, {
       cwd: bank,
-      env: GIT_ENV,
+      env: gitEnv(),
       encoding: 'utf8',
       timeout: gitLongMs(),
       maxBuffer: cfg('sync.git_max_buffer_bytes'),
