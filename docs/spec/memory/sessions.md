@@ -27,4 +27,8 @@ A missing log, invalid handoff, or unresolved link leaves the log and ticket unc
 A warning does not repeat for every tool call while the session remains in the same context state.
 Compaction, a drop below the threshold, or a change between active worker and ordinary session allows the next applicable warning.
 An unreadable usage record does not trigger a handoff by itself.
-An ordinary session without a fresh log can also receive a reminder during its turns.
+A lead or ordinary main session without a fresh log can also receive a reminder during its turns.
+
+A ticket lead follows the ticket log handoff procedure.
+A dispatched worker at the context limit instead records its state in the worktree and sends that handoff path to its coordinator.
+The worker must not start another unit or compact while waiting for replacement.

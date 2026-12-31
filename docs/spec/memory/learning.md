@@ -24,6 +24,8 @@ The sort checks the selected material against existing rules and earlier decisio
 The [lesson rubric](../../../prompts/learn/lesson.md) is the source of the four judgment questions.
 An accept recommendation requires a yes on all four questions and no outstanding evidence check.
 A recommendation does not decide the proposal.
+Before a proposal is stored, Learning redacts detected secrets from the quoted messages.
+If the proposed text or its prior text contains a detected secret, Learning skips that proposal and warns without printing the secret.
 
 A waiting proposal shows the exact change, where it would go, and the evidence and reason for the recommendation.
 Two waiting proposals merge when they describe the same action and normalized change in the same scope.
@@ -50,7 +52,8 @@ See the [plugin spec](../plugin/README.md) for what the Học screen displays an
 | The run only processes part of its input. | It saves completed work and leaves the run unfinished. A retry skips completed messages and processes what remains. |
 | An input cannot fit on its own. | The run reports that input as unprocessed. It does not silently drop it or keep retrying the unchanged input within that run. Other items can proceed. |
 | A readable inbox line was processed. | The run removes that line after recording the result. Unprocessed lines and lines added during the run stay. |
-| A model call or response fails, or a target rule changes during the run. | The affected group reports failure without applying the run's changes. Other groups can still run. |
+| A response stays invalid after retries. | The affected batch remains unprocessed. Other batches can continue. |
+| A run cannot complete because its input rule files changed. | The group reports the failure and leaves its uncommitted changes unapplied. Other groups can still run. |
 | The run is a dry run. | It reports the proposed result without recording proposals or advancing progress. |
 | A scheduled run fails verification. | The owner gets an error and one item that asks for attention. The run is not marked verified. |
 

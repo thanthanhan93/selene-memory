@@ -45,5 +45,6 @@ It does not reset or delete a conflicting worktree.
 | A ticket closes. | The bank keeps its notes and comments, clears its dependency and claim, and moves it to the finished backlog. |
 
 A manual close is separate from automatic sync and requires verification that the work already landed.
-Dropping a ticket with open children requires an explicit override.
+If another branch holds the claim, release, drop, and manual close leave the ticket unchanged unless explicitly forced.
+Dropping or manually closing a ticket with open children also requires an explicit override.
 Normal concurrent ticket writes retain each update without leaving a partial file.

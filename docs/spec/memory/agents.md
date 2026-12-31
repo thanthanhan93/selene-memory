@@ -22,7 +22,9 @@ An explicit runtime or model choice from the owner takes precedence over the pre
 ## Ledger
 
 The ledger is a chronological record of work events by project, ticket, session, and role when known.
-It records dispatch attempts, lead starts, completed dispatched units, and review verdicts.
+It records dispatch attempts, lead starts, completed dispatched units, review verdicts, pull request openings, ticket creation and state changes, and backlog merges.
+The agy hook does not record pull request openings.
+Ticket comments and Todo edits do not create ledger rows.
 A repeated lead kickoff does not count as a second start, and a repeated completion for the same dispatch does not count as another unit.
 An unmatched completion alone is not evidence that a dispatched unit finished.
 A review with a verdict can be recorded even without a matching unit completion.
@@ -39,7 +41,7 @@ A guard reply never grants permission.
 | --- | --- |
 | A guard does not match the event. | It does not fire. |
 | Blocking and context guards both fire. | The action is blocked, and the reply includes the blocking messages first. |
-| A declaration or check fails, or its deadline expires. | The affected guard cannot block based on that failure. Decisions already made by other guards still apply. |
+| A declaration or check fails, or its deadline expires. | The affected guard cannot block based on that failure. Decisions already made by other guards still apply. The first reportable failure in a session can show a notice. |
 | The host cannot deliver an after-tool context message from a guard. | No context appears on that host. The guard can still record that it fired. |
 | The local signal cannot be written or read. | Guard counts can be incomplete. Missing counts are not evidence that no guard fired. |
 
@@ -50,3 +52,12 @@ See the [hook standards](../../policies/hook-standards.md) for the adapter contr
 The global guards cover busy load commands, post-merge reminders, and subagent read limits.
 A post-merge reminder does not block the merge.
 Subagent read limits and their warnings do not apply to the main session.
+
+## Git and agent hooks
+
+| Condition | Observable result |
+| --- | --- |
+| A command would switch the main checkout away from the default branch. | The Git hook blocks the command. |
+| A push targets a branch whose pull request has merged, and no pull request on that branch is open. | The Git hook blocks the push. If it cannot check the pull request, it allows the push. |
+| A new worktree branch has no ticket claim. | The Git hook reminds the agent to claim the ticket. |
+| A subagent request names an existing item worktree or calls for a role that should use the existing workspace. | The isolation hook removes the request for a separate worktree and leaves the rest of the input intact. |

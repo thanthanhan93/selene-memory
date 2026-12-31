@@ -11,12 +11,16 @@ Orca manages its own worker runtime. Memory records the ticket and the work even
 2. The bot or coordinator moves the ticket state when one runs the item. Otherwise the session holding the claim moves it. Other sessions report progress without moving its state.
 3. An agent starts in the item's worktree. When an Orca worker owns the ticket, the ticket records its dispatch so that the owner can match the active work to the claim.
 4. The assignee updates the ticket's Todo before reporting work complete or leaving it unfinished. An obstacle that stops work is recorded with its reason.
-5. The pull request moves the item to review. A merge decision and the ticket's completion conditions remain separate from the worker's completion report.
+5. After the pull request opens, the ticket mover moves the item to review. A merge decision and the ticket's completion conditions remain separate from the worker's completion report.
 
 ## Continue unfinished work
 
 A worker that finishes its assignment sends a completion report.
-A worker that cannot finish within the session leaves a [handoff](sessions.md#log-and-handoff) with the state and next steps.
+A dispatched worker at its context limit sends a [worker handoff](sessions.md#context-limits) to the coordinator.
+The coordinator can continue the work in the same worktree with a replacement after confirming the old worker has stopped.
+
+The backlog can show that a lead stopped, that a dispatched child worker died, or that a running ticket has no live worker.
+These flags help the coordinator find work that needs attention. They do not close the ticket.
 The current claim prevents another branch from silently taking over.
 A retry after interrupted ticket setup must resume the existing claim and worktree or report the conflict.
 
