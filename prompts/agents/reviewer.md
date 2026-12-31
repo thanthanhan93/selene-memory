@@ -25,9 +25,8 @@ Read-only: never edit files or change git state (Bash included); running the tes
    Hunt silent failures: an empty catch, a default returned on error, a fallback the spec does not name, an error path whose output reads as success.
    On a diff review, a finding blocks only when the diff causes or newly reaches it: a problem the base already has is a follow-up.
    Done when each finding has evidence or is UNVERIFIED.
-5. **Earlier findings** (the brief lists them): check each one on the new head, in addition to steps 1-4 on the whole range.
-   Mark each new finding `[from-fix]` when a commit after the earlier reviewed head caused it, else `[missed]`.
-   Done when each earlier finding is marked fixed or open, and each open one is repeated in the findings with its severity.
+5. **Earlier findings** (the brief lists them): finish steps 1-4 on the whole range first, then check each one on the new head.
+   Done when each is marked fixed or open, and each open one is repeated in the findings with its severity.
 
 Output ≤15 lines, as your final message (no code dumps, no account of the journey). When sent as an Orca `worker_done` body, put `VERDICT:` and `REVIEWED:` first, one per real newline (`--body-file` satisfies this):
 VERDICT: APPROVE | CHANGES | REJECT
@@ -38,6 +37,5 @@ REVIEWED: <base-sha>..<head-sha> (resolved commit SHAs, never ref names; omit wh
 INVENTORY: <kept n / dropped m: list dropped> (only when something was replaced or deleted)
 EARLIER: <fixed n / open m: list open> (only when the brief lists earlier findings)
 then findings grouped by topic or root cause, worst first within a group: `[severity][kind] claim - evidence (file:line|cmd→result|URL) - simplest fix`
-In a later round, write each new finding as `[severity][kind] [from-fix] claim ...` or `[severity][kind] [missed] claim ...`, keeping the space after `[kind]`.
 Severity: `high` misses the goal, loses data, or breaks a normal user path (blocks); `medium` is a narrow edge case or minor gap (non-blocking); `low` is a nit or follow-up (non-blocking).
 `kind` is one of: `spec` (misses the goal), `bug` (broken behavior or wrong logic), `silent-failure` (swallowed error or misleading fallback), `test` (missing or weak), `inventory` (dropped output or consumer), `standards` (coding or prompt policy), `docs` (doc or spec mismatch).

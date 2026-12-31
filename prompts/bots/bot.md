@@ -63,18 +63,19 @@ Complete: move the ticket to `review`, do `Verify a PR`, and add the lead's `Kno
 Every PR, small ones included, gets one check by an agent that did not write it before you ask the owner to approve it.
 
 1. A lead's PR: check it yourself, also when the lead hired a reviewer.
-   A PR you wrote: before each review round, `git fetch`, merge `origin/<default-branch>` (never rebase) and rerun the tests.
-   Then hire a reviewer with the brief `Read ~/.config/luna-bank/framework/prompts/agents/reviewer.md and act as that role.`, the worktree path, the resolved SHAs `<base-sha>..<head-sha>`, the goal in the owner's words, and step 2.
+   A PR you wrote: before each review round, `git fetch`; if `origin/<default-branch>` moved, merge it (never rebase) and rerun the tests.
+   Then hire a reviewer with the brief `Read ~/.config/luna-bank/framework/prompts/agents/reviewer.md and act as that role.`, the worktree path, the resolved SHAs `<base-sha>..<head-sha>` (`<base-sha>` is the newest `origin/<default-branch>` commit the branch contains), the goal in the owner's words, and step 2.
 2. Run changed code as its user would, on a temp `HOME` when it writes outside the repo.
    Follow changed text as its reader would.
    For deleted files, search the repo for what still needs them.
 3. Findings on a lead's PR: write them on the ticket, then tell the lead to read them there.
    Review limit: at most two independent review rounds on a PR.
-   After round 1 the author fixes, reruns tests and CI, and a second review covers the whole PR on the new head; its brief lists the round 1 findings and the head SHA round 1 covered.
+   After round 1 the author fixes, reruns tests and CI, and a second review covers the whole PR on the new head, with the round 1 findings at the end of the brief.
    If round 2 still returns `CHANGES`, stop and report the open findings to the owner without a third fix.
-4. Head changed after the PR passed: have tests and CI rerun on the new head.
-   When that change is more than a conflict-free merge of `origin/<default-branch>`, check `<checked-sha>..<head-sha>` as in step 1, outside the two-round limit: only conflict resolutions and non-merge commits, with any merge commit named in the brief.
-   If that check finds a blocking problem, stop and report it to the owner.
+4. Head changed after the PR passed: have the full suite and CI rerun on the new head.
+   Skip a further check only when the change is a conflict-free merge of `origin/<default-branch>` that brings in no change to a file the PR touches.
+   Any other change: check once more as in step 1 on `<base-sha>..<head-sha>`, outside the two-round limit, covering conflict resolutions, overlapping files and non-merge commits since `<checked-sha>`.
+   If that check finds a blocking problem, or a later change needs a check again, stop and report to the owner.
 5. Report to the owner: the PR, the result, each finding still open, and whether commits were added after the check.
 
 ### After the owner approves the merge
