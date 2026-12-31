@@ -35,7 +35,7 @@ The [lesson rubric](../../../prompts/learn/lesson.md) holds the four questions a
 | Rule change | Agents | The text the owner approved, in the global rules, the group guide or a topic page |
 | Run report | The owner | What was proposed, what stayed uncertain, and what could not be read or processed |
 | Receipt | The scheduled check | Each group's result and the proposals it created or updated |
-| Repeat record | The owner, in the learning report | An accepted rule that was broken again, and whether the cause is confirmed |
+| Repeat record | An audit, through the learning report; it is not sent to the owner | An accepted rule the owner had to state again, and whether the agent broke it or that is unclear |
 
 ### What a proposal holds
 
@@ -141,10 +141,18 @@ These hold in every situation, including when a run fails.
 | When | Then |
 | --- | --- |
 | The owner corrects an agent on a rule accepted before that correction | One repeat is recorded against that rule. |
-| It is unclear whether the agent broke the rule | The repeat is recorded with the cause unresolved. |
+| It is unclear whether the agent broke the rule | The repeat is recorded with the cause unresolved. The report counts it apart from confirmed violations. |
 | The correction came before the rule was accepted | No repeat is recorded. |
 | Corrections were checked against accepted rules and none was a repeat | The report shows zero repeats. |
 | No correction could be checked against an accepted rule | The report says that nothing was measured. It does not show zero repeats as a good result. |
+
+### The owner's words are kept only as long as they are needed
+
+| When | Then |
+| --- | --- |
+| A proposal uses a message as evidence | The copy of that message is kept with the proposal. |
+| No proposal uses a message | Its copy is deleted after 30 days, which leaves time to check whether Learning missed a lesson. |
+| A copy is kept | It stays on this machine and is never shared through the bank's remote. |
 
 ### An interrupted run loses no input
 
