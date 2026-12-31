@@ -85,7 +85,7 @@ bank/
 | | |
 | --- | --- |
 | Holds | How the owner wants agents to work, in every repo |
-| Sections | One heading per area. Replies and Decisions are for sessions that talk to the owner; every other section is for all agents. |
+| Sections | One heading per area. Replies and Decisions are for sessions that talk to the owner; every other section is for all agents. A new rule goes under the section it is about; there is no section for new rules. |
 | Changed by | An accepted Learning proposal, or an agent after the owner approves the edit |
 | Reaches | Every session, whatever its repo. [Context](context.md) says which sections each kind of session gets. |
 
@@ -118,6 +118,7 @@ Memory shares them between machines and does not read them.
 | Decision log | Project | One line per decision in force that the code alone would mislead on: what, why, source, date | Summary, date created |
 | Knowledge note | Subject | Facts about a system or tool, each with its source | Summary, date created, and a source for the note or its facts |
 
+- Every repo has an overview. A decision log exists only once the owner has settled something about the repo.
 - An overview points to where the answer is. It does not repeat the repo's documents.
 - The overview can also set the project's ticket key prefix. Without one, the prefix is the initials of the project name.
 - Only a session that talks to the owner writes `decisions.md`. A lead or worker quotes the owner in its report instead.
@@ -143,11 +144,12 @@ These things have their own page, which says what each one holds.
 
 | Shared through the bank's remote | Stays on this machine |
 | --- | --- |
-| `me.md`, groups, guides, topic pages and supporting files | Inbox lines, rejected rules, proposals and decisions, because they hold the owner's own words |
+| `me.md`, groups, guides, topic pages and supporting files | Inbox lines and proposals with their decisions, because they hold the owner's own words |
+| Rejected rules: the rule and the date, without the owner's own words | |
 | Knowledge | Evidence, repeats, receipts and Learning's progress |
 | Tickets, claims, logs and the ledger | The search index, guard counts, and which role each terminal holds |
 
-A rule accepted on one machine therefore reaches the others, but the proposal, the decision and the rejections do not.
+A rule accepted or rejected on one machine therefore reaches the others, but the proposal and the words behind it do not.
 
 ## 8. Constraints
 

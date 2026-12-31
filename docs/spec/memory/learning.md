@@ -62,7 +62,8 @@ A proposal is identified by its day and number.
 
 Rejecting an addition or an edit keeps the rule in the group's list of rejected rules, with the date.
 A rule the owner tells an agent to drop is removed from the group's files and kept in the same list.
-Learning reads the list so that the rule does not come back by itself.
+The list holds no words of the owner, so it is shared between machines.
+Learning reads it so that the rule does not come back by itself on any of them.
 
 ## 4. Constraints
 

@@ -66,6 +66,7 @@ Agents follow this table. Memory checks a note's form, not whether the fact belo
 | A Markdown file contains a possible secret | Check fails and names the file, line and kind of secret. |
 | A Markdown file cannot be read | Check reports an error. |
 | A topic page is not named in its group guide, or a named page is missing | Check reports an error. |
+| A repo has no overview | Check warns and names the repo. |
 | A note or summary is too long, a reference is out of date, a log has the wrong headings, or a group's session loads too much | Check warns. Warnings alone do not make it fail. |
 
 ### Sync shares what is safe

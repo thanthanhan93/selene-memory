@@ -46,8 +46,7 @@ Agents must keep to these in every situation.
 
 | When | Then |
 | --- | --- |
-| The pull request opens, and no bot runs the ticket | The ticket moves to Review. |
-| A bot runs the ticket | The bot moves it to Review once the pull request is open and the completion report is complete. |
+| The pull request opens | The ticket moves to Review, whoever runs it. The completion report is checked during Review. |
 | The ticket waits for merge approval | It stays in Review. |
 | The lead reports completion | The report names the pull request, the version checked, the review result, open findings, and what was not checked. |
 | The report is missing something | The coordinator sends it back to the same lead. |

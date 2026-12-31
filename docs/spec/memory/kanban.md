@@ -58,7 +58,7 @@ The [backlog protocol](../../../prompts/protocol/backlog.md) holds the file form
 | Todo | Waits on another ticket, a condition or the owner | An intent and what it waits on |
 | Ready | Can start now | An intent, and no open ticket to wait on |
 | Running | An agent is working on it | An intent, an assignee, and no open ticket to wait on |
-| Review | A reviewer or the owner is checking the plan or pull request | An intent |
+| Review | The pull request is open, or a plan is ready, and it is being checked | An intent |
 | Blocked | An obstacle stops it from finishing | An intent and a comment naming the obstacle |
 | Done | Finished and kept in the finished backlog | Closed by sync or by hand, never by a plain state change |
 
