@@ -38,13 +38,15 @@ It does not reset or delete a conflicting worktree.
 
 | Condition | Observable result |
 | --- | --- |
-| The linked pull request merges into the default branch after the claim and no Todo is open. | Backlog sync closes the ticket and records the merge once. |
+| The linked pull request merges into the default branch after the claim, no Todo is open, and no child ticket is open. | Backlog sync closes the ticket and records the merge once. |
 | The linked pull request merges but a Todo remains open. | The ticket stays open and shows the merged pull request and outstanding work. |
+| The linked pull request merges but a child ticket remains open. | The ticket stays open, and sync names the open children. |
 | The pull request merged before the claim or into another branch. | Backlog sync leaves the ticket open. |
 | The checkout or pull request cannot be checked. | Sync does not infer a merge or close the ticket. It can still process other tickets. |
 | A ticket closes. | The bank keeps its notes and comments, clears its dependency and claim, and moves it to the finished backlog. |
 
-A manual close is separate from automatic sync and requires verification that the work already landed.
+A manual close is separate from automatic sync.
+It does not check that the work landed or that every Todo is closed; the [Kanban protocol](../../../prompts/protocol/kanban.md) makes the agent check first.
 If another branch holds the claim, release, drop, and manual close leave the ticket unchanged unless explicitly forced.
 Dropping or manually closing a ticket with open children also requires an explicit override.
 Normal concurrent ticket writes retain each update without leaving a partial file.

@@ -58,6 +58,6 @@ Subagent read limits and their warnings do not apply to the main session.
 | Condition | Observable result |
 | --- | --- |
 | A command would switch the main checkout away from the default branch. | The Git hook blocks the command. |
-| A push targets a branch whose pull request has merged, and no pull request on that branch is open. | The Git hook blocks the push. If it cannot check the pull request, it allows the push. |
+| A push runs from a checked-out branch whose pull request has merged, and no pull request on that branch is open. | The Git hook blocks the push. If it cannot check the pull request, it allows the push. |
 | A new worktree branch has no ticket claim. | The Git hook reminds the agent to claim the ticket. |
 | A subagent request names an existing item worktree or calls for a role that should use the existing workspace. | The isolation hook removes the request for a separate worktree and leaves the rest of the input intact. |

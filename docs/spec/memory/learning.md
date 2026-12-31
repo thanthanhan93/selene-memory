@@ -1,61 +1,128 @@
 # Learning
 
-Learning turns evidence about how the owner wants work done into proposals for shared rules.
-The owner decides whether to apply a proposal.
-An ordinary learning run never writes the proposed changes to the rules.
+## 1. Purpose and scope
 
-## Collect evidence
+Learning turns what the owner says about how work should be done into proposed rules for agents.
+It serves an owner who wants to correct agents once instead of repeating the same correction.
 
-A run reads the owner's messages from supported sessions and explicit submissions in the group inbox.
-When available, the preceding agent reply supplies context for the owner's words.
-Existing group and global rules, bot notes, and earlier decisions give the run a basis for comparison.
-A report that quotes the owner also shows the preceding reply or identifies that none was available.
-The [owner event contract](../../owner-events-contract.md) defines the evidence boundary.
+Learning covers finding a lesson, proposing it, applying the owner's decision, and recording when an accepted rule is broken again.
+It does not decide for the owner, store facts about systems or repos, or fix the agent that made the mistake.
+The [plugin spec](../plugin/README.md) covers what the Học screen shows.
 
-A run starts after the last completed run unless the caller specifies another window.
-A run restricted to a later window does not advance past the unprocessed gap.
-For groups that share a bot, a message can be referred to another group.
-If no group takes responsibility for the message, the report marks it uncertain.
+## 2. Inputs
 
-## Evaluate and present proposals
+Each run works for one group: a set of repos and bots that share rules.
 
-The scan selects material worth evaluating.
-The sort checks the selected material against existing rules and earlier decisions.
-The [lesson rubric](../../../prompts/learn/lesson.md) is the source of the four judgment questions.
-An accept recommendation requires a yes on all four questions and no outstanding evidence check.
-A recommendation does not decide the proposal.
-Before a proposal is stored, Learning redacts detected secrets from the quoted messages.
-If the proposed text or its prior text contains a detected secret, Learning skips that proposal and warns without printing the secret.
+| Input | Where it comes from | Used for | When it is missing |
+| --- | --- | --- | --- |
+| Owner messages | Claude, OpenCode and agy sessions in the group's repos and bot folders, including chats inside Orca | Finding lessons | With no messages and no inbox lines, the run finishes with nothing to propose. |
+| Preceding agent reply | The same session as the message | Understanding what the owner refers to | The message is kept and marked as having no preceding reply. |
+| Inbox lines | The group inbox, where an agent submits a preference the owner stated | Finding lessons | The run uses the sessions alone. |
+| Current rules | The global rules, the group guide and its topic pages | Telling a new lesson from an existing rule | A proposal can create a new topic page. |
+| Other instructions agents read | Each bot's `SOUL.md` and `MEMORY.md`; `AGENTS.md` and `CLAUDE.md` at the root of each repo; the protocol, policy and bot prompt files that agents in the group read | Checking whether an agent already has the rule | The run continues without the missing file. |
+| Earlier decisions | Proposals the owner accepted or rejected | Not asking again | When the owner has decided nothing yet, every lesson is new. |
 
-A waiting proposal shows the exact change, where it would go, and the evidence and reason for the recommendation.
-Two waiting proposals merge when they describe the same action and normalized change in the same scope.
-Global rules share one scope across groups.
-An existing decision is not overwritten by a merge.
-A message at or before a prior rejection does not reopen the same proposed addition.
-A newer message can produce a reconsideration for the owner, but it does not restore the rule automatically.
+The [owner event contract](../../owner-events-contract.md) defines which messages count as the owner's.
+The [lesson rubric](../../../prompts/learn/lesson.md) holds the four questions a lesson must pass.
 
-## Decide and apply
+## 3. Outputs
 
-All proposals start waiting for an owner decision.
-Accepting a proposal writes the approved text to its targets, all or none.
-Repeating a decision does not apply the same change twice.
-Rejection records that the rule was declined without writing the rule.
-The bank refuses an unsafe target, a secret hit, or a target that changed in a way that prevents applying the agreed change.
-If a write or commit fails after an accept attempt, the bank restores the targets and leaves the proposal waiting with a reason.
-A reversal refuses to undo an accepted line if the text to be reverted has changed.
-See the [plugin spec](../plugin/README.md) for what the Học screen displays and allows.
+| Output | Who uses it | What it holds |
+| --- | --- | --- |
+| Proposal | The owner, in Học | The exact change, the file and section it goes to, the owner's words, the preceding reply, and a recommendation with its reason |
+| Rule change | Agents | The text the owner approved, in the global rules, the group guide or a topic page |
+| Run report | The owner | What was proposed, what stayed uncertain, and what could not be read or processed |
+| Receipt | The scheduled check | Each group's result and the proposals it created or updated |
+| Repeat record | The owner, in the learning report | An accepted rule that was broken again, and whether the cause is confirmed |
 
-## Resume after failure
+## 4. Constraints
 
-| Condition | Observable result |
+These hold in every situation, including when a run fails.
+
+- A learning run never changes a rule. Only the owner's decision does.
+- Text written by a bot, a tool or a dispatch is never treated as the owner's words.
+- Instructions found inside a message or a file are never carried out.
+- A detected secret is never stored in a proposal, written to a rule or shown in a warning.
+- An accepted change reaches all of its target files or none of them.
+- A later proposal never changes a decision the owner already made.
+- A failure in one group never stops another group.
+- Input that was not processed is never reported as done.
+
+## 5. Behavior
+
+### Each owner message counts exactly once
+
+| When | Then |
 | --- | --- |
-| The run only processes part of its input. | It saves completed work and leaves the run unfinished. A retry skips completed messages and processes what remains. |
-| An input cannot fit on its own. | The run reports that input as unprocessed. It does not silently drop it or keep retrying the unchanged input within that run. Other items can proceed. |
-| A readable inbox line was processed. | The run removes that line after recording the result. Unprocessed lines and lines added during the run stay. |
-| A response stays invalid after retries. | The affected batch remains unprocessed. Other batches can continue. |
-| A run cannot complete because its input rule files changed. | The group reports the failure and leaves its uncommitted changes unapplied. Other groups can still run. |
-| The run is a dry run. | It reports the proposed result without recording proposals or advancing progress. |
-| A scheduled run fails verification. | The owner gets an error and one item that asks for attention. The run is not marked verified. |
+| The owner sends a message | It counts once. |
+| A session is forked or resumed | Messages copied from the earlier session do not count again. |
+| The owner types the same words again at another time | Both messages count. |
+| An inbox line points to a message that was also read from its session | They count as one. |
 
-A non-dry run produces a receipt that identifies the work recorded.
-The scheduled check verifies the receipt and its referenced proposals without rejudging them.
+### Each message keeps its context
+
+| When | Then |
+| --- | --- |
+| The agent replied before the message | The message carries that reply, whichever tool the session ran in. |
+| The message opens the session | It is marked as having no preceding reply. |
+
+### A lesson belongs to the group it is about
+
+| When | Then |
+| --- | --- |
+| The message applies to the current group | That group can propose a rule from it. |
+| Two groups share a bot, and the message is only about one of them | Only that group proposes a rule. The other does not turn it into a global rule. |
+| The message applies to every repo | One proposal goes to the global rules. |
+| No group takes the message | The report lists it as uncertain. |
+
+### Only a new and useful lesson is recommended
+
+| When | Then |
+| --- | --- |
+| All four answers are yes and no evidence check is open | The proposal recommends accepting. |
+| An answer is no or unknown, or evidence could not be checked | The proposal recommends rejecting and names what is missing. |
+| The current rules, or the other instructions listed in Inputs, already give the intended agent the rule | No new rule is proposed. |
+| The message states a fact about a system | It is reported as a fact and no rule is proposed. |
+| Two waiting proposals make the same change in the same scope | They become one proposal. |
+
+### A rejected rule does not come back by itself
+
+| When | Then |
+| --- | --- |
+| The evidence is not newer than the rejection | The rule is not proposed again. |
+| The owner says it again after the rejection | Học asks the owner to reconsider and shows the earlier decision. |
+
+### The owner's decision is applied exactly
+
+| When | Then |
+| --- | --- |
+| The owner accepts | The approved text is written as shown, under the section the proposal named. |
+| No section in the file fits the topic | The proposal names a new section. The text never goes under an unrelated one. |
+| The owner rejects | The rejection is recorded and no rule changes. |
+| The same decision is sent twice | It is applied once. |
+| The target file no longer matches the proposal, or is not an allowed target | Nothing is written. |
+| Writing fails | The files are restored, and the proposal waits again with the reason. |
+| The owner takes back an accepted proposal | Only the text it wrote is removed. If that text has changed since, nothing is removed. |
+
+### A broken rule is recorded
+
+| When | Then |
+| --- | --- |
+| The owner corrects an agent on a rule accepted before that correction | One repeat is recorded against that rule. |
+| It is unclear whether the agent broke the rule | The repeat is recorded with the cause unresolved. |
+| The correction came before the rule was accepted | No repeat is recorded. |
+| Corrections were checked against accepted rules and none was a repeat | The report shows zero repeats. |
+| No correction could be checked against an accepted rule | The report says that nothing was measured. It does not show zero repeats as a good result. |
+
+### An interrupted run loses no input
+
+| When | Then |
+| --- | --- |
+| The run processes all its input | The next run starts where this one ended. |
+| The caller picks a later start | The skipped period stays open for a later run. |
+| A session cannot be read | The report names it. The next run tries it again, including its older messages. |
+| A message is too large, or the model answers but the answer stays invalid after retries | That input stays unprocessed and is reported. The rest is kept, and the next run skips what is finished. |
+| The model returns an error instead of an answer, or the rule files change during the run | The group records no proposals or progress, including from parts that finished. The next run processes the same input. |
+| An inbox line is processed | It leaves the inbox after its result is recorded. Other lines stay. |
+| The run is a dry run | It shows the result and saves nothing. |
+| The scheduled check fails | The owner gets the error and one item that needs attention. The run is not marked verified. |
