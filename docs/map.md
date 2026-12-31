@@ -45,7 +45,7 @@ Behaviour is in `bin/`; the adapters and the Orca plugin are front ends to it.
 
 - **Command:** `bin/bank.ts` → `COMMANDS[].load` (`bin/registry.ts`) → `bin/cmd/<name>.ts` `run` → `bin/feature/`.
 - **Hook entry, per CLI:** Claude `hooks/hooks.json`; opencode `adapters/opencode/bank.js` (`hook*`, `watchTurns`); agy `adapters/agy/bank.ts` (`HANDLERS`). Each calls `bin/bank.ts` with Claude Code hook JSON.
-- **Session start:** hook → `bank context …` → `contextMain` → `resolveSessionRole` (worker or main) → group blocks and protocol → stdout; also `backlog sync --bg`.
+- **Session start:** hook → `bank context …` → `contextMain` → `resolveSessionRole` (worker or main) → group blocks and protocol → stdout; also `backlog sync --bg`. [Spec](spec/memory/context.md)
 - **Guard:** hook → `bank guard run <moment> --cli <cli>` → `dispatch` (`bin/feature/guard/guard-dispatch.ts`) → `readGuards` → `matchGuard` → `decide` (child process) → `composeReply`; `appendSignal` records it. [Spec](spec/memory/guards.md)
 - **Ledger:** tool, subagent and stop hooks → `bank ledger-hook` → `processLedgerHook` → `appendAction` → `work/<p>/ledger/`. [Spec](spec/memory/ledger.md)
 - **Bank sync:** session end (agy: every `Stop`) → `bank sync --bg` → `syncBank` → secret scan, commit, rebase, push. [Spec](spec/memory/knowledge.md#sync-shares-what-is-safe)
@@ -54,6 +54,8 @@ Behaviour is in `bin/`; the adapters and the Orca plugin are front ends to it.
 - **Plugin:** `plugin/worker.ts` handlers → `plugin/lib/` → `bin/entity/`; a ticket move runs `bank backlog status`. [Spec](spec/plugin/README.md)
 
 ## Data and storage layout
+
+What each store means and how they relate: [data model](spec/memory/data-model.md).
 
 | store | holds | owner |
 | --- | --- | --- |

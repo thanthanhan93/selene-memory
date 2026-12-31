@@ -9,7 +9,48 @@ Kanban covers the state of a ticket, the claim that ties it to a branch, its lin
 It does not assign workers or run reviews; [Orchestration](orchestration.md) covers those.
 The [Kanban protocol](../../../prompts/protocol/kanban.md) says which agent moves a ticket and when.
 
-## 2. States
+## 2. Ticket
+
+### What a ticket holds
+
+| Part | Meaning | Needed |
+| --- | --- | --- |
+| Key | Project prefix and number | Always; given when the ticket is added |
+| Title | A short name; the full sentence goes in the intent | Always |
+| Kind | See below | Always |
+| Status | One of the states below | Always |
+| Intent | Why, and what must be true at the end | In every state except Triage |
+| Assignee | The agent that holds the ticket | To enter Running |
+| Waits on | One ticket, a condition, or the owner | In Todo |
+| Parent | The ticket whose goal this one is part of | Optional |
+| Dispatch | The Orca run that works on it | Optional |
+| Cause, and whether it could have been caught | Where the fault first arose | For a fix, before it closes |
+| Todo | Steps before the merge, each with a result one can check | Optional |
+| Plan | Where a longer plan is kept | Optional |
+| Tags | Topics | Optional |
+| Notes | What an agent needs to know to work on it: evidence, settled choices, scope, and what is unconfirmed | Optional |
+| Comments | Dated history that is only added to | Written as the work moves |
+
+The [backlog protocol](../../../prompts/protocol/backlog.md) holds the file format.
+
+### Kinds
+
+| Kind | Ends when |
+| --- | --- |
+| Fix | Intended behavior works again |
+| Feat | New behavior works |
+| Chore | A change that affects no behavior is in place, such as documents or a cleanup |
+| Decision | The decision is recorded |
+
+### Links to other things
+
+| Link | Meaning |
+| --- | --- |
+| Claim | Ties the ticket to one branch in one checkout. It ends when the ticket is released, closed or dropped. |
+| Parent and child | The parent's goal is reached only when every child is done. Each child lands its own pull request. |
+| Waits on | This ticket can start only after the other one, and each has its own finish line. |
+
+### States
 
 | State | Meaning | Needed to enter |
 | --- | --- | --- |

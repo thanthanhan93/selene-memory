@@ -7,24 +7,38 @@ Guards stop a known harmful action, or give an agent information at the moment i
 This page covers the declared guards, the engine that runs them, and the Git guard.
 The [hook standards](../../policies/hook-standards.md) cover how each tool connects to them.
 
-## 2. What guards watch
+## 2. What a guard is
 
-A guard either blocks an action or adds a message for the agent.
+A guard either blocks an action or adds a message for the agent, never both.
+
+| Part | Meaning |
+| --- | --- |
+| Name and scope | What it is called, and whether it applies everywhere or in one project |
+| Behavior and fact | The one behavior it protects, and the fact it reads to decide |
+| Source | The owner's order or the past failure it comes from |
+| Moment | When it looks, from the table below |
+| Match | The tool, file, command or content it reacts to, or a check of its own |
+| Message | What the agent is told |
+| Examples | At least one case that triggers it and one that does not |
 
 | Moment | A guard can |
 | --- | --- |
 | The owner sends a prompt | Block it, or add a message |
 | Before a tool runs | Block it |
-| After a tool runs | Add a message; agy cannot show it |
-| Before the context is compacted | Block it on Claude only |
+| After a tool runs | Add a message |
+| Before the context is compacted | Block it |
 | A subagent starts | Add a message |
+
+Not every tool supports every moment; [Setup](setup.md#3-what-works-in-each-tool) lists the differences.
+
+### Guards in use
 
 | Guard | What it does |
 | --- | --- |
 | Host load | Blocks a command that keeps the machine busy without doing work, such as a busy loop or a stress tool |
 | Pull after merge | After a merge command, tells the agent to update the main checkout |
-| Read limit | Tells a subagent or dispatched helper its limit at the start, warns it at 80 percent, and blocks further reads at the limit. On agy the warning is not shown, and a dispatched helper is not told at the start. |
-| Git guard | Blocks two unsafe Git actions and gives one reminder, listed under Behavior. It is built in, so it can also add a message before a tool runs. |
+| Read limit | Tells a subagent or dispatched helper how much it may read, warns it as it nears the limit, and blocks further reads at the limit |
+| Git guard | Blocks two unsafe Git actions and gives one reminder, listed under Behavior. It is built in rather than declared, so the parts above do not apply to it. |
 
 ## 3. Constraints
 

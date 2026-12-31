@@ -4,8 +4,8 @@
 
 The bank keeps facts that a later session would otherwise have to find out again.
 
-This page covers finding a note, checking that the bank is sound, and sharing changes between machines.
-It does not decide what is worth keeping; the [knowledge protocol](../../../prompts/protocol/knowledge.md) does.
+This page covers what is worth keeping, finding a note, checking that the bank is sound, and sharing changes between machines.
+[Data model](data-model.md#5-knowledge) says what an overview, a decision log and a note hold, and the [knowledge protocol](../../../prompts/protocol/knowledge.md) holds the full test for a fact.
 
 ## 2. Inputs and outputs
 
@@ -27,6 +27,20 @@ These hold in every situation.
 - Check never changes a file.
 
 ## 4. Behavior
+
+### Only facts worth keeping become notes
+
+Agents follow this table. Memory checks a note's form, not whether the fact belongs there.
+
+| When | Then |
+| --- | --- |
+| A session verifies a lasting fact about a system the owner does not build, and no document gives it cheaply | It goes to the note about that subject, with its source. |
+| A note about the subject exists | The fact is added there, not to a new note. |
+| A document already gives the fact | The project's overview points to that document instead. |
+| A fact in a note proves wrong | It is marked as no longer true, with the date and reason, and the right fact is added. |
+| The owner states a fact that this session cannot check | It is kept with the owner's words as its source. If it contradicts a note, the note stays and the owner is asked. |
+| The owner settles something about a repo | It goes to that repo's decision log, and the owner is told in one line. |
+| The owner's words go against an earlier decision and may be older than it | The agent asks and changes nothing. |
 
 ### Search still answers when a part is down
 

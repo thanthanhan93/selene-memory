@@ -61,5 +61,6 @@ Agents must keep to these in every situation.
 | The work needs an owner decision before it can continue | The ticket moves to Todo and waits on the owner. |
 | A lead reaches its context limit | It writes a [ticket handoff](sessions.md#4-behavior), and the next lead starts from it. |
 | A dispatched worker reaches its context limit | It sends its handoff to the coordinator, then starts no new unit while it waits. |
-| A worker is replaced | The coordinator confirms that the old one stopped. The new one continues in the same worktree. |
+| A dispatched worker sends its handoff | The coordinator starts a replacement without asking the owner. |
+| A lead or worker is replaced | The coordinator confirms that the old one stopped. The new one continues in the same worktree. |
 | A lead or worker dies without a handoff | The ticket stays open, and its claim and worktree are kept. The ticket list marks it when it ran in Orca and the ticket is Running. |

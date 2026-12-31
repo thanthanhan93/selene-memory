@@ -22,6 +22,8 @@ Each run works for one group: a set of repos and bots that share rules.
 | Other instructions agents read | Each bot's `SOUL.md` and `MEMORY.md`; `AGENTS.md` and `CLAUDE.md` at the root of each repo; the protocol, policy and bot prompt files that agents in the group read | Checking whether an agent already has the rule | The run continues without the missing file. |
 | Earlier decisions | Proposals the owner accepted or rejected | Not asking again | When the owner has decided nothing yet, every lesson is new. |
 
+An inbox line holds the preference, when it was stated, and the repo and session when they are known.
+An owner message is kept as evidence with the agent reply before it, its session, repo and time, and whether the owner or a machine wrote it.
 The [owner event contract](../../owner-events-contract.md) defines which messages count as the owner's.
 The [lesson rubric](../../../prompts/learn/lesson.md) holds the four questions a lesson must pass.
 
@@ -34,6 +36,33 @@ The [lesson rubric](../../../prompts/learn/lesson.md) holds the four questions a
 | Run report | The owner | What was proposed, what stayed uncertain, and what could not be read or processed |
 | Receipt | The scheduled check | Each group's result and the proposals it created or updated |
 | Repeat record | The owner, in the learning report | An accepted rule that was broken again, and whether the cause is confirmed |
+
+### What a proposal holds
+
+A proposal is identified by its day and number.
+
+| Part | Meaning |
+| --- | --- |
+| Change | Add, edit or delete one rule, with the exact text before and after |
+| Targets | The files and sections it changes. The owner decides on all of them together. |
+| Explanation | A title, the situation, the rule in plain words, and the reason |
+| Lesson answers | Yes, no or unknown for each of the four questions |
+| Recommendation | Accept or reject |
+| Evidence | The owner's words and the reply before them, and what could not be checked |
+| Earlier decision | The rejection it asks the owner to reconsider, if there is one |
+| Decision | Its state, and when it was decided |
+
+| State | Meaning | Can become |
+| --- | --- | --- |
+| Waiting | The owner has not decided, or the accepted text could not be written | Accepted or Rejected |
+| Accepted | The text is in the rule files | Waiting or Rejected, and the text is removed again |
+| Rejected | No rule changed | Waiting or Accepted, and the rejection is removed |
+
+### What a rejection leaves
+
+Rejecting an addition or an edit keeps the rule in the group's list of rejected rules, with the date.
+A rule the owner tells an agent to drop is removed from the group's files and kept in the same list.
+Learning reads the list so that the rule does not come back by itself.
 
 ## 4. Constraints
 

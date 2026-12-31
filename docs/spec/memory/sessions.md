@@ -12,11 +12,21 @@ The [log protocol](../../../prompts/protocol/log.md) holds the exact format.
 
 | Record | Written by | Holds | Read by |
 | --- | --- | --- | --- |
-| Session log | Each session, one log per session | What was done, and what is still open | Any later session, and the owner |
-| Ticket handoff | A session that leaves a ticket unfinished | What is settled, what is pending, what to do next, and the state of the code | The session that takes over the ticket |
+| Session log | A session that opens a pull request, finishes work or hands over; one log per session | Done, Open and, when handing over, Handoff | Any later session, and the owner |
+| Ticket handoff | A session that leaves a ticket unfinished, in its log | Settled, Pending and Next, and the state of the code | The session that takes over the ticket |
 | Worker handoff | A dispatched worker at its context limit | The state of its unfinished unit, in a file in its worktree | The coordinator and the replacement worker |
 
-The state of the code means the branch, the last commit, the worktree, and any uncommitted or unpushed work.
+| Part | Holds |
+| --- | --- |
+| Done | One line per piece of work or decision, with its pull request or file |
+| Open | Work left undone, unsolved failures, unverified claims, and what waits on the owner |
+| Settled | Decisions and finished work the next session must not redo |
+| Pending | Open points and running work |
+| Next | The first action, where to look, and what result shows it is done |
+| State of the code | The branch, the last commit, the worktree, and any uncommitted or unpushed work |
+
+A log is identified by its project, the time it was opened, and a short name.
+A preference of the owner goes to the [inbox](learning.md#2-inputs) and a verified fact to a [knowledge note](data-model.md#5-knowledge); the log does not repeat them.
 
 ## 3. Constraints
 
@@ -51,7 +61,7 @@ These hold in every situation.
 
 | When | Then |
 | --- | --- |
-| A ticket lead reaches the limit for its tool | It must hand over. |
+| A ticket lead reaches the [limit for its tool](setup.md#4-limits-the-owner-chose) | It must hand over. |
 | A dispatched worker reaches the same limit | It must write a worker handoff and send it to the coordinator. If the current unit completes the task, it reports completion instead. |
 | Any other main session, or a worker still below its limit, nears that limit | It is warned earlier, and told to write its log and ask the owner to compact. |
 | Orca cannot confirm that a session has an active dispatch | The session is treated as an ordinary main session. |
@@ -63,7 +73,7 @@ These hold in every situation.
 | When | Then |
 | --- | --- |
 | A worker was already told and nothing changed | It is not told again. |
-| On Claude or agy, the owner sends a new prompt to a lead or main session that is still over its limit | It is told again with each prompt. |
+| The owner sends a new prompt to a lead or main session that is still over its limit | It is told again, where the [tool supports it](setup.md#3-what-works-in-each-tool). |
 | A lead or main session keeps working between prompts | It is told at most once. |
 | The context was compacted, or dropped below the limit | The next time it reaches the limit, it is warned again. |
 | The session becomes a worker, or stops being one | The warning for its new kind can appear. |

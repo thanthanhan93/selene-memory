@@ -7,9 +7,22 @@ The ledger records who did what on a ticket and when, so the owner and agents ca
 This page covers which events are recorded and how repeated events are counted.
 It does not decide a ticket's state; [Kanban](kanban.md) does.
 
-## 2. Events
+## 2. Entries
 
-Each entry shows the time, project, event, and the session, role and ticket when they are known.
+An entry records one event in one project.
+
+| Part | Meaning |
+| --- | --- |
+| Time and event | What happened and when |
+| Tool, session and agent | Who did it, when known |
+| Role | The role the agent held, or unknown |
+| Branch and ticket | The work it belongs to, when known |
+| Detail | A short description |
+| Event data | What only this event has, such as a review's verdict, the reviewed range and its number of findings |
+
+Entries are only added, never changed.
+
+### Events
 
 | Event | Recorded when |
 | --- | --- |
@@ -53,7 +66,7 @@ These hold in every situation.
 | A review has a verdict but no matching dispatch | The review is recorded. |
 | A subagent starts without a named model | The entry says that it inherits its model. |
 | The event cannot be read | Nothing is recorded, and the agent's work continues. |
-| agy opens a pull request | It is not recorded, because agy does not report enough to identify it. |
+| A tool does not report enough to identify the event | It is not recorded. [Setup](setup.md#3-what-works-in-each-tool) lists these gaps. |
 
 ### The history can be read and filtered
 
