@@ -1,32 +1,62 @@
 # Orchestration
 
-Orchestration connects a ticket to the people and agents responsible for its result.
-Kanban owns the ticket state, and the ledger records dispatch and review evidence.
-The orchestration procedure is defined in the [Kanban protocol](../../../prompts/protocol/kanban.md) and [dispatch protocol](../../../prompts/protocol/dispatch.md).
-Orca manages its own worker runtime. Memory records the ticket and the work events needed to follow it.
+## 1. Purpose and scope
 
-## Assign and track work
+Orchestration takes a ticket the owner has approved to a result the owner can accept, without losing track of who is responsible.
 
-1. Reuse an existing ticket when it covers the goal. The ticket gives the assigned agent the intent and remaining work.
-2. The bot or coordinator moves the ticket state when one runs the item. Otherwise the session holding the claim moves it. Other sessions report progress without moving its state.
-3. An agent starts in the item's worktree. When an Orca worker owns the ticket, the ticket records its dispatch so that the owner can match the active work to the claim.
-4. The assignee updates the ticket's Todo before reporting work complete or leaving it unfinished. An obstacle that stops work is recorded with its reason.
-5. After the pull request opens, the ticket mover moves the item to review. A merge decision and the ticket's completion conditions remain separate from the worker's completion report.
+This page covers who does what, and what happens when work finishes, stops or changes hands.
+[Kanban](kanban.md) covers ticket states, and [Agents](agents.md) covers what each role may do.
+Orca runs the workers; this page covers only what Memory records and expects about them.
+The agents carry out most of this page by following the [Kanban protocol](../../../prompts/protocol/kanban.md) and the [lead command](../../../prompts/commands/lead/SKILL.md). Memory does not enforce those parts.
 
-## Continue unfinished work
+## 2. Responsibilities
 
-A worker that finishes its assignment sends a completion report.
-A dispatched worker at its context limit sends a [worker handoff](sessions.md#context-limits) to the coordinator.
-The coordinator can continue the work in the same worktree with a replacement after confirming the old worker has stopped.
+| Who | Responsible for | Hands over |
+| --- | --- | --- |
+| Owner | Approving the work, and approving each merge | A decision |
+| Coordinator: a bot, or the owner's own session | Starting the lead, moving the ticket, answering the lead, and checking the result | A pull request ready for the owner to approve |
+| Lead | One ticket: delegating the work, checking it, and opening the pull request | A completion report or a handoff |
+| Helper under a lead: implementer, reviewer, researcher or thinker | One assigned part | A report to the lead |
 
-The backlog can show that a lead stopped, that a dispatched child worker died, or that a running ticket has no live worker.
-These flags help the coordinator find work that needs attention. They do not close the ticket.
-The current claim prevents another branch from silently taking over.
-A retry after interrupted ticket setup must resume the existing claim and worktree or report the conflict.
+When no coordinator runs the ticket, the session that holds the claim moves it.
 
-## Review evidence
+## 3. Constraints
 
-A review identifies its result and what was checked.
-A new verdict or reviewed range is a new round, whereas a repeated delivery of the same review does not create another ledger review.
-A worker completion event alone does not close the ticket.
-See [ledger behavior](agents.md#ledger) and [Kanban close conditions](kanban.md#close-and-sync).
+These hold in every situation.
+
+- Only one session moves a ticket's state. Others add comments and update its Todo.
+- A ticket never has two leads at the same time.
+- An agent never merges a pull request without the owner's approval.
+- An independent reviewer never reviews work they wrote.
+- A completion report alone never closes a ticket.
+
+## 4. Behavior
+
+### Work starts from a ticket that can stand alone
+
+| When | Then |
+| --- | --- |
+| A ticket already covers the goal | That ticket is used instead of a new one. |
+| The goal will outlive the session and has no ticket | A ticket with an intent is created before work starts. |
+| A lead starts | It works in the ticket's worktree, and the ticket shows who is assigned. |
+| An Orca worker owns the ticket | The ticket records its dispatch, so the list can tell whether that worker is alive. |
+
+### Finished work is checked before the owner is asked
+
+| When | Then |
+| --- | --- |
+| The pull request opens | The ticket moves to Review and stays there while it waits for merge approval. |
+| The lead reports completion | The report names the pull request, the version checked, the review result, open findings, and what was not checked. |
+| The report is missing something | The coordinator sends it back to the same lead. |
+| A review is required | Its result names what was reviewed. |
+
+### Stopped work can be continued
+
+| When | Then |
+| --- | --- |
+| An obstacle stops the work | The ticket moves to Blocked with a comment naming the obstacle. |
+| The work needs an owner decision before it can continue | The ticket moves to Todo and waits on the owner. |
+| A lead reaches its context limit | It writes a [ticket handoff](sessions.md#4-behavior), and the next lead starts from it. |
+| A dispatched worker reaches its context limit | It sends its handoff to the coordinator, then starts no new unit while it waits. |
+| A worker is replaced | The coordinator confirms that the old one stopped. The new one continues in the same worktree. |
+| A lead or worker dies without a handoff | The ticket list marks it. The ticket stays open, and its claim and worktree are kept. |

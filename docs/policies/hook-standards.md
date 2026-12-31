@@ -2,7 +2,7 @@
 Reviewers and implementers check hook and adapter changes against this file.
 
 ## Rules
-1. Adapter role: behaviour lives in `bin/`; an adapter only maps host events to `bank.ts` and the reply back (canonical format: Claude Code hook JSON; see [guard behavior](../spec/memory/agents.md#guards)).
+1. Adapter role: behaviour lives in `bin/`; an adapter only maps host events to `bank.ts` and the reply back (canonical format: Claude Code hook JSON; see [guard behavior](../spec/memory/guards.md)).
 2. Guard first: use a declared guard before adding a new hook, so one declaration runs on every supported CLI with no harness edit.
 3. Parity: wire a new or changed hook on every supported CLI (or record `gap` or `n/a` with the reason in the PR), and record its subagent handling in the PR. Probe an unknown host event live first.
 4. Deadlines and deny:

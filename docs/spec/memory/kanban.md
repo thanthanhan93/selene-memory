@@ -1,52 +1,103 @@
 # Kanban
 
-A ticket records a finish line, outstanding work, and the state of that work.
-The project backlog is the record of whether the ticket is open or closed.
-The [orchestration spec](orchestration.md) describes who moves it and how the work is assigned.
+## 1. Purpose and scope
 
-## Ticket states
+Kanban shows what each ticket must achieve, who holds it, and whether it is finished.
+It lets the owner and agents pick up work without asking who is doing what.
 
-| State | Meaning |
+Kanban covers the state of a ticket, the claim that ties it to a branch, its links to other tickets, and when it closes.
+It does not assign workers or run reviews; [Orchestration](orchestration.md) covers those.
+The [Kanban protocol](../../../prompts/protocol/kanban.md) says which agent moves a ticket and when.
+
+## 2. States
+
+| State | Meaning | Needed to enter |
+| --- | --- | --- |
+| Triage | An idea, not yet an agreed task | Nothing |
+| Todo | Waits on another ticket, a condition or the owner | An intent and what it waits on |
+| Ready | Can start now | An intent, and no open ticket to wait on |
+| Running | An agent is working on it | An intent, an assignee, and no open ticket to wait on |
+| Review | A reviewer or the owner is checking the plan or pull request | An intent |
+| Blocked | An obstacle stops it from finishing | An intent and a comment naming the obstacle |
+| Done | Finished and kept in the finished backlog | Closed by sync or by hand, never by a plain state change |
+
+The usual path is Triage or Todo, then Ready, Running, Review and Done.
+Triage, Todo and Ready follow from the intent and what the ticket waits on.
+An agent sets Running, Review and Blocked.
+
+## 3. Constraints
+
+These hold in every situation.
+
+- A ticket key is never used twice, even after the ticket is dropped.
+- At most one branch holds the claim on a ticket.
+- A ticket leaves Triage only with an intent.
+- A ticket is never its own parent, nor the child of one of its descendants.
+- A refused change leaves the ticket as it was.
+- Two writers at the same time never lose each other's change.
+- Existing comments are never edited by a later change.
+- Sync never closes a ticket when it cannot confirm that the pull request merged.
+
+## 4. Behavior
+
+### One branch owns the work
+
+| When | Then |
 | --- | --- |
-| Triage | An idea without an agreed task. |
-| Todo | The ticket waits on another ticket, a condition, or an owner decision. |
-| Ready | The ticket has an intent and nothing to wait on. |
-| Running | An assigned agent is working on the ticket. |
-| Review | A reviewer or the owner is checking the plan or pull request. Waiting for merge approval stays here. |
-| Blocked | Work cannot finish until a named obstacle is resolved. |
-| Done | The ticket is closed and appears in the finished backlog. |
+| A branch claims a free ticket | The ticket shows that branch as its holder. |
+| The same branch claims it again | The claim succeeds and nothing changes. |
+| Another branch tries to claim it | The claim is refused and names the holder. |
+| Another branch tries to release, drop or close it | The action is refused unless it is forced. |
 
-A ticket key stays unique and is not reused after a ticket is dropped.
-A parent groups work; a dependency prevents work from starting until the dependency is resolved.
-Changing a parent does not change the lane.
-An unknown parent, the ticket itself, or one of its descendants cannot become its parent.
-Resolving a dependency lets the bank reevaluate the waiting ticket's lane.
+### Starting a ticket prepares everything or says what is left
 
-## Claim and start
-
-Only the branch that holds the claim can act as the current work branch.
-A claim from that same branch can be repeated without taking a second claim.
-An attempt by another branch reports the owner and leaves the existing claim intact.
-
-Starting a ticket prepares a worktree, claims the ticket, assigns it, and marks it running.
-A missing intent, an open dependency, or a claim by another branch prevents start before anything changes.
-If start fails after some steps, it reports what finished.
-A retry keeps the completed steps without writing a second claim or assignment comment.
-It does not reset or delete a conflicting worktree.
-
-## Close and sync
-
-| Condition | Observable result |
+| When | Then |
 | --- | --- |
-| The linked pull request merges into the default branch after the claim, no Todo is open, and no child ticket is open. | Backlog sync closes the ticket and records the merge once. |
-| The linked pull request merges but a Todo remains open. | The ticket stays open and shows the merged pull request and outstanding work. |
-| The linked pull request merges but a child ticket remains open. | The ticket stays open, and sync names the open children. |
-| The pull request merged before the claim or into another branch. | Backlog sync leaves the ticket open. |
-| The checkout or pull request cannot be checked. | Sync does not infer a merge or close the ticket. It can still process other tickets. |
-| A ticket closes. | The bank keeps its notes and comments, clears its dependency and claim, and moves it to the finished backlog. |
+| The ticket can start | It gets a worktree and a claim, is assigned, and moves to Running. |
+| It has no intent, waits on an open ticket, or is claimed by another branch | Nothing changes, and the reason is shown. |
+| A step fails partway | The message names the failed step and what is already done. |
+| Start runs again after a failure | Finished steps are kept, and the claim and assignment are not repeated. |
+| The worktree or branch is already in use for something else | Start stops. It never resets or deletes them. |
 
-A manual close is separate from automatic sync.
-It does not check that the work landed or that every Todo is closed; the [Kanban protocol](../../../prompts/protocol/kanban.md) makes the agent check first.
-If another branch holds the claim, release, drop, and manual close leave the ticket unchanged unless explicitly forced.
-Dropping or manually closing a ticket with open children also requires an explicit override.
-Normal concurrent ticket writes retain each update without leaving a partial file.
+### A waiting ticket becomes ready when its wait ends
+
+| When | Then |
+| --- | --- |
+| The ticket it waits on is done | The next sync moves it to Ready. |
+| It waits on the owner or another condition | It stays in Todo until an agent moves it. |
+| Its parent changes | Its state stays the same. |
+
+### A ticket closes only when its work is finished
+
+| When | Then |
+| --- | --- |
+| Its pull request merged into the default branch after the claim, with no open Todo and no open child | Sync closes it and records the merge once. |
+| The pull request merged, but a Todo is open | It stays open and shows the merged pull request and the number of open Todo lines. |
+| The pull request merged, but a child ticket is open | It stays open, and sync names the open children. |
+| The pull request merged before the claim, or into another branch | It stays open. |
+| The pull request cannot be checked | It stays open, and the list shows how old its last known state is. Sync continues with other tickets. |
+| A fix closes without its cause recorded | It closes with a warning. |
+
+### Closing by hand is the agent's responsibility
+
+| When | Then |
+| --- | --- |
+| An agent closes a ticket by hand | It closes even with open Todo lines. Kanban does not check that the work landed; the protocol tells the agent to check first. |
+| It has open children | The action is refused unless it is forced. |
+
+### History stays after the ticket ends
+
+| When | Then |
+| --- | --- |
+| A ticket closes | Its notes and comments are kept, and its claim and wait are cleared. |
+| A ticket is dropped | The ticket is deleted. The work ledger keeps a record that it was dropped. |
+| A ticket with open children is dropped | The action is refused unless it is forced. |
+
+### The list points out tickets that need attention
+
+| When | Then |
+| --- | --- |
+| A ticket is Running, but no worker is alive | The list marks it as having no live worker. |
+| Its lead stopped, or an Orca worker under the lead died | The list marks the stopped lead and counts the dead workers. |
+| A ticket's state disagrees with its claim, pull request or worktree | The list marks the difference and does not change the state. |
+| A ticket has not changed for a long time | The list shows how many days it has been idle. |
