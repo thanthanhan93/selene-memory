@@ -30,7 +30,7 @@ It reads what the owner said during this work and proposes rules for the owner t
 ## How to read a page
 
 Every page states its purpose, its constraints and its behavior.
-A constraint holds in every situation, and a behavior table says what happens in one situation.
+A constraint holds in every situation unless the page limits it, and a behavior table says what happens in one situation.
 The part between them depends on the page: inputs and outputs, states, records, roles, responsibilities, events or watched moments.
 
 Command syntax is in each command's help, the [code map](../../map.md) links to the code, and the [plugin spec](../plugin/README.md) covers the reader.

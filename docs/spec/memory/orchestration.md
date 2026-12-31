@@ -8,7 +8,7 @@ This page covers who does what, and what happens when work finishes, stops or ch
 [Kanban](kanban.md) covers ticket states, and [Agents](agents.md) covers what each role may do.
 Orca runs the workers; this page covers only what Memory records and expects about them.
 Agents follow this page through the [Kanban protocol](../../../prompts/protocol/kanban.md) and the [lead command](../../../prompts/commands/lead/SKILL.md).
-Memory itself enforces only the claim, the recorded dispatch, the context limits and the marks in the ticket list. It does not block an agent that breaks another rule here.
+Memory itself refuses a second claim, tells a session about its context limit, and marks tickets in the list. It does not block an agent that breaks another rule here.
 
 ## 2. Responsibilities
 
@@ -40,7 +40,7 @@ Agents must keep to these in every situation.
 | A ticket already covers the goal | That ticket is used instead of a new one. |
 | The goal will outlive the session and has no ticket | A ticket with an intent is created before work starts. |
 | A lead starts | It works in the ticket's worktree, and the ticket shows who is assigned. |
-| An Orca worker owns the ticket | The ticket records its dispatch, so the list can tell whether that worker is alive. |
+| An Orca worker owns the ticket | The ticket records its dispatch. The list finds the worker by the ticket's worktree and branch. |
 
 ### Finished work is checked before the owner is asked
 

@@ -72,7 +72,7 @@ These hold in every situation on one machine.
 
 | When | Then |
 | --- | --- |
-| Its pull request merged into the default branch after the claim, with no other pull request open for the branch, no open Todo and no open child | Sync closes it and records the merge once. |
+| Its pull request merged into the default branch after the claim, with no other pull request into the default branch open for the same branch, no open Todo and no open child | Sync closes it and records the merge once. |
 | The pull request merged, but a Todo is open | It stays open and shows the merged pull request and the number of open Todo lines. |
 | The pull request merged, but a child ticket is open | It stays open, and sync names the open children. |
 | One pull request merged, but another into the default branch is open for the same branch | It stays open until that one is settled. |
@@ -103,6 +103,7 @@ These hold in every situation on one machine.
 | A ticket is Running, and its Orca lead stopped or a worker under it died | The list marks the stopped lead and counts the dead workers. |
 | Orca cannot be reached | The list shows no worker marks. A missing mark does not show that a worker is alive. |
 | A ticket's state disagrees with its claim, pull request or worktree | The list marks the difference and does not change the state. |
+| A claim has no worktree or open pull request behind it, all children of a parent are done, or a recently closed ticket still has open Todo lines | The list names it under Cleanup. |
 | A ticket has not changed for a long time | The list shows how many days it has been idle. |
 
 ### Two machines need a sync between them

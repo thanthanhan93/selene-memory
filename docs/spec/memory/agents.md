@@ -27,7 +27,8 @@ Pstack supplies the working method for a task, such as fixing a bug or designing
 ## 3. Constraints
 
 Agents must keep to these in every situation.
-Memory removes the file-editing and helper-starting tools from helper roles where the tool supports it. It does not block edits made through the shell, and the last rule rests on the agent alone.
+For subagents, Memory removes the tools that start helpers, and removes the file-editing tools from the reviewer, researcher and thinker, where the CLI supports it.
+A helper in its own session follows these rules from its prompt alone. Memory does not block edits made through the shell, and it does not enforce the last rule.
 
 - A reviewer, researcher or thinker never edits files.
 - A helper never starts helpers of its own.

@@ -53,10 +53,10 @@ These hold in every situation.
 | --- | --- |
 | A ticket lead reaches the limit for its tool | It must hand over. |
 | A dispatched worker reaches the same limit | It must write a worker handoff and send it to the coordinator. If the current unit completes the task, it reports completion instead. |
-| Any other main session nears that limit | It is warned earlier, and told to write its log and ask the owner to compact. |
+| Any other main session, or a worker still below its limit, nears that limit | It is warned earlier, and told to write its log and ask the owner to compact. |
 | Orca cannot confirm that a session has an active dispatch | The session is treated as an ordinary main session. |
-| A lead or worker over its limit stops before it was told to hand over | Where the tool supports blocking a stop, the stop is blocked once with the handoff request. |
-| It was already told, for example after a tool call | The stop is not blocked. Memory does not check whether the handoff was made. |
+| A lead that has not been told after a tool call, or a worker that has not been told at all, stops over its limit | Where the tool supports blocking a stop, the stop is blocked once with the handoff request. |
+| It was already told that way, or its stop was already blocked | The stop is not blocked. Memory does not check whether the handoff was made. |
 
 ### Warnings do not repeat without a reason
 

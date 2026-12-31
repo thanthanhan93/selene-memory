@@ -34,7 +34,7 @@ These hold in every situation.
 | --- | --- |
 | Everything works | Results combine keyword and meaning matches. |
 | A note changed since the last search | The new text is searched. |
-| The search is only in Vietnamese | Results use meaning only. |
+| The search is only in accented Vietnamese, and the embedding service works | Results use meaning only. |
 | The search mixes Vietnamese and English | Keywords use only the English words. Meaning uses the whole search. |
 | Another process keeps the index busy | Search warns and uses the index as it was, so a recent change can be missing. |
 | Nothing matches | The result says so. |

@@ -23,7 +23,7 @@ A guard either blocks an action or adds a message for the agent.
 | --- | --- |
 | Host load | Blocks a command that keeps the machine busy without doing work, such as a busy loop or a stress tool |
 | Pull after merge | After a merge command, tells the agent to update the main checkout |
-| Read limit | Tells a subagent its limit at the start, warns a helper at 80 percent, and blocks further reads at the limit |
+| Read limit | Tells a subagent or dispatched helper its limit at the start, warns it at 80 percent, and blocks further reads at the limit. On agy the warning is not shown, and a dispatched helper is not told at the start. |
 | Git guard | Blocks two unsafe Git actions and gives one reminder, listed under Behavior. It is built in, so it can also add a message before a tool runs. |
 
 ## 3. Constraints
