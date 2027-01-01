@@ -20,7 +20,7 @@ An entry records one event in one project.
 | Detail | A short description |
 | Event data | What only this event has, such as a review's verdict, the reviewed range and its number of findings |
 
-Entries are only added, never changed.
+Entries are only added, except that an in-flight subagent dispatch row (and its generic `unit:done`) may be enriched in place when later tool-use details for the same hand-off arrive, while keeping one row per dispatch.
 
 ### Events
 

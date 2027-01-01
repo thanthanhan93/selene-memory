@@ -281,8 +281,9 @@ test('glossary in a multi-group folder keeps or cuts the group list within a sma
   const tiny = await run('120');
   assert.equal(tiny.status, 0, tiny.stderr);
   assert.ok(tiny.stdout.length <= 120, `tiny stdout ${tiny.stdout.length}`);
-  assert.match(tiny.stdout, /^# Groups/);
-  assert.match(tiny.stdout, /\[truncated to output cap/);
+  assert.match(tiny.stdout, /^\[truncated/);
+  assert.match(tiny.stdout, /# Groups/);
+  assert.ok(tiny.stdout.includes(mePath(bank)), 'names the me.md path when the short note fits');
   assert.match(tiny.stderr, /bank: context glossary over 120 chars; cut \d+ chars from me\.md and group list/);
 });
 

@@ -114,7 +114,11 @@ function fitMeWithGroupList(me: string, list: string, limit: number, meFile: str
   const joined = [me, list].filter(Boolean).join('\n\n');
   if (size(joined) <= limit) return { text: joined, cut: 0, meCut: 0, listCut: 0 };
   if (me) {
-    const notes = [`\n[truncated to output cap; read the rest at ${meFile}]`, `\n${CUT_MARK}`];
+    const notes = [
+      `\n[truncated to output cap; read the rest at ${meFile}]`,
+      `\n[truncated; read ${meFile}]`,
+      `\n${CUT_MARK}`,
+    ];
     for (const note of notes) {
       const render = (keep: number) => {
         const head = me.slice(0, keep);
@@ -125,7 +129,20 @@ function fitMeWithGroupList(me: string, list: string, limit: number, meFile: str
       return { text: render(keep), cut: me.length - keep, meCut: me.length - keep, listCut: 0 };
     }
   }
-  if (list && size(list) <= limit) return { text: list, cut: joined.length - list.length, meCut: me.length, listCut: 0 };
+  if (list && me) {
+    const markers = [`[truncated; read ${meFile}]`, CUT_MARK];
+    const marker = markers.find(m => size(m) <= limit) ?? CUT_MARK;
+    if (size(marker) > limit) {
+      const clipped = maxKeep(marker, k => size(marker.slice(0, k)) <= limit);
+      return { text: marker.slice(0, clipped), cut: me.length + list.length, meCut: me.length, listCut: list.length };
+    }
+    const render = (keep: number) => {
+      const head = list.slice(0, keep);
+      return head ? `${marker}\n\n${head}` : marker;
+    };
+    const keep = maxKeep(list, k => size(render(k)) <= limit);
+    return { text: render(keep), cut: me.length + (list.length - keep), meCut: me.length, listCut: list.length - keep };
+  }
   if (list) {
     const r = cutToFit(list, limit, size);
     return { text: r.text, cut: me.length + r.cut, meCut: me.length, listCut: r.cut };

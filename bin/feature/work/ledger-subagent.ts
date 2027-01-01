@@ -2,12 +2,12 @@
 import { readdirSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { branch, project } from '../../infra/git.ts';
-import { appendAction, GENERIC_ROLE, readActions, withLedgerLock } from '../../entity/action-ledger.ts';
+import { appendAction, GENERIC_ROLE, readActions, updateAction, withLedgerLock } from '../../entity/action-ledger.ts';
 import { bdir, claimedBy } from '../../entity/backlog.ts';
 import { cacheRoot, initCacheDir } from '../../entity/cache.ts';
 import { botRoleFromCwd, isValidHandle, markWorkerSession, orcaTerminalHandle, parseLeadKickoff, readRoleEntry, readSessionHandle, readSessionRoles, roleFromSpec, roleMode, writeRoleEntry } from '../../entity/role-map.ts';
 import { isRecord, tryJson, writeJson } from '../../infra/util.ts';
-import { isReview, parseReportFields, reviewRow, sameReviewReport } from './ledger-report.ts';
+import { hasVerdict, isReview, parseReportFields, reviewRow, sameReviewReport } from './ledger-report.ts';
 
 const GENERIC_WORKER_TYPES = new Set(['poteto-agent']);
 const isRefinableRole = (role: unknown) => role === '?' || role === GENERIC_ROLE || (typeof role === 'string' && GENERIC_WORKER_TYPES.has(role));
@@ -72,42 +72,43 @@ export function dispatchItem(proj: string, bank: string, targetBranch: string | 
 const dispatchRecorded = (rows: LedgerRow[], cli: string, childSession: string) => childSession !== ''
   && rows.some(r => r.action === 'dispatch' && r.cli === cli && r.meta?.child_session === childSession);
 
-type PendingStart = { session: string; role: string; item: string; model: string };
+type PendingStop = { session: string; item: string; status: string; report: ReturnType<typeof parseReportFields> };
 
-const pendingDir = (bank: string) => join(cacheRoot(bank), 'subagent-starts');
-const pendingPath = (cli: string, child: string, bank: string) => join(pendingDir(bank), `${cli.replace(/[^A-Za-z0-9_-]/g, '_')}-${Buffer.from(child).toString('hex')}.json`);
+const pendingStopDir = (bank: string) => join(cacheRoot(bank), 'subagent-stops');
+const pendingStopPath = (cli: string, child: string, bank: string) => join(pendingStopDir(bank), `${cli.replace(/[^A-Za-z0-9_-]/g, '_')}-${Buffer.from(child).toString('hex')}.json`);
 
-function writePendingStart(cli: string, child: string, record: PendingStart, bank: string) {
+function writePendingStop(cli: string, child: string, record: PendingStop, bank: string) {
   initCacheDir(bank);
-  writeJson(pendingPath(cli, child, bank), record);
+  writeJson(pendingStopPath(cli, child, bank), record);
 }
 
-function readPendingStart(cli: string, child: string, bank: string): PendingStart | null {
+function readPendingStop(cli: string, child: string, bank: string): PendingStop | null {
   if (!child) return null;
-  const v = tryJson(pendingPath(cli, child, bank));
-  if (!isRecord(v)) return null;
+  const v = tryJson(pendingStopPath(cli, child, bank));
+  if (!isRecord(v) || !isRecord(v.report)) return null;
   const text = (key: string) => (typeof v[key] === 'string' ? String(v[key]) : '');
-  return { session: text('session'), role: text('role') || '?', item: text('item'), model: text('model') || 'inherit' };
-}
-
-function clearPendingStart(cli: string, child: string, bank: string) {
-  if (!child) return;
-  try { rmSync(pendingPath(cli, child, bank), { force: true }); } catch {}
-}
-
-function appendPendingDispatch(cli: string, child: string, pending: PendingStart, { bank, cwd, env }: { bank: string; cwd: string; env: NodeJS.ProcessEnv }) {
-  appendAction(
-    {
-      action: 'dispatch',
-      cli,
-      session: pending.session,
-      role: pending.role,
-      ...(pending.item ? { item: pending.item } : {}),
-      detail: `via=subagent role=${pending.role} model=${pending.model} effort=- child=${child || '-'}`,
-      meta: { via: 'subagent', model: pending.model, effort: null, child_session: child, dispatch_id: null },
+  const r = v.report;
+  const optStr = (val: unknown) => (typeof val === 'string' ? val : null);
+  const optRec = (val: unknown) => (isRecord(val) ? val as Record<string, number> : null);
+  return {
+    session: text('session'),
+    item: text('item'),
+    status: text('status') || 'stopped',
+    report: {
+      commit: optStr(r.commit),
+      tests: optStr(r.tests),
+      verdict: optStr(r.verdict),
+      verdict_raw: optStr(r.verdict_raw),
+      range: optStr(r.range),
+      findings: optRec(r.findings),
+      findings_by_kind: optRec(r.findings_by_kind),
     },
-    { bank, cwd, env },
-  );
+  };
+}
+
+function clearPendingStop(cli: string, child: string, bank: string) {
+  if (!child) return;
+  try { rmSync(pendingStopPath(cli, child, bank), { force: true }); } catch {}
 }
 
 export function handleSubagentStart(event: Record<string, unknown>, { bank, cwd, env, cli }: HookCtx) {
@@ -121,11 +122,21 @@ export function handleSubagentStart(event: Record<string, unknown>, { bank, cwd,
   const proj = project(cwd);
   const br = branch(cwd) || '';
   const item = proj ? dispatchItem(proj, bank, br, cwd, String(event.prompt ?? '')) : '';
-  const pending: PendingStart = { session: stringField(event.session_id), role, item, model };
+  const session = stringField(event.session_id);
   withLedgerLock(proj, () => {
-    if (dispatchRecorded(readActions({ project: proj, bank }), cli, childSession)) { clearPendingStart(cli, childSession, bank); return; }
-    if (childSession) { writePendingStart(cli, childSession, pending, bank); return; }
-    appendPendingDispatch(cli, childSession, pending, { bank, cwd, env });
+    if (dispatchRecorded(readActions({ project: proj, bank }), cli, childSession)) return;
+    appendAction(
+      {
+        action: 'dispatch',
+        cli,
+        session,
+        role,
+        ...(item ? { item } : {}),
+        detail: `via=subagent role=${role} model=${model} effort=- child=${childSession || '-'}`,
+        meta: { via: 'subagent', model, effort: null, child_session: childSession, dispatch_id: null },
+      },
+      { bank, cwd, env },
+    );
   }, { bank });
 }
 
@@ -146,27 +157,133 @@ export function handleSubagentDispatch(event: Record<string, unknown>, { bank, c
   const proj = project(cwd);
   const br = branch(cwd) || '';
   const item = proj ? dispatchItem(proj, bank, br, cwd, String(input.prompt ?? '')) : '';
+  const session = stringField(event.session_id);
   withLedgerLock(proj, () => {
     const rows = readActions({ project: proj, bank });
-    const pending = readPendingStart(cli, childSession || '', bank);
-    if (dispatchRecorded(rows, cli, childSession || '')) { clearPendingStart(cli, childSession || '', bank); return; }
-    const richerRole = pending && isRefinableRole(role) && pending.role !== '?' && !isRefinableRole(pending.role) ? pending.role : role;
-    const richerModel = model === 'inherit' && pending && pending.model ? pending.model : model;
-    const richerItem = item || (pending?.item ?? '');
-    const session = stringField(event.session_id) || (pending?.session ?? '');
-    appendAction(
-      {
-        action: 'dispatch',
-        cli,
-        session,
-        role: richerRole,
-        ...(richerItem ? { item: richerItem } : {}),
-        detail: `via=subagent role=${richerRole} model=${richerModel} effort=${effort || '-'} child=${childSession || '-'}`,
-        meta: { via: 'subagent', model: richerModel, ...(resolvedModel ? { resolved_model: resolvedModel } : {}), effort, child_session: childSession, dispatch_id: null },
+    if (!childSession || !dispatchRecorded(rows, cli, childSession)) {
+      appendAction(
+        {
+          action: 'dispatch',
+          cli,
+          session,
+          role,
+          ...(item ? { item } : {}),
+          detail: `via=subagent role=${role} model=${model} effort=${effort || '-'} child=${childSession || '-'}`,
+          meta: { via: 'subagent', model, ...(resolvedModel ? { resolved_model: resolvedModel } : {}), effort, child_session: childSession, dispatch_id: null },
+        },
+        { bank, cwd, env },
+      );
+      return;
+    }
+
+    let mergedRole = role;
+    let mergedItem = item;
+    updateAction(
+      proj,
+      r => r.action === 'dispatch' && r.cli === cli && r.meta?.child_session === childSession,
+      r => {
+        const meta = { ...(r.meta ?? {}) };
+        let changed = false;
+        let nextRole = r.role;
+        if (isRefinableRole(r.role) && role !== '?' && !isRefinableRole(role)) {
+          nextRole = role;
+          changed = true;
+        }
+        const existingModel = typeof meta.model === 'string' && meta.model ? meta.model : 'inherit';
+        let nextModel = existingModel;
+        if (existingModel === 'inherit' && model !== 'inherit') {
+          nextModel = model;
+          meta.model = model;
+          changed = true;
+        }
+        if (!meta.resolved_model && resolvedModel) {
+          meta.resolved_model = resolvedModel;
+          changed = true;
+        }
+        if ((meta.effort === null || meta.effort === undefined || meta.effort === '') && effort) {
+          meta.effort = effort;
+          changed = true;
+        }
+        let nextItem = r.item;
+        if (!r.item && item) {
+          nextItem = item;
+          changed = true;
+        }
+        let nextSession = r.session;
+        if (!r.session && session) {
+          nextSession = session;
+          changed = true;
+        }
+        mergedRole = nextRole;
+        mergedItem = nextItem;
+        if (!changed) return null;
+        const nextEffort = typeof meta.effort === 'string' && meta.effort ? meta.effort : '-';
+        return {
+          ...r,
+          role: nextRole,
+          item: nextItem,
+          session: nextSession,
+          detail: `via=subagent role=${nextRole} model=${nextModel} effort=${nextEffort} child=${childSession}`,
+          meta,
+        };
       },
-      { bank, cwd, env },
+      { bank },
     );
-    clearPendingStart(cli, childSession || '', bank);
+
+    if (!isRefinableRole(mergedRole)) {
+      updateAction(
+        proj,
+        r => r.action === 'unit:done' && r.cli === cli && r.meta?.via === 'subagent' && r.meta?.child_session === childSession,
+        r => {
+          let changed = false;
+          let nextRole = r.role;
+          if (isRefinableRole(r.role)) {
+            nextRole = mergedRole;
+            changed = true;
+          }
+          let nextItem = r.item;
+          if (!r.item && mergedItem) {
+            nextItem = mergedItem;
+            changed = true;
+          }
+          if (!changed) return null;
+          const status = typeof r.meta?.status === 'string' && r.meta.status ? r.meta.status : 'stopped';
+          const commit = typeof r.meta?.commit === 'string' && r.meta.commit ? r.meta.commit : null;
+          return {
+            ...r,
+            role: nextRole,
+            item: nextItem,
+            detail: `child=${childSession} role=${nextRole} status=${status}${commit ? ` commit=${commit}` : ''}`,
+          };
+        },
+        { bank },
+      );
+
+      const pendingStop = readPendingStop(cli, childSession, bank);
+      if (pendingStop) {
+        const latestReview = rows.filter(r => r.action === 'review' && r.cli === cli && r.meta?.via === 'subagent' && r.meta?.child_session === childSession).at(-1);
+        const repeatsLatestReview = latestReview !== undefined && sameReviewReport(latestReview.meta, pendingStop.report);
+        if (isReview(mergedRole, pendingStop.report) && !repeatsLatestReview) {
+          appendAction(
+            reviewRow({
+              project: proj,
+              branch: br,
+              cli,
+              session: pendingStop.session || session,
+              role: mergedRole,
+              item: pendingStop.item || mergedItem || item,
+              report: pendingStop.report,
+              detailPrefix: `child=${childSession}`,
+              via: 'subagent',
+              childSession,
+              dispatchId: null,
+            }),
+            { bank, cwd, env },
+          );
+        }
+        clearPendingStop(cli, childSession, bank);
+      }
+    }
   }, { bank });
 }
 
@@ -227,17 +344,7 @@ export function handleSubagentStop(event: Record<string, unknown>, { bank, cwd, 
   const status = event.status ? String(event.status) : 'stopped';
   const report = parseReportFields(event.last_assistant_message);
   withLedgerLock(proj, () => {
-    let rows = readActions({ project: proj, bank });
-    if (childSession) {
-      if (!dispatchRecorded(rows, cli, childSession)) {
-        const pending = readPendingStart(cli, childSession, bank);
-        if (pending) {
-          appendPendingDispatch(cli, childSession, pending, { bank, cwd, env });
-          rows = readActions({ project: proj, bank });
-        }
-      }
-      clearPendingStart(cli, childSession, bank);
-    }
+    const rows = readActions({ project: proj, bank });
     const first = childSession
       ? rows.find(r => r.action === 'unit:done' && r.cli === cli && r.meta?.via === 'subagent' && r.meta?.child_session === childSession)
       : undefined;
@@ -292,6 +399,8 @@ export function handleSubagentStop(event: Record<string, unknown>, { bank, cwd, 
         }),
         { bank, cwd, env },
       );
+    } else if (childSession && isRefinableRole(role) && hasVerdict(report)) {
+      writePendingStop(cli, childSession, { session: stringField(event.session_id), item, status, report }, bank);
     }
   }, { bank });
 }
