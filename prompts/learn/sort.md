@@ -58,7 +58,7 @@ For non-repeat points (proposal, drop, fact or unclear), add signal as correctio
 Each existing rule line is supplied inline, starting with its id in brackets; cite an existing rule only by its supplied id.
 For repeat, set cause to violation when the observed action confirms the agent broke the accepted rule, unknown when it is unclear, and not_applicable when it does not apply to the action.
 For proposal add op (add, edit or delete), target, before, text, section, answers, title, situation, rule and recommendation.
-Use a supplied target id (me, guide or howto:<file>.md). For a new topic use howto:<kebab-name>.md and add guidePointer with the line “- When <situation>, read ~/bank/groups/{group}/howto/<file> first.”
+Use a supplied target id (me, guide or howto:<file>.md). For a new topic use howto:<kebab-name>.md and add guidePointer with the line “- When <situation>, read `<file>` first.”
 For add, set section to the destination heading shown in the target file, or a short new section name when none fits. For edit and delete, set section to the heading that holds the line.
 Use an empty string for before on add and for text on delete. Otherwise text is the exact English rule to write.
 Use a four-element answers array in question order, each value yes, no or unknown.

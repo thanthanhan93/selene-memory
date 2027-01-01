@@ -66,6 +66,7 @@ type EditRecord = {
   heading?: string | null;
   createdHeading?: string;
   createdSeparator?: boolean;
+  createdTrailingSeparator?: boolean;
   createdFile?: boolean;
   priorCount?: number;
   eol?: string;
@@ -382,16 +383,23 @@ type OpResult = {
   heading?: string | null;
   createdHeading?: string;
   createdSeparator?: boolean;
+  createdTrailingSeparator?: boolean;
   priorCount?: number;
   eol?: string;
   trailingNewline?: boolean;
 };
 
-function applyOp(op: string, entry: Record<string, any>, content: string, info: { target: string; kind: string }, { pointer = false }: { pointer?: boolean } = {}): OpResult {
+const guideGroup = (entry: Record<string, any>, info: { target: string; group?: string | null }) => {
+  const group = info.group ?? GUIDE_RE.exec(info.target)?.[1] ?? (typeof entry.group === 'string' && SAFE_NAME_RE.test(entry.group) ? entry.group : '');
+  if (!group) throw new Error(`${info.target}: missing group for guide pointer`);
+  return group;
+};
+
+function applyOp(op: string, entry: Record<string, any>, content: string, info: { target: string; kind: string; group?: string | null }, { pointer = false }: { pointer?: boolean } = {}): OpResult {
   if (op === 'add') {
     const raw = entryText(entry);
     if (!stripDash(raw)) throw new Error(`${info.target}: empty proposal text`);
-    if (info.kind === 'guide' && pointer) return addGuidePointer(content, raw);
+    if (info.kind === 'guide' && pointer) return addGuidePointer(content, raw, guideGroup(entry, info));
     const section = typeof entry.section === 'string' ? entry.section : undefined;
     return addRuleLine(content, raw, section);
   }
@@ -450,6 +458,7 @@ function revertOp(op: string, entry: Record<string, any>, content: string, info:
     const res = removeRuleLine(content, lineText, {
       createdHeading: record?.createdHeading ?? null,
       createdSeparator: record?.createdSeparator,
+      createdTrailingSeparator: record?.createdTrailingSeparator,
       line: typeof record?.line === 'string' ? record.line : null,
       index: record?.index,
       prevLine: record?.prevLine,
@@ -654,7 +663,7 @@ function planCasesWrites(proposal: Record<string, any>, action: 'add' | 'remove'
 
 const cannotRevert = (target: string) => new Error(`${target}: target file changed there; cannot revert`);
 
-interface TargetInfo { target: string; fullPath: string; kind: string }
+interface TargetInfo { target: string; fullPath: string; kind: string; group: string | null }
 
 function checkEntry(entry: Record<string, any>, bank: string): TargetInfo {
   const info = validateWriteTarget(entry?.target, bank);
@@ -812,7 +821,11 @@ function editRecord(op: string, res: OpResult, createdFile = false): EditRecord 
       written: true,
       ...(typeof res.line === 'string' ? { line: res.line } : {}),
       ...(typeof res.index === 'number' ? { index: res.index } : {}),
-      ...(res.createdHeading ? { createdHeading: res.createdHeading, createdSeparator: res.createdSeparator === true } : {}),
+      ...(res.createdHeading ? {
+        createdHeading: res.createdHeading,
+        createdSeparator: res.createdSeparator === true,
+        ...(typeof res.createdTrailingSeparator === 'boolean' ? { createdTrailingSeparator: res.createdTrailingSeparator } : {}),
+      } : {}),
       ...(createdFile ? { createdFile: true } : {}),
       ...(res.prevLine !== undefined ? { prevLine: res.prevLine } : {}),
       ...(res.nextLine !== undefined ? { nextLine: res.nextLine } : {}),
