@@ -33,10 +33,11 @@ const RETIRED_COMMANDS = [
   /\bbank tool-event\b/,
   /\bbank skills-sync\b/,
   /\bmigrate-colors\b/,
+  /\bbank log-close\b/,
 ];
 const BANK_SUBCOMMANDS = new Set([
   'context', 'group', 'check', 'search', 'sync', 'backlog', 'ledger', 'role-register', 'git-guard',
-  'agent-isolation', 'log-close', 'handoff', 'recent', 'context-check', 'guard', 'setup', 'uninstall',
+  'agent-isolation', 'handoff', 'recent', 'context-check', 'guard', 'setup', 'uninstall',
 ]);
 
 const extractHits = (file: string, text: string) => {

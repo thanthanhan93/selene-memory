@@ -840,12 +840,11 @@ test('a Stop that cannot take the ledger lock in time reports it and still recor
   assert.deepEqual(rowsOf(bank, proj).map(r => [r.action, r.session, r.branch, r.item]), [['review', 'ses-locked', 'feat-ledger', 'feat-ledger']]);
 });
 
-test('dropped kinds are never written: git commit/merge and log-close Bash events, backlog comment/todo, role-register', () => {
+test('dropped kinds are never written: git commit/merge Bash events, backlog comment/todo, role-register', () => {
   const { bank, repo, proj, env } = makeSandbox();
   for (const command of [
     'git commit -m "x"',
     'git merge feat-ledger',
-    'node bin/bank.ts log-close work/demo-proj/log/2026-01-01-0100-a.md',
     'orca orchestration send --type status --subject hi --body ok',
   ]) {
     const r = runHook('claude', {

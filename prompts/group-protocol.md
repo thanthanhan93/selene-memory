@@ -26,7 +26,6 @@ When the owner tells you in chat to accept, reject or take back a learning propo
 ## Kanban and log
 - Before starting file work, opening or landing a PR, or stopping unfinished: read `${BANK_REF}/kanban.md`.
 - When a PR opens, work finishes or you hand over: write the session log per `${BANK_REF}/log.md`.
-- When the owner closes the session: run `bank log-close <log>`.
 
 ## Workers
 - When the owner names a CLI or model for a job: read `${BANK_REF}/dispatch.md` first.
