@@ -15,6 +15,8 @@ import { learnDay } from '../../../plugin/lib/learn.ts';
 import { readReceipt } from '../../entity/learn-receipt.ts';
 import { readEventsState, evRefFor, readEvidence, storeEvidence } from '../../entity/owner-events.ts';
 import { readIncidents } from '../../entity/learn-incidents.ts';
+import { cacheRoot } from '../../entity/cache.ts';
+import { lockToken, releaseLock, takeLock } from '../../infra/lock.ts';
 import { today } from '../../infra/time.ts';
 import { checkData } from '../bank/check.ts';
 import { learnGroup, runLearn } from './learn.ts';
@@ -699,6 +701,46 @@ test('learnGroup records repeatChecked only for a correction checked against an 
   });
   assert.equal(res3.error, undefined);
   assert.equal(readEventsState(bank).events['claude:s3:e3'].groups.cds.repeatChecked, true);
+});
+
+test('message copy pruning waits for the proposal lock before collecting references and deleting', async () => {
+  const { bank } = setup();
+  seedCursor(bank, 'cds', { runs: 1 });
+  const DAY = 86400000;
+  const oldUnused = storeEvidence(bank, 'claude:s:locked-old', { msg: 'old copy without a reference yet' });
+  const evFile = join(bank, '.cache', 'owner-evidence', `${oldUnused.slice(3)}.json`);
+  const old = new Date(NOW - 31 * DAY);
+  utimesSync(evFile, old, old);
+
+  const lockDir = join(cacheRoot(bank), 'learn-proposals');
+  const prevWait = process.env.BANK_GROUP_INBOX_LOCK_WAIT_MS;
+  const prevPoll = process.env.BANK_GROUP_INBOX_LOCK_POLL_MS;
+  process.env.BANK_GROUP_INBOX_LOCK_WAIT_MS = '80';
+  process.env.BANK_GROUP_INBOX_LOCK_POLL_MS = '10';
+  const errors: string[] = [];
+  const origErr = console.error;
+  console.error = (...a: unknown[]) => { errors.push(a.join(' ')); };
+  try {
+    assert.equal(takeLock(lockDir, Date.now(), process.pid), true);
+    const held = lockToken(lockDir);
+    try {
+      const res = await learnGroup({ name: 'cds', bank, nowMs: NOW, reader: () => [], ask: async () => ({ text: '', cost: 0 }) });
+      assert.equal(res.error, undefined);
+    } finally {
+      releaseLock(lockDir, held);
+    }
+    assert.equal(existsSync(evFile), true);
+    assert.ok(errors.some(e => e.includes('prune message copies')), errors.join('; '));
+  } finally {
+    console.error = origErr;
+    if (prevWait === undefined) delete process.env.BANK_GROUP_INBOX_LOCK_WAIT_MS;
+    else process.env.BANK_GROUP_INBOX_LOCK_WAIT_MS = prevWait;
+    if (prevPoll === undefined) delete process.env.BANK_GROUP_INBOX_LOCK_POLL_MS;
+    else process.env.BANK_GROUP_INBOX_LOCK_POLL_MS = prevPoll;
+  }
+  const res2 = await learnGroup({ name: 'cds', bank, nowMs: NOW, reader: () => [], ask: async () => ({ text: '', cost: 0 }) });
+  assert.equal(res2.error, undefined);
+  assert.equal(existsSync(evFile), false);
 });
 
 test('two correction events linked to one repeat point record one incident per source', async () => {

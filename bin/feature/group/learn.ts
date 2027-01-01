@@ -19,7 +19,7 @@ import {
 } from '../../entity/learn-cursor.ts';
 import { readOwnerMessages } from '../../entity/owner-messages.ts';
 import { buildOwnerEvent, evRefFor, storeEvidence, updateEventGroupState, pruneUnusedEvidence } from '../../entity/owner-events.ts';
-import { listAllProposals, recordProposalsWithRefs, orderDayProposals, resolveDecisionHistory, referencedEvidenceRefs } from '../../entity/learn-proposals.ts';
+import { listAllProposals, recordProposalsWithRefs, orderDayProposals, resolveDecisionHistory, referencedEvidenceRefs, withProposalsLock } from '../../entity/learn-proposals.ts';
 import { classifyCorrectionIncident, recordCorrectionIncident } from '../../entity/learn-incidents.ts';
 import { LEARN_RECEIPT_VERSION, writeReceipt } from '../../entity/learn-receipt.ts';
 import {
@@ -231,7 +231,11 @@ function pruneMessageCopies(bank: string, nowMs: number): void {
   try {
     const days = Number(cfg('group_memory.message_copy_days'));
     if (!Number.isFinite(days) || days < 0) return;
-    pruneUnusedEvidence(bank, { keepRefs: referencedEvidenceRefs(bank), maxAgeMs: days * 86400000, nowMs });
+    withProposalsLock(bank, () => pruneUnusedEvidence(bank, {
+      keepRefs: referencedEvidenceRefs(bank),
+      maxAgeMs: days * 86400000,
+      nowMs,
+    }));
   } catch (e) {
     console.error(`bank: group learn: prune message copies: ${(e as Error).message}`);
   }
