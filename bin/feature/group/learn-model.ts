@@ -1192,7 +1192,7 @@ export async function sortDirectives({
     baseSections.push(`# bot file ${b.path} (read only)\n${b.text.trim() || '(empty)'}`);
   }
 
-  const chunkSections = (chunk: SortEventInput[]): { sections: string[]; sentPages: Set<string>; sentRepos: Set<string> } => {
+  const chunkSections = (chunk: SortEventInput[]): { sections: string[]; sentPages: Set<string> } => {
     const pages = new Set<string>();
     const repos = new Set<string>();
     for (const ev of chunk) {
@@ -1224,7 +1224,7 @@ export async function sortDirectives({
       sections.push(section);
       includedRepoBytes += bytes;
     }
-    return { sections, sentPages: pages, sentRepos: repos };
+    return { sections, sentPages: pages };
   };
 
   const unsentPageTarget = (p: SortPoint, sentPages: Set<string>): string => {
