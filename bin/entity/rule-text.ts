@@ -144,18 +144,6 @@ export function sectionRange(lines: string[], section: string): { heading: numbe
   return { heading, start: heading + 1, end: sectionEnd(lines, heading) };
 }
 
-export function hasSectionHeading(content: string, section: string): boolean {
-  return findSectionHeading(splitDoc(content).lines, section) >= 0;
-}
-
-export function sectionHasLine(content: string, section: string, line: string): boolean {
-  const { lines } = splitDoc(content);
-  const heading = findSectionHeading(lines, section);
-  if (heading < 0) return false;
-  const end = sectionBodyEnd(lines, heading);
-  return findLineIndex(lines, line, heading + 1, end) >= 0;
-}
-
 function sectionBodyEnd(lines: string[], headingIndex: number): number {
   const level = headingOf(lines[headingIndex])?.level ?? 2;
   for (let i = headingIndex + 1; i < lines.length; i++) {
