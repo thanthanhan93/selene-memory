@@ -24,11 +24,10 @@ Use the first matching kind for each distinct point:
 - other_group: a non-inbox point applies only outside {group}; emit one point per applicable listed group.
 - fact: worth reporting, but not a rule for the bank. Start the reason with one label:
   - "system fact": how a system works or is set up.
-  - "bot rule (<bot>)": a lasting rule for one bot's own job. Being said in a bot's chat does not make a rule bot-only.
-  - "repo decision (<repo>)": a lasting choice about what a repo contains or how it behaves. How agents should work in that repo, including where they put code, tests or docs, is a guide rule, so use proposal.
-  - "framework request": a lasting change to Learning, setup, the protocol, or the instructions shared by all bots, leads or role agents. How agents should work in the framework's own repo is a guide rule, so use proposal.
-  For a bot rule or framework request, state the rule and say whether the instructions of that bot or role already hold it: recorded, not recorded or unknown. Use fact even when recorded, so that the report shows it.
-  Use drop for a one-job choice. When only bots do the action, such as starting a lead or using an Orca Item, use fact even when it is unclear how many bots it covers. A rule for the leads or workers of {group} is a guide rule, so use proposal. When it is unclear whether a rule reaches beyond one bot or repo, use proposal with question 2 unknown.
+  - "bot rule (<bot>)": a lasting rule for one bot's own job, or for an action only bots do. Being said in a bot's chat does not make a rule bot-only.
+  - "repo decision (<repo>)": a lasting choice about what a repo contains or how it behaves.
+  - "framework request": a lasting change to Learning, setup, the protocol, or the instructions shared by all bots, leads or role agents.
+  How agents, leads or workers should work in a repo or in {group} is a guide rule: use proposal. When the label is uncertain, use proposal with question 2 unknown.
 - drop: clearly fails question 1 or 2, or only replays rejected evidence without a newer owner event.
 - repeat: the intended agent is already covered and no change is proposed.
 - unclear: no faithful change can be stated without guessing, or a requested check is pending.

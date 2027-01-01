@@ -120,7 +120,7 @@ These hold in every situation, including when a run fails.
 | An answer is no or unknown, or evidence could not be checked | The proposal recommends rejecting and names what is missing. |
 | The current rules, or the other instructions listed in Inputs, already give the intended agent the rule | No new rule is proposed. |
 | The message states a fact about a system | It is reported as a fact and no rule is proposed. |
-| The message gives a lasting rule for one bot's own job | The report names the bot and the rule, and says whether the bot already has it. No rule is proposed, because the bot keeps its own rules. |
+| The message gives a lasting rule for one bot's own job | The report names the bot and the rule. No rule is proposed, because the bot keeps its own rules. |
 | The message settles what a repo contains or how it behaves | The report names the repo and the decision. No rule is proposed, because the decision belongs in that project's `decisions.md`. |
 | The message asks for a change to the framework or to the instructions shared by all bots, leads or role agents | The report names the request. No rule is proposed, because the change goes through a ticket or a pull request. |
 | It is unclear whether a rule reaches beyond one bot or repo | It is proposed, so the owner decides. |
