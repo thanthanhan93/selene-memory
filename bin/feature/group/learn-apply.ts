@@ -300,17 +300,19 @@ export function applyPoints({
       if (!repeatText) continue;
       const repeatKind = p.signal === 'correction' || p.signal === 'reminder' ? p.signal : 'other';
       const repeatCause = typeof p.cause === 'string' && INCIDENT_CAUSES.includes(p.cause) ? p.cause : 'unknown';
-      plannedIncidents.push({
-        lessonKey: `${info.targetPath}\0${repeatText.toLowerCase()}`,
-        group: name,
-        target: info.targetPath,
-        text: repeatText,
-        sourceId: primarySource.sourceId ?? null,
-        evidenceRef: primarySource.evidenceRef ?? null,
-        eventAt: primarySource.at ?? null,
-        kind: repeatKind,
-        cause: repeatCause,
-      });
+      for (const s of sources.length ? sources : [EMPTY_SOURCE]) {
+        plannedIncidents.push({
+          lessonKey: `${info.targetPath}\0${repeatText.toLowerCase()}`,
+          group: name,
+          target: info.targetPath,
+          text: repeatText,
+          sourceId: s.sourceId ?? null,
+          evidenceRef: s.evidenceRef ?? null,
+          eventAt: s.at ?? null,
+          kind: repeatKind,
+          cause: repeatCause,
+        });
+      }
       continue;
     }
     if (p.kind === 'proposal') {

@@ -14,6 +14,7 @@ import { hydrateProposal, proposalDayPath, readDayProposals, recordProposalsWith
 import { learnDay } from '../../../plugin/lib/learn.ts';
 import { readReceipt } from '../../entity/learn-receipt.ts';
 import { readEventsState, evRefFor, readEvidence, storeEvidence } from '../../entity/owner-events.ts';
+import { readIncidents } from '../../entity/learn-incidents.ts';
 import { today } from '../../infra/time.ts';
 import { checkData } from '../bank/check.ts';
 import { learnGroup, runLearn } from './learn.ts';
@@ -698,6 +699,45 @@ test('learnGroup records repeatChecked only for a correction checked against an 
   });
   assert.equal(res3.error, undefined);
   assert.equal(readEventsState(bank).events['claude:s3:e3'].groups.cds.repeatChecked, true);
+});
+
+test('two correction events linked to one repeat point record one incident per source', async () => {
+  const { bank, repo } = setup();
+  seedCursor(bank, 'cds', { runs: 1 });
+  recordProposalsWithRefs('2026-12-20', [{
+    op: 'add',
+    group: 'cds',
+    target: 'groups/cds/guide.md',
+    before: '',
+    text: '- Run the smoke test before opening a PR.',
+    ownerWords: 'always run smoke test',
+    agentReply: '',
+    status: 'accepted',
+  }], { bank, now: '2026-12-20T09:00:00.000Z' });
+  const msgs: LearnMessage[] = [
+    { n: 1, cli: 'claude', cwd: repo, session: 's1', sourceEventId: 'e1', at: '2026-12-21T10:00:00.000Z', ms: Date.parse('2026-12-21T10:00:00.000Z'), d: '2026-12-21T10:00:00.000Z', before: 'I opened the PR.', msg: 'You forgot the smoke test again.' },
+    { n: 2, cli: 'claude', cwd: repo, session: 's1', sourceEventId: 'e2', at: '2026-12-21T11:00:00.000Z', ms: Date.parse('2026-12-21T11:00:00.000Z'), d: '2026-12-21T11:00:00.000Z', before: 'I opened it again.', msg: 'Smoke test missing again.' },
+  ];
+  const res = await learnGroup({
+    name: 'cds', bank, nowMs: NOW, sinceMs: Date.parse('2026-12-21T00:00:00.000Z'),
+    reader: () => msgs,
+    ask: async req => {
+      if (req.model === scanModel) return { text: '{"id":"1","result":"keep","reason":"repeat smoke test"}\n{"id":"2","result":"keep","reason":"repeat smoke test"}', cost: 0 };
+      return {
+        text: JSON.stringify({
+          events: [{ id: '1', pointIds: ['r1'] }, { id: '2', pointIds: ['r1'] }],
+          points: [{ id: 'r1', kind: 'repeat', signal: 'correction', cause: 'unknown', existingRuleId: 'guide#L3', evidenceIds: [], reason: 'Run the smoke test before opening a PR.' }],
+          requests: [],
+        }),
+        cost: 0,
+      };
+    },
+  });
+  assert.equal(res.error, undefined);
+  const incidents = readIncidents(bank);
+  assert.equal(incidents.length, 2);
+  assert.deepEqual(incidents.map(i => i.sourceId).sort(), ['claude:s1:e1', 'claude:s1:e2']);
+  assert.deepEqual(incidents.map(i => i.eventAt).sort(), ['2026-12-21T10:00:00.000Z', '2026-12-21T11:00:00.000Z']);
 });
 
 test('mirrored event across two groups sharing a bot is scanned once', async () => {
