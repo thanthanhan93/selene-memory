@@ -44,6 +44,6 @@ The current bank `.gitignore` ignores these files locally, so they are not commi
 - `groups/*/inbox.jsonl`
 - `groups/learn/*.jsonl` (`ownerWords` and `agentReply`)
 
-`groups/*/cases.jsonl` is shared between machines. Since SM-102 it holds only canonical `{ "rule", "date" }` rows with no owner words. `bank sync` normalizes existing rows to that shape (dropping legacy and owner-words fields) and force-adds the file even when the bank `.gitignore` lists it. Readers accept canonical rows and older rows and normalize them to `{ rule, date }`.
+`groups/*/cases.jsonl` is shared between machines. Since SM-102 it holds only canonical `{ "rule", "date" }` rows with no owner words. `bank sync` normalizes canonical and legacy dropped rows to that shape and force-adds the file even when the bank `.gitignore` lists it. A row it cannot verify (invalid JSON, undated, legacy `active`, or a legacy dropped row with no lesson) makes sync refuse the whole file: the file is left untouched, kept local, and reported. Readers accept canonical rows and legacy dropped rows; a legacy `active` row is never read as a rejected rule.
 
 Never rely on bank `.gitignore` to protect new private writes. The remaining local files store owner/reply text today for compatibility with `plugin/` (Học UI) and existing tests until SM-44 migrates the reader, and should be treated as a potential sync boundary if ignore rules change. All new private event payloads must live only in `<bank>/.cache/owner-evidence/` (mode `0o600`, inside `.cache/` with `.cache/.gitignore` = `*\n`).

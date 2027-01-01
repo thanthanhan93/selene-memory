@@ -103,8 +103,9 @@ export async function snapshotBank(msgFile = '') {
     }
   }
 
-  const sharedCases = shareCasesFiles(bankDir());
-  const held: string[] = [], keepLocal: string[] = [], unstage: string[] = [], scanMessages: Array<{ level: 'warn'; text: string }> = [];
+  const { shared: sharedCases, refused: refusedCases } = shareCasesFiles(bankDir());
+  messages.push(...refusedCases.map(r => ({ level: 'error' as const, text: `bank sync: ${r.path} not shared: ${r.reason}` })));
+  const held: string[] = [], keepLocal: string[] = refusedCases.map(r => r.path), unstage: string[] = [], scanMessages: Array<{ level: 'warn'; text: string }> = [];
   try {
     for (const { path, staged } of await changedPaths()) {
       const localName = secretOf(path);

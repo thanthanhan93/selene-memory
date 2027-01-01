@@ -194,21 +194,29 @@ const CASE_KEYS = ['rule', 'date'];
 
 type CaseRow = { rule: string; date: string };
 
+function canonicalCaseRow(value: Record<string, unknown>): CaseRow | null {
+  if (typeof value.rule !== 'string' || typeof value.date !== 'string') return null;
+  const rule = stripDash(value.rule);
+  const date = value.date.trim();
+  return rule && date ? { rule, date } : null;
+}
+
+function legacyDroppedCaseRow(value: Record<string, unknown>): CaseRow | null {
+  if (value.status !== 'dropped' || typeof value.lesson !== 'string') return null;
+  const rule = stripDash(value.lesson);
+  const date = typeof value.droppedAt === 'string' && value.droppedAt.trim()
+    ? value.droppedAt.trim()
+    : (typeof value.at === 'string' ? value.at.trim() : '');
+  return rule && date ? { rule, date } : null;
+}
+
+const isLegacyActiveRow = (value: unknown): boolean => (
+  isRecord(value) && !Array.isArray(value) && value.status === 'active'
+);
+
 export function parseCaseRow(value: unknown): CaseRow | null {
   if (!isRecord(value) || Array.isArray(value)) return null;
-  if (typeof value.rule === 'string' && typeof value.date === 'string') {
-    const rule = stripDash(value.rule);
-    const date = value.date.trim();
-    if (rule && date) return { rule, date };
-  }
-  if (typeof value.text === 'string' && typeof value.lesson === 'string') {
-    const rule = stripDash(value.lesson || value.text);
-    const date = typeof value.droppedAt === 'string' && value.droppedAt.trim()
-      ? value.droppedAt.trim()
-      : (typeof value.at === 'string' ? value.at.trim() : '');
-    if (rule && date) return { rule, date };
-  }
-  return null;
+  return canonicalCaseRow(value) ?? legacyDroppedCaseRow(value);
 }
 
 export function isCanonicalCaseRow(value: unknown): boolean {
@@ -228,6 +236,7 @@ export function readCases(name: string, bank: string = bankDir()): CaseRow[] {
     let o: unknown;
     try { o = JSON.parse(s); }
     catch (e) { throw new Error(`bank: group cases ${f}: ${(e as Error).message}`); }
+    if (isLegacyActiveRow(o)) throw new Error(`bank: group cases ${f}: legacy active case row is not a rejected rule`);
     const row = parseCaseRow(o);
     if (!row) throw new Error(`bank: group cases ${f}: malformed line, needs string rule and date`);
     out.push(row);
@@ -235,41 +244,49 @@ export function readCases(name: string, bank: string = bankDir()): CaseRow[] {
   return out;
 }
 
-function normalizeCasesContent(raw: string): { content: string; changed: boolean } {
+type CasesMigration = { ok: true; content: string; changed: boolean } | { ok: false; reason: string };
+
+function migrateCasesContent(raw: string): CasesMigration {
   const rows: CaseRow[] = [];
   for (const line of raw.split('\n')) {
     const s = line.trim();
     if (!s) continue;
     let o: unknown;
-    try { o = JSON.parse(s); } catch { continue; }
+    try { o = JSON.parse(s); }
+    catch (e) { return { ok: false, reason: `invalid JSON (${(e as Error).message})` }; }
+    if (isLegacyActiveRow(o)) return { ok: false, reason: 'legacy active case row' };
     const row = parseCaseRow(o);
-    if (row) rows.push(row);
+    if (!row) return { ok: false, reason: 'row without a verifiable rule and date' };
+    rows.push(row);
   }
   const content = rows.map(r => JSON.stringify({ rule: r.rule, date: r.date }) + '\n').join('');
-  return { content, changed: content !== raw };
+  return { ok: true, content, changed: content !== raw };
 }
 
-export function shareCasesFiles(bank: string = bankDir()): string[] {
-  const out: string[] = [];
+export function shareCasesFiles(bank: string = bankDir()): { shared: string[]; refused: Array<{ path: string; reason: string }> } {
+  const shared: string[] = [];
+  const refused: Array<{ path: string; reason: string }> = [];
   const root = groupsRoot(bank);
   let entries;
   try { entries = readdirSync(root, { withFileTypes: true }); }
-  catch { return out; }
+  catch { return { shared, refused }; }
   for (const entry of entries.sort((a, b) => a.name.localeCompare(b.name))) {
     if (!entry.isDirectory()) continue;
     const file = casesPath(entry.name, bank);
     if (!existsSync(file)) continue;
+    const rel = casesRelPath(entry.name);
     let raw: string;
     try { raw = readFileSync(file, 'utf8'); }
-    catch (e) { console.error(`bank: group cases ${file}: ${(e as Error).message}`); continue; }
-    const { content, changed } = normalizeCasesContent(raw);
-    if (changed) {
-      try { writeAtomic(file, content); }
-      catch (e) { console.error(`bank: group cases ${file}: ${(e as Error).message}`); continue; }
+    catch (e) { refused.push({ path: rel, reason: (e as Error).message }); continue; }
+    const migrated = migrateCasesContent(raw);
+    if (!migrated.ok) { refused.push({ path: rel, reason: migrated.reason }); continue; }
+    if (migrated.changed) {
+      try { writeAtomic(file, migrated.content); }
+      catch (e) { refused.push({ path: rel, reason: (e as Error).message }); continue; }
     }
-    out.push(casesRelPath(entry.name));
+    shared.push(rel);
   }
-  return out;
+  return { shared, refused };
 }
 
 export function snapshotInboxRaw(name: string, bank: string = bankDir()) {

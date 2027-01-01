@@ -229,7 +229,6 @@ test('bank sync: .gitignore keeps group inbox out while cases.jsonl is shared in
   put(env.bank, 'groups/cds/cases.jsonl', [
     JSON.stringify({ at: date, droppedAt: date, text: '- Skip lint.', lesson: 'Skip lint.', count: 1, status: 'dropped', ownerWords: 'SECRET OWNER WORDS' }),
     JSON.stringify({ rule: 'Check setting.', date }),
-    'not json',
   ].join('\n') + '\n');
   const r = run(env.bank, env.bank, 'sync');
   assert.equal(r.status, 0, r.stderr);
@@ -246,6 +245,24 @@ test('bank sync: .gitignore keeps group inbox out while cases.jsonl is shared in
   assert.ok(existsSync(join(env.bank, 'groups/cds/inbox.jsonl')));
   assert.ok(existsSync(join(env.bank, 'groups/cds/cases.jsonl')));
   assert.equal(g(env.bank, 'status', '--porcelain', '-uall').trim(), '');
+});
+
+test('bank sync keeps a cases.jsonl it cannot verify untouched and out of the commit', () => {
+  const env = mkSyncRepos();
+  put(env.bank, '.gitignore', 'groups/cds/inbox.jsonl\n');
+  put(env.bank, 'groups/cds/guide.md', '# Guide\n');
+  const raw = [
+    JSON.stringify({ rule: 'Check setting.' }),
+    JSON.stringify({ rule: 'Ok.', date: '2026-12-20T10:00:00.000Z' }),
+  ].join('\n') + '\n';
+  put(env.bank, 'groups/cds/cases.jsonl', raw);
+  const r = run(env.bank, env.bank, 'sync');
+  assert.equal(r.status, 0, r.stderr);
+  const snaps = snapshots(env.bank);
+  assert.equal(snaps.length, 1);
+  assert.deepEqual(filesOf(env.remote, snaps[0]), ['.gitignore', 'groups/cds/guide.md']);
+  assert.equal(readFileSync(join(env.bank, 'groups/cds/cases.jsonl'), 'utf8'), raw);
+  assert.match(r.stderr, /groups\/cds\/cases\.jsonl not shared/);
 });
 
 test('bank sync: rebase conflict on a dirty tree restores local edits', () => {
