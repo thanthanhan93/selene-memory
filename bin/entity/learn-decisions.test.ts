@@ -1856,3 +1856,19 @@ test('taking back a new howto file deletes it and does not delete a pre-existing
   assert.equal(existsSync(existingHowto), true);
   assert.equal(readFileSync(existingHowto, 'utf8'), '');
 });
+
+test('rejecting a proposal preserves verbatim legacy active case rows in cases.jsonl', () => {
+  const { bank } = makeBank('learn-decisions-legacy-active-');
+  const casesFile = join(bank, 'groups', 'alpha', 'cases.jsonl');
+  const legacyLine = JSON.stringify({ at: '2026-12-20T00:00:00.000Z', text: 'Keep local.', lesson: 'Keep local.', count: 1, status: 'active' });
+  writeFileSync(casesFile, `${legacyLine}\n`);
+  recordProposalsWithRefs(DAY, [
+    { group: 'alpha', op: 'add', target: 'groups/alpha/guide.md', before: '', text: '- New rejected rule.' },
+  ], { bank, now: AT });
+
+  applyDecision(DAY, { numbers: [1], status: 'rejected', at: AT }, { bank });
+  const lines = readFileSync(casesFile, 'utf8').trim().split('\n');
+  assert.equal(lines.includes(legacyLine), true);
+  assert.equal(lines.some(l => l.includes('"rule":"New rejected rule."')), true);
+  assert.deepEqual(readCases('alpha', bank), [{ rule: 'New rejected rule.', date: AT }]);
+});

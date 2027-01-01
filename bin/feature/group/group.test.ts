@@ -478,7 +478,6 @@ test('group drop rejects a cases.jsonl row that is not a case and leaves guide, 
     ['null', /malformed/],
     ['[]', /malformed/],
     ['"old"', /malformed/],
-    [JSON.stringify({ at: '2026-12-20T00:00:00.000Z', text: 'old', lesson: 'old', count: 1, status: 'active' }), /legacy active/],
   ];
   for (const [row, expected] of bad) {
     writeFileSync(join(dir, 'cases.jsonl'), `${valid}\n${row}\n`);
@@ -488,10 +487,15 @@ test('group drop rejects a cases.jsonl row that is not a case and leaves guide, 
     assert.match(r.stderr, expected, row);
     assert.deepEqual(snapshotTree(dir), before, row);
   }
-  writeFileSync(join(dir, 'cases.jsonl'), `${valid}\n`);
+  const legacyActive = JSON.stringify({ at: '2026-12-20T00:00:00.000Z', text: 'old', lesson: 'old', count: 1, status: 'active' });
+  writeFileSync(join(dir, 'cases.jsonl'), `${valid}\n${legacyActive}\n`);
   const ok = await runBank(['group', 'drop', 'target lesson'], { env: envOf(home, bank), cwd: repo });
   assert.equal(ok.status, 0, ok.stderr);
   assert.equal(ok.stdout.trim(), 'dropped: removed 2 line(s) from cds');
+  const afterLines = readFileSync(join(dir, 'cases.jsonl'), 'utf8').trim().split('\n');
+  assert.equal(afterLines.includes(legacyActive), true);
+  assert.equal(afterLines.includes(valid), true);
+  assert.equal(afterLines.some(l => l.includes('"rule":"target lesson"')), true);
 });
 
 test('group drop keeps the mode of every file it replaces', async () => {

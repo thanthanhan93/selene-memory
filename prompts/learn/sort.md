@@ -47,6 +47,7 @@ Every point has id, kind, evidenceIds and a short Vietnamese reason.
 Use supplied supporting evidence and decision ids in evidenceIds, including any prior rejection being reconsidered; use [] if none apply.
 For other_group add group, using the exact listed name.
 For repeat add signal (correction, reminder or unknown), existingRuleId (supplied rule id or null) and cause (violation, unknown or not_applicable).
+For non-repeat points (proposal, drop, fact or unclear), add signal as correction when the owner is correcting an agent action that was checked against the supplied rule ids.
 Existing rule ids are supplied in the input; cite an existing rule only by its supplied id.
 For repeat, set cause to violation when the observed action confirms the agent broke the accepted rule, unknown when it is unclear, and not_applicable when it does not apply to the action.
 For proposal add op (add, edit or delete), target, before, text, section, answers, title, situation, rule and recommendation.

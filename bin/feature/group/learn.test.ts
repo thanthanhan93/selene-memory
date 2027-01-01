@@ -20,6 +20,7 @@ import { lockToken, releaseLock, takeLock } from '../../infra/lock.ts';
 import { today } from '../../infra/time.ts';
 import { checkData } from '../bank/check.ts';
 import { learnGroup, runLearn } from './learn.ts';
+import { runReport } from './report.ts';
 import { parseModelSpec, type AskInput, type LearnMessage } from './learn-model.ts';
 
 const scanModel = parseModelSpec(cfg('group_memory.learn_scan_model'), 'group_memory.learn_scan_model').model;
@@ -1395,4 +1396,90 @@ test('privacy canary stays out of raw day JSONL, cases.jsonl, and receipt while 
   const legacyRes = learnDay({ day: legacyDay }, { bank });
   assert.equal(legacyRes.lines[0].targets[0].ownerWords, 'legacy owner words');
   assert.equal(legacyRes.lines[0].missingEvidence, undefined);
+});
+
+test('learnGroup succeeds when cases.jsonl contains a legacy active row and leaves it intact', async () => {
+  const { bank, repo } = setup();
+  seedCursor(bank, 'cds', { runs: 1 });
+  const casesFile = join(bank, 'groups', 'cds', 'cases.jsonl');
+  const legacyLine = JSON.stringify({ at: '2026-12-20T00:00:00.000Z', text: 'Keep local.', lesson: 'Keep local.', count: 1, status: 'active' });
+  writeFileSync(casesFile, `${legacyLine}\n`);
+  const res = await learnGroup({
+    name: 'cds', bank, nowMs: NOW, sinceMs: 0,
+    ask: async req => {
+      if (req.model === scanModel) return { text: JSON.stringify({ id: '1', result: 'keep', reason: 'check rule' }), cost: 0 };
+      return {
+        text: JSON.stringify({
+          events: [{ id: '1', pointIds: ['p1'] }],
+          points: [{ id: 'p1', kind: 'drop', evidenceIds: [], reason: 'not a lesson' }],
+          requests: [],
+        }),
+        cost: 0,
+      };
+    },
+    reader: () => [msg(repo, 'some owner message', { session: 's1', sourceEventId: 'e1' })],
+  });
+  assert.equal(res.error, undefined);
+  assert.equal(readFileSync(casesFile, 'utf8'), `${legacyLine}\n`);
+});
+
+test('learnGroup excludes unaccepted repeat rule ids and counts checked non-repeat corrections as measured zero', async () => {
+  const { bank, repo } = setup();
+  seedCursor(bank, 'cds', { runs: 1 });
+  const askPoint = (point: unknown) => async (req: AskInput) => {
+    if (req.model === scanModel) return { text: JSON.stringify({ id: '1', result: 'keep', reason: 'new preference' }), cost: 0 };
+    return {
+      text: JSON.stringify({
+        events: [{ id: '1', pointIds: ['p1'] }],
+        points: [point],
+        requests: [],
+      }),
+      cost: 0,
+    };
+  };
+
+  const unaccepted = await learnGroup({
+    name: 'cds', bank, nowMs: NOW, sinceMs: 0,
+    ask: askPoint({ id: 'p1', kind: 'repeat', signal: 'correction', cause: 'unknown', existingRuleId: 'guide#L999', evidenceIds: [], reason: 'unknown rule' }),
+    reader: () => [msg(repo, 'bad rule ref', { session: 's1', sourceEventId: 'e1', at: '2026-12-23T10:00:00.000Z' })],
+  });
+  assert.equal(unaccepted.error, undefined);
+  assert.equal(readEventsState(bank).events['claude:s1:e1'].groups.cds.repeatChecked, undefined);
+  const unacceptedReportOut: string[] = [];
+  assert.equal(runReport(['--group', 'cds', '--now', '2026-12-23T20:00:00.000Z', '--json'], { bank, out: s => unacceptedReportOut.push(s) }), 0);
+  const unacceptedReport = JSON.parse(unacceptedReportOut.join('\n'));
+  assert.equal(unacceptedReport.incidents.opportunities, 0);
+  assert.equal(unacceptedReport.incidents.measured, false);
+
+  const nonRepeat = await learnGroup({
+    name: 'cds', bank, nowMs: NOW, sinceMs: 0,
+    ask: askPoint({
+      id: 'p1',
+      kind: 'proposal',
+      signal: 'correction',
+      op: 'add',
+      target: 'guide',
+      before: '',
+      text: 'Always run typecheck before commit.',
+      section: 'Checks',
+      answers: ['yes', 'yes', 'yes', 'yes'],
+      title: 'Chạy typecheck',
+      situation: 'Agent bỏ qua typecheck.',
+      rule: 'Chạy typecheck trước khi commit.',
+      recommendation: 'accept',
+      evidenceIds: [],
+      reason: 'Lần sau sẽ chạy typecheck.',
+    }),
+    reader: () => [msg(repo, 'run typecheck before committing', { session: 's2', sourceEventId: 'e2', at: '2026-12-23T11:00:00.000Z' })],
+  });
+  assert.equal(nonRepeat.error, undefined);
+  assert.equal(readEventsState(bank).events['claude:s2:e2'].groups.cds.repeatChecked, true);
+  assert.equal(readEventsState(bank).events['claude:s2:e2'].groups.cds.eventAt, '2026-12-23T11:00:00.000Z');
+  assert.deepEqual(readIncidents(bank, { group: 'cds' }), []);
+  const reportOut: string[] = [];
+  assert.equal(runReport(['--group', 'cds', '--now', '2026-12-23T20:00:00.000Z', '--json'], { bank, out: s => reportOut.push(s) }), 0);
+  const report = JSON.parse(reportOut.join('\n'));
+  assert.equal(report.incidents.opportunities, 1);
+  assert.equal(report.incidents.corrections, 0);
+  assert.equal(report.incidents.measured, true);
 });

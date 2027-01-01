@@ -220,6 +220,29 @@ test('runReport counts repeat opportunities from events-state and shows not meas
   assert.equal(unmeasuredText.join('\n').includes('corrections=0'), false);
 });
 
+test('runReport text output keeps existing incident counts visible when opportunities is 0', () => {
+  const bank = join(tmp('group-report-unmeasured-incidents-'), 'bank');
+  mkdirSync(bank, { recursive: true });
+  recordCorrectionIncident(bank, {
+    incidentKey: 'inc-1',
+    lessonKey: 'k1',
+    group: 'alpha',
+    target: 'groups/alpha/guide.md',
+    sourceId: 'claude:s1:ev1',
+    eventAt: '2026-12-24T09:00:00.000Z',
+    kind: 'correction',
+    cause: 'unknown',
+    eligible: true,
+    recordedAt: '2026-12-24T10:00:00.000Z',
+  });
+  const textOut: string[] = [];
+  assert.equal(runReport(['--group', 'alpha', '--now', '2026-12-25T12:00:00.000Z'], { bank, out: s => textOut.push(s) }), 0);
+  const text = textOut.join('\n');
+  assert.match(text, /corrections=1/);
+  assert.match(text, /unresolvedCauses=1/);
+  assert.match(text, /not measured/);
+});
+
 test('runReport windows repeat opportunities by event time, not processing time', () => {
   const bank = join(tmp('group-report-opps-time-'), 'bank');
   mkdirSync(bank, { recursive: true });

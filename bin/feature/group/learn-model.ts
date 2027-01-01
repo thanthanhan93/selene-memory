@@ -632,11 +632,16 @@ export function parseSortResponse(text: unknown, ctx: SortCtx): SortParseResult 
       if (p.existingRuleId !== null && (typeof p.existingRuleId !== 'string' || !ctx.ruleIds.has(p.existingRuleId))) {
         errors.push(`point ${p.id}: repeat existingRuleId must be a supplied rule id or null`);
       }
-    } else if (p.kind === 'proposal') {
-      validateProposalPoint(p as SortPoint, { targetIds: ctx.targetIds, group: ctx.group, errors });
-      if (typeof p.section === 'string') {
-        const section = normalizeSection(p.section);
-        if (section) p.section = section;
+    } else {
+      if (p.signal !== undefined && p.signal !== null && (typeof p.signal !== 'string' || !REPEAT_SIGNALS.has(p.signal))) {
+        errors.push(`point ${p.id}: signal must be correction|reminder|unknown`);
+      }
+      if (p.kind === 'proposal') {
+        validateProposalPoint(p as SortPoint, { targetIds: ctx.targetIds, group: ctx.group, errors });
+        if (typeof p.section === 'string') {
+          const section = normalizeSection(p.section);
+          if (section) p.section = section;
+        }
       }
     }
     pointsById.set(p.id, p as SortPoint);
@@ -1279,10 +1284,12 @@ export async function sortDirectives({
   }
 
   const mergedPoints = mergeProposalPointsAcrossChunks(allChunkPoints, eventLinksByPoint);
-  for (const p of mergedPoints) {
-    if (p.kind !== 'repeat' || p.signal !== 'correction') continue;
-    if (typeof p.existingRuleId !== 'string' || !p.existingRuleId.trim()) continue;
-    for (const eid of p.eventIds ?? []) checkedCorrectionIds.add(eid);
+  if (rulesList.length > 0) {
+    for (const p of mergedPoints) {
+      if (p.kind === 'other_group' || p.signal !== 'correction') continue;
+      if (p.kind === 'repeat' && (typeof p.existingRuleId !== 'string' || !ruleIds.has(p.existingRuleId.trim()))) continue;
+      for (const eid of p.eventIds ?? []) checkedCorrectionIds.add(eid);
+    }
   }
   return { events: allChunkEvents, points: mergedPoints, unprocessed, cost, tokens, hasCost, checkedCorrectionIds: [...checkedCorrectionIds] };
 }

@@ -225,13 +225,17 @@ function formatLearnReport(report: ReturnType<typeof buildLearnReport>): string 
   const p = report.proposals;
   const i = report.incidents;
   const s = report.sourceCoverage;
+  const hasIncidents = i.corrections > 0 || i.confirmedViolations > 0 || i.unresolvedCauses > 0;
+  const incidentsLine = i.measured
+    ? `Incidents: corrections=${i.corrections} confirmedViolations=${i.confirmedViolations} unresolvedCauses=${i.unresolvedCauses} opportunities=${i.opportunities}`
+    : hasIncidents
+      ? `Incidents: corrections=${i.corrections} confirmedViolations=${i.confirmedViolations} unresolvedCauses=${i.unresolvedCauses} (not measured: no correction was checked against an accepted rule)`
+      : 'Incidents: not measured (no correction was checked against an accepted rule)';
   const lines = [
     `# Group learn report${report.group ? ` (${report.group})` : ''}`,
     `Proposals: new=${p.newCount} waiting=${p.waitingCount} decided=${p.decidedCount} (accepted=${p.acceptedCount} rejected=${p.rejectedCount} failed=${p.failedCount})`,
     `Oldest pending: ${p.oldestPendingAt ? `${p.oldestPendingAt} (${p.oldestPendingAgeDays}d)` : 'none'}`,
-    i.measured
-      ? `Incidents: corrections=${i.corrections} confirmedViolations=${i.confirmedViolations} unresolvedCauses=${i.unresolvedCauses} opportunities=${i.opportunities}`
-      : 'Incidents: not measured (no correction was checked against an accepted rule)',
+    incidentsLine,
     `Error status: ${report.errorStatus}`,
     `Improvement: ${report.improvement.status}${report.improvement.comparable ? ` (delta=${report.improvement.delta})` : ''}`,
     `Sources: claude=${s.sources.claude} opencode=${s.sources.opencode} agy=${s.sources.agy} inbox=${s.sources.inbox} eventsSeen=${s.eventsSeen} receipts=${s.receiptsCount}`,

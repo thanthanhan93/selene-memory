@@ -265,6 +265,22 @@ test('bank sync keeps a cases.jsonl it cannot verify untouched and out of the co
   assert.match(r.stderr, /groups\/cds\/cases\.jsonl not shared/);
 });
 
+test('bank sync unstages a pre-staged refused cases.jsonl and keeps it out of the commit', () => {
+  const env = mkSyncRepos();
+  put(env.bank, 'groups/cds/guide.md', '# Guide\n');
+  const raw = JSON.stringify({ at: '2026-12-20T10:00:00.000Z', text: 'Legacy.', lesson: 'Legacy.', count: 1, status: 'active' }) + '\n';
+  put(env.bank, 'groups/cds/cases.jsonl', raw);
+  g(env.bank, 'add', '-f', 'groups/cds/cases.jsonl');
+  const r = run(env.bank, env.bank, 'sync');
+  assert.equal(r.status, 0, r.stderr);
+  const snaps = snapshots(env.bank);
+  assert.equal(snaps.length, 1);
+  assert.deepEqual(filesOf(env.remote, snaps[0]), ['groups/cds/guide.md']);
+  assert.equal(g(env.bank, 'diff', '--cached', '--name-only').trim(), '');
+  assert.equal(readFileSync(join(env.bank, 'groups/cds/cases.jsonl'), 'utf8'), raw);
+  assert.match(r.stderr, /groups\/cds\/cases\.jsonl not shared/);
+});
+
 test('bank sync: rebase conflict on a dirty tree restores local edits', () => {
   const env = mkSyncRepos();
   put(env.peer, 'rules/global/init.md', '# Conflict Remote\n');

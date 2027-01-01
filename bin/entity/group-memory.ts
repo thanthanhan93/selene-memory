@@ -229,7 +229,7 @@ const isLegacyActiveRow = (value: unknown): boolean => (
 );
 
 export function parseCaseRow(value: unknown): CaseRow | null {
-  if (!isRecord(value) || Array.isArray(value)) return null;
+  if (!isRecord(value) || Array.isArray(value) || isLegacyActiveRow(value)) return null;
   return canonicalCaseRow(value) ?? legacyDroppedCaseRow(value);
 }
 
@@ -250,12 +250,35 @@ export function readCases(name: string, bank: string = bankDir()): CaseRow[] {
     let o: unknown;
     try { o = JSON.parse(s); }
     catch (e) { throw new Error(`bank: group cases ${f}: ${(e as Error).message}`); }
-    if (isLegacyActiveRow(o)) throw new Error(`bank: group cases ${f}: legacy active case row is not a rejected rule`);
+    if (isLegacyActiveRow(o)) continue;
     const row = parseCaseRow(o);
     if (!row) throw new Error(`bank: group cases ${f}: malformed line, needs string rule and date`);
     out.push(row);
   }
   return out;
+}
+
+export function readLegacyActiveLines(name: string, bank: string = bankDir()): string[] {
+  const f = casesPath(name, bank);
+  if (!existsSync(f)) return [];
+  const out: string[] = [];
+  for (const rawLine of readTextStrict(f, 'group cases').split('\n')) {
+    const line = rawLine.endsWith('\r') ? rawLine.slice(0, -1) : rawLine;
+    const s = line.trim();
+    if (!s) continue;
+    let o: unknown;
+    try { o = JSON.parse(s); }
+    catch (e) { throw new Error(`bank: group cases ${f}: ${(e as Error).message}`); }
+    if (isLegacyActiveRow(o)) out.push(line);
+  }
+  return out;
+}
+
+export function formatCasesContent(cases: Array<{ rule: string; date: string }>, legacyLines: string[] = []): string {
+  return [
+    ...legacyLines,
+    ...cases.map(c => JSON.stringify({ rule: c.rule, date: c.date })),
+  ].map(l => `${l}\n`).join('');
 }
 
 type CasesMigration = { ok: true; content: string; changed: boolean } | { ok: false; reason: string };
@@ -289,14 +312,28 @@ export function shareCasesFiles(bank: string = bankDir()): { shared: string[]; r
     const file = casesPath(entry.name, bank);
     if (!existsSync(file)) continue;
     const rel = casesRelPath(entry.name);
-    let raw: string;
-    try { raw = readFileSync(file, 'utf8'); }
-    catch (e) { refused.push({ path: rel, reason: (e as Error).message }); continue; }
-    const migrated = migrateCasesContent(raw);
-    if (!migrated.ok) { refused.push({ path: rel, reason: migrated.reason }); continue; }
-    if (migrated.changed) {
-      try { writeAtomic(file, migrated.content); }
-      catch (e) { refused.push({ path: rel, reason: (e as Error).message }); continue; }
+    let outcome: { ok: true } | { ok: false; reason: string };
+    try {
+      outcome = withGroupWriteLock(entry.name, bank, () => {
+        if (!existsSync(file)) return { ok: false as const, reason: 'missing' };
+        let raw: string;
+        try { raw = readFileSync(file, 'utf8'); }
+        catch (e) { return { ok: false as const, reason: (e as Error).message }; }
+        const migrated = migrateCasesContent(raw);
+        if (!migrated.ok) return { ok: false as const, reason: migrated.reason };
+        if (migrated.changed) {
+          try { writeAtomic(file, migrated.content); }
+          catch (e) { return { ok: false as const, reason: (e as Error).message }; }
+        }
+        return { ok: true as const };
+      });
+    } catch (e) {
+      refused.push({ path: rel, reason: (e as Error).message });
+      continue;
+    }
+    if (!outcome.ok) {
+      if (outcome.reason !== 'missing') refused.push({ path: rel, reason: outcome.reason });
+      continue;
     }
     shared.push(rel);
   }
@@ -414,6 +451,7 @@ export function dropLesson(name: string, text: string, { bank = bankDir(), now =
     }
     regularFileExists(casesPath(name, bank));
     const cases = readCases(name, bank);
+    const legacyLines = readLegacyActiveLines(name, bank);
     const loaded = files.map(f => ({ ...f, text: readDropTarget(f.path, f.rel) }));
     let removed = 0;
     const changed: string[] = [];
@@ -438,7 +476,7 @@ export function dropLesson(name: string, text: string, { bank = bankDir(), now =
       const at = new Date(now).toISOString();
       cases.push({ rule: stripDash(target), date: at });
       mkdirSync(groupDir(name, bank), { recursive: true });
-      writes.push({ path: casesPath(name, bank), content: cases.map(c => JSON.stringify({ rule: c.rule, date: c.date }) + '\n').join('') });
+      writes.push({ path: casesPath(name, bank), content: formatCasesContent(cases, legacyLines) });
     }
     replaceFilesTogether(writes);
     return { removed, files: changed };
