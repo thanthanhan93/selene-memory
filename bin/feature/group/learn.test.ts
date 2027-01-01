@@ -518,9 +518,12 @@ test('events-state.json privacy canary never leaks raw message/reply text and me
   assert.equal(stateRaw.includes(canary), false);
   assert.equal(cursorRaw.includes(canary), false);
 
-  const a = { cli: 'claude', sid: 's1', ms: 0, msg: 'same text', sourceEventId: 'e1' };
-  const b = { cli: 'claude', sid: 's1', ms: 0, msg: 'same text', sourceEventId: 'e2' };
-  assert.notEqual(messageFingerprint(a), messageFingerprint(b));
+  const at = Date.parse('2026-12-23T19:59:20.000Z');
+  const a = { cli: 'claude', sid: 's1', ms: at, msg: 'same text', sourceEventId: 'e1' };
+  const b = { cli: 'claude', sid: 's2', ms: at, msg: 'same text', sourceEventId: 'e2' };
+  const c = { cli: 'claude', sid: 's1', ms: at + 5000, msg: 'same text', sourceEventId: 'e3' };
+  assert.equal(messageFingerprint(a), messageFingerprint(b));
+  assert.notEqual(messageFingerprint(a), messageFingerprint(c));
 });
 
 test('mirrored event across two groups sharing a bot is scanned once', async () => {
@@ -706,6 +709,27 @@ test('report write failure aborts without advancing cursor or clearing inbox', a
   assert.match(res.error ?? '', /disk full/);
   assert.equal(readFileSync(join(dir, 'inbox.jsonl'), 'utf8'), before);
   assert.equal(JSON.parse(readFileSync(join(bank, '.cache', 'group-learn', 'cds.json'), 'utf8')).lastRunAt, '2026-12-23T00:00:00.000Z');
+});
+
+test('a fork copy arriving in a later learn run is already seen', async () => {
+  const { bank, repo } = setup();
+  seedCursor(bank, 'cds', { lastRunAt: '2026-12-23T00:00:00.000Z', runs: 1 });
+  const ms = NOW - 5000;
+  const original = msg(repo, 'copy rule words', { ms, session: 'ses-orig', sourceEventId: 'u1', sourceId: 'claude:ses-orig:u1', at: new Date(ms).toISOString() });
+  await learnGroup({
+    name: 'cds', bank, nowMs: NOW, reader: () => [original],
+    ask: async () => ({ text: JSON.stringify({ id: '1', result: 'skip', reason: '' }), cost: 0 }),
+  });
+  let scanInput = '';
+  const copy = msg(repo, 'copy rule words', { ms, session: 'ses-fork', sourceEventId: 'u9', sourceId: 'claude:ses-fork:u9', at: new Date(ms).toISOString() });
+  await learnGroup({
+    name: 'cds', bank, nowMs: NOW + 1000, reader: () => [copy],
+    ask: async req => {
+      scanInput = req.input;
+      return { text: '[]', cost: 0 };
+    },
+  });
+  assert.equal(scanInput, '');
 });
 
 test('messageFingerprint dedups already seen messages across runs', async () => {

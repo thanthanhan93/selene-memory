@@ -5,20 +5,13 @@ import { join } from 'node:path';
 import { writeAtomic } from '../infra/fs.ts';
 import { isRecord } from '../infra/util.ts';
 import { cacheRoot, initCacheDir } from './cache.ts';
+import { messageCopyKey } from './owner-messages.ts';
 
 const MAX_SEEN = 5000;
 
 const cursorPath = (name: string, bank: string) => join(cacheRoot(bank), 'group-learn', `${name}.json`);
 
-export const messageFingerprint = (r: any) => {
-  const idPart = typeof r.sourceEventId === 'string' && r.sourceEventId
-    ? r.sourceEventId
-    : (typeof r.sourceId === 'string' && r.sourceId ? r.sourceId : '');
-  const input = idPart
-    ? `${r.cli}\0${r.sid}\0${idPart}\0${r.ms}\0${r.msg}`
-    : `${r.cli}\0${r.sid}\0${r.ms}\0${r.msg}`;
-  return createHash('sha256').update(input).digest('hex').slice(0, 16);
-};
+export const messageFingerprint = (r: any) => createHash('sha256').update(messageCopyKey(r)).digest('hex').slice(0, 16);
 
 export function mergeSeen(existing: unknown[], added: unknown[]): string[] {
   const set = new Set<string>();

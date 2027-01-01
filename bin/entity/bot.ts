@@ -71,6 +71,12 @@ export const orcaClaudeProfilesDir = (home: string = homeDir()): string => {
   return profiles && existsSync(profiles) ? profiles : join(home, 'Library', 'Application Support', 'orca', 'claude-profiles');
 };
 
+export const orcaAgySessionsDir = (home: string = homeDir()): string => {
+  const data = orcaUserDataPath();
+  const sessions = data ? join(data, 'agy-sessions') : '';
+  return sessions && existsSync(sessions) ? sessions : join(home, 'Library', 'Application Support', 'orca', 'agy-sessions');
+};
+
 function validateRepos(repos: unknown): string[] {
   if (!Array.isArray(repos) || !repos.length) throw new Error(`${BOT_CONFIG_FILE}: repos must be a non-empty array of non-empty strings`);
   const out: string[] = [];
