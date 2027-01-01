@@ -268,9 +268,9 @@ function replaceFilesTogether(writes: { path: string; content: string }[]) {
 
 const normText = (s: unknown) => String(s ?? '').trim().toLowerCase().replace(/\s+/g, ' ');
 
-const normLine = (s: unknown) => normText(String(s).replace(/^-\s+/, ''));
+export const normDroppedLine = (s: unknown) => normText(String(s).replace(/^-\s+/, ''));
 export function findDroppedCase(cases: Array<Record<string, any>>, line: string) {
-  const n = normLine(line);
+  const n = normDroppedLine(line);
   if (!n) return null;
   for (const c of cases || []) {
     if (!c || c.status !== 'dropped') continue;

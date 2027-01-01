@@ -10,6 +10,7 @@ import { DATE_RE } from '../infra/time.ts';
 import { cacheRoot, initCacheDir } from './cache.ts';
 import { groupsRoot } from './group-memory.ts';
 import { readEvidence } from './owner-events.ts';
+import { ruleKey } from './rule-text.ts';
 
 export const LEARN_DIR_NAME = 'learn';
 export const PROPOSAL_STATUSES = ['waiting', 'accepted', 'rejected', 'failed'];
@@ -35,9 +36,9 @@ function normRuleText(text: string) {
 }
 
 function ruleDedupKey(op: string, text: string, before = '') {
-  if (op === 'edit') return `${op}\0${normRuleText(before)}\0${normRuleText(text)}`;
-  if (op === 'delete') return `${op}\0${normRuleText(text || before)}`;
-  return `${op}\0${normRuleText(text)}`;
+  if (op === 'edit') return `${op}\0${ruleKey(before)}\0${ruleKey(text)}`;
+  if (op === 'delete') return `${op}\0${ruleKey(text || before)}`;
+  return `${op}\0${ruleKey(text)}`;
 }
 
 function proposalTargets(proposal: Record<string, any>): string[] {
@@ -419,24 +420,22 @@ function mergeUniqueSources(existing: Array<Record<string, any>>, incoming: Arra
 }
 
 function normalizeTargetEntries(item: Record<string, any>) {
-  if (Array.isArray(item.targets) && item.targets.length > 0) {
-    return item.targets.map(t => ({
+  const withSection = (t: Record<string, any>, base: Record<string, any>) => {
+    const section = typeof t.section === 'string' ? t.section.trim() : '';
+    return {
       group: String(t.group ?? item.group),
       target: String(t.target ?? ''),
       before: String(t.before ?? ''),
       text: String(t.text ?? ''),
-      ownerWords: redact(String(t.ownerWords ?? item.ownerWords ?? '')),
-      agentReply: redact(String(t.agentReply ?? item.agentReply ?? '')),
-    }));
+      ...(section ? { section } : {}),
+      ownerWords: redact(String(base.ownerWords ?? item.ownerWords ?? '')),
+      agentReply: redact(String(base.agentReply ?? item.agentReply ?? '')),
+    };
+  };
+  if (Array.isArray(item.targets) && item.targets.length > 0) {
+    return item.targets.map(t => withSection(t, t));
   }
-  return [{
-    group: String(item.group),
-    target: String(item.target),
-    before: String(item.before ?? ''),
-    text: String(item.text ?? ''),
-    ownerWords: redact(String(item.ownerWords ?? '')),
-    agentReply: redact(String(item.agentReply ?? '')),
-  }];
+  return [withSection(item, {})];
 }
 
 function proposalScope(target: string, group?: string) {
@@ -449,12 +448,21 @@ function proposalScope(target: string, group?: string) {
 function itemDedupKey(item: Record<string, any>, primaryEntry: Record<string, any>) {
   const base = ruleDedupKey(item.op, primaryEntry.text, primaryEntry.before);
   const scope = proposalScope(primaryEntry.target, primaryEntry.group ?? item.group);
-  const scoped = `${base}\0scope:${scope}`;
+  const section = scope !== 'global' && typeof primaryEntry.section === 'string' && primaryEntry.section.trim()
+    ? `\0sec:${normRuleText(primaryEntry.section)}`
+    : '';
+  const scoped = `${base}\0scope:${scope}${section}`;
   if (typeof item.guidePointer === 'string' && item.guidePointer.trim()) {
     return `${scoped}\0ptr:${normRuleText(item.guidePointer)}`;
   }
   return scoped;
 }
+
+const sameTargetEntry = (a: Record<string, any>, b: Record<string, any>) => {
+  if (a.target !== b.target || a.before !== b.before || a.text !== b.text) return false;
+  if (a.target === 'me.md') return a.group === b.group;
+  return a.group === b.group && (a.section ?? '') === (b.section ?? '');
+};
 
 export function recordProposalsWithRefs(day: string, items: Array<Record<string, any>>, { bank = bankDir(), now = new Date().toISOString() }: { bank?: string; now?: string } = {}) {
   assertDay(day);
@@ -515,7 +523,7 @@ export function recordProposalsWithRefs(day: string, items: Array<Record<string,
       const targetEntries = normalizeTargetEntries(item);
       const hits = [];
       for (const t of targetEntries) {
-        hits.push(...secretHits(t.text), ...secretHits(t.before));
+        hits.push(...secretHits(t.text), ...secretHits(t.before), ...secretHits(t.section ?? ''));
       }
       if (hits.length > 0) {
         const names = [...new Set(hits.map(h => h.name))];
@@ -538,7 +546,7 @@ export function recordProposalsWithRefs(day: string, items: Array<Record<string,
         if (match && matchDay) {
           let recordChanged = false;
           for (const entry of targetEntries) {
-            const dup = match.targets.some((t: Record<string, any>) => t.group === entry.group && t.target === entry.target && t.before === entry.before && t.text === entry.text);
+            const dup = match.targets.some((t: Record<string, any>) => sameTargetEntry(t, entry));
             if (!dup) {
               match.targets.push(entry);
               recordChanged = true;
@@ -626,8 +634,8 @@ export function resolveDecisionHistory(proposals: Array<Record<string, any>>, { 
   const unknown = { ruleRevision: 'unknown', scope: 'unknown', effectiveAt: 'unknown', priorDecision: null };
   if (!Array.isArray(proposals) || !target) return unknown;
   const wantTarget = normTargetPath(target);
-  const wantText = normRuleText(text);
-  const wantBefore = normRuleText(before);
+  const wantText = ruleKey(text);
+  const wantBefore = ruleKey(before);
   const incidentMs = typeof incidentAt === 'string' && Number.isFinite(Date.parse(incidentAt))
     ? Date.parse(incidentAt)
     : null;
@@ -645,8 +653,8 @@ export function resolveDecisionHistory(proposals: Array<Record<string, any>>, { 
     const targets = Array.isArray(p.targets) ? p.targets : [];
     const hit = targets.find(t => {
       if (!t || normTargetPath(t.target) !== wantTarget) return false;
-      const tText = normRuleText(t.text);
-      const tBefore = normRuleText(t.before);
+      const tText = ruleKey(t.text);
+      const tBefore = ruleKey(t.before);
       if (wantText && tText === wantText) return true;
       if (wantBefore && (tText === wantBefore || tBefore === wantBefore)) return true;
       if (!wantText && !wantBefore) return true;

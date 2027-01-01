@@ -20,6 +20,7 @@ import {
   type SortCtx,
 } from './learn-model.ts';
 import { type GroupConfig } from '../../entity/group-memory.ts';
+import { ROOT } from '../../infra/roots.ts';
 import { loadFiles } from './learn-apply.ts';
 
 const scanModel = parseModelSpec(cfg('group_memory.learn_scan_model'), 'group_memory.learn_scan_model').model;
@@ -51,6 +52,7 @@ const makeProposal = (overrides = {}) => ({
   target: 'guide',
   before: '',
   text: 'Check the setting before asking.',
+  section: 'Rules',
   answers: ['yes', 'yes', 'yes', 'yes'],
   title: 'Kiểm tra cài đặt',
   situation: 'Agent hỏi khi chưa kiểm tra.',
@@ -413,7 +415,7 @@ test('follow-up budget probe includes Unresolved points per event line', async (
   const flags = [{ n: 1, words: 'check me.md before adding rule', lesson: 'check me.md' }];
   const system = prompts.sort.replaceAll('{group}', 'cds').replaceAll('{guide_max_chars}', String(cfg('group_memory.guide_max_chars')));
 
-  const meText = 'x'.repeat(200);
+  const meText = 'x'.repeat(4000);
   writeFileSync(join(bank, 'me.md'), meText);
   let capturedInput = '';
   let callNum = 0;
@@ -620,4 +622,144 @@ test('parseSortResponse validates optional repeat cause and preserves valid valu
   const invalid = parseSortResponse(makeRepeat({ cause: 'guess' }), ctx);
   assert.equal(invalid.ok, false);
   assert.ok(invalid.errors.some(e => e.includes('repeat cause must be violation|unknown|not_applicable')));
+});
+
+test('parseSortResponse normalizes an add proposal section and rejects a missing or invalid one', () => {
+  const ctx: SortCtx = {
+    eventIds: ['1'],
+    evidenceIds: new Set(['ev:0000000000000001']),
+    catalogIds: new Set(),
+    ruleIds: new Set(),
+    targetIds: new Set(['me', 'guide']),
+    group: 'cds',
+    otherGroups: [],
+    inboxEventIds: new Set(),
+    allowFollowup: false,
+  };
+  const response = (section: unknown) => JSON.stringify({
+    events: [{ id: '1', pointIds: ['p1'] }],
+    points: [makeProposal({ section })],
+    requests: [],
+  });
+
+  const ok = parseSortResponse(response('  ## Rules  '), ctx);
+  assert.equal(ok.ok, true);
+  if (ok.ok) assert.equal(ok.points[0].section, 'Rules');
+
+  const none = parseSortResponse(JSON.stringify({ events: [{ id: '1', pointIds: ['p1'] }], points: [makeProposal({ section: undefined })], requests: [] }), ctx);
+  assert.equal(none.ok, false);
+  if (!none.ok) assert.ok(none.errors.some(e => e.includes('add proposal requires a non-empty section')));
+
+  for (const bad of [42, '', '   ', '###  ']) {
+    assert.equal(parseSortResponse(response(bad), ctx).ok, false, String(bad));
+  }
+});
+
+test('parseSortResponse requires a section for edit and delete proposals too', () => {
+  const ctx: SortCtx = {
+    eventIds: ['1'],
+    evidenceIds: new Set(['ev:0000000000000001']),
+    catalogIds: new Set(),
+    ruleIds: new Set(),
+    targetIds: new Set(['me', 'guide']),
+    group: 'cds',
+    otherGroups: [],
+    inboxEventIds: new Set(),
+    allowFollowup: false,
+  };
+  const response = (point: Record<string, unknown>) => JSON.stringify({
+    events: [{ id: '1', pointIds: ['p1'] }],
+    points: [makeProposal(point)],
+    requests: [],
+  });
+
+  for (const op of ['edit', 'delete']) {
+    const fields = op === 'edit' ? { before: '- Old.', text: '- New.' } : { before: '- Old.', text: '' };
+    const missing = parseSortResponse(response({ op, ...fields, section: undefined }), ctx);
+    assert.equal(missing.ok, false, op);
+    if (!missing.ok) assert.ok(missing.errors.some(e => e.includes(`${op} proposal requires a non-empty section`)), op);
+    for (const bad of [42, '', '   ', '###  ']) {
+      assert.equal(parseSortResponse(response({ op, ...fields, section: bad }), ctx).ok, false, `${op} ${String(bad)}`);
+    }
+    const ok = parseSortResponse(response({ op, ...fields, section: '  ## Rules ' }), ctx);
+    assert.equal(ok.ok, true, op);
+    if (ok.ok) assert.equal(ok.points[0].section, 'Rules', op);
+  }
+});
+
+test('framework prompt files are catalogued on demand, absent from the base request, and follow-ups stay under the byte limit', async () => {
+  const { bank, repo } = setup();
+  const group: GroupConfig = { name: 'cds', repos: [repo], bots: [], autoApply: false };
+  const files = loadFiles('cds', bank);
+  const prompts = loadLearnPrompts(DEFAULT_PROMPTS_DIR);
+  const messages = [msg(1, repo, 'check bot protocol')];
+  const flags = [{ n: 1, words: 'check bot protocol', lesson: 'check bot protocol' }];
+  const botDoc = readFileSync(join(ROOT, 'prompts', 'bots', 'bot.md'), 'utf8');
+  const marker = botDoc.split('\n').map(l => l.trim()).sort((a, b) => b.length - a.length)[0];
+  assert.ok(marker && marker.length > 20);
+  const inputs: string[] = [];
+  let system = '';
+  let callNum = 0;
+  const res = await sortDirectives({
+    name: 'cds', bank, group, messages, flags, inboxItems: [], files, cases: [],
+    sortProse: prompts.sort, sortSpec: { cli: 'claude', model: 'm' },
+    ask: async req => {
+      callNum++;
+      system = req.system;
+      inputs.push(req.input);
+      assert.ok(measureRequestBytes('claude', req.system, req.input) <= requestByteLimit('claude'));
+      if (callNum === 1) {
+        return {
+          text: JSON.stringify({
+            events: [{ id: '1', pointIds: ['p1'] }],
+            points: [{ id: 'p1', kind: 'unclear', evidenceIds: [], reason: 'Cần xem bot.' }],
+            requests: [{ pointId: 'p1', evidenceId: 'cat:framework:prompts/bots/bot.md', question: 'Bot already has this rule?' }],
+          }),
+          cost: 0,
+        };
+      }
+      return {
+        text: JSON.stringify({
+          events: [{ id: '1', pointIds: ['p1'] }],
+          points: [{ id: 'p1', kind: 'repeat', signal: 'reminder', existingRuleId: null, evidenceIds: [], reason: 'Bot đã có quy tắc.' }],
+          requests: [],
+        }),
+        cost: 0,
+      };
+    },
+  });
+  assert.equal(callNum, 2);
+  assert.ok(inputs[0].includes('- cat:framework:prompts/bots/bot.md: prompts/bots/bot.md'));
+  assert.equal(inputs[0].includes(marker), false);
+  assert.ok(inputs[1].includes(marker));
+  assert.equal(res.points.length, 1);
+  assert.equal(res.points[0].kind, 'repeat');
+
+  const baseBytes = measureRequestBytes('claude', system, inputs[0]);
+  const prevMax = process.env.BANK_GROUP_LEARN_REQUEST_MAX_BYTES;
+  process.env.BANK_GROUP_LEARN_REQUEST_MAX_BYTES = String(baseBytes);
+  let boundedCalls = 0;
+  try {
+    const bounded = await sortDirectives({
+      name: 'cds', bank, group, messages, flags, inboxItems: [], files, cases: [],
+      sortProse: prompts.sort, sortSpec: { cli: 'claude', model: 'm' },
+      ask: async req => {
+        boundedCalls++;
+        assert.ok(measureRequestBytes('claude', req.system, req.input) <= baseBytes, 'request exceeded byte limit');
+        return {
+          text: JSON.stringify({
+            events: [{ id: '1', pointIds: ['p1'] }],
+            points: [{ id: 'p1', kind: 'unclear', evidenceIds: [], reason: 'Cần xem bot.' }],
+            requests: [{ pointId: 'p1', evidenceId: 'cat:framework:prompts/bots/bot.md', question: 'Bot already has this rule?' }],
+          }),
+          cost: 0,
+        };
+      },
+    });
+    assert.equal(boundedCalls, 1);
+    assert.ok(bounded.points[0].notChecked?.some(x => x.includes('cat:framework:prompts/bots/bot.md')));
+  } finally {
+    if (prevMax === undefined) delete process.env.BANK_GROUP_LEARN_REQUEST_MAX_BYTES;
+    else process.env.BANK_GROUP_LEARN_REQUEST_MAX_BYTES = prevMax;
+  }
 });

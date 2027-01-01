@@ -166,7 +166,7 @@ test('group inbox links the owner message when the session is known and learn co
           events: [{ id: '1', pointIds: ['p1'] }],
           points: [{
             id: 'p1', kind: 'proposal', evidenceIds: [], reason: 'Prefer small commits.', op: 'add',
-            target: 'guide', before: '', text: 'Prefer small focused commits.',
+            target: 'guide', before: '', text: 'Prefer small focused commits.', section: 'Rules',
             answers: ['yes', 'yes', 'yes', 'yes'], title: 'Small commits', situation: 'Situation', rule: 'Rule',
             recommendation: 'accept',
           }],

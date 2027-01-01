@@ -1,7 +1,8 @@
 // Rule text entity: the one owner of guide line matching, insertion and me.md section edits.
-const ME_LEARNED_HEADING = '## Newly learned';
-
 export const stripDash = (s: unknown) => String(s ?? '').trim().replace(/^-\s+/, '').trim();
+
+const tokenRe = /[\p{L}\p{N}]+/gu;
+export const ruleKey = (s: unknown) => stripDash(s).replace(/\s+/g, ' ').replace(/[.,;:!?]+$/, '').trim().toLowerCase();
 
 const sameLine = (a: unknown, b: unknown) => {
   const x = stripDash(a);
@@ -23,14 +24,16 @@ export const replaceLine = (oldLine: string, newLine: string) => {
   return `${lead}${dash}${newLine}`;
 };
 
-export const findLineIndex = (lines: string[], target: string) => {
+export const findLineIndex = (lines: string[], target: string, from = 0, to = lines.length) => {
   const want = stripDash(target);
   if (!want) return -1;
-  return lines.findIndex(l => stripDash(l) === want);
+  for (let i = Math.max(0, from); i < Math.min(to, lines.length); i++) {
+    if (stripDash(lines[i]) === want) return i;
+  }
+  return -1;
 };
 
 const normSimilar = (s: unknown) => stripDash(s).toLowerCase().replace(/\s+/g, ' ').trim();
-const tokenRe = /[\p{L}\p{N}]+/gu;
 const wordCharRe = /[\p{L}\p{N}]/u;
 const PREFIX_RATIO_MIN = 0.75;
 const TOKEN_JACCARD_MIN = 0.6;
@@ -38,6 +41,8 @@ const STOPWORDS = new Set('must be to the a an of and or in on at for with is ar
 const SUFFIX_RE = /(?<=.{3})(ing|ed|es|(?<!s)s)$/u;
 const FINAL_E_RE = /(?<=.{3})e$/u;
 const HEADING_RE = /^#{1,6}\s/;
+const HEADING_LINE_RE = /^(#{1,6})\s+(.*?)\s*$/;
+const LEGACY_LEARNED_HEADING = 'newly learned';
 
 const wordBoundaryPrefix = (shorter: string, longer: string) => {
   if (!shorter || shorter.length >= longer.length || !longer.startsWith(shorter)) return false;
@@ -84,67 +89,227 @@ export const sectionEnd = (lines: string[], headingIndex: number) => {
   return next < 0 ? lines.length : next;
 };
 
-function findLearnedSection(lines: string[]) {
-  const start = lines.findIndex(l => l.trim() === ME_LEARNED_HEADING);
-  if (start < 0) return null;
-  let end = lines.length;
-  for (let i = start + 1; i < lines.length; i++) {
-    if (/^##\s+/.test(lines[i])) {
-      end = i;
-      break;
-    }
+export const normalizeSection = (value: unknown): string =>
+  typeof value === 'string' ? value.trim().replace(/^#+\s*/, '').trim().replace(/\s+/g, ' ') : '';
+
+const normalizeHeading = (s: unknown) => normalizeSection(s).toLowerCase();
+
+const headingOf = (line: string): { level: number; text: string } | null => {
+  const m = HEADING_LINE_RE.exec(line.trim());
+  return m ? { level: m[1].length, text: normalizeHeading(m[2]) } : null;
+};
+
+function findSectionHeading(lines: string[], name: string): number {
+  const wanted = normalizeHeading(name);
+  if (!wanted) return -1;
+  let fallback = -1;
+  for (let i = 0; i < lines.length; i++) {
+    const h = headingOf(lines[i]);
+    if (!h || h.level < 2 || h.text !== wanted) continue;
+    if (h.level === 2) return i;
+    if (fallback < 0) fallback = i;
   }
-  return { start, end };
+  return fallback;
 }
 
-/**
- * Appends a rule line to `me.md` under `## Newly learned`, creating that section at the end if missing.
- * Uses `appendLine` formatting (`- <text>`).
- */
-export function appendMeLine(content: string, line: string) {
-  const entry = stripDash(line);
-  if (!entry) throw new Error('me.md: empty proposal text');
-  if (hasLine(content, entry)) return { content, changed: false, alreadyApplied: true };
+export const isHeadingNamed = (line: string, name: string) => {
+  const wanted = normalizeHeading(name);
+  const h = headingOf(line);
+  return Boolean(wanted) && h !== null && h.text === wanted;
+};
 
-  const lines = content === '' ? [] : content.replace(/\r\n/g, '\n').split('\n');
+export function sectionRange(lines: string[], section: string): { heading: number; start: number; end: number } | null {
+  const heading = findSectionHeading(lines, section);
+  if (heading < 0) return null;
+  return { heading, start: heading + 1, end: sectionEnd(lines, heading) };
+}
+
+function sectionBodyEnd(lines: string[], headingIndex: number): number {
+  const level = headingOf(lines[headingIndex])?.level ?? 2;
+  for (let i = headingIndex + 1; i < lines.length; i++) {
+    const h = headingOf(lines[i]);
+    if (h && h.level <= level) return i;
+  }
+  return lines.length;
+}
+
+function sectionOwnEnd(lines: string[], headingIndex: number): number {
+  for (let i = headingIndex + 1; i < lines.length; i++) {
+    if (headingOf(lines[i])) return i;
+  }
+  return lines.length;
+}
+
+function sectionInsertIndex(lines: string[], headingIndex: number): number {
+  const end = sectionOwnEnd(lines, headingIndex);
+  let at = end;
+  while (at > headingIndex + 1 && lines[at - 1].trim() === '') at -= 1;
+  return at;
+}
+
+function preambleInsertIndex(lines: string[]): number {
+  let at = lines.findIndex(l => {
+    const h = headingOf(l);
+    return h !== null && h.level >= 2;
+  });
+  if (at < 0) return lines.length;
+  while (at > 0 && lines[at - 1].trim() === '') at -= 1;
+  return at;
+}
+
+function splitDoc(content: string) {
+  const eol = content.includes('\r\n') ? '\r\n' : '\n';
+  const hasTrailing = content === '' ? true : content.endsWith('\n');
+  const lines = content === '' ? [] : content.split(/\r?\n/);
   if (lines.length > 0 && lines[lines.length - 1] === '') lines.pop();
-
-  const sec = findLearnedSection(lines);
-  if (!sec) {
-    const base = content.replace(/\r\n/g, '\n').replace(/\n+$/, '');
-    const section = `${ME_LEARNED_HEADING}\n${appendLine('', entry)}`;
-    const next = base ? `${base}\n\n${section}` : section;
-    return { content: next, changed: true, alreadyApplied: false };
-  }
-
-  let insertAt = sec.end;
-  while (insertAt > sec.start + 1 && lines[insertAt - 1].trim() === '') insertAt -= 1;
-  lines.splice(insertAt, 0, `- ${entry}`);
-  return { content: lines.join('\n') + '\n', changed: true, alreadyApplied: false };
+  return { lines, eol, hasTrailing };
 }
 
-/**
- * Removes a rule line from `me.md` and deletes `## Newly learned` if that section becomes empty.
- */
-export function removeMeLine(content: string, line: string) {
-  const normalized = content.replace(/\r\n/g, '\n');
-  const lines = normalized === '' ? [] : normalized.split('\n');
-  const hasTrailingNewline = normalized.endsWith('\n');
-  if (hasTrailingNewline && lines.length > 0 && lines[lines.length - 1] === '') lines.pop();
+const joinDoc = (lines: string[], eol: string, hasTrailing: boolean) => (lines.length === 0 ? '' : lines.join(eol) + (hasTrailing ? eol : ''));
 
-  const idx = findLineIndex(lines, line);
+const sectionTitle = (section: string) => normalizeSection(section);
+
+interface RuleAddResult {
+  content: string;
+  changed: boolean;
+  alreadyApplied: boolean;
+  createdHeading?: string;
+  createdSeparator?: boolean;
+  line?: string;
+  index?: number;
+  prevLine?: string | null;
+  nextLine?: string | null;
+}
+
+function insertRuleLine(lines: string[], at: number, entry: string) {
+  const prevLine = at > 0 ? lines[at - 1] : null;
+  const nextLine = at < lines.length ? lines[at] : null;
+  const line = `- ${entry}`;
+  lines.splice(at, 0, line);
+  return { line, index: at, prevLine, nextLine };
+}
+
+export function addRuleLine(content: string, line: string, section?: string): RuleAddResult {
+  const entry = stripDash(line);
+  if (!entry) throw new Error('rule: empty proposal text');
+  if (hasLine(content, line)) return { content, changed: false, alreadyApplied: true };
+
+  const wanted = normalizeHeading(section);
+  const { lines, eol, hasTrailing } = splitDoc(content);
+  if (wanted) {
+    const headingIndex = findSectionHeading(lines, section ?? '');
+    if (headingIndex >= 0) {
+      const at = sectionInsertIndex(lines, headingIndex);
+      const placed = insertRuleLine(lines, at, entry);
+      return { content: joinDoc(lines, eol, hasTrailing), changed: true, alreadyApplied: false, ...placed };
+    }
+    if (wanted === LEGACY_LEARNED_HEADING) throw new Error(`rule: section not found: ${sectionTitle(section ?? '')}`);
+    const createdSeparator = lines.length > 0 && lines[lines.length - 1].trim() !== '';
+    if (createdSeparator) lines.push('');
+    const title = sectionTitle(section ?? '');
+    lines.push(`## ${title}`);
+    const placed = insertRuleLine(lines, lines.length, entry);
+    return { content: joinDoc(lines, eol, hasTrailing), changed: true, alreadyApplied: false, createdHeading: title, createdSeparator, ...placed };
+  }
+
+  const at = preambleInsertIndex(lines);
+  const placed = insertRuleLine(lines, at, entry);
+  return { content: joinDoc(lines, eol, hasTrailing), changed: true, alreadyApplied: false, ...placed };
+}
+
+export function addGuidePointer(content: string, line: string): RuleAddResult {
+  const entry = stripDash(line);
+  if (!entry) throw new Error('guide pointer: empty proposal text');
+  if (hasLine(content, line)) return { content, changed: false, alreadyApplied: true };
+  const { lines, eol, hasTrailing } = splitDoc(content);
+  const indexHeading = findSectionHeading(lines, 'index');
+  if (indexHeading >= 0) {
+    const at = sectionInsertIndex(lines, indexHeading);
+    const placed = insertRuleLine(lines, at, entry);
+    return { content: joinDoc(lines, eol, hasTrailing), changed: true, alreadyApplied: false, ...placed };
+  }
+  const at = preambleInsertIndex(lines);
+  const placed = insertRuleLine(lines, at, entry);
+  return { content: joinDoc(lines, eol, hasTrailing), changed: true, alreadyApplied: false, ...placed };
+}
+
+function headingIndexAbove(lines: string[], index: number): number {
+  for (let i = index - 1; i >= 0; i--) {
+    if (isHeading(lines[i])) return i;
+  }
+  return -1;
+}
+
+function removeSectionIfEmpty(lines: string[], headingIndex: number, dropPrecedingBlank = true) {
+  if (headingIndex < 0 || headingIndex >= lines.length || !isHeading(lines[headingIndex])) return;
+  const end = sectionBodyEnd(lines, headingIndex);
+  if (!lines.slice(headingIndex + 1, end).every(l => l.trim() === '')) return;
+  let start = headingIndex;
+  if (dropPrecedingBlank && start > 0 && lines[start - 1].trim() === '') start -= 1;
+  lines.splice(start, end - start);
+}
+
+function anchorHits(lines: string[], index: number, recorded: { prevLine?: string | null; nextLine?: string | null }) {
+  const prev = recorded.prevLine;
+  const next = recorded.nextLine;
+  const prevHit = typeof prev === 'string' ? index > 0 && lines[index - 1] === prev : prev === null && index === 0;
+  const nextHit = typeof next === 'string' ? index < lines.length - 1 && lines[index + 1] === next : next === null && index === lines.length - 1;
+  return { prevHit, nextHit };
+}
+
+function anchorMatches(lines: string[], index: number, recorded: { prevLine?: string | null; nextLine?: string | null }) {
+  const { prevHit, nextHit } = anchorHits(lines, index, recorded);
+  return prevHit || nextHit;
+}
+
+function recordedLineIndex(lines: string[], line: string, recorded: { line?: string | null; index?: number; prevLine?: string | null; nextLine?: string | null }): number {
+  const exact = typeof recorded.line === 'string' && recorded.line !== '' ? recorded.line : null;
+  if (exact === null) return findLineIndex(lines, line);
+  const hasAnchors = recorded.prevLine !== undefined || recorded.nextLine !== undefined;
+  const recordedIndex = typeof recorded.index === 'number' && Number.isFinite(recorded.index) ? Math.trunc(recorded.index) : null;
+  if (recordedIndex !== null && lines[recordedIndex] === exact) {
+    if (!hasAnchors || anchorMatches(lines, recordedIndex, recorded)) return recordedIndex;
+  }
+  const exactIndices = lines.flatMap((l, i) => (l === exact ? [i] : []));
+  const both = exactIndices.filter(i => {
+    const { prevHit, nextHit } = anchorHits(lines, i, recorded);
+    return prevHit && nextHit;
+  });
+  if (both.length === 1) return both[0];
+  if (both.length > 1) return -1;
+  const either = exactIndices.filter(i => anchorMatches(lines, i, recorded));
+  return either.length === 1 ? either[0] : -1;
+}
+
+export function removeRuleLine(content: string, line: string, {
+  createdHeading = null,
+  createdSeparator,
+  line: recordedLine = null,
+  index: recordedIndex,
+  prevLine,
+  nextLine,
+}: {
+  createdHeading?: string | null;
+  createdSeparator?: boolean;
+  line?: string | null;
+  index?: number;
+  prevLine?: string | null;
+  nextLine?: string | null;
+} = {}) {
+  const { lines, eol, hasTrailing } = splitDoc(content);
+  const idx = recordedLineIndex(lines, line, { line: recordedLine, index: recordedIndex, prevLine, nextLine });
   if (idx < 0) return { content, changed: false, found: false };
+  const headingIndex = headingIndexAbove(lines, idx);
   lines.splice(idx, 1);
 
-  const sec = findLearnedSection(lines);
-  if (sec) {
-    const body = lines.slice(sec.start + 1, sec.end);
-    if (body.every(l => l.trim() === '')) {
-      let removeStart = sec.start;
-      if (removeStart > 0 && lines[removeStart - 1].trim() === '') removeStart -= 1;
-      lines.splice(removeStart, sec.end - removeStart);
-    }
+  const legacy = recordedLine === null && recordedIndex === undefined;
+  if (legacy && headingIndex >= 0 && headingOf(lines[headingIndex])?.text === LEGACY_LEARNED_HEADING) {
+    removeSectionIfEmpty(lines, headingIndex);
   }
-  const next = lines.length === 0 ? '' : lines.join('\n') + (hasTrailingNewline ? '\n' : '');
-  return { content: next, changed: true, found: true };
+  if (createdHeading) {
+    const created = findSectionHeading(lines, createdHeading);
+    if (created >= 0) removeSectionIfEmpty(lines, created, createdSeparator !== false);
+  }
+
+  return { content: joinDoc(lines, eol, hasTrailing), changed: true, found: true };
 }

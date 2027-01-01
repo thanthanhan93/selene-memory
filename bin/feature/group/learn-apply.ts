@@ -1,9 +1,9 @@
 // Group learn apply: resolves proposal points against guide and howto files and applies them.
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
-import { guidePath, howtoDir, findDroppedCase, mePath } from '../../entity/group-memory.ts';
+import { guidePath, howtoDir, findDroppedCase, normDroppedLine, mePath } from '../../entity/group-memory.ts';
 import { INCIDENT_CAUSES, compareEventToRejection } from '../../entity/learn-incidents.ts';
-import { appendLine, findLineIndex, hasLine, replaceLine, stripDash } from '../../entity/rule-text.ts';
+import { appendLine, findLineIndex, hasLine, normalizeSection, replaceLine, sectionRange, stripDash } from '../../entity/rule-text.ts';
 import { clipText, type LearnFile, type LearnMessage, type LearnInboxItem, type SortPoint } from './learn-model.ts';
 
 interface TargetInfo { target: string; isNew: boolean; targetPath: string; label: string; before: string }
@@ -11,7 +11,7 @@ interface ApplySource { eventId: string; sourceId: string | null; evidenceRef: s
 interface ApplyEvent { id: string; pointIds?: string[] }
 interface ApplyPriorDecision { day?: unknown; number?: unknown; decision?: { status?: unknown; at?: unknown; reason?: unknown }; [key: string]: unknown }
 interface PriorDecisionInfo { day?: unknown; number?: unknown; status: string; at: unknown; reason?: unknown; source?: string; [key: string]: unknown }
-interface ProposalTarget { group: string; target: string; before: string; after?: string; text: string; ownerWords: string; agentReply: string }
+interface ProposalTarget { group: string; target: string; before: string; after?: string; text: string; section?: string; ownerWords: string; agentReply: string }
 interface ChangeItem { id: string; file: string; before: string; after: string; words: string; reply: string; guidePointer?: string }
 interface MeProposal { line: string; words: string; reply: string }
 interface UnsureItem { text: string; words: string; reply: string }
@@ -127,6 +127,18 @@ function resolveSourcesForPoint(eventIds: unknown, byN: Map<number, LearnMessage
   return sources;
 }
 
+function findExactDroppedCase(cases: Array<Record<string, any>>, line: string) {
+  const want = normDroppedLine(line);
+  if (!want) return null;
+  for (const c of cases || []) {
+    if (!c || c.status !== 'dropped') continue;
+    for (const field of [c.lesson, c.text]) {
+      if (normDroppedLine(field) === want) return c;
+    }
+  }
+  return null;
+}
+
 function findPriorDecision(evidenceIds: unknown, priorDecisionsById: Map<string, ApplyPriorDecision>): PriorDecisionInfo | null {
   for (const rawId of Array.isArray(evidenceIds) ? evidenceIds : []) {
     if (typeof rawId !== 'string' || !DEC_ID_RE.test(rawId)) continue;
@@ -152,23 +164,27 @@ function enforceRecommendation(answers: unknown, notChecked: unknown, modelRec: 
   return 'reject';
 }
 
-function buildProposalTargets({ name, op, info, beforeLine, afterLine, guidePointer }: {
+function buildProposalTargets({ name, op, info, beforeLine, afterLine, section, guidePointer, guideBefore }: {
   name: string;
   op: unknown;
   info: TargetInfo;
   beforeLine: string;
   afterLine: string;
+  section: string;
   guidePointer: unknown;
+  guideBefore: string;
 }): ProposalTarget[] {
   const primary = {
     group: name,
     target: info.targetPath,
     before: beforeLine,
     text: afterLine,
+    ...(section ? { section } : {}),
     ownerWords: '',
     agentReply: '',
   };
   if (info.isNew && op === 'add' && typeof guidePointer === 'string' && guidePointer.trim()) {
+    const hasIndex = sectionRange(guideBefore.split(/\r?\n/), 'Index') !== null;
     return [
       primary,
       {
@@ -176,6 +192,7 @@ function buildProposalTargets({ name, op, info, beforeLine, afterLine, guidePoin
         target: `groups/${name}/guide.md`,
         before: '',
         text: guidePointer.trim(),
+        ...(hasIndex ? { section: 'Index' } : {}),
         ownerWords: '',
         agentReply: '',
       },
@@ -228,7 +245,7 @@ export function applyPoints({
   const processedIds = new Set<string>();
   const failedEventIds = new Set<string>();
   const handoffs: Array<{ id: string; toGroup: unknown; reason: unknown; words: string; reply: string }> = [];
-  const pendingProposals: Array<{ p: SortPoint; info: TargetInfo; sources: ApplySource[]; beforeLine: string; afterLine: string; priorDecision: PriorDecisionInfo | null; reconsideration: boolean }> = [];
+  const pendingProposals: Array<{ p: SortPoint; info: TargetInfo; sources: ApplySource[]; beforeLine: string; afterLine: string; section: string; priorDecision: PriorDecisionInfo | null; reconsideration: boolean }> = [];
 
   const failPoint = (p: SortPoint, reason: string, sources: ApplySource[]) => {
     console.error(`bank: group learn: ${reason}`);
@@ -311,14 +328,11 @@ export function applyPoints({
       let reconsideration = false;
       let beforeLine = '';
       let afterLine = '';
+      const section = normalizeSection(p.section);
 
-      if (p.op === 'add') {
-        const line = String(p.text ?? '').trim();
-        if (!line) {
-          failPoint(p, `empty add proposal for ${p.id}`, sources);
-          continue;
-        }
-        const droppedCase = findDroppedCase(cases, line);
+      if (p.op === 'add' || p.op === 'edit') {
+        const rawText = String(p.text ?? '').trim();
+        const droppedCase = p.op === 'add' ? findDroppedCase(cases, rawText) : findExactDroppedCase(cases, rawText);
         if (priorDecision?.status === 'rejected' || droppedCase) {
           const rejectionAt = priorDecision?.status === 'rejected'
             ? priorDecision.at
@@ -338,7 +352,15 @@ export function applyPoints({
             effectivePriorDecision = { status: 'rejected', at: rejectionAt, source: 'cases.jsonl' };
           }
         }
-        if (info.target !== 'me' && !info.isNew && hasLine(info.before, line)) {
+      }
+
+      if (p.op === 'add') {
+        const line = String(p.text ?? '').trim();
+        if (!line) {
+          failPoint(p, `empty add proposal for ${p.id}`, sources);
+          continue;
+        }
+        if (!info.isNew && hasLine(info.before, line)) {
           const cleanLine = stripDash(line);
           const dupKind = p.signal === 'correction' ? 'correction' : (p.signal === 'reminder' ? 'reminder' : 'ambiguous');
           plannedIncidents.push({
@@ -355,7 +377,7 @@ export function applyPoints({
           continue;
         }
         beforeLine = '';
-        afterLine = info.target === 'me' ? line : `- ${stripDash(line)}`;
+        afterLine = `- ${stripDash(line)}`;
       } else if (p.op === 'edit') {
         const oldRaw = String(p.before ?? '').trim();
         const newLine = stripDash(String(p.text ?? '')).trim();
@@ -390,12 +412,12 @@ export function applyPoints({
         continue;
       }
 
-      pendingProposals.push({ p, info, sources: effectiveSources, beforeLine, afterLine, priorDecision: effectivePriorDecision, reconsideration });
+      pendingProposals.push({ p, info, sources: effectiveSources, beforeLine, afterLine, section, priorDecision: effectivePriorDecision, reconsideration });
     }
   }
 
   for (const cand of pendingProposals) {
-    const { p, info, beforeLine, afterLine, priorDecision, reconsideration } = cand;
+    const { p, info, beforeLine, afterLine, section, priorDecision, reconsideration } = cand;
     const rawEventIds = p.eventIds ?? [];
     const survivingSources = cand.sources.filter(s => !failedEventIds.has(s.eventId));
     if (rawEventIds.length > 0 && survivingSources.length === 0) continue;
@@ -411,7 +433,9 @@ export function applyPoints({
       info,
       beforeLine,
       afterLine,
+      section,
       guidePointer: p.guidePointer,
+      guideBefore: files.get('guide')?.before ?? '',
     });
 
     const formattedSources = survivingSources.map(s => ({

@@ -44,6 +44,7 @@ const prop = (overrides = {}) => ({
   target: 'guide',
   before: '',
   text: 'Check setting before asking.',
+  section: 'Rules',
   answers: ['yes', 'yes', 'yes', 'yes'],
   title: 'Kiểm tra cài đặt',
   situation: 'Agent hỏi thừa.',
@@ -579,4 +580,237 @@ test('applyPoints resolves repeat incidents from existingRuleId, guards duplicat
   assert.equal(res.proposalItems[0].reconsideration, true);
   assert.equal(res.proposalItems[0].status, 'waiting');
   assert.deepEqual(res.proposalItems[0].sources.map(s => s.sourceId), ['claude:s:7']);
+});
+
+test('applyPoints reports a planned incident and creates no proposal for an identical existing me.md line', () => {
+  const { bank, repo } = setup();
+  const files = loadFiles('cds', bank);
+  const messages: LearnMessage[] = [
+    { n: 1, cli: 'claude', cwd: repo, msg: 'keep replies short', before: '', sourceId: 'claude:s:1', evidenceRef: 'ev:1', at: '2026-12-23T09:00:00.000Z' },
+  ];
+  const res = applyPoints({
+    points: [prop({ id: 'pMeDup', eventIds: ['1'], target: 'me', text: '- Keep replies short.', signal: 'correction' })],
+    events: [{ id: '1', pointIds: ['pMeDup'] }],
+    messages,
+    inboxItems: [],
+    files,
+    cases: [],
+    name: 'cds',
+    bank,
+  });
+  assert.equal(res.proposalItems.length, 0);
+  assert.equal(res.meProposals.length, 0);
+  assert.equal(res.processedIds.has('1'), true);
+  const inc = res.plannedIncidents.find(i => i.target === 'me.md');
+  assert.ok(inc);
+  assert.equal(inc.text, 'Keep replies short.');
+  assert.equal(inc.kind, 'correction');
+  assert.equal(inc.cause, 'unknown');
+});
+
+test('applyPoints gates rejected or dropped edits by event time and marks reconsideration with priorDecision', () => {
+  const { bank, repo } = setup();
+  const files = loadFiles('cds', bank);
+  const droppedAt = '2026-12-22T10:00:00.000Z';
+  const cases = [{ at: droppedAt, droppedAt, text: '- New queue rule.', lesson: 'New queue rule.', count: 1, status: 'dropped' }];
+  const messages: LearnMessage[] = [
+    { n: 1, cli: 'claude', cwd: repo, msg: 'edit before drop', before: '', sourceId: 'claude:s:1', evidenceRef: 'ev:1', at: '2026-12-21T09:00:00.000Z' },
+    { n: 2, cli: 'claude', cwd: repo, msg: 'edit at drop', before: '', sourceId: 'claude:s:2', evidenceRef: 'ev:2', at: droppedAt },
+    { n: 3, cli: 'claude', cwd: repo, msg: 'edit after drop', before: '', sourceId: 'claude:s:3', evidenceRef: 'ev:3', at: '2026-12-23T09:00:00.000Z' },
+    { n: 4, cli: 'claude', cwd: repo, msg: 'edit before decision', before: '', sourceId: 'claude:s:4', evidenceRef: 'ev:4', at: '2026-12-21T10:00:00.000Z' },
+    { n: 5, cli: 'claude', cwd: repo, msg: 'edit after decision', before: '', sourceId: 'claude:s:5', evidenceRef: 'ev:5', at: '2026-12-23T10:00:00.000Z' },
+  ];
+  const priorDecisions = [
+    { day: '2026-12-22', number: 7, op: 'edit', decision: { status: 'rejected', at: droppedAt, reason: 'not now' } },
+  ];
+  const res = applyPoints({
+    points: [
+      prop({ id: 'eBefore', eventIds: ['1'], op: 'edit', before: '- Run the smoke test before opening a PR.', text: '- New queue rule.' }),
+      prop({ id: 'eEqual', eventIds: ['2'], op: 'edit', before: '- Run the smoke test before opening a PR.', text: '- New queue rule.' }),
+      prop({ id: 'eAfter', eventIds: ['3'], op: 'edit', before: '- Run the smoke test before opening a PR.', text: '- New queue rule.' }),
+      prop({ id: 'dBefore', eventIds: ['4'], evidenceIds: ['dec:2026-12-22#7'], op: 'edit', before: '- Run the smoke test before opening a PR.', text: '- Another queue rule.' }),
+      prop({ id: 'dAfter', eventIds: ['5'], evidenceIds: ['dec:2026-12-22#7'], op: 'edit', before: '- Run the smoke test before opening a PR.', text: '- Another queue rule.' }),
+    ],
+    events: [
+      { id: '1', pointIds: ['eBefore'] },
+      { id: '2', pointIds: ['eEqual'] },
+      { id: '3', pointIds: ['eAfter'] },
+      { id: '4', pointIds: ['dBefore'] },
+      { id: '5', pointIds: ['dAfter'] },
+    ],
+    messages,
+    inboxItems: [],
+    files,
+    cases,
+    name: 'cds',
+    bank,
+    priorDecisions,
+  });
+  assert.equal(res.unsure.filter(u => u.text === 'skipped dropped line: event time is not after rejection').length, 3);
+  assert.equal(res.proposalItems.length, 2);
+  const dropped = res.proposalItems.find(p => p.targets[0].text === '- New queue rule.');
+  assert.ok(dropped);
+  assert.equal(dropped.reconsideration, true);
+  assert.deepEqual(dropped.priorDecision, { status: 'rejected', at: droppedAt, source: 'cases.jsonl' });
+  const decided = res.proposalItems.find(p => p.targets[0].text === '- Another queue rule.');
+  assert.ok(decided);
+  assert.equal(decided.reconsideration, true);
+  assert.deepEqual(decided.priorDecision, { day: '2026-12-22', number: 7, status: 'rejected', at: droppedAt, reason: 'not now' });
+});
+
+test('applyPoints passes a normalized proposal section to the primary add target only', () => {
+  const { bank, repo } = setup();
+  const files = loadFiles('cds', bank);
+  const messages: LearnMessage[] = [
+    { n: 1, cli: 'claude', cwd: repo, msg: 'guide section', before: '', sourceId: 'claude:s:1', evidenceRef: 'ev:1' },
+    { n: 2, cli: 'claude', cwd: repo, msg: 'page section', before: '', sourceId: 'claude:s:2', evidenceRef: 'ev:2' },
+  ];
+  const res = applyPoints({
+    points: [
+      prop({ id: 'pSec', eventIds: ['1'], target: 'guide', text: 'Check setting.', section: '  ## Rules ' }),
+      prop({
+        id: 'pPtr',
+        eventIds: ['2'],
+        target: 'howto:new-page.md',
+        text: 'Page rule.',
+        section: 'Deploy',
+        guidePointer: '- When deploying, read ~/bank/groups/cds/howto/new-page.md first.',
+      }),
+    ],
+    events: [{ id: '1', pointIds: ['pSec'] }, { id: '2', pointIds: ['pPtr'] }],
+    messages,
+    inboxItems: [],
+    files,
+    cases: [],
+    name: 'cds',
+    bank,
+  });
+  assert.equal(res.proposalItems.length, 2);
+  const sec = res.proposalItems.find(p => p.targets[0].text === '- Check setting.');
+  assert.ok(sec);
+  assert.equal(sec.targets[0].section, 'Rules');
+  const ptr = res.proposalItems.find(p => p.targets[0].text === '- Page rule.');
+  assert.ok(ptr);
+  assert.equal(ptr.targets.length, 2);
+  assert.equal(ptr.targets[0].section, 'Deploy');
+  assert.equal(ptr.targets[1].target, 'groups/cds/guide.md');
+  assert.equal(ptr.targets[1].section, undefined);
+});
+
+test('applyPoints gates an edit only when its new text matches a rejected rule exactly and never when only before matches', () => {
+  const { bank, repo, dir } = setup();
+  writeFileSync(join(dir, 'guide.md'), '# Guide\n\n- Run the smoke test before opening a PR.\n- Check the queue.\n');
+  const files = loadFiles('cds', bank);
+  const droppedAt = '2026-12-22T10:00:00.000Z';
+  const cases = [
+    { at: droppedAt, droppedAt, text: '- Run the smoke test before opening a PR.', lesson: 'Run the smoke test before opening a PR.', count: 1, status: 'dropped' },
+    { at: droppedAt, droppedAt, text: '- Check the queue before a deploy.', lesson: 'Check the queue before a deploy.', count: 1, status: 'dropped' },
+  ];
+  const messages: LearnMessage[] = [
+    { n: 1, cli: 'claude', cwd: repo, msg: 'unrelated before drop', before: '', sourceId: 'claude:s:1', evidenceRef: 'ev:1', at: '2026-12-21T09:00:00.000Z' },
+    { n: 2, cli: 'claude', cwd: repo, msg: 'exact before drop', before: '', sourceId: 'claude:s:2', evidenceRef: 'ev:2', at: '2026-12-21T09:00:00.000Z' },
+    { n: 3, cli: 'claude', cwd: repo, msg: 'exact after drop', before: '', sourceId: 'claude:s:3', evidenceRef: 'ev:3', at: '2026-12-23T09:00:00.000Z' },
+  ];
+  const res = applyPoints({
+    points: [
+      prop({
+        id: 'pUnrelated',
+        eventIds: ['1'],
+        op: 'edit',
+        before: '- Run the smoke test before opening a PR.',
+        text: '- Run the smoke test before opening a PR, and check the queue.',
+      }),
+      prop({ id: 'pExactBefore', eventIds: ['2'], op: 'edit', before: '- Check the queue.', text: '- Check the queue before a deploy.' }),
+      prop({ id: 'pExactAfter', eventIds: ['3'], op: 'edit', before: '- Check the queue.', text: '- Check the queue before a deploy.' }),
+    ],
+    events: [{ id: '1', pointIds: ['pUnrelated'] }, { id: '2', pointIds: ['pExactBefore'] }, { id: '3', pointIds: ['pExactAfter'] }],
+    messages,
+    inboxItems: [],
+    files,
+    cases,
+    name: 'cds',
+    bank,
+  });
+  const unrelated = res.proposalItems.find(p => p.targets[0].text === '- Run the smoke test before opening a PR, and check the queue.');
+  assert.ok(unrelated);
+  assert.equal(unrelated.reconsideration, undefined);
+  assert.equal(res.unsure.filter(u => u.text === 'skipped dropped line: event time is not after rejection').length, 1);
+  const gated = res.proposalItems.filter(p => p.targets[0].text === '- Check the queue before a deploy.');
+  assert.equal(gated.length, 1);
+  assert.equal(gated[0].reconsideration, true);
+  assert.deepEqual(gated[0].priorDecision, { status: 'rejected', at: droppedAt, source: 'cases.jsonl' });
+  assert.equal(gated[0].sources.length, 1);
+  assert.equal(gated[0].sources[0].evidenceRef, 'ev:3');
+});
+
+test('applyPoints keeps the normalized section on edit and delete proposal targets', () => {
+  const { bank, repo } = setup();
+  const files = loadFiles('cds', bank);
+  const messages: LearnMessage[] = [
+    { n: 1, cli: 'claude', cwd: repo, msg: 'edit section', before: '', sourceId: 'claude:s:1', evidenceRef: 'ev:1' },
+    { n: 2, cli: 'claude', cwd: repo, msg: 'delete section', before: '', sourceId: 'claude:s:2', evidenceRef: 'ev:2' },
+  ];
+  const res = applyPoints({
+    points: [
+      prop({ id: 'pEdit', eventIds: ['1'], op: 'edit', target: 'guide', before: '- Run the smoke test before opening a PR.', text: 'Run the smoke test first.', section: '  ## Checks ' }),
+      prop({ id: 'pDelete', eventIds: ['2'], op: 'delete', target: 'guide', before: '- Run the smoke test before opening a PR.', text: '', section: 'Checks' }),
+    ],
+    events: [{ id: '1', pointIds: ['pEdit'] }, { id: '2', pointIds: ['pDelete'] }],
+    messages,
+    inboxItems: [],
+    files,
+    cases: [],
+    name: 'cds',
+    bank,
+  });
+  assert.equal(res.proposalItems.length, 2);
+  const edit = res.proposalItems.find(p => p.op === 'edit');
+  assert.ok(edit);
+  assert.equal(edit.targets[0].section, 'Checks');
+  assert.equal(edit.targets[0].before, '- Run the smoke test before opening a PR.');
+  assert.equal(edit.targets[0].text, '- Run the smoke test first.');
+  const del = res.proposalItems.find(p => p.op === 'delete');
+  assert.ok(del);
+  assert.equal(del.targets[0].section, 'Checks');
+  assert.equal(del.targets[0].before, '- Run the smoke test before opening a PR.');
+});
+
+test('applyPoints sets guide pointer section to Index only when guide.md has an Index section', () => {
+  const { bank, repo, dir } = setup();
+  const messages: LearnMessage[] = [
+    { n: 1, cli: 'claude', cwd: repo, msg: 'page without index', before: '', sourceId: 'claude:s:1', evidenceRef: 'ev:1' },
+  ];
+  const point = prop({
+    id: 'pPtr',
+    eventIds: ['1'],
+    target: 'howto:new-page.md',
+    text: 'Page rule.',
+    section: 'Deploy',
+    guidePointer: '- When deploying, read ~/bank/groups/cds/howto/new-page.md first.',
+  });
+
+  const withoutIndex = applyPoints({
+    points: [point],
+    events: [{ id: '1', pointIds: ['pPtr'] }],
+    messages,
+    inboxItems: [],
+    files: loadFiles('cds', bank),
+    cases: [],
+    name: 'cds',
+    bank,
+  });
+  assert.equal(withoutIndex.proposalItems[0].targets[1].section, undefined);
+
+  writeFileSync(join(dir, 'guide.md'), '# Guide\n\n## Index\n- Existing pointer.\n\n## Rules\n- Rule one.\n');
+  const withIndex = applyPoints({
+    points: [point],
+    events: [{ id: '1', pointIds: ['pPtr'] }],
+    messages,
+    inboxItems: [],
+    files: loadFiles('cds', bank),
+    cases: [],
+    name: 'cds',
+    bank,
+  });
+  assert.equal(withIndex.proposalItems[0].targets[1].section, 'Index');
 });
