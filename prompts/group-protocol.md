@@ -18,7 +18,7 @@ How the owner wants work done: `me.md` for every repo, `groups/<group>/guide.md`
 When the owner states a lasting preference or corrects how future work should be done, including on an item, run `bank group inbox "<brief preference>"` once; add `--group <name>` when needed.
 Describe the preference without quoting private messages or inventing a wider scope.
 For a one-job instruction, follow it only for that job.
-For a learning proposal, direct the owner to Học to decide.
+When the owner tells you in chat to accept, reject or take back a learning proposal: read `~/.config/luna-bank/framework/prompts/learn/decide.md` and apply it. If the proposal or decision is unclear, ask and change nothing.
 - When the owner rejects a guide line: run `bank group drop "<line>"`.
 - When the owner changes a guide line: edit `guide.md`, do not run `drop`.
 - Before editing `me.md`: get the owner's approval.

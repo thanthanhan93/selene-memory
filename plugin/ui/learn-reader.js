@@ -72,7 +72,8 @@
           ? `<button class="ref num" data-learn-missing-file="${esc(t.target)}" title="File mới, chưa được tạo">${esc(t.target)}</button>`
           : `<button class="ref num" data-f="${esc(t.target)}">${esc(t.target)}</button>`)
       : '';
-    return `<div class="tgt">${label}${diffLinesHtml(diffs)}</div>`;
+    const section = typeof t.section === 'string' && t.section ? `<div class="sec">Mục: ${esc(t.section)}</div>` : '';
+    return `<div class="tgt">${label}${section}${diffLinesHtml(diffs)}</div>`;
   }
 
   /** @param {import('../protocol.ts').LearnLine} p */

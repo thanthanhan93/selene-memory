@@ -1,6 +1,4 @@
 // Rule text entity: the one owner of guide line matching, insertion and me.md section edits.
-const ME_LEARNED_HEADING = '## Newly learned';
-
 export const stripDash = (s: unknown) => String(s ?? '').trim().replace(/^-\s+/, '').trim();
 
 const sameLine = (a: unknown, b: unknown) => {
@@ -38,6 +36,8 @@ const STOPWORDS = new Set('must be to the a an of and or in on at for with is ar
 const SUFFIX_RE = /(?<=.{3})(ing|ed|es|(?<!s)s)$/u;
 const FINAL_E_RE = /(?<=.{3})e$/u;
 const HEADING_RE = /^#{1,6}\s/;
+const HEADING_LINE_RE = /^(#{1,6})\s+(.*?)\s*$/;
+const LEGACY_LEARNED_HEADING = 'newly learned';
 
 const wordBoundaryPrefix = (shorter: string, longer: string) => {
   if (!shorter || shorter.length >= longer.length || !longer.startsWith(shorter)) return false;
@@ -84,49 +84,118 @@ export const sectionEnd = (lines: string[], headingIndex: number) => {
   return next < 0 ? lines.length : next;
 };
 
-function findLearnedSection(lines: string[]) {
-  const start = lines.findIndex(l => l.trim() === ME_LEARNED_HEADING);
-  if (start < 0) return null;
-  let end = lines.length;
-  for (let i = start + 1; i < lines.length; i++) {
-    if (/^##\s+/.test(lines[i])) {
-      end = i;
-      break;
-    }
+const normalizeHeading = (s: unknown) => String(s ?? '').replace(/^#+\s*/, '').trim().replace(/\s+/g, ' ').toLowerCase();
+
+const headingOf = (line: string): { level: number; text: string } | null => {
+  const m = HEADING_LINE_RE.exec(line.trim());
+  return m ? { level: m[1].length, text: normalizeHeading(m[2]) } : null;
+};
+
+function findSectionHeading(lines: string[], name: string): number {
+  const wanted = normalizeHeading(name);
+  if (!wanted) return -1;
+  let fallback = -1;
+  for (let i = 0; i < lines.length; i++) {
+    const h = headingOf(lines[i]);
+    if (!h || h.level < 2 || h.text !== wanted) continue;
+    if (h.level === 2) return i;
+    if (fallback < 0) fallback = i;
   }
-  return { start, end };
+  return fallback;
 }
 
-/**
- * Appends a rule line to `me.md` under `## Newly learned`, creating that section at the end if missing.
- * Uses `appendLine` formatting (`- <text>`).
- */
-export function appendMeLine(content: string, line: string) {
-  const entry = stripDash(line);
-  if (!entry) throw new Error('me.md: empty proposal text');
-  if (hasLine(content, entry)) return { content, changed: false, alreadyApplied: true };
+function sectionBodyEnd(lines: string[], headingIndex: number): number {
+  const level = headingOf(lines[headingIndex])?.level ?? 2;
+  for (let i = headingIndex + 1; i < lines.length; i++) {
+    const h = headingOf(lines[i]);
+    if (h && h.level <= level) return i;
+  }
+  return lines.length;
+}
 
-  const lines = content === '' ? [] : content.replace(/\r\n/g, '\n').split('\n');
+function sectionInsertIndex(lines: string[], headingIndex: number): number {
+  const end = sectionBodyEnd(lines, headingIndex);
+  let at = end;
+  while (at > headingIndex + 1 && lines[at - 1].trim() === '') at -= 1;
+  return at;
+}
+
+function preambleInsertIndex(lines: string[]): { at: number; appending: boolean } {
+  let at = lines.findIndex(l => {
+    const h = headingOf(l);
+    return h !== null && h.level >= 2;
+  });
+  if (at < 0) return { at: lines.length, appending: true };
+  while (at > 0 && lines[at - 1].trim() === '') at -= 1;
+  return { at, appending: false };
+}
+
+function splitDoc(content: string) {
+  const eol = content.includes('\r\n') ? '\r\n' : '\n';
+  const hasTrailing = content === '' ? true : content.endsWith('\n');
+  const lines = content === '' ? [] : content.split(/\r?\n/);
   if (lines.length > 0 && lines[lines.length - 1] === '') lines.pop();
+  return { lines, eol, hasTrailing };
+}
 
-  const sec = findLearnedSection(lines);
-  if (!sec) {
-    const base = content.replace(/\r\n/g, '\n').replace(/\n+$/, '');
-    const section = `${ME_LEARNED_HEADING}\n${appendLine('', entry)}`;
-    const next = base ? `${base}\n\n${section}` : section;
-    return { content: next, changed: true, alreadyApplied: false };
+const joinDoc = (lines: string[], eol: string, hasTrailing: boolean) => (lines.length === 0 ? '' : lines.join(eol) + (hasTrailing ? eol : ''));
+
+const sectionTitle = (section: string) => section.replace(/^#+\s*/, '').trim().replace(/\s+/g, ' ');
+
+interface RuleAddResult { content: string; changed: boolean; alreadyApplied: boolean; createdHeading?: string }
+
+/**
+ * Adds a rule line into the named section when the target file has one, creating that section at the end
+ * when absent, or into the top-level area before the first H2+ section when no section is named.
+ */
+export function addRuleLine(content: string, line: string, section?: string): RuleAddResult {
+  const entry = stripDash(line);
+  if (!entry) throw new Error('rule: empty proposal text');
+  if (hasLine(content, line)) return { content, changed: false, alreadyApplied: true };
+
+  const wanted = normalizeHeading(section);
+  const { lines, eol, hasTrailing } = splitDoc(content);
+  if (wanted && wanted !== LEGACY_LEARNED_HEADING) {
+    const headingIndex = findSectionHeading(lines, section ?? '');
+    if (headingIndex >= 0) {
+      const at = sectionInsertIndex(lines, headingIndex);
+      lines.splice(at, 0, `- ${entry}`);
+      return { content: joinDoc(lines, eol, hasTrailing || at === lines.length), changed: true, alreadyApplied: false };
+    }
+    while (lines.length > 0 && lines[lines.length - 1].trim() === '') lines.pop();
+    if (lines.length > 0) lines.push('');
+    const title = sectionTitle(section ?? '');
+    lines.push(`## ${title}`, `- ${entry}`);
+    return { content: joinDoc(lines, eol, true), changed: true, alreadyApplied: false, createdHeading: title };
   }
 
-  let insertAt = sec.end;
-  while (insertAt > sec.start + 1 && lines[insertAt - 1].trim() === '') insertAt -= 1;
-  lines.splice(insertAt, 0, `- ${entry}`);
-  return { content: lines.join('\n') + '\n', changed: true, alreadyApplied: false };
+  const { at, appending } = preambleInsertIndex(lines);
+  lines.splice(at, 0, `- ${entry}`);
+  return { content: joinDoc(lines, eol, hasTrailing || appending), changed: true, alreadyApplied: false };
+}
+
+/** Adds a topic-page pointer into the guide index section or preamble. */
+export function addGuidePointer(content: string, line: string): RuleAddResult {
+  const entry = stripDash(line);
+  if (!entry) throw new Error('guide pointer: empty proposal text');
+  if (hasLine(content, line)) return { content, changed: false, alreadyApplied: true };
+  const { lines, eol, hasTrailing } = splitDoc(content);
+  const indexHeading = findSectionHeading(lines, 'index');
+  if (indexHeading >= 0) {
+    const at = sectionInsertIndex(lines, indexHeading);
+    lines.splice(at, 0, `- ${entry}`);
+    return { content: joinDoc(lines, eol, hasTrailing || at === lines.length), changed: true, alreadyApplied: false };
+  }
+  const { at, appending } = preambleInsertIndex(lines);
+  lines.splice(at, 0, `- ${entry}`);
+  return { content: joinDoc(lines, eol, hasTrailing || appending), changed: true, alreadyApplied: false };
 }
 
 /**
- * Removes a rule line from `me.md` and deletes `## Newly learned` if that section becomes empty.
+ * Removes one rule line. An empty `## Newly learned` section is removed for older proposals, and an empty
+ * heading recorded as created by this write is removed; a pre-existing named heading stays.
  */
-export function removeMeLine(content: string, line: string) {
+export function removeRuleLine(content: string, line: string, { createdHeading = null }: { createdHeading?: string | null } = {}) {
   const normalized = content.replace(/\r\n/g, '\n');
   const lines = normalized === '' ? [] : normalized.split('\n');
   const hasTrailingNewline = normalized.endsWith('\n');
@@ -136,15 +205,19 @@ export function removeMeLine(content: string, line: string) {
   if (idx < 0) return { content, changed: false, found: false };
   lines.splice(idx, 1);
 
-  const sec = findLearnedSection(lines);
-  if (sec) {
-    const body = lines.slice(sec.start + 1, sec.end);
-    if (body.every(l => l.trim() === '')) {
-      let removeStart = sec.start;
-      if (removeStart > 0 && lines[removeStart - 1].trim() === '') removeStart -= 1;
-      lines.splice(removeStart, sec.end - removeStart);
-    }
-  }
+  const removeHeadingIfEmpty = (name: string) => {
+    const h = findSectionHeading(lines, name);
+    if (h < 0) return;
+    const end = sectionBodyEnd(lines, h);
+    const body = lines.slice(h + 1, end);
+    if (!body.every(l => l.trim() === '')) return;
+    let start = h;
+    if (start > 0 && lines[start - 1].trim() === '') start -= 1;
+    lines.splice(start, end - start);
+  };
+  if (createdHeading) removeHeadingIfEmpty(createdHeading);
+  removeHeadingIfEmpty('Newly learned');
+
   const next = lines.length === 0 ? '' : lines.join('\n') + (hasTrailingNewline ? '\n' : '');
   return { content: next, changed: true, found: true };
 }

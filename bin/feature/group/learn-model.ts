@@ -1,6 +1,6 @@
 // Group learn model: owns prompt rendering, request size limits and model invocation for learn runs.
 import { createHash } from 'node:crypto';
-import { existsSync, lstatSync, mkdtempSync, readFileSync, realpathSync, rmSync } from 'node:fs';
+import { existsSync, lstatSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import { basename, join, resolve } from 'node:path';
 import { tmpdir } from 'node:os';
@@ -94,6 +94,7 @@ export interface SortPoint {
   target?: string;
   before?: string;
   text?: string;
+  section?: string;
   guidePointer?: string;
   answers?: unknown[];
   title?: string;
@@ -485,6 +486,11 @@ export async function scanMessages({ messages, group, ask, scanProse, scanSpec =
   return { flags, unprocessed, cost, tokens, hasCost };
 }
 
+const normalizeSection = (value: unknown): string => {
+  if (typeof value !== 'string') return '';
+  return value.trim().replace(/^#+\s*/, '').trim().replace(/\s+/g, ' ');
+};
+
 function validateProposalPoint(p: SortPoint, { targetIds, group, errors }: { targetIds: Set<string>; group: string; errors: string[] }) {
   if (typeof p.op !== 'string' || !PROPOSAL_OPS.has(p.op)) errors.push(`point ${p.id}: invalid op ${String(p.op)}`);
   if (typeof p.target !== 'string' || !p.target) {
@@ -508,6 +514,11 @@ function validateProposalPoint(p: SortPoint, { targetIds, group, errors }: { tar
   if (typeof p.text !== 'string') errors.push(`point ${p.id}: text must be a string`);
   else if (p.op === 'delete' && p.text !== '') errors.push(`point ${p.id}: delete proposal must have empty text`);
   else if ((p.op === 'add' || p.op === 'edit') && !p.text.trim()) errors.push(`point ${p.id}: ${p.op} proposal must have non-empty text`);
+
+  if (p.section !== undefined && p.section !== null) {
+    if (typeof p.section !== 'string') errors.push(`point ${p.id}: section must be a string`);
+    else if (!normalizeSection(p.section)) errors.push(`point ${p.id}: section must be a non-empty string`);
+  }
 
   if (!Array.isArray(p.answers) || p.answers.length !== 4 || !p.answers.every(a => ANSWER_VALUES.has(a))) {
     errors.push(`point ${p.id}: answers must be a 4-element array of yes|no|unknown`);
@@ -618,6 +629,10 @@ export function parseSortResponse(text: unknown, ctx: SortCtx): SortParseResult 
       }
     } else if (p.kind === 'proposal') {
       validateProposalPoint(p as SortPoint, { targetIds: ctx.targetIds, group: ctx.group, errors });
+      if (typeof p.section === 'string') {
+        const section = normalizeSection(p.section);
+        if (section) p.section = section;
+      }
     }
     pointsById.set(p.id, p as SortPoint);
   }
@@ -728,6 +743,40 @@ function buildRuleIds(files: Map<string, LearnFile>, meText: string): { ruleIds:
   return { ruleIds, rulesList };
 }
 
+const FRAMEWORK_PROMPT_DIRS = ['prompts/protocol', 'prompts/bots', 'prompts/agents', 'docs/policies'];
+const FRAMEWORK_PROMPT_FILES = ['prompts/group-protocol.md', 'prompts/global/CLAUDE.md'];
+
+function collectFrameworkDir(dir: string, rel: string, out: Array<{ rel: string; text: string }>) {
+  let entries;
+  try { entries = readdirSync(dir, { withFileTypes: true }); }
+  catch (e) {
+    if (!absentCode((e as NodeJS.ErrnoException)?.code)) console.error(`bank: group learn: ${dir}: ${(e as Error).message}`);
+    return;
+  }
+  for (const entry of entries.sort((a, b) => a.name.localeCompare(b.name))) {
+    const childRel = `${rel}/${entry.name}`;
+    const childPath = join(dir, entry.name);
+    if (entry.isDirectory()) { collectFrameworkDir(childPath, childRel, out); continue; }
+    if (!entry.isFile() || !entry.name.endsWith('.md')) continue;
+    try { out.push({ rel: childRel, text: readFileSync(childPath, 'utf8') }); }
+    catch (e) {
+      if (!absentCode((e as NodeJS.ErrnoException)?.code)) console.error(`bank: group learn: ${childPath}: ${(e as Error).message}`);
+    }
+  }
+}
+
+function readFrameworkFiles(): Array<{ rel: string; text: string }> {
+  const out: Array<{ rel: string; text: string }> = [];
+  for (const rel of FRAMEWORK_PROMPT_DIRS) collectFrameworkDir(join(ROOT, rel), rel, out);
+  for (const rel of FRAMEWORK_PROMPT_FILES) {
+    try { out.push({ rel, text: readFileSync(join(ROOT, rel), 'utf8') }); }
+    catch (e) {
+      if (!absentCode((e as NodeJS.ErrnoException)?.code)) console.error(`bank: group learn: ${join(ROOT, rel)}: ${(e as Error).message}`);
+    }
+  }
+  return out;
+}
+
 const ALLOWED_REPO_DOCS = ['AGENTS.md', 'CLAUDE.md'];
 
 function readRepoDocFiles(group: GroupConfig): Array<{ repo: string; path: string; file: string; text: string }> {
@@ -766,11 +815,12 @@ function readRepoDocFiles(group: GroupConfig): Array<{ repo: string; path: strin
   return out;
 }
 
-function buildEvidenceCatalog({ meText, files, botFiles, repoDocs = [] }: {
+function buildEvidenceCatalog({ meText, files, botFiles, repoDocs = [], frameworkFiles = [] }: {
   meText: string;
   files: Map<string, LearnFile>;
   botFiles: Array<{ path: string; file: string; text: string }>;
   repoDocs?: Array<{ repo: string; path: string; file: string; text: string }>;
+  frameworkFiles?: Array<{ rel: string; text: string }>;
 }): Map<string, EvidenceEntry> {
   const catalog = new Map<string, EvidenceEntry>();
   catalog.set('cat:me', { id: 'cat:me', label: 'me.md', text: meText });
@@ -787,6 +837,10 @@ function buildEvidenceCatalog({ meText, files, botFiles, repoDocs = [] }: {
     const rd = repoDocs[i];
     const id = `cat:repo:${i}:${rd.file}`;
     catalog.set(id, { id, label: `repo ${rd.repo}/${rd.file}`, text: rd.text });
+  }
+  for (const fw of frameworkFiles) {
+    const id = `cat:framework:${fw.rel}`;
+    catalog.set(id, { id, label: fw.rel, text: fw.text });
   }
   return catalog;
 }
@@ -892,6 +946,7 @@ function mergeProposalPointsAcrossChunks(points: SortPoint[], eventLinksByPoint:
       p.target,
       normKey(p.before),
       normKey(p.text),
+      normKey(p.section ?? ''),
       normKey(p.guidePointer ?? ''),
     ].join('\0');
     const existing = proposalByKey.get(key);
@@ -951,7 +1006,8 @@ export async function sortDirectives({
   const meText = existsSync(mp) ? readFileSync(mp, 'utf8').trim() : '';
   const botFiles = readBotFiles(group);
   const repoDocs = readRepoDocFiles(group);
-  const catalog = buildEvidenceCatalog({ meText, files, botFiles, repoDocs });
+  const frameworkFiles = readFrameworkFiles();
+  const catalog = buildEvidenceCatalog({ meText, files, botFiles, repoDocs, frameworkFiles });
   const catalogEntries = [...catalog.values()].map(({ id, label }) => ({ id, label }));
   const catalogIds = new Set(catalog.keys());
   const { ruleIds } = buildRuleIds(files, meText);

@@ -580,3 +580,118 @@ test('applyPoints resolves repeat incidents from existingRuleId, guards duplicat
   assert.equal(res.proposalItems[0].status, 'waiting');
   assert.deepEqual(res.proposalItems[0].sources.map(s => s.sourceId), ['claude:s:7']);
 });
+
+test('applyPoints reports a planned incident and creates no proposal for an identical existing me.md line', () => {
+  const { bank, repo } = setup();
+  const files = loadFiles('cds', bank);
+  const messages: LearnMessage[] = [
+    { n: 1, cli: 'claude', cwd: repo, msg: 'keep replies short', before: '', sourceId: 'claude:s:1', evidenceRef: 'ev:1', at: '2026-12-23T09:00:00.000Z' },
+  ];
+  const res = applyPoints({
+    points: [prop({ id: 'pMeDup', eventIds: ['1'], target: 'me', text: '- Keep replies short.', signal: 'correction' })],
+    events: [{ id: '1', pointIds: ['pMeDup'] }],
+    messages,
+    inboxItems: [],
+    files,
+    cases: [],
+    name: 'cds',
+    bank,
+  });
+  assert.equal(res.proposalItems.length, 0);
+  assert.equal(res.meProposals.length, 0);
+  assert.equal(res.processedIds.has('1'), true);
+  const inc = res.plannedIncidents.find(i => i.target === 'me.md');
+  assert.ok(inc);
+  assert.equal(inc.text, 'Keep replies short.');
+  assert.equal(inc.kind, 'correction');
+  assert.equal(inc.cause, 'unknown');
+});
+
+test('applyPoints gates rejected or dropped edits by event time and marks reconsideration with priorDecision', () => {
+  const { bank, repo } = setup();
+  const files = loadFiles('cds', bank);
+  const droppedAt = '2026-12-22T10:00:00.000Z';
+  const cases = [{ at: droppedAt, droppedAt, text: '- New queue rule.', lesson: 'New queue rule.', count: 1, status: 'dropped' }];
+  const messages: LearnMessage[] = [
+    { n: 1, cli: 'claude', cwd: repo, msg: 'edit before drop', before: '', sourceId: 'claude:s:1', evidenceRef: 'ev:1', at: '2026-12-21T09:00:00.000Z' },
+    { n: 2, cli: 'claude', cwd: repo, msg: 'edit at drop', before: '', sourceId: 'claude:s:2', evidenceRef: 'ev:2', at: droppedAt },
+    { n: 3, cli: 'claude', cwd: repo, msg: 'edit after drop', before: '', sourceId: 'claude:s:3', evidenceRef: 'ev:3', at: '2026-12-23T09:00:00.000Z' },
+    { n: 4, cli: 'claude', cwd: repo, msg: 'edit before decision', before: '', sourceId: 'claude:s:4', evidenceRef: 'ev:4', at: '2026-12-21T10:00:00.000Z' },
+    { n: 5, cli: 'claude', cwd: repo, msg: 'edit after decision', before: '', sourceId: 'claude:s:5', evidenceRef: 'ev:5', at: '2026-12-23T10:00:00.000Z' },
+  ];
+  const priorDecisions = [
+    { day: '2026-12-22', number: 7, op: 'edit', decision: { status: 'rejected', at: droppedAt, reason: 'not now' } },
+  ];
+  const res = applyPoints({
+    points: [
+      prop({ id: 'eBefore', eventIds: ['1'], op: 'edit', before: '- Run the smoke test before opening a PR.', text: '- New queue rule.' }),
+      prop({ id: 'eEqual', eventIds: ['2'], op: 'edit', before: '- Run the smoke test before opening a PR.', text: '- New queue rule.' }),
+      prop({ id: 'eAfter', eventIds: ['3'], op: 'edit', before: '- Run the smoke test before opening a PR.', text: '- New queue rule.' }),
+      prop({ id: 'dBefore', eventIds: ['4'], evidenceIds: ['dec:2026-12-22#7'], op: 'edit', before: '- Run the smoke test before opening a PR.', text: '- Another queue rule.' }),
+      prop({ id: 'dAfter', eventIds: ['5'], evidenceIds: ['dec:2026-12-22#7'], op: 'edit', before: '- Run the smoke test before opening a PR.', text: '- Another queue rule.' }),
+    ],
+    events: [
+      { id: '1', pointIds: ['eBefore'] },
+      { id: '2', pointIds: ['eEqual'] },
+      { id: '3', pointIds: ['eAfter'] },
+      { id: '4', pointIds: ['dBefore'] },
+      { id: '5', pointIds: ['dAfter'] },
+    ],
+    messages,
+    inboxItems: [],
+    files,
+    cases,
+    name: 'cds',
+    bank,
+    priorDecisions,
+  });
+  assert.equal(res.unsure.filter(u => u.text === 'skipped dropped line: event time is not after rejection').length, 3);
+  assert.equal(res.proposalItems.length, 2);
+  const dropped = res.proposalItems.find(p => p.targets[0].text === '- New queue rule.');
+  assert.ok(dropped);
+  assert.equal(dropped.reconsideration, true);
+  assert.deepEqual(dropped.priorDecision, { status: 'rejected', at: droppedAt, source: 'cases.jsonl' });
+  const decided = res.proposalItems.find(p => p.targets[0].text === '- Another queue rule.');
+  assert.ok(decided);
+  assert.equal(decided.reconsideration, true);
+  assert.deepEqual(decided.priorDecision, { day: '2026-12-22', number: 7, status: 'rejected', at: droppedAt, reason: 'not now' });
+});
+
+test('applyPoints passes a normalized proposal section to the primary add target only', () => {
+  const { bank, repo } = setup();
+  const files = loadFiles('cds', bank);
+  const messages: LearnMessage[] = [
+    { n: 1, cli: 'claude', cwd: repo, msg: 'guide section', before: '', sourceId: 'claude:s:1', evidenceRef: 'ev:1' },
+    { n: 2, cli: 'claude', cwd: repo, msg: 'page section', before: '', sourceId: 'claude:s:2', evidenceRef: 'ev:2' },
+  ];
+  const res = applyPoints({
+    points: [
+      prop({ id: 'pSec', eventIds: ['1'], target: 'guide', text: 'Check setting.', section: '  ## Rules ' }),
+      prop({
+        id: 'pPtr',
+        eventIds: ['2'],
+        target: 'howto:new-page.md',
+        text: 'Page rule.',
+        section: 'Deploy',
+        guidePointer: '- When deploying, read ~/bank/groups/cds/howto/new-page.md first.',
+      }),
+    ],
+    events: [{ id: '1', pointIds: ['pSec'] }, { id: '2', pointIds: ['pPtr'] }],
+    messages,
+    inboxItems: [],
+    files,
+    cases: [],
+    name: 'cds',
+    bank,
+  });
+  assert.equal(res.proposalItems.length, 2);
+  const sec = res.proposalItems.find(p => p.targets[0].text === '- Check setting.');
+  assert.ok(sec);
+  assert.equal(sec.targets[0].section, 'Rules');
+  const ptr = res.proposalItems.find(p => p.targets[0].text === '- Page rule.');
+  assert.ok(ptr);
+  assert.equal(ptr.targets.length, 2);
+  assert.equal(ptr.targets[0].section, 'Deploy');
+  assert.equal(ptr.targets[1].target, 'groups/cds/guide.md');
+  assert.equal(ptr.targets[1].section, undefined);
+});

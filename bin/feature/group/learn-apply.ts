@@ -11,7 +11,7 @@ interface ApplySource { eventId: string; sourceId: string | null; evidenceRef: s
 interface ApplyEvent { id: string; pointIds?: string[] }
 interface ApplyPriorDecision { day?: unknown; number?: unknown; decision?: { status?: unknown; at?: unknown; reason?: unknown }; [key: string]: unknown }
 interface PriorDecisionInfo { day?: unknown; number?: unknown; status: string; at: unknown; reason?: unknown; source?: string; [key: string]: unknown }
-interface ProposalTarget { group: string; target: string; before: string; after?: string; text: string; ownerWords: string; agentReply: string }
+interface ProposalTarget { group: string; target: string; before: string; after?: string; text: string; section?: string; ownerWords: string; agentReply: string }
 interface ChangeItem { id: string; file: string; before: string; after: string; words: string; reply: string; guidePointer?: string }
 interface MeProposal { line: string; words: string; reply: string }
 interface UnsureItem { text: string; words: string; reply: string }
@@ -152,12 +152,18 @@ function enforceRecommendation(answers: unknown, notChecked: unknown, modelRec: 
   return 'reject';
 }
 
-function buildProposalTargets({ name, op, info, beforeLine, afterLine, guidePointer }: {
+const normalizeSection = (value: unknown): string => {
+  if (typeof value !== 'string') return '';
+  return value.trim().replace(/^#+\s*/, '').trim().replace(/\s+/g, ' ');
+};
+
+function buildProposalTargets({ name, op, info, beforeLine, afterLine, section, guidePointer }: {
   name: string;
   op: unknown;
   info: TargetInfo;
   beforeLine: string;
   afterLine: string;
+  section: string;
   guidePointer: unknown;
 }): ProposalTarget[] {
   const primary = {
@@ -165,6 +171,7 @@ function buildProposalTargets({ name, op, info, beforeLine, afterLine, guidePoin
     target: info.targetPath,
     before: beforeLine,
     text: afterLine,
+    ...(section ? { section } : {}),
     ownerWords: '',
     agentReply: '',
   };
@@ -228,7 +235,7 @@ export function applyPoints({
   const processedIds = new Set<string>();
   const failedEventIds = new Set<string>();
   const handoffs: Array<{ id: string; toGroup: unknown; reason: unknown; words: string; reply: string }> = [];
-  const pendingProposals: Array<{ p: SortPoint; info: TargetInfo; sources: ApplySource[]; beforeLine: string; afterLine: string; priorDecision: PriorDecisionInfo | null; reconsideration: boolean }> = [];
+  const pendingProposals: Array<{ p: SortPoint; info: TargetInfo; sources: ApplySource[]; beforeLine: string; afterLine: string; section: string; priorDecision: PriorDecisionInfo | null; reconsideration: boolean }> = [];
 
   const failPoint = (p: SortPoint, reason: string, sources: ApplySource[]) => {
     console.error(`bank: group learn: ${reason}`);
@@ -311,14 +318,17 @@ export function applyPoints({
       let reconsideration = false;
       let beforeLine = '';
       let afterLine = '';
+      const section = normalizeSection(p.section);
 
-      if (p.op === 'add') {
-        const line = String(p.text ?? '').trim();
-        if (!line) {
-          failPoint(p, `empty add proposal for ${p.id}`, sources);
-          continue;
+      if (p.op === 'add' || p.op === 'edit') {
+        const rawText = String(p.text ?? '').trim();
+        const candidates = p.op === 'add' ? [rawText] : [rawText, stripDash(rawText), String(p.before ?? '').trim()];
+        let droppedCase: ReturnType<typeof findDroppedCase> = null;
+        for (const cand of candidates) {
+          if (!cand) continue;
+          droppedCase = findDroppedCase(cases, cand);
+          if (droppedCase) break;
         }
-        const droppedCase = findDroppedCase(cases, line);
         if (priorDecision?.status === 'rejected' || droppedCase) {
           const rejectionAt = priorDecision?.status === 'rejected'
             ? priorDecision.at
@@ -338,7 +348,15 @@ export function applyPoints({
             effectivePriorDecision = { status: 'rejected', at: rejectionAt, source: 'cases.jsonl' };
           }
         }
-        if (info.target !== 'me' && !info.isNew && hasLine(info.before, line)) {
+      }
+
+      if (p.op === 'add') {
+        const line = String(p.text ?? '').trim();
+        if (!line) {
+          failPoint(p, `empty add proposal for ${p.id}`, sources);
+          continue;
+        }
+        if (!info.isNew && hasLine(info.before, line)) {
           const cleanLine = stripDash(line);
           const dupKind = p.signal === 'correction' ? 'correction' : (p.signal === 'reminder' ? 'reminder' : 'ambiguous');
           plannedIncidents.push({
@@ -355,7 +373,7 @@ export function applyPoints({
           continue;
         }
         beforeLine = '';
-        afterLine = info.target === 'me' ? line : `- ${stripDash(line)}`;
+        afterLine = `- ${stripDash(line)}`;
       } else if (p.op === 'edit') {
         const oldRaw = String(p.before ?? '').trim();
         const newLine = stripDash(String(p.text ?? '')).trim();
@@ -390,12 +408,12 @@ export function applyPoints({
         continue;
       }
 
-      pendingProposals.push({ p, info, sources: effectiveSources, beforeLine, afterLine, priorDecision: effectivePriorDecision, reconsideration });
+      pendingProposals.push({ p, info, sources: effectiveSources, beforeLine, afterLine, section, priorDecision: effectivePriorDecision, reconsideration });
     }
   }
 
   for (const cand of pendingProposals) {
-    const { p, info, beforeLine, afterLine, priorDecision, reconsideration } = cand;
+    const { p, info, beforeLine, afterLine, section, priorDecision, reconsideration } = cand;
     const rawEventIds = p.eventIds ?? [];
     const survivingSources = cand.sources.filter(s => !failedEventIds.has(s.eventId));
     if (rawEventIds.length > 0 && survivingSources.length === 0) continue;
@@ -411,6 +429,7 @@ export function applyPoints({
       info,
       beforeLine,
       afterLine,
+      section: p.op === 'add' ? section : '',
       guidePointer: p.guidePointer,
     });
 

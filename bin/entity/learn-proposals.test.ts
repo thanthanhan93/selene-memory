@@ -897,3 +897,25 @@ test('transiently unreadable day recovers when permissions are restored without 
   assert.equal(recoveredIdx.days[DAY].failed, 0);
   assert.deepEqual(listProposalsByFile('groups/alpha/guide.md', { bank }).map(p => p.day), [DAY]);
 });
+
+test('section is preserved through normalization and separates waiting proposals with different sections', () => {
+  const bank = makeBank();
+  const first = recordProposalsWithRefs(DAY, [
+    { group: 'alpha', op: 'add', target: 'groups/alpha/guide.md', before: '', text: '- Rule A.', section: 'Rules' },
+  ], { bank, now: AT });
+  assert.equal(first.proposals[0].targets[0].section, 'Rules');
+
+  const second = recordProposalsWithRefs(DAY, [
+    { group: 'alpha', op: 'add', target: 'groups/alpha/guide.md', before: '', text: '- Rule A.', section: 'Deploy' },
+  ], { bank, now: AT });
+  assert.equal(second.created.length, 1);
+
+  const third = recordProposalsWithRefs(DAY, [
+    { group: 'alpha', op: 'add', target: 'groups/alpha/guide.md', before: '', text: '- Rule A.', section: 'Rules' },
+  ], { bank, now: AT });
+  assert.equal(third.created.length, 0);
+
+  const stored = readDayProposals(DAY, { bank });
+  assert.equal(stored.length, 2);
+  assert.deepEqual(stored.map(p => p.targets[0].section), ['Rules', 'Deploy']);
+});

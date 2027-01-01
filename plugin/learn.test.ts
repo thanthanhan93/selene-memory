@@ -237,8 +237,6 @@ test('me.md privacy: unrelated sentinel lines never leak through learn endpoints
   }
   assert.equal(file.history[0].subject, 'bank: learn decision 2026-04-11#1');
   assert.deepEqual(file.history[0].lines, [
-    { sign: '+', text: '' },
-    { sign: '+', text: '## Newly learned' },
     { sign: '+', text: '- Public proposed rule' },
   ]);
   assert.equal(file.history[0].unapproved, false);
@@ -1018,7 +1016,7 @@ test('learnFile nextMonth measures the next page by nextLimit when the UI asks f
 });
 
 test('learnDay edits dedupe adds by normalized text and shared undo reverts once', async () => {
-  put('me.md', '# Me\n## Newly learned\n- Existing\n');
+  put('me.md', '# Me\n- Existing\n');
   recordProposalsWithRefs('2026-04-22', [{
     op: 'add',
     targets: [
@@ -1036,7 +1034,7 @@ test('learnDay edits dedupe adds by normalized text and shared undo reverts once
   assert.equal(day.lines[0].edits[0].text, '- Same rule');
 
   applyDecisionsBatch('2026-04-22', { numbers: [1], status: 'accepted' }, { bank });
-  assert.equal(readFileSync(join(bank, 'me.md'), 'utf8'), '# Me\n## Newly learned\n- Existing\n- Same rule\n');
+  assert.equal(readFileSync(join(bank, 'me.md'), 'utf8'), '# Me\n- Existing\n- Same rule\n');
   const accepted = await f.handlers.learnDay({ day: '2026-04-22' });
   assert.equal(accepted.lines[0].edits.length, 1);
   assert.equal(accepted.lines[0].edits[0].group, 'alpha');
@@ -1416,7 +1414,7 @@ test('a failed git history read is reported and not cached as an empty result', 
 });
 
 test('recorded add undo keeps a later case variant and fails atomically on a hand-edited line', () => {
-  put('me.md', '# Me\n## Newly learned\n- Existing\n');
+  put('me.md', '# Me\n- Existing\n');
   recordProposalsWithRefs('2026-05-02', [{
     op: 'add',
     targets: [
@@ -1426,12 +1424,12 @@ test('recorded add undo keeps a later case variant and fails atomically on a han
   }], { bank });
   applyDecisionsBatch('2026-05-02', { numbers: [1], status: 'accepted' }, { bank });
   applyDecisionsBatch('2026-05-02', { numbers: [1], status: 'accepted' }, { bank });
-  assert.equal(readFileSync(join(bank, 'me.md'), 'utf8'), '# Me\n## Newly learned\n- Existing\n- Use API\n');
+  assert.equal(readFileSync(join(bank, 'me.md'), 'utf8'), '# Me\n- Existing\n- Use API\n');
 
-  put('me.md', '# Me\n## Newly learned\n- Existing\n- Use API\n- Use api\n');
+  put('me.md', '# Me\n- Existing\n- Use API\n- Use api\n');
   const undone = applyDecisionsBatch('2026-05-02', { numbers: [1], status: 'rejected' }, { bank });
   assert.equal(undone.ok, true);
-  assert.equal(readFileSync(join(bank, 'me.md'), 'utf8'), '# Me\n## Newly learned\n- Existing\n- Use api\n');
+  assert.equal(readFileSync(join(bank, 'me.md'), 'utf8'), '# Me\n- Existing\n- Use api\n');
 
   put('groups/alpha/guide.md', '# Alpha\n');
   put('groups/beta/guide.md', '# Beta\n');
@@ -1660,7 +1658,7 @@ test('undo of a base-version accepted me-only case delete pair restores both lin
   writeProposalDay(day, readDayProposals(day, { bank }).map(p => ({ ...p, writtenDeduped: true, decision: { status: 'accepted' } })));
 
   assert.equal(applyDecisionsBatch(day, { numbers: [1], status: 'rejected' }, { bank }).ok, true);
-  assert.equal(readFileSync(join(bank, 'me.md'), 'utf8'), '# Me\n\n## Newly learned\n- Gone API\n- Gone api\n');
+  assert.equal(readFileSync(join(bank, 'me.md'), 'utf8'), '# Me\n- Gone API\n- Gone api\n');
 });
 
 test('accepted add from before deduped writes shows a dash-only duplicate once and undo removes it', async () => {
@@ -1723,4 +1721,27 @@ test('undo of a written duplicate edit fails and changes nothing when one writte
   assert.equal(res.results[0].status, 'accepted');
   assert.equal(readDayProposals('2026-05-15', { bank })[0].decision.status, 'accepted');
   assert.equal(readFileSync(join(bank, 'groups/alpha/guide.md'), 'utf8'), '# Alpha\n- New\n- Reworded\n');
+});
+
+test('waiting and accepted section proposals expose their section on targets and edits', async () => {
+  put('groups/alpha/guide.md', '# Alpha\n\n## Rules\n- One.\n');
+  recordProposalsWithRefs('2026-05-31', [{
+    op: 'add',
+    group: 'alpha',
+    target: 'groups/alpha/guide.md',
+    text: '- Two.',
+    section: 'Rules',
+  }], { bank });
+  const f = start();
+  const waiting = await f.handlers.learnDay({ day: '2026-05-31' });
+  assert.equal(waiting.lines[0].targets[0].section, 'Rules');
+  assert.equal(waiting.lines[0].edits[0].section, 'Rules');
+
+  const res = applyDecisionsBatch('2026-05-31', { numbers: [1], status: 'accepted' }, { bank });
+  assert.equal(res.ok, true);
+  assert.equal(readFileSync(join(bank, 'groups/alpha/guide.md'), 'utf8'), '# Alpha\n\n## Rules\n- One.\n- Two.\n');
+  const accepted = await f.handlers.learnDay({ day: '2026-05-31' });
+  assert.equal(accepted.lines[0].targets[0].section, 'Rules');
+  assert.equal(accepted.lines[0].edits[0].section, 'Rules');
+  assert.equal(readDayProposals('2026-05-31', { bank })[0].targets[0].section, 'Rules');
 });

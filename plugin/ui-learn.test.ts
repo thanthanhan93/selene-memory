@@ -3706,3 +3706,20 @@ test('rejected or failed new howto card does not open a missing file and says it
     assert.ok(el('#toast').innerHTML.includes('chưa được tạo'));
   }
 });
+
+test('learn-reader shows the target section escaped next to the target diff', async () => {
+  const { B } = loadReader();
+  await B.ready;
+  const base = makeDay().lines[0];
+  const html = B.learnDayHtml(makeDay({
+    count: 1,
+    waiting: 1,
+    recommendedCount: 0,
+    lines: [{
+      ...base,
+      targets: [{ ...base.targets[0], section: 'Quy tắc <b>' }],
+    }],
+  }), { expanded: new Set(), busy: false });
+  assert.ok(html.includes('Mục: Quy tắc &lt;b&gt;'));
+  assert.equal(/Mục: Quy tắc <b>/.test(html), false);
+});

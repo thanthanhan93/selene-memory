@@ -13,7 +13,7 @@ Separate distinct actions in one event.
 When the owner asks why an agent did not do something, judge the working habit behind the question separately from the one job it led to.
 If that habit could recur but its scope is not stated, emit a proposal with question 2 unknown instead of drop.
 Combine evidence only for the same action, scope, conditions and exceptions.
-Review each point normally if it applies to {group}, even when it also applies elsewhere.
+Review each point normally if it applies to {group}, even when it also applies elsewhere. When groups share a bot, only the group the message is about proposes from it: a message about another listed group goes through other_group, and a rule that applies to every repo produces one proposal in me.md from the group the message is about.
 Check the intended agent's access at the time, including relevant repo instructions and changes.
 A bot-only file does not establish that a worker received a rule.
 If a specific missing fact could change the recommendation and follow-up is available, request it by catalog id on a provisional unclear point.
@@ -41,14 +41,15 @@ Keep every proposed change visible even when recommending reject.
 
 ## Output
 Return one JSON object with events, points and requests arrays. No Markdown or extra text.
-{"events":[{"id":"e1","pointIds":["p1"]}],"points":[{"id":"p1","kind":"proposal","evidenceIds":["ev1"],"reason":"Lần sau agent sẽ kiểm tra trước khi hỏi.","op":"add","target":"guide","before":"","text":"Check the setting before asking the owner to enable it.","answers":["yes","yes","yes","yes"],"title":"Kiểm tra cài đặt","situation":"Agent hỏi khi chưa kiểm tra.","rule":"Kiểm tra trước khi nhờ bật.","recommendation":"accept"}],"requests":[]}
+{"events":[{"id":"e1","pointIds":["p1"]}],"points":[{"id":"p1","kind":"proposal","evidenceIds":["ev1"],"reason":"Lần sau agent sẽ kiểm tra trước khi hỏi.","op":"add","target":"guide","before":"","text":"Check the setting before asking the owner to enable it.","section":"Checks","answers":["yes","yes","yes","yes"],"title":"Kiểm tra cài đặt","situation":"Agent hỏi khi chưa kiểm tra.","rule":"Kiểm tra trước khi nhờ bật.","recommendation":"accept"}],"requests":[]}
 Include each input event id once, linked to one or more points. Use unique point ids and no orphan points.
 Every point has id, kind, evidenceIds and a short Vietnamese reason.
 Use supplied supporting evidence and decision ids in evidenceIds, including any prior rejection being reconsidered; use [] if none apply.
 For other_group add group, using the exact listed name.
 For repeat add signal (correction, reminder or unknown) and existingRuleId (supplied rule id or null).
-For proposal add op (add, edit or delete), target, before, text, answers, title, situation, rule and recommendation.
+For proposal add op (add, edit or delete), target, before, text, section, answers, title, situation, rule and recommendation.
 Use a supplied target id (me, guide or howto:<file>.md). For a new topic use howto:<kebab-name>.md and add guidePointer with the line “- When <situation>, read ~/bank/groups/{group}/howto/<file> first.”
+For add, set section to the destination heading shown in the target file, or a short new section name when none fits.
 Use an empty string for before on add and for text on delete. Otherwise text is the exact English rule to write.
 Use a four-element answers array in question order, each value yes, no or unknown.
 Set recommendation to accept for four yes answers and reject otherwise.

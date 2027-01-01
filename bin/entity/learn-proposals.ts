@@ -419,24 +419,22 @@ function mergeUniqueSources(existing: Array<Record<string, any>>, incoming: Arra
 }
 
 function normalizeTargetEntries(item: Record<string, any>) {
-  if (Array.isArray(item.targets) && item.targets.length > 0) {
-    return item.targets.map(t => ({
+  const withSection = (t: Record<string, any>, base: Record<string, any>) => {
+    const section = typeof t.section === 'string' ? t.section.trim() : '';
+    return {
       group: String(t.group ?? item.group),
       target: String(t.target ?? ''),
       before: String(t.before ?? ''),
       text: String(t.text ?? ''),
-      ownerWords: redact(String(t.ownerWords ?? item.ownerWords ?? '')),
-      agentReply: redact(String(t.agentReply ?? item.agentReply ?? '')),
-    }));
+      ...(section ? { section } : {}),
+      ownerWords: redact(String(base.ownerWords ?? item.ownerWords ?? '')),
+      agentReply: redact(String(base.agentReply ?? item.agentReply ?? '')),
+    };
+  };
+  if (Array.isArray(item.targets) && item.targets.length > 0) {
+    return item.targets.map(t => withSection(t, t));
   }
-  return [{
-    group: String(item.group),
-    target: String(item.target),
-    before: String(item.before ?? ''),
-    text: String(item.text ?? ''),
-    ownerWords: redact(String(item.ownerWords ?? '')),
-    agentReply: redact(String(item.agentReply ?? '')),
-  }];
+  return [withSection(item, {})];
 }
 
 function proposalScope(target: string, group?: string) {
@@ -449,7 +447,10 @@ function proposalScope(target: string, group?: string) {
 function itemDedupKey(item: Record<string, any>, primaryEntry: Record<string, any>) {
   const base = ruleDedupKey(item.op, primaryEntry.text, primaryEntry.before);
   const scope = proposalScope(primaryEntry.target, primaryEntry.group ?? item.group);
-  const scoped = `${base}\0scope:${scope}`;
+  const section = typeof primaryEntry.section === 'string' && primaryEntry.section.trim()
+    ? `\0sec:${normRuleText(primaryEntry.section)}`
+    : '';
+  const scoped = `${base}\0scope:${scope}${section}`;
   if (typeof item.guidePointer === 'string' && item.guidePointer.trim()) {
     return `${scoped}\0ptr:${normRuleText(item.guidePointer)}`;
   }
@@ -538,7 +539,7 @@ export function recordProposalsWithRefs(day: string, items: Array<Record<string,
         if (match && matchDay) {
           let recordChanged = false;
           for (const entry of targetEntries) {
-            const dup = match.targets.some((t: Record<string, any>) => t.group === entry.group && t.target === entry.target && t.before === entry.before && t.text === entry.text);
+            const dup = match.targets.some((t: Record<string, any>) => t.group === entry.group && t.target === entry.target && (t.section ?? '') === (entry.section ?? '') && t.before === entry.before && t.text === entry.text);
             if (!dup) {
               match.targets.push(entry);
               recordChanged = true;

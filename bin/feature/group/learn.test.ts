@@ -79,7 +79,7 @@ const askAll = async (req: AskInput) => {
       points: [
         mkProposal('p1', 'guide', 'Run the smoke test first.'),
         mkProposal('p2', 'howto:ops.md', 'Do the smoke test before opening a PR.'),
-        mkProposal('p3', 'me', 'Keep replies short.'),
+        mkProposal('p3', 'me', 'Use short sentences.'),
       ],
       requests: [],
     }),
@@ -639,6 +639,55 @@ test('mirrored event across two groups sharing a bot is scanned once', async () 
   });
   assert.equal(code, 0);
   assert.equal(scanCalls, 1);
+});
+
+test('shared-bot message about another group yields no proposal for the wrong group and a global rule yields one me.md proposal', async () => {
+  const base = tmp('learn-shared-group-');
+  const bank = join(base, 'bank');
+  const bot = join(base, 'bot');
+  mkdirSync(bot, { recursive: true });
+  for (const name of ['alpha', 'beta']) {
+    const dir = join(bank, 'groups', name);
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, 'group.json'), JSON.stringify({ repos: [], bots: [bot] }));
+    writeFileSync(join(dir, 'guide.md'), `# ${name}\n`);
+    writeFileSync(join(dir, 'cases.jsonl'), '');
+    writeFileSync(join(dir, 'inbox.jsonl'), '');
+  }
+  writeFileSync(join(bank, 'me.md'), '# Me\n');
+  const shared = msg(bot, 'beta only rule', { session: 'ss', sourceEventId: 'e9', sourceId: 'claude:ss:e9', ms: NOW - 2000 });
+  const code = await runLearn(['--now', new Date(NOW).toISOString(), '--since', '0'], {
+    bank,
+    out: () => {},
+    reader: ({ inGroup }) => (inGroup(bot) ? [shared] : []),
+    ask: async req => {
+      if (req.model === scanModel) return { text: JSON.stringify({ id: '1', result: 'keep', reason: 'Shared.' }), cost: 0 };
+      if (req.input.includes('# guide.md\n# alpha')) {
+        return {
+          text: JSON.stringify({
+            events: [{ id: '1', pointIds: ['p1'] }],
+            points: [{ id: 'p1', kind: 'other_group', group: 'beta', evidenceIds: [], reason: 'Thuộc nhóm beta.' }],
+            requests: [],
+          }),
+          cost: 0,
+        };
+      }
+      return {
+        text: JSON.stringify({
+          events: [{ id: '1', pointIds: ['p1'] }],
+          points: [mkProposal('p1', 'me', 'Apply to every repo.')],
+          requests: [],
+        }),
+        cost: 0,
+      };
+    },
+  });
+  assert.equal(code, 0);
+  const stored = readDayProposals(today(new Date(NOW)), { bank });
+  assert.equal(stored.length, 1);
+  assert.equal(stored[0].targets[0].target, 'me.md');
+  assert.equal(stored[0].targets[0].group, 'beta');
+  assert.equal(stored.some(p => p.targets.some((t: { group?: string }) => t.group === 'alpha')), false);
 });
 
 test('--since later than cursor does not advance lastRunAt; at or before advances', async () => {

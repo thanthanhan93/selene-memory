@@ -391,6 +391,7 @@ export interface LearnTarget {
   target?: string;
   before?: string;
   text?: string;
+  section?: string;
   ownerWords?: string;
   agentReply?: string;
   exists?: boolean;

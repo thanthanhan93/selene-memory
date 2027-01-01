@@ -38,13 +38,13 @@ import {
   writeDayFile,
 } from './learn-proposals.ts';
 import {
-  appendLine,
-  appendMeLine,
+  addGuidePointer,
+  addRuleLine,
   findLineIndex,
   hasLine,
   headingAbove,
   isRewordedLine,
-  removeMeLine,
+  removeRuleLine,
   sectionEnd,
   stripDash,
 } from './rule-text.ts';
@@ -62,6 +62,7 @@ type EditRecord = {
   prevLine?: string | null;
   nextLine?: string | null;
   heading?: string | null;
+  createdHeading?: string;
   priorCount?: number;
   eol?: string;
   trailingNewline?: boolean;
@@ -227,20 +228,21 @@ const nearestLineIndex = (lines: string[], needle: string, desired: number, from
 
 function editKey(op: unknown, entry: Record<string, any>, foldCase: boolean) {
   const target = String(entry.target ?? '');
+  const section = matchNeedle(entry.section ?? '');
   if (op === 'add') {
     const line = stripDash(entryText(entry));
-    return `add\0${target}\0${foldCase ? line.replace(/\s+/g, ' ').toLowerCase() : line}`;
+    return `add\0${target}\0${section}\0${foldCase ? line.replace(/\s+/g, ' ').toLowerCase() : line}`;
   }
   if (op === 'edit') {
     const before = matchNeedle(entryBefore(entry));
     const after = entryText(entry);
-    return `edit\0${target}\0${foldCase ? foldLine(stripDash(before)) : before}\0${foldCase ? foldLine(stripDash(after)) : after}`;
+    return `edit\0${target}\0${section}\0${foldCase ? foldLine(stripDash(before)) : before}\0${foldCase ? foldLine(stripDash(after)) : after}`;
   }
   if (op === 'delete') {
     const line = matchNeedle(deleteLineText(entry));
-    return `delete\0${target}\0${foldCase ? foldLine(stripDash(line)) : line}`;
+    return `delete\0${target}\0${section}\0${foldCase ? foldLine(stripDash(line)) : line}`;
   }
-  return JSON.stringify([op, target, entryText(entry), entryBefore(entry)]);
+  return JSON.stringify([op, target, section, entryText(entry), entryBefore(entry)]);
 }
 
 function groupByKey(op: unknown, entries: Array<Record<string, any>>, foldCase: boolean) {
@@ -349,18 +351,19 @@ type OpResult = {
   prevLine?: string | null;
   nextLine?: string | null;
   heading?: string | null;
+  createdHeading?: string;
   priorCount?: number;
   eol?: string;
   trailingNewline?: boolean;
 };
 
-function applyOp(op: string, entry: Record<string, any>, content: string, info: { target: string; kind: string }): OpResult {
+function applyOp(op: string, entry: Record<string, any>, content: string, info: { target: string; kind: string }, { pointer = false }: { pointer?: boolean } = {}): OpResult {
   if (op === 'add') {
     const raw = entryText(entry);
     if (!stripDash(raw)) throw new Error(`${info.target}: empty proposal text`);
-    if (info.kind === 'me') return appendMeLine(content, raw);
-    if (hasLine(content, raw)) return { content, changed: false, alreadyApplied: true };
-    return { content: appendLine(content, raw), changed: true, alreadyApplied: false };
+    if (info.kind === 'guide' && pointer) return addGuidePointer(content, raw);
+    const section = typeof entry.section === 'string' ? entry.section : undefined;
+    return addRuleLine(content, raw, section);
   }
   const { lines, eol, hasTrailingNewline } = splitLines(content);
   if (op === 'edit') {
@@ -408,19 +411,12 @@ function applyOp(op: string, entry: Record<string, any>, content: string, info: 
   throw new Error(`invalid proposal op: ${String(op)}`);
 }
 
-function revertOp(op: string, entry: Record<string, any>, content: string, info: { target: string; kind: string }): { content: string; changed: boolean } {
+function revertOp(op: string, entry: Record<string, any>, content: string, info: { target: string; kind: string }, record?: EditRecord): { content: string; changed: boolean } {
   if (op === 'add') {
     const lineText = entryText(entry);
-    if (info.kind === 'me') {
-      const res = removeMeLine(content, lineText);
-      if (!res.found) return { content, changed: false };
-      return { content: res.content, changed: res.changed };
-    }
-    const { lines, eol, hasTrailingNewline } = splitLines(content);
-    const idx = matchLineIndex(lines, lineText);
-    if (idx === -1) return { content, changed: false };
-    lines.splice(idx, 1);
-    return { content: joinLines(lines, eol, hasTrailingNewline), changed: true };
+    const res = removeRuleLine(content, lineText, { createdHeading: record?.createdHeading ?? null });
+    if (!res.found) return { content, changed: false };
+    return { content: res.content, changed: res.changed };
   }
   const { lines, eol, hasTrailingNewline } = splitLines(content);
   if (op === 'edit') {
@@ -433,9 +429,8 @@ function revertOp(op: string, entry: Record<string, any>, content: string, info:
   }
   if (op === 'delete') {
     const lineText = deleteLineText(entry);
-    if (info.kind === 'me') return appendMeLine(content, lineText);
     if (hasLine(content, lineText)) return { content, changed: false };
-    return { content: appendLine(content, lineText), changed: true };
+    return addRuleLine(content, lineText);
   }
   throw new Error(`invalid proposal op: ${String(op)}`);
 }
@@ -729,7 +724,7 @@ function revertRecordedTargets(op: string, validated: ValidatedEdit[], record: E
     const rec = record[i];
     if (!rec?.written) continue;
     const { entry, info } = validated[i];
-    const res = revertOp(op, entry, files.read(info.fullPath), info);
+    const res = revertOp(op, entry, files.read(info.fullPath), info, rec);
     if (!res.changed) throw cannotRevert(info.target);
     files.write(info.fullPath, res.content);
   }
@@ -745,13 +740,13 @@ function revertLegacyTargets(proposal: Record<string, any>, validated: Validated
 }
 
 function writtenEntry(op: string, entry: Record<string, any>, line: string | undefined): Record<string, any> {
-  const { group, target, before = '', text = '' } = entry;
-  const stored = { group, target, before, text };
+  const stored = { ...entry, group: entry.group, target: entry.target, before: entry.before ?? '', text: entry.text ?? '' };
   if (line === undefined) return op === 'delete' ? { ...stored, unchanged: true } : stored;
-  return op === 'delete' && text ? { ...stored, text: line } : { ...stored, before: line };
+  return op === 'delete' && stored.text ? { ...stored, text: line } : { ...stored, before: line };
 }
 
 function editRecord(op: string, res: OpResult): EditRecord {
+  if (op === 'add' && res.createdHeading) return { written: true, createdHeading: res.createdHeading };
   if (op === 'delete' && res.changed && typeof res.index === 'number' && typeof res.line === 'string') {
     return {
       written: true,
@@ -785,8 +780,10 @@ function planApply(proposal: Record<string, any>, bank: string): TargetPlan & { 
     const chosen = pickVariant(op, variants, files.read(info.fullPath));
     const found = op === 'edit' && matchLineIndex(splitLines(files.read(info.fullPath)).lines, entryBefore(chosen)) !== -1;
     const written = found ? { ...chosen, text: variants[0].text } : chosen;
+    const guidePointer = typeof proposal.guidePointer === 'string' ? proposal.guidePointer : '';
+    const pointer = op === 'add' && info.kind === 'guide' && guidePointer !== '' && stripDash(written.text) === stripDash(guidePointer);
     const results = entriesLike(op, chosen, variants, isMeOnly(proposal)).map(() => {
-      const res = applyOp(op, written, files.read(info.fullPath), info);
+      const res = applyOp(op, written, files.read(info.fullPath), info, { pointer });
       if (res.changed) files.write(info.fullPath, res.content);
       return {
         changed: res.changed,
