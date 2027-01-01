@@ -16,6 +16,16 @@ After each run, that bot checks that every group finished and that each new prop
 This page calls that the scheduled check.
 The owner can also start a run for one group at any time.
 
+### How a run reads messages
+
+A run uses a model in two passes.
+**Scan** reads the owner messages and inbox lines, and keeps what may hold a lesson.
+**Sort** reads what scan kept beside the current rules, and decides what each point is: a proposal, a repeat of an existing rule, a fact, unclear, a matter for another group, or nothing to keep.
+Code then checks the answers and records the proposals.
+
+Long input is split into batches, and each batch is one request.
+When sort lacks an instruction it needs, it gets one more request for that batch, called the follow-up.
+
 ## 2. Inputs
 
 Each run works for one group: a set of repos and bots that share rules.
@@ -29,10 +39,10 @@ Each run works for one group: a set of repos and bots that share rules.
 | Topic page names | The guide line that names each file in the group's `howto` folder (or the bare file name when no guide line names it), and those of the groups that share a bot | Scan choosing the pages a message needs | With no topic pages, scan chooses none. |
 | Repo names | The group's repo names, and those of the groups that share a bot | Scan naming the repos an event is about | An event with no repo name sends no repo instructions. |
 | Other instructions agents read | Each bot's `SOUL.md` and `MEMORY.md`; `AGENTS.md` and `CLAUDE.md` at the root of each repo scan chose; the protocol, policy and bot prompt files that agents in the group read | Checking whether an agent already has the rule | The run continues without the missing file. |
-| Earlier decisions | The 40 newest proposals the owner rejected or that still wait, and the group's rejected-rule rows | Not asking again and citing earlier decisions | When the owner has decided nothing yet, every lesson is new. |
+| Earlier decisions | The newest entries, up to a set number, from the proposals the owner rejected or that still wait and the group's list of rejected rules | Not asking again and citing earlier decisions | When the owner has decided nothing yet, every lesson is new. |
 
 An owner message and an unlinked inbox line go through scan.
-Scan returns whether to keep a message, up to 3 topic pages and the repos the event is about, using only the names it was offered.
+Scan returns whether to keep a message, a limited number of topic pages and the repos the event is about, using only the names it was offered.
 A name that is not offered is dropped.
 An inbox line holds the preference, when it was stated, and the repo and session when they are known.
 An owner message is kept as evidence with the agent reply before it, its session, repo and time, and whether the owner or a machine wrote it.
@@ -121,30 +131,30 @@ These hold in every situation, including when a run fails.
 
 | When | Then |
 | --- | --- |
-| Any run | The sort request always holds the prompt, `me.md`, `guide.md`, each bot's `SOUL.md` and `MEMORY.md`, every topic page target by name, the evidence catalog labels and the kept events. |
-| An event in the batch chose a topic page | That page's rules, with ids, are sent. |
-| No event in the batch chose a topic page | No content from that page is sent. Its rules are still checked in code. |
-| An event in the batch chose a repo | That repo's `AGENTS.md` and `CLAUDE.md` are sent, within the evidence limit. |
-| The batch is split into more than one request | Each request holds only the pages and repos its own events chose. |
-| The history list is built | It holds the 40 newest rejected or waiting earlier decisions and rejected-rule rows, newest first. Accepted decisions and older entries are not sent. |
-| Two groups share a bot and one scan serves both | The scan is offered each topic page's guide line (or its bare file name when unnamed) and repo names of both groups. Each group uses only its own pages and repos. |
-
-Sending only the pages and repo instructions chosen for the batch applies to the first sort request; in the one follow-up round, any evidence id listed in the catalog (including repo `AGENTS.md` and `CLAUDE.md`) is served within the evidence limit.
+| Any batch | Sort receives the global rules, the group guide, each bot's `SOUL.md` and `MEMORY.md`, the newest earlier decisions, and the names of every topic page and of the other instructions it can ask for. |
+| A message in the batch chose a topic page | Sort also receives that page. |
+| A message in the batch chose a repo | Sort also receives that repo's `AGENTS.md` and `CLAUDE.md`, as far as they fit the size limit. |
+| No message in the batch chose a page or repo | Its content is not sent at first. Sort can ask for it in the follow-up, and code still compares proposals with every topic page. |
+| Sort needs a protocol, policy or bot prompt file | It asks for the file by name in the follow-up. These files are never sent at first. |
+| An earlier decision was accepted, or is older than the newest ones sent | Sort does not receive it. Code still compares proposals with every rejection. |
+| Two groups share a bot and one scan serves both | Scan can choose from the topic pages and repos of both groups. Each group uses only its own. |
 
 ### A page that was not sent is checked before a proposal stands
 
 | When | Then |
 | --- | --- |
-| A proposal or repeat point names an existing topic page that was not sent | That page is added to the single follow-up round together with any evidence the model requested. |
-| Follow-up is not available, the page does not fit the limit, the follow-up answer is invalid, or it still names an unsent page | The point carries a not-checked entry naming the page. A proposal recommends rejecting. A repeat is not recorded and the report shows it as not checked. |
+| A proposal or repeat point names an existing topic page that was not sent | That page is added to the follow-up, together with anything else sort asked for. |
+| The follow-up is not available, the page does not fit the size limit, the follow-up answer is invalid, or it names another page that was not sent | The point is marked as not checked, with the reason. A proposal recommends rejecting. A repeat is not recorded and the report shows it as not checked. |
 
 ### A proposal is compared in code with every rule and rejection
 
 | When | Then |
 | --- | --- |
-| The exact text of an add or edit proposal matches a current rule line in `me.md`, `guide.md` or any topic page, sent or not | No proposal is created. A repeat is recorded against that rule's file. |
-| The exact text matches an earlier rejection, whether or not the model cited it | When no evidence is newer than the rejection, the proposal is skipped and reported as unsure. |
-| An owner message is newer than that rejection | The proposal keeps the earlier decision and asks the owner to reconsider. |
+| The exact text of an add or edit proposal matches a current rule line in `me.md`, `guide.md` or any topic page, sent or not | No proposal is created. A repeat is recorded only when the conditions in [A broken rule is recorded](#a-broken-rule-is-recorded) hold. |
+| The same match, but the point is marked as not checked | No proposal is created and no repeat is recorded. The report lists it as uncertain. |
+| An add or edit proposal has the exact text of an earlier rejection, or sort cites that rejection | When no evidence is newer than the rejection, the proposal is skipped and reported as uncertain. |
+| An add proposal contains a rule from the group's list of rejected rules, or is contained in one | It is treated as the same rule, unless the shorter text is only a few characters. |
+| An owner message or inbox line is newer than that rejection | The proposal keeps the earlier decision and asks the owner to reconsider. |
 
 ### Only a new and useful lesson is recommended
 
