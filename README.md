@@ -16,6 +16,8 @@ node bin/bank.ts setup --dry   # print every change, write nothing
 node bin/bank.ts setup         # install
 ```
 
+Run `bank setup` once on every new machine before its sessions use the bank: it creates the framework link and the per-tool files, and those belong to that machine.
+
 `setup --dry` prints each change as `would create`, `would update`, `would relink`, `would remove` or `would run` and writes nothing. `setup` prints the sections with `created`, `updated`, `relinked`, `removed`, `installed` or `ok`; a second run reports `ok` and changes nothing. A path setup does not own is reported as `conflict`, left alone, and exits 1.
 
 ## What `bank setup` writes

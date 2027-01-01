@@ -2,7 +2,7 @@
 import { randomUUID } from 'node:crypto';
 import { chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, writeFileSync, appendFileSync, renameSync, realpathSync, rmSync } from 'node:fs';
 import { basename, dirname, join, resolve, sep } from 'node:path';
-import { bankDir } from '../infra/roots.ts';
+import { bankDir, homeDir } from '../infra/roots.ts';
 import { cfg } from '../infra/config.ts';
 import { load2, writeAtomic } from '../infra/fs.ts';
 import { withLock } from '../infra/lock.ts';
@@ -19,6 +19,8 @@ export const inboxPath = (name: string, bank: string = bankDir()) => join(groupD
 export const casesPath = (name: string, bank: string = bankDir()) => join(groupDir(name, bank), 'cases.jsonl');
 export const howtoDir = (name: string, bank: string = bankDir()) => join(groupDir(name, bank), 'howto');
 
+const absentCode = (code: unknown) => code === 'ENOENT' || code === 'ENOTDIR';
+
 const canon = (p: string) => {
   try { return realpathSync(p); }
   catch (e) {
@@ -26,7 +28,16 @@ const canon = (p: string) => {
     return resolve(p);
   }
 };
+const matchCanon = (p: string) => {
+  try { return realpathSync(p); }
+  catch (e) {
+    if (absentCode((e as NodeJS.ErrnoException)?.code)) return '';
+    return canon(p);
+  }
+};
 const under = (p: string, dir: string) => p === dir || p.startsWith(dir + sep);
+
+const expandHome = (p: string) => (p.startsWith('~/') ? join(homeDir(), p.slice(2)) : p);
 
 const isString = (v: unknown): v is string => typeof v === 'string';
 
@@ -70,7 +81,7 @@ export function readGroups(bank: string = bankDir()): GroupConfig[] {
     if (g.autoApply !== undefined && typeof g.autoApply !== 'boolean') {
       console.error(`bank: group memory: ${f}: invalid autoApply (expected boolean); treating as false`);
     }
-    out.push({ name: e.name, repos: shape.repos, bots: shape.bots, autoApply: shape.autoApply });
+    out.push({ name: e.name, repos: shape.repos.map(expandHome), bots: shape.bots.map(expandHome), autoApply: shape.autoApply });
   }
   return out;
 }
@@ -79,11 +90,14 @@ function matchedGroups(cwd: string, bank: string): GroupConfig[] {
   const cwdC = canon(cwd), main = repoRoot(cwd), mainC = main ? canon(main) : '';
   const groups = readGroups(bank);
   const byRepo = groups.filter(g => g.repos.some(r => {
-    const rc = canon(r);
-    return under(cwdC, rc) || (mainC !== '' && mainC === rc);
+    const rc = matchCanon(r);
+    return rc !== '' && (under(cwdC, rc) || (mainC !== '' && mainC === rc));
   }));
   if (byRepo.length) return byRepo;
-  return groups.filter(g => g.bots.some(b => under(cwdC, canon(b))));
+  return groups.filter(g => g.bots.some(b => {
+    const bc = matchCanon(b);
+    return bc !== '' && under(cwdC, bc);
+  }));
 }
 
 type GroupResolution = { kind: 'group'; group: GroupConfig } | { kind: 'multi'; groups: string[] } | { kind: 'none' };
@@ -421,8 +435,6 @@ export function groupNotebook(name: string, bank: string = bankDir()) {
   if (!existsSync(groupDir(name, bank))) return '';
   return [guideBlock(name, bank), inboxBlock(name, bank)].filter(Boolean).join('\n\n');
 }
-
-const absentCode = (code: unknown) => code === 'ENOENT' || code === 'ENOTDIR';
 
 function groupDirStat(name: string, bank: string): { stat?: ReturnType<typeof lstatSync>; missing?: boolean; error?: string } {
   try { return { stat: lstatSync(groupDir(name, bank)) }; }

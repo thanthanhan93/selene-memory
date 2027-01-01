@@ -75,6 +75,7 @@ These hold in every situation.
 | When | Then |
 | --- | --- |
 | Setup runs for the first time | It creates each part and names what it created. |
+| Setup has never run on a machine | That machine has no links or generated files, because the shared bank does not hold them; setup must run there before its sessions use the bank. |
 | Setup runs again and nothing changed | It reports that everything is in place and changes nothing. |
 | The framework has a newer version of a part | That part is updated. |
 | A part was removed from the framework | The link or file that setup made for it is removed. A bot's copy of a shared skill stays. |
