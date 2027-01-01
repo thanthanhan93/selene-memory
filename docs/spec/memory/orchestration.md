@@ -43,6 +43,15 @@ Agents must keep to these in every situation.
 | A lead starts | It works in the ticket's worktree, and the ticket shows who is assigned. |
 | An Orca worker owns the ticket | The ticket records its dispatch. The list finds the worker by the ticket's worktree and branch. |
 
+### An unclear requirement goes back to the owner
+
+| When | Then |
+| --- | --- |
+| The ticket, the spec and the code leave a requirement open, such as what the owner will see, what happens to stored data, or whether existing behavior may change | The lead asks and recommends an option. Only the work that depends on the answer waits. |
+| A new fact undermines a choice the owner settled | The lead asks again. |
+| Another choice can be reversed | The lead chooses, records it on the ticket for the owner to confirm, and continues. |
+| Another choice cannot be reversed | The lead asks and waits. |
+
 ### Finished work is checked before the owner is asked
 
 | When | Then |
