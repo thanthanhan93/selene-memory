@@ -260,6 +260,11 @@ test('glossary in a multi-group folder keeps or cuts the group list within a sma
   const meFile = mePath(bank);
   const fullNote = `[truncated to output cap; read the rest at ${meFile}]`;
   const shortNote = `[truncated; read ${meFile}]`;
+  const tinyLimit = shortNote.length + 2 + '# Groups'.length + 4;
+  for (let i = 0; groupListText(repo, bank).length + 2 + '[truncated to output cap]'.length + 1 <= tinyLimit; i++) {
+    put(bank, `groups/extra-${i}/group.json`, JSON.stringify({ repos: [repo], bots: [] }));
+    put(bank, `groups/extra-${i}/guide.md`, `## Guide\n- GUIDE_EXTRA_${i}\n`);
+  }
   const listLen = groupListText(repo, bank).length;
   const run = (limit: number) => runBank(['context', 'glossary'], { env: envOf(home, bank, { BANK_CTX_SLICE_MAX_CHARS: String(limit) }), cwd: repo });
 
@@ -286,8 +291,7 @@ test('glossary in a multi-group folder keeps or cuts the group list within a sma
   assert.match(medium.stdout, /\[truncated; read /);
   assert.match(medium.stderr, new RegExp(`bank: context glossary over ${mediumLimit} chars; cut \\d+ chars from me\\.md and group list`));
 
-  const tinyLimit = shortNote.length + 2 + '# Groups'.length + 4;
-  assert.ok(tinyLimit < listLen + 2 + shortNote.length, 'tiny limit excludes the whole group list with the short note');
+  assert.ok(tinyLimit < listLen + 2 + '[truncated to output cap]'.length + 1, 'tiny limit excludes even CUT_MARK with the whole group list');
   const tiny = await run(tinyLimit);
   assert.equal(tiny.status, 0, tiny.stderr);
   assert.ok(tiny.stdout.length <= tinyLimit, `tiny stdout ${tiny.stdout.length} > ${tinyLimit}`);
