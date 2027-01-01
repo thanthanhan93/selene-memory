@@ -6,7 +6,7 @@ Learning turns what the owner says about how work should be done into proposed r
 It serves an owner who wants to correct agents once instead of repeating the same correction.
 
 Learning covers finding a lesson, proposing it, applying the owner's decision, and recording when an accepted rule is broken again.
-It does not decide for the owner, store facts about systems or repos, or fix the agent that made the mistake.
+It does not decide for the owner, store facts about systems or repos, keep a rule that only one bot follows, change the framework, or fix the agent that made the mistake.
 The [plugin spec](../plugin/README.md) covers what the Học screen shows.
 
 ### When it runs
@@ -40,7 +40,7 @@ The [lesson rubric](../../../prompts/learn/lesson.md) holds the four questions a
 | --- | --- | --- |
 | Proposal | The owner, in Học | The exact change, the file and section it goes to, the owner's words, the preceding reply, and a recommendation with its reason |
 | Rule change | Agents | The text the owner approved, in the global rules, the group guide or a topic page |
-| Run report | The owner | What was proposed, what stayed uncertain, and what could not be read or processed |
+| Run report | The owner | What was proposed, what was noted without a proposal, what stayed uncertain, and what could not be read or processed |
 | Receipt | The scheduled check | Each group's result and the proposals it created or updated |
 | Repeat record | An audit, through the learning report; it is not sent to the owner | An accepted rule the owner had to state again, and whether the agent broke it or that is unclear |
 
@@ -120,6 +120,10 @@ These hold in every situation, including when a run fails.
 | An answer is no or unknown, or evidence could not be checked | The proposal recommends rejecting and names what is missing. |
 | The current rules, or the other instructions listed in Inputs, already give the intended agent the rule | No new rule is proposed. |
 | The message states a fact about a system | It is reported as a fact and no rule is proposed. |
+| The message gives a lasting rule for one bot's own job | The report names the bot and the rule, and says whether the bot already has it. No rule is proposed, because the bot keeps its own rules. |
+| The message settles what a repo contains or how it behaves | The report names the repo and the decision. No rule is proposed, because the decision belongs in that project's `decisions.md`. |
+| The message asks for a change to the framework or to the instructions shared by all bots, leads or role agents | The report names the request. No rule is proposed, because the change goes through a ticket or a pull request. |
+| It is unclear whether a rule reaches beyond one bot or repo | It is proposed, so the owner decides. |
 | Two waiting proposals make the same change in the same scope | They become one proposal. |
 
 ### A rejected rule does not come back by itself
