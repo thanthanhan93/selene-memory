@@ -32,8 +32,8 @@ function parseArgs(args: string[]): { ok: true; days: number; projectFilter?: st
 }
 
 function recent(days: number, projectFilter?: string) {
-  const { lines } = recentLines(days, Date.now(), projectFilter);
-  console.log(cap([`recent (${days}d; newest open time first; local times; "open" = no closed: and not curated, age since last edit):`, ...(lines.length ? lines : ['no sessions logged'])].join('\n')));
+  const { lines } = recentLines(days, projectFilter);
+  console.log(cap([`recent (${days}d; newest open time first; local times):`, ...(lines.length ? lines : ['no sessions logged'])].join('\n')));
 }
 
 export function recentMain(args: string[]) {
