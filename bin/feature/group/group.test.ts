@@ -378,7 +378,7 @@ test('group drop rejects unreadable cases.jsonl and leaves cases and guide uncha
   const guideRaw = '# Guide\n\n- target lesson\n';
   writeFileSync(join(dir, 'guide.md'), guideRaw);
   const casesFile = join(dir, 'cases.jsonl');
-  const casesRaw = JSON.stringify({ at: '2026-12-20T00:00:00.000Z', text: 'old', lesson: 'old', count: 1, status: 'active' }) + '\n';
+  const casesRaw = JSON.stringify({ rule: 'old', date: '2026-12-20T00:00:00.000Z' }) + '\n';
   writeFileSync(casesFile, casesRaw);
   chmodSync(casesFile, 0o000);
   try {
@@ -443,7 +443,7 @@ test('group drop changes nothing when the group dir or howto dir refuses writes'
     mkdirSync(join(dir, 'howto'), { recursive: true });
     writeFileSync(join(dir, 'guide.md'), `# Guide\n\n- ${guideLine}\n- keep guide\n`);
     writeFileSync(join(dir, 'howto/x.md'), '# X\n\n- target lesson\n- keep howto\n');
-    writeFileSync(join(dir, 'cases.jsonl'), JSON.stringify({ at: '2026-12-20T00:00:00.000Z', text: 'old', lesson: 'old', count: 1, status: 'active' }) + '\n');
+    writeFileSync(join(dir, 'cases.jsonl'), JSON.stringify({ rule: 'old', date: '2026-12-20T00:00:00.000Z' }) + '\n');
     const before = snapshotTree(dir);
     const locked = join(dir, lockedRel);
     chmodSync(locked, 0o500);
@@ -470,13 +470,22 @@ test('group drop rejects a cases.jsonl row that is not a case and leaves guide, 
   mkdirSync(join(dir, 'howto'), { recursive: true });
   writeFileSync(join(dir, 'guide.md'), '# Guide\n\n- target lesson\n');
   writeFileSync(join(dir, 'howto/ops.md'), '# Ops\n\n- target lesson\n');
-  const valid = JSON.stringify({ at: '2026-12-20T00:00:00.000Z', text: 'old', lesson: 'old', count: 1, status: 'active' });
-  for (const row of ['{}', '{"text":1,"lesson":"old"}', '{"text":"old","lesson":["old"]}', 'null', '[]', '"old"']) {
+  const valid = JSON.stringify({ rule: 'old', date: '2026-12-20T00:00:00.000Z' });
+  const bad: Array<[string, RegExp]> = [
+    ['{}', /malformed/],
+    ['{"text":1,"lesson":"old"}', /malformed/],
+    ['{"text":"old","lesson":["old"]}', /malformed/],
+    ['null', /malformed/],
+    ['[]', /malformed/],
+    ['"old"', /malformed/],
+    [JSON.stringify({ at: '2026-12-20T00:00:00.000Z', text: 'old', lesson: 'old', count: 1, status: 'active' }), /legacy active/],
+  ];
+  for (const [row, expected] of bad) {
     writeFileSync(join(dir, 'cases.jsonl'), `${valid}\n${row}\n`);
     const before = snapshotTree(dir);
     const r = await runBank(['group', 'drop', 'target lesson'], { env: envOf(home, bank), cwd: repo });
     assert.equal(r.status, 1, `${row}: ${r.stdout}${r.stderr}`);
-    assert.match(r.stderr, /bank: group cases .*cases\.jsonl: malformed/, row);
+    assert.match(r.stderr, expected, row);
     assert.deepEqual(snapshotTree(dir), before, row);
   }
   writeFileSync(join(dir, 'cases.jsonl'), `${valid}\n`);
