@@ -62,19 +62,64 @@ const makeProposal = (overrides = {}) => ({
   ...overrides,
 });
 
+const scanLine = (id: string, result: 'keep' | 'skip', reason: string, pages: string[] = [], repos: string[] = []) =>
+  JSON.stringify({ id, result, reason, pages, repos });
+
 test('parseScanNdjson accepts valid NDJSON and rejects fences, arrays, bad reasons and missing/duplicate/unknown ids', () => {
-  const ok = parseScanNdjson('{"id":"1","result":"keep","reason":"correction"}\n{"id":"2","result":"skip","reason":""}', ['1', '2']);
+  const offered = { pages: ['ops.md'], repos: ['repo'] };
+  const ok = parseScanNdjson(`${scanLine('1', 'keep', 'correction')}\n${scanLine('2', 'skip', '')}`, ['1', '2'], offered);
   assert.equal(ok.ok, true);
   assert.equal(ok.results.length, 2);
 
-  assert.equal(parseScanNdjson('', ['1']).ok, false);
-  assert.equal(parseScanNdjson('```json\n{"id":"1","result":"skip","reason":""}\n```', ['1']).ok, false);
-  assert.equal(parseScanNdjson('[{"id":"1","result":"skip","reason":""}]', ['1']).ok, false);
-  assert.equal(parseScanNdjson('{"id":"1","result":"skip","reason":"why"}', ['1']).ok, false);
-  assert.equal(parseScanNdjson('{"id":"1","result":"keep","reason":"   "}', ['1']).ok, false);
-  assert.equal(parseScanNdjson('{"id":"9","result":"skip","reason":""}', ['1']).ok, false);
-  assert.equal(parseScanNdjson('{"id":"1","result":"skip","reason":""}\n{"id":"1","result":"skip","reason":""}', ['1']).ok, false);
-  assert.equal(parseScanNdjson('{"id":"1","result":"skip","reason":""}', ['1', '2']).ok, false);
+  assert.equal(parseScanNdjson('', ['1'], offered).ok, false);
+  assert.equal(parseScanNdjson(`\`\`\`json\n${scanLine('1', 'skip', '')}\n\`\`\``, ['1'], offered).ok, false);
+  assert.equal(parseScanNdjson(`[${scanLine('1', 'skip', '')}]`, ['1'], offered).ok, false);
+  assert.equal(parseScanNdjson(scanLine('1', 'skip', 'why'), ['1'], offered).ok, false);
+  assert.equal(parseScanNdjson(scanLine('1', 'keep', '   '), ['1'], offered).ok, false);
+  assert.equal(parseScanNdjson(scanLine('9', 'skip', ''), ['1'], offered).ok, false);
+  assert.equal(parseScanNdjson(`${scanLine('1', 'skip', '')}\n${scanLine('1', 'skip', '')}`, ['1'], offered).ok, false);
+  assert.equal(parseScanNdjson(scanLine('1', 'skip', ''), ['1', '2'], offered).ok, false);
+  assert.equal(parseScanNdjson(scanLine('1', 'skip', '', ['ops.md'], []), ['1'], offered).ok, false);
+  assert.equal(parseScanNdjson(scanLine('1', 'keep', 'why', [], []).replace('"pages":[]', '"pages":"ops.md"'), ['1'], offered).ok, false);
+  assert.equal(parseScanNdjson(scanLine('1', 'keep', 'why', [], []).replace(',"repos":[]', ''), ['1'], offered).ok, false);
+});
+
+test('parseScanNdjson dedupes names, drops unknown names with a log and caps picked pages', () => {
+  const offered = { pages: ['ops.md', 'deploy.md'], repos: ['repo'] };
+  const ok = parseScanNdjson(`${scanLine('1', 'keep', 'correction', ['ops.md', 'ops.md'], ['repo', 'repo'])}\n${scanLine('2', 'skip', '')}`, ['1', '2'], offered);
+  assert.equal(ok.ok, true);
+  if (!ok.ok) return;
+  assert.deepEqual(ok.results[0].pages, ['ops.md']);
+  assert.deepEqual(ok.results[0].repos, ['repo']);
+  assert.deepEqual(ok.results[1].pages, []);
+  assert.deepEqual(ok.results[1].repos, []);
+
+  const errs: string[] = [];
+  const origErr = console.error;
+  console.error = (...a: unknown[]) => { errs.push(a.join(' ')); };
+  try {
+    const dropped = parseScanNdjson(scanLine('1', 'keep', 'correction', ['ops.md', 'ghost.md'], ['ghost-repo']), ['1'], offered);
+    assert.equal(dropped.ok, true);
+    if (dropped.ok) {
+      assert.deepEqual(dropped.results[0].pages, ['ops.md']);
+      assert.deepEqual(dropped.results[0].repos, []);
+    }
+  } finally {
+    console.error = origErr;
+  }
+  assert.ok(errs.some(e => e.includes('ghost.md')));
+  assert.ok(errs.some(e => e.includes('ghost-repo')));
+
+  const prevMax = process.env.BANK_GROUP_LEARN_SCAN_PAGES_MAX;
+  process.env.BANK_GROUP_LEARN_SCAN_PAGES_MAX = '1';
+  try {
+    const capped = parseScanNdjson(scanLine('1', 'keep', 'correction', ['deploy.md', 'ops.md'], []), ['1'], offered);
+    assert.equal(capped.ok, true);
+    if (capped.ok) assert.deepEqual(capped.results[0].pages, ['deploy.md']);
+  } finally {
+    if (prevMax === undefined) delete process.env.BANK_GROUP_LEARN_SCAN_PAGES_MAX;
+    else process.env.BANK_GROUP_LEARN_SCAN_PAGES_MAX = prevMax;
+  }
 });
 
 test('parseSortResponse validates links, kinds, proposals, new howto guidePointer and follow-up requests', () => {
@@ -191,12 +236,14 @@ test('scanMessages retries invalid NDJSON within learn_validation_retries and re
   const res = await scanMessages({
     messages: [msg(1, repo, 'always run lint')],
     group,
+    topics: ['ops.md'],
+    repos: ['repo'],
     scanProse: prompts.scan,
     scanSpec: { cli: 'claude', model: 'm' },
     ask: async () => {
       calls++;
       if (calls === 1) return { text: 'not ndjson', cost: 0.01 };
-      return { text: '{"id":"1","result":"keep","reason":"durable lint rule"}', cost: 0.01 };
+      return { text: scanLine('1', 'keep', 'durable lint rule'), cost: 0.01 };
     },
   });
   assert.equal(calls, 2);
@@ -212,11 +259,13 @@ test('scanMessages retries invalid NDJSON within learn_validation_retries and re
     const over = await scanMessages({
       messages: [msg(2, repo, 'x'.repeat(5000)), msg(3, repo, 'tiny ok')],
       group,
+      topics: ['ops.md'],
+      repos: ['repo'],
       scanProse: prompts.scan,
       scanSpec: { cli: 'claude', model: 'm' },
       ask: async () => {
         askCalled++;
-        return { text: '{"id":"3","result":"skip","reason":""}', cost: 0 };
+        return { text: scanLine('3', 'skip', ''), cost: 0 };
       },
     });
     assert.equal(askCalled, 1);
@@ -236,7 +285,7 @@ test('sortDirectives preserves resolved point and both links during follow-up an
   const files = loadFiles('cds', bank);
   const prompts = loadLearnPrompts(DEFAULT_PROMPTS_DIR);
   const messages = [msg(1, repo, 'two lessons in one')];
-  const flags = [{ n: 1, words: 'two lessons in one', lesson: 'two lessons' }];
+  const flags = [{ n: 1, words: 'two lessons in one', lesson: 'two lessons', pages: [], repos: [] }];
   let callNum = 0;
   const res = await sortDirectives({
     name: 'cds',
@@ -322,7 +371,7 @@ test('sortDirectives deduplicates identical proposals across chunks and keeps di
   const files = loadFiles('cds', bank);
   const prompts = loadLearnPrompts(DEFAULT_PROMPTS_DIR);
   const messages = [msg(1, repo, 'check first'), msg(2, repo, 'check first again'), msg(3, repo, 'different exception')];
-  const flags = messages.map(m => ({ n: m.n, words: m.msg, lesson: m.msg }));
+  const flags = messages.map(m => ({ n: m.n, words: m.msg, lesson: m.msg, pages: [], repos: [] }));
   const prevMax = process.env.BANK_GROUP_LEARN_SORT_MAX_ITEMS;
   process.env.BANK_GROUP_LEARN_SORT_MAX_ITEMS = '1';
   let callNum = 0;
@@ -380,7 +429,7 @@ test('sortDirectives captures checkedCorrectionIds per chunk before merging prop
     { ...msg(1, repo, 'check first'), at: '2026-12-23T10:00:00.000Z' },
     { ...msg(2, repo, 'check first again'), at: '2026-12-23T11:00:00.000Z' },
   ];
-  const flags = messages.map(m => ({ n: m.n, words: m.msg, lesson: m.msg }));
+  const flags = messages.map(m => ({ n: m.n, words: m.msg, lesson: m.msg, pages: [], repos: [] }));
   const prevMax = process.env.BANK_GROUP_LEARN_SORT_MAX_ITEMS;
   process.env.BANK_GROUP_LEARN_SORT_MAX_ITEMS = '1';
   try {
@@ -439,24 +488,35 @@ test('measureRequestBytes accounts for agy JSON framing and requestByteLimit cap
   }
 });
 
-test('askAgy sends stream-json over stdin within exact serialized limit and refuses oversized payload', () => {
+test('askAgy sends stream-json over stdin within exact serialized limit, refuses oversized payload and passes the Learning signal', () => {
   const binDir = tmp('agy-bin-');
   const stub = join(binDir, 'agy');
   writeFileSync(stub, `#!/usr/bin/env node
 const fs = require('node:fs');
 const raw = fs.readFileSync(0, 'utf8');
 const line = JSON.parse(raw);
-process.stdout.write(JSON.stringify({ event: 'result', result: { status: 'SUCCESS', response: String(line.message.content.length), usage: { input_tokens: 1, output_tokens: 2, thinking_tokens: 3, cache_read_tokens: 4, total_tokens: 10 } } }) + '\\n');
+const sig = String(process.env.SELENE_LEARN_AGY || '');
+const bankVar = String(process.env.BANK_TEST_TOKEN || '');
+process.stdout.write(JSON.stringify({ event: 'result', result: { status: 'SUCCESS', response: String(line.message.content.length) + ':' + sig + ':' + bankVar, usage: { input_tokens: 1, output_tokens: 2, thinking_tokens: 3, cache_read_tokens: 4, total_tokens: 10 } } }) + '\\n');
 `);
   chmodSync(stub, 0o755);
   const origPath = process.env.PATH;
+  const prevToken = process.env.BANK_TEST_TOKEN;
+  const prevSig = process.env.SELENE_LEARN_AGY;
   process.env.PATH = `${binDir}:${origPath || ''}`;
+  process.env.BANK_TEST_TOKEN = 'secret';
+  delete process.env.SELENE_LEARN_AGY;
   try {
     const ok = askAgy({ model: scanModel, system: 'sys', input: 'hello' });
     assert.equal(ok.tokens.total, 10);
+    assert.match(ok.text, /:1:$/);
     assert.throws(() => askAgy({ model: scanModel, system: 'sys', input: 'a'.repeat(192000) }), /agy message is \d+ bytes/);
   } finally {
     process.env.PATH = origPath;
+    if (prevToken === undefined) delete process.env.BANK_TEST_TOKEN;
+    else process.env.BANK_TEST_TOKEN = prevToken;
+    if (prevSig === undefined) delete process.env.SELENE_LEARN_AGY;
+    else process.env.SELENE_LEARN_AGY = prevSig;
   }
 });
 
@@ -473,7 +533,7 @@ test('follow-up budget probe includes Unresolved points per event line', async (
   const files = loadFiles('cds', bank);
   const prompts = loadLearnPrompts(DEFAULT_PROMPTS_DIR);
   const messages = [msg(1, repo, 'check me.md before adding rule')];
-  const flags = [{ n: 1, words: 'check me.md before adding rule', lesson: 'check me.md' }];
+  const flags = [{ n: 1, words: 'check me.md before adding rule', lesson: 'check me.md', pages: [], repos: [] }];
   const system = prompts.sort.replaceAll('{group}', 'cds').replaceAll('{guide_max_chars}', String(cfg('group_memory.guide_max_chars')));
 
   const meText = 'x'.repeat(4000);
@@ -561,7 +621,7 @@ test('bot files (SOUL.md/MEMORY.md) are indexed in catalog, absent skipped, unre
       bank,
       group: { name: 'cds', repos: [repo], bots: [botOk, botBad, botMissing], autoApply: false },
       messages: [msg(1, repo, 'check bot')],
-      flags: [{ n: 1, words: 'check bot', lesson: 'check bot' }],
+      flags: [{ n: 1, words: 'check bot', lesson: 'check bot', pages: [], repos: [] }],
       inboxItems: [],
       files,
       cases: [],
@@ -628,7 +688,7 @@ test('repo docs catalog includes deduplicated AGENTS.md/CLAUDE.md and rejects sy
     bank,
     group: { name: 'cds', repos: [repo, repo2], bots: [], autoApply: false },
     messages: [msg(1, repo, 'check repo docs')],
-    flags: [{ n: 1, words: 'check repo docs', lesson: 'check repo docs' }],
+    flags: [{ n: 1, words: 'check repo docs', lesson: 'check repo docs', pages: [], repos: ['repo', 'repo2'] }],
     inboxItems: [],
     files,
     cases: [],
@@ -660,7 +720,7 @@ test('sortDirectives sends each rule once, marked with its id beside the line, s
   const files = loadFiles('cds', bank);
   const prompts = loadLearnPrompts(DEFAULT_PROMPTS_DIR);
   const messages = [msg(1, repo, 'you forgot the smoke test again')];
-  const flags = [{ n: 1, words: 'you forgot the smoke test again', lesson: 'repeat smoke test' }];
+  const flags = [{ n: 1, words: 'you forgot the smoke test again', lesson: 'repeat smoke test', pages: ['ops.md'], repos: [] }];
   let sortInput = '';
   const res = await sortDirectives({
     name: 'cds', bank, group, messages, flags, inboxItems: [], files,
@@ -793,7 +853,7 @@ test('framework prompt files are catalogued on demand, absent from the base requ
   const files = loadFiles('cds', bank);
   const prompts = loadLearnPrompts(DEFAULT_PROMPTS_DIR);
   const messages = [msg(1, repo, 'check bot protocol')];
-  const flags = [{ n: 1, words: 'check bot protocol', lesson: 'check bot protocol' }];
+  const flags = [{ n: 1, words: 'check bot protocol', lesson: 'check bot protocol', pages: [], repos: [] }];
   const botDoc = readFileSync(join(ROOT, 'prompts', 'bots', 'bot.md'), 'utf8');
   const marker = botDoc.split('\n').map(l => l.trim()).sort((a, b) => b.length - a.length)[0];
   assert.ok(marker && marker.length > 20);
@@ -862,6 +922,201 @@ test('framework prompt files are catalogued on demand, absent from the base requ
     if (prevMax === undefined) delete process.env.BANK_GROUP_LEARN_REQUEST_MAX_BYTES;
     else process.env.BANK_GROUP_LEARN_REQUEST_MAX_BYTES = prevMax;
   }
+});
+
+test('sort request carries only chosen topic pages and chosen repo docs; an unrelated page adds only its topic and catalog line', async () => {
+  const { base, bank, repo, dir } = setup();
+  const repo2 = join(base, 'repo2');
+  mkdirSync(repo2, { recursive: true });
+  writeFileSync(join(repo2, 'AGENTS.md'), '# Repo2\n\nREPO2_DOC_CANARY_993\n');
+  const repoDocCanary = 'REPO_DOC_CANARY_882';
+  writeFileSync(join(repo, 'AGENTS.md'), `# Agents\n\n${repoDocCanary}\n`);
+  const group: GroupConfig = { name: 'cds', repos: [repo, repo2], bots: [], autoApply: false };
+  const prompts = loadLearnPrompts(DEFAULT_PROMPTS_DIR);
+  const messages = [msg(1, repo, 'ops rule')];
+  const flags = [{ n: 1, words: 'ops rule', lesson: 'ops', pages: ['ops.md'], repos: ['repo'] }];
+  const runCapture = async (files: ReturnType<typeof loadFiles>) => {
+    let input = '';
+    await sortDirectives({
+      name: 'cds', bank, group, messages, flags, inboxItems: [], files, cases: [],
+      sortProse: prompts.sort, sortSpec: { cli: 'claude', model: 'm' },
+      ask: async req => {
+        input = req.input;
+        return { text: JSON.stringify({ events: [{ id: '1', pointIds: ['p1'] }], points: [{ id: 'p1', kind: 'drop', evidenceIds: [], reason: 'không đổi.' }], requests: [] }), cost: 0 };
+      },
+    });
+    return input;
+  };
+  const input1 = await runCapture(loadFiles('cds', bank));
+  assert.ok(input1.includes('Check the queue before a deploy.'));
+  assert.ok(input1.includes(repoDocCanary));
+  assert.ok(input1.includes('- howto:ops.md'));
+  assert.ok(input1.includes('- cat:howto:ops.md: howto/ops.md'));
+  assert.equal(input1.includes('REPO2_DOC_CANARY_993'), false);
+  assert.ok(input1.includes('cat:repo:1:AGENTS.md'));
+
+  const extraContent = 'EXTRA_PAGE_RULE_CANARY_771';
+  writeFileSync(join(dir, 'howto', 'extra.md'), `# Extra\n\n- ${extraContent}\n`);
+  const input2 = await runCapture(loadFiles('cds', bank));
+  assert.equal(input2.includes(extraContent), false);
+  const lineCounts = (text: string) => {
+    const m = new Map<string, number>();
+    for (const l of text.split('\n')) m.set(l, (m.get(l) ?? 0) + 1);
+    return m;
+  };
+  const c1 = lineCounts(input1), c2 = lineCounts(input2);
+  const added: string[] = [];
+  const removed: string[] = [];
+  for (const [l, n] of c2) for (let i = 0; i < n - (c1.get(l) ?? 0); i++) added.push(l);
+  for (const [l, n] of c1) for (let i = 0; i < n - (c2.get(l) ?? 0); i++) removed.push(l);
+  assert.deepEqual(removed, []);
+  assert.deepEqual(added.sort(), ['- cat:howto:extra.md: howto/extra.md', '- howto:extra.md']);
+});
+
+test('a proposal or repeat on an unsent existing page fetches that page in follow-up and is not checked without follow-up', async () => {
+  const { bank, repo } = setup();
+  const group: GroupConfig = { name: 'cds', repos: [repo], bots: [], autoApply: false };
+  const files = loadFiles('cds', bank);
+  const prompts = loadLearnPrompts(DEFAULT_PROMPTS_DIR);
+  const messages = [msg(1, repo, 'check ops queue')];
+  const flags = [{ n: 1, words: 'check ops queue', lesson: 'check ops', pages: [], repos: [] }];
+  const firstResponse = JSON.stringify({
+    events: [{ id: '1', pointIds: ['p1', 'r1'] }],
+    points: [
+      makeProposal({ id: 'p1', target: 'howto:ops.md', text: 'New ops rule.' }),
+      { id: 'r1', kind: 'repeat', signal: 'correction', existingRuleId: 'howto:ops.md#L3', evidenceIds: [], reason: 'Đã có quy tắc.' },
+    ],
+    requests: [],
+  });
+  const followupInputs: string[] = [];
+  let call = 0;
+  const res = await sortDirectives({
+    name: 'cds', bank, group, messages, flags, inboxItems: [], files, cases: [],
+    sortProse: prompts.sort, sortSpec: { cli: 'claude', model: 'm' },
+    ask: async req => {
+      call++;
+      if (call === 1) return { text: firstResponse, cost: 0 };
+      followupInputs.push(req.input);
+      return { text: firstResponse, cost: 0 };
+    },
+  });
+  assert.equal(call, 2);
+  assert.equal(followupInputs[0].includes('- Check the queue before a deploy.'), true);
+  const p1 = res.points.find(p => p.id === 'p1');
+  const r1 = res.points.find(p => p.id === 'r1');
+  assert.ok(p1 && !(p1.notChecked?.length));
+  assert.ok(r1 && !(r1.notChecked?.length));
+
+  const prevEvMax = process.env.BANK_GROUP_LEARN_EVIDENCE_MAX_BYTES;
+  process.env.BANK_GROUP_LEARN_EVIDENCE_MAX_BYTES = '10';
+  let budgetCalls = 0;
+  try {
+    const resNo = await sortDirectives({
+      name: 'cds', bank, group, messages, flags, inboxItems: [], files, cases: [],
+      sortProse: prompts.sort, sortSpec: { cli: 'claude', model: 'm' },
+      ask: async () => { budgetCalls++; return { text: firstResponse, cost: 0 }; },
+    });
+    assert.equal(budgetCalls, 1);
+    const pNo = resNo.points.find(p => p.id === 'p1');
+    const rNo = resNo.points.find(p => p.id === 'r1');
+    assert.ok(pNo?.notChecked?.some(x => x.includes('cat:howto:ops.md')));
+    assert.equal(pNo?.recommendation, 'reject');
+    assert.ok(rNo?.notChecked?.some(x => x.includes('cat:howto:ops.md')));
+  } finally {
+    if (prevEvMax === undefined) delete process.env.BANK_GROUP_LEARN_EVIDENCE_MAX_BYTES;
+    else process.env.BANK_GROUP_LEARN_EVIDENCE_MAX_BYTES = prevEvMax;
+  }
+
+  let stillCalls = 0;
+  const resStill = await sortDirectives({
+    name: 'cds', bank, group, messages, flags, inboxItems: [], files, cases: [],
+    sortProse: prompts.sort, sortSpec: { cli: 'claude', model: 'm' },
+    ask: async () => {
+      stillCalls++;
+      if (stillCalls === 1) {
+        return {
+          text: JSON.stringify({
+            events: [{ id: '1', pointIds: ['p1'] }],
+            points: [{ id: 'p1', kind: 'unclear', evidenceIds: [], reason: 'Cần kiểm tra.' }],
+            requests: [{ pointId: 'p1', evidenceId: 'cat:me', question: 'Trong me.md chưa?' }],
+          }),
+          cost: 0,
+        };
+      }
+      return {
+        text: JSON.stringify({
+          events: [{ id: '1', pointIds: ['p1'] }],
+          points: [makeProposal({ id: 'p1', target: 'howto:ops.md', text: 'Unsent page rule.', evidenceIds: [] })],
+          requests: [],
+        }),
+        cost: 0,
+      };
+    },
+  });
+  assert.equal(stillCalls, 2);
+  const stillPoint = resStill.points.find(p => p.id === 'p1');
+  assert.ok(stillPoint?.notChecked?.some(x => x.includes('cat:howto:ops.md')));
+  assert.equal(stillPoint?.recommendation, 'reject');
+});
+
+test('history lists the newest rejected and waiting decisions without accepted ones and keeps only sent decision ids citeable', async () => {
+  const { bank, repo } = setup();
+  const group: GroupConfig = { name: 'cds', repos: [repo], bots: [], autoApply: false };
+  const files = loadFiles('cds', bank);
+  const prompts = loadLearnPrompts(DEFAULT_PROMPTS_DIR);
+  const messages = [msg(1, repo, 'history check')];
+  const flags = [{ n: 1, words: 'history check', lesson: 'history', pages: [], repos: [] }];
+  const rejection = (at: string, n: number, text: string) => ({
+    day: at.slice(0, 10),
+    number: n,
+    op: 'add',
+    targets: [{ group: 'cds', target: 'groups/cds/guide.md', before: '', text: `- ${text}` }],
+    decision: { status: 'rejected', at },
+  });
+  const newest = rejection('2026-12-22T10:00:00.000Z', 1, 'Newest rejected rule NEWEST_41');
+  const accepted = {
+    day: '2026-12-21', number: 1, op: 'add',
+    targets: [{ group: 'cds', target: 'groups/cds/guide.md', before: '', text: '- Accepted rule ACCEPTED_42' }],
+    decision: { status: 'accepted', at: '2026-12-21T10:00:00.000Z' },
+  };
+  const cases = [{ rule: 'Old case rule CASE_43', date: '2026-12-20T10:00:00.000Z' }];
+  const oldBase = Array.from({ length: 100 }, (_, i) => rejection(new Date(Date.UTC(2025, 0, 1) + i * 3600000).toISOString(), i + 1, `Old rejected rule OLD_${i}`));
+  const extraOld = Array.from({ length: 100 }, (_, i) => rejection(new Date(Date.UTC(2024, 0, 1) + i * 3600000).toISOString(), i + 1, `Older rejected rule OLDER_${i}`));
+  const runCaptureHistory = async (priorDecisions: unknown[], replyEvidence: string[] = []) => {
+    let input = '';
+    const res = await sortDirectives({
+      name: 'cds', bank, group, messages, flags, inboxItems: [], files, cases,
+      priorDecisions: priorDecisions as never,
+      sortProse: prompts.sort, sortSpec: { cli: 'claude', model: 'm' },
+      ask: async req => {
+        input = req.input;
+        return {
+          text: JSON.stringify({ events: [{ id: '1', pointIds: ['p1'] }], points: [makeProposal({ id: 'p1', evidenceIds: replyEvidence })], requests: [] }),
+          cost: 0,
+        };
+      },
+    });
+    return { input, res };
+  };
+  const historyLines = (input: string) => input.split('# history\n')[1].split('\n\n')[0].split('\n');
+
+  const base = await runCaptureHistory([newest, accepted, ...oldBase], ['dec:2026-12-22#1']);
+  assert.equal(base.res.unprocessed.length, 0);
+  const lines1 = historyLines(base.input);
+  assert.ok(lines1.some(l => l.includes('NEWEST_41')));
+  assert.ok(lines1.some(l => l.includes('CASE_43 (rejected at 2026-12-20T10:00:00.000Z)')));
+  assert.equal(base.input.includes('ACCEPTED_42'), false);
+
+  const more = await runCaptureHistory([newest, accepted, ...oldBase, ...extraOld], ['dec:2026-12-22#1']);
+  assert.equal(more.res.unprocessed.length, 0);
+  const lines2 = historyLines(more.input);
+  assert.equal(lines2.length, lines1.length);
+  assert.ok(lines2.some(l => l.includes('NEWEST_41')));
+  assert.equal(lines2.some(l => l.includes('OLDER_0')), false);
+
+  const unsent = extraOld[0];
+  const uncited = await runCaptureHistory([newest, accepted, ...oldBase, ...extraOld], [`dec:${unsent.day}#${unsent.number}`]);
+  assert.ok(uncited.res.unprocessed.some(u => u.code === 'validation_failed'));
 });
 
 test('buildInGroup matches present repo, its subdir and bot paths and skips paths missing on this machine', () => {

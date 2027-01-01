@@ -25,10 +25,15 @@ Each run works for one group: a set of repos and bots that share rules.
 | Owner messages | Claude, OpenCode and agy sessions in the group's repos and bot folders, including chats inside Orca | Finding lessons | With no messages and no inbox lines, the run finishes with nothing to propose. |
 | Preceding agent reply | The same session as the message | Understanding what the owner refers to | The message is kept and marked as having no preceding reply. |
 | Inbox lines | The group inbox, where an agent submits a preference the owner stated | Finding lessons | The run uses the sessions alone. |
-| Current rules | The global rules, the group guide and its topic pages | Telling a new lesson from an existing rule | A proposal can create a new topic page. |
-| Other instructions agents read | Each bot's `SOUL.md` and `MEMORY.md`; `AGENTS.md` and `CLAUDE.md` at the root of each repo; the protocol, policy and bot prompt files that agents in the group read | Checking whether an agent already has the rule | The run continues without the missing file. |
-| Earlier decisions | Proposals the owner accepted or rejected | Not asking again | When the owner has decided nothing yet, every lesson is new. |
+| Current rules | The global rules, the group guide and the topic pages scan chose for the batch | Telling a new lesson from an existing rule | A proposal can create a new topic page. A page that was not sent is fetched in follow-up or reported as not checked. |
+| Topic page names | The file names in the group's `howto` folder, and those of the groups that share a bot | Scan choosing the pages a message needs | With no topic pages, scan chooses none. |
+| Repo names | The group's repo names, and those of the groups that share a bot | Scan naming the repos an event is about | An event with no repo name sends no repo instructions. |
+| Other instructions agents read | Each bot's `SOUL.md` and `MEMORY.md`; `AGENTS.md` and `CLAUDE.md` at the root of each repo scan chose; the protocol, policy and bot prompt files that agents in the group read | Checking whether an agent already has the rule | The run continues without the missing file. |
+| Earlier decisions | The 40 newest proposals the owner rejected or that still wait, and the group's rejected-rule rows | Not asking again and citing earlier decisions | When the owner has decided nothing yet, every lesson is new. |
 
+An owner message and an unlinked inbox line go through scan.
+Scan returns whether to keep a message, up to 3 topic pages and the repos the event is about, using only the names it was offered.
+A name that is not offered is dropped.
 An inbox line holds the preference, when it was stated, and the repo and session when they are known.
 An owner message is kept as evidence with the agent reply before it, its session, repo and time, and whether the owner or a machine wrote it.
 The [owner event contract](../../owner-events-contract.md) defines which messages count as the owner's.
@@ -112,6 +117,33 @@ These hold in every situation, including when a run fails.
 | The message applies to every repo | One proposal goes to the global rules. |
 | No group takes the message | The report lists it as uncertain. |
 
+### A request carries only what its batch needs
+
+| When | Then |
+| --- | --- |
+| Any run | The sort request always holds the prompt, `me.md`, `guide.md`, each bot's `SOUL.md` and `MEMORY.md`, every topic page target by name, the evidence catalog labels and the kept events. |
+| An event in the batch chose a topic page | That page's rules, with ids, are sent. |
+| No event in the batch chose a topic page | No content from that page is sent. Its rules are still checked in code. |
+| An event in the batch chose a repo | That repo's `AGENTS.md` and `CLAUDE.md` are sent, within the evidence limit. |
+| The batch is split into more than one request | Each request holds only the pages and repos its own events chose. |
+| The history list is built | It holds the 40 newest rejected or waiting earlier decisions and rejected-rule rows, newest first. Accepted decisions and older entries are not sent. |
+| Two groups share a bot and one scan serves both | The scan is offered the topic pages and repo names of both groups. Each group uses only its own pages and repos. |
+
+### A page that was not sent is checked before a proposal stands
+
+| When | Then |
+| --- | --- |
+| A proposal or repeat point names an existing topic page that was not sent | That page is added to the single follow-up round together with any evidence the model requested. |
+| Follow-up is not available, the page does not fit the limit, the follow-up answer is invalid, or it still names an unsent page | The point carries a not-checked entry naming the page. A proposal recommends rejecting. A repeat is not recorded and the report shows it as not checked. |
+
+### A proposal is compared in code with every rule and rejection
+
+| When | Then |
+| --- | --- |
+| The exact text of an add or edit proposal matches a current rule line in `me.md`, `guide.md` or any topic page, sent or not | No proposal is created. A repeat is recorded against that rule's file. |
+| The exact text matches an earlier rejection, whether or not the model cited it | When no evidence is newer than the rejection, the proposal is skipped and reported as unsure. |
+| An owner message is newer than that rejection | The proposal keeps the earlier decision and asks the owner to reconsider. |
+
 ### Only a new and useful lesson is recommended
 
 | When | Then |
@@ -153,6 +185,13 @@ These hold in every situation, including when a run fails.
 | Corrections were checked against accepted rules and none was a repeat | The report shows zero repeats. |
 | No correction could be checked against an accepted rule | The report says that nothing was measured. It does not show zero repeats as a good result. |
 
+### A Learning call adds no session context
+
+| When | Then |
+| --- | --- |
+| Learning calls agy | The bank session-start hook adds nothing to that agy session. |
+| Any other agy session starts | The session-start hook adds its usual context. |
+
 ### The owner's words are kept only as long as they are needed
 
 | When | Then |
@@ -170,6 +209,7 @@ These hold in every situation, including when a run fails.
 | A session cannot be read | The report names it. The next run tries it again, including its older messages. |
 | A message is too large, or the model answers but the answer stays invalid after retries | That input stays unprocessed and is reported. The rest is kept, and the next run skips what is finished. |
 | The model returns an error instead of an answer, or the rule files change during the run | The group records no proposals or progress, including from parts that finished. The next run processes the same input. |
+| An inbox line is not linked to a read message | Scan gives its pages and repos and it is always kept. It goes to sort even when scan skips it or its scan chunk fails. |
 | An inbox line is processed | It leaves the inbox after its result is recorded. Other lines stay. |
 | The run is a dry run | It shows the result and saves nothing. |
 | The scheduled check fails | The owner gets the error and one item that needs attention. The run is not marked verified. |

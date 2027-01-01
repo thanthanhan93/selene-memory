@@ -15,6 +15,8 @@ import { normalizeSection } from '../../entity/rule-text.ts';
 
 export const DEFAULT_PROMPTS_DIR = join(ROOT, 'prompts', 'learn');
 const AGY_MAX_MESSAGE_BYTES = 191580;
+// Adapter protocol: adapters/agy/bank.ts reads this variable to skip SessionStart context for Learning calls.
+const LEARN_AGY_SIGNAL_ENV = 'SELENE_LEARN_AGY';
 
 const LESSON_PLACEHOLDERS = new Set<string>();
 const SCAN_PLACEHOLDERS = new Set<string>(['lesson']);
@@ -70,9 +72,10 @@ export interface LearnInboxItem {
 }
 export interface LearnFile { target: string; path: string; label: string; before: string; text: string }
 export interface EvidenceEntry { id: string; label: string; text: string }
-export interface ScanFlag { n: number; words: string; lesson: string }
+export interface ScanPick { pages: string[]; repos: string[] }
+export interface ScanFlag extends ScanPick { n: number; words: string; lesson: string }
 export interface ScanUnprocessed { n: number; code: string; words: string; reason: string }
-export interface SortEventInput {
+export interface SortEventInput extends Partial<ScanPick> {
   id: string;
   source: string;
   sourceId?: string | null;
@@ -271,6 +274,7 @@ export function askAgy({ model, system, input }: { model: string; system: string
       if (/^(ORCA|BANK|CLAUDE)/.test(k)) continue;
       env[k] = v;
     }
+    env[LEARN_AGY_SIGNAL_ENV] = '1';
     const timeoutMs = cfg('group_memory.learn_timeout_ms');
     const timeoutSec = Math.max(1, Math.ceil(timeoutMs / 1000));
     const args = [
@@ -339,16 +343,53 @@ function makeRepoLabel(group: GroupConfig): (cwd?: string | null) => string {
   };
 }
 
-export interface ScanParsed { id: string; result: 'keep' | 'skip'; reason: string }
+export function groupTopicPages(files: Map<string, LearnFile>): string[] {
+  return [...files.keys()].filter(k => k.startsWith('howto:')).map(k => k.slice('howto:'.length)).sort();
+}
+
+export function groupRepoLabels(group: GroupConfig): string[] {
+  const out: string[] = [];
+  for (const raw of group.repos ?? []) {
+    if (typeof raw !== 'string' || !raw.trim()) continue;
+    let real: string;
+    try { real = realpathSync(resolve(raw)); }
+    catch { real = realOrSelf(resolve(raw)); }
+    const label = basename(real) || 'repo';
+    if (!out.includes(label)) out.push(label);
+  }
+  return out.sort();
+}
+
+export interface ScanParsed extends ScanPick { id: string; result: 'keep' | 'skip'; reason: string }
 export type ScanParseResult = { ok: true; results: ScanParsed[] } | { ok: false; errors: string[] };
 
-export function parseScanNdjson(text: unknown, expectedIds: string[]): ScanParseResult {
+const isStringArray = (v: unknown): v is string[] => Array.isArray(v) && v.every(x => typeof x === 'string');
+
+function pickOfferedNames(raw: string[], offered: Set<string>, kind: string, id: string): string[] {
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const name of raw) {
+    if (seen.has(name)) continue;
+    seen.add(name);
+    if (!offered.has(name)) {
+      console.error(`bank: group learn: scan dropped ${kind} ${name} for event ${id}: not in the offered list`);
+      continue;
+    }
+    out.push(name);
+  }
+  return out;
+}
+
+export function parseScanNdjson(text: unknown, expectedIds: string[], offered: { pages: string[]; repos: string[] }): ScanParseResult {
   const raw = String(text ?? '').trim();
   if (!raw) return { ok: false, errors: ['scan returned empty output'] };
   if (raw.includes('```')) return { ok: false, errors: ['scan output must not contain Markdown fences'] };
   if (raw.startsWith('[')) return { ok: false, errors: ['scan output must be NDJSON, not a JSON array'] };
 
   const expected = new Set(expectedIds);
+  const offeredPages = new Set(offered.pages);
+  const offeredRepos = new Set(offered.repos);
+  const maxPages = cfg('group_memory.learn_scan_pages_max');
   const seen = new Set<string>();
   const errors: string[] = [];
   const results: ScanParsed[] = [];
@@ -361,7 +402,7 @@ export function parseScanNdjson(text: unknown, expectedIds: string[]): ScanParse
     try { obj = JSON.parse(line); }
     catch { errors.push(`line ${i + 1}: invalid JSON`); continue; }
     if (!isPlainObject(obj)) { errors.push(`line ${i + 1}: expected JSON object`); continue; }
-    const { id, result, reason } = obj;
+    const { id, result, reason, pages, repos } = obj;
     if (typeof id !== 'string' || !id) { errors.push(`line ${i + 1}: missing string id`); continue; }
     if (!expected.has(id)) { errors.push(`line ${i + 1}: unknown id ${id}`); continue; }
     if (seen.has(id)) { errors.push(`line ${i + 1}: duplicate id ${id}`); continue; }
@@ -369,8 +410,16 @@ export function parseScanNdjson(text: unknown, expectedIds: string[]): ScanParse
     if (typeof reason !== 'string') { errors.push(`id ${id}: reason must be a string`); continue; }
     if (result === 'skip' && reason !== '') { errors.push(`id ${id}: skip must have empty reason`); continue; }
     if (result === 'keep' && !reason.trim()) { errors.push(`id ${id}: keep must have non-empty reason`); continue; }
+    if (!isStringArray(pages)) { errors.push(`id ${id}: pages must be an array of strings`); continue; }
+    if (!isStringArray(repos)) { errors.push(`id ${id}: repos must be an array of strings`); continue; }
+    if (result === 'skip' && (pages.length > 0 || repos.length > 0)) {
+      errors.push(`id ${id}: skip must use empty pages and repos`);
+      continue;
+    }
+    const pickedPages = pickOfferedNames(pages, offeredPages, 'page', id).slice(0, Math.max(0, maxPages));
+    const pickedRepos = pickOfferedNames(repos, offeredRepos, 'repo', id);
     seen.add(id);
-    results.push({ id, result, reason: reason.trim() });
+    results.push({ id, result, reason: reason.trim(), pages: pickedPages, repos: pickedRepos });
   }
 
   for (const id of expectedIds) {
@@ -380,11 +429,10 @@ export function parseScanNdjson(text: unknown, expectedIds: string[]): ScanParse
   return { ok: true, results };
 }
 
-function splitScanChunks<M>(messages: M[], buildLine: (m: M) => string, cli: string, system: string): { chunks: M[][]; oversized: Array<{ m: M; bytes: number; limit: number }> } {
-  const maxItems = cfg('group_memory.learn_scan_batch_size');
+function splitRequestChunks<M>(items: M[], buildInput: (chunk: M[]) => string, maxItems: number, cli: string, system: string): { chunks: M[][]; oversized: Array<{ item: M; bytes: number; limit: number }> } {
   const limit = requestByteLimit(cli);
   const chunks: M[][] = [];
-  const oversized: Array<{ m: M; bytes: number; limit: number }> = [];
+  const oversized: Array<{ item: M; bytes: number; limit: number }> = [];
   let current: M[] = [];
 
   const flush = () => {
@@ -393,59 +441,79 @@ function splitScanChunks<M>(messages: M[], buildLine: (m: M) => string, cli: str
     current = [];
   };
 
-  for (const m of messages) {
-    const line = buildLine(m);
-    const next = [...current, m];
-    const nextInput = next.map(buildLine).join('\n');
-    if (current.length > 0 && (next.length > maxItems || measureRequestBytes(cli, system, nextInput) > limit)) {
+  for (const item of items) {
+    const next = [...current, item];
+    if (current.length > 0 && (next.length > maxItems || measureRequestBytes(cli, system, buildInput(next)) > limit)) {
       flush();
     }
-    const singleBytes = measureRequestBytes(cli, system, line);
+    const singleBytes = measureRequestBytes(cli, system, buildInput([item]));
     if (singleBytes > limit) {
-      oversized.push({ m, bytes: singleBytes, limit });
+      oversized.push({ item, bytes: singleBytes, limit });
       continue;
     }
-    current.push(m);
+    current.push(item);
   }
   flush();
   return { chunks, oversized };
 }
 
-export async function scanMessages({ messages, group, ask, scanProse, scanSpec = parseModelSpec(cfg('group_memory.learn_scan_model'), 'group_memory.learn_scan_model') }: {
+interface ScanItem { id: string; inbox: boolean; message?: LearnMessage; line: string }
+
+export async function scanMessages({ messages, inboxItems = [], group, topics = [], repos = [], ask, scanProse, scanSpec = parseModelSpec(cfg('group_memory.learn_scan_model'), 'group_memory.learn_scan_model') }: {
   messages: LearnMessage[];
+  inboxItems?: LearnInboxItem[];
   group: GroupConfig;
+  topics?: string[];
+  repos?: string[];
   ask: AskFn;
   scanProse: string;
   scanSpec?: ModelSpec;
-}): Promise<{ flags: ScanFlag[]; unprocessed: ScanUnprocessed[]; cost: number; tokens: Tokens | null; hasCost: boolean }> {
+}): Promise<{ flags: ScanFlag[]; inboxPicks: Map<string, ScanPick>; unprocessed: ScanUnprocessed[]; cost: number; tokens: Tokens | null; hasCost: boolean }> {
   const repoLabel = makeRepoLabel(group);
   const maxRetries = cfg('group_memory.learn_validation_retries');
   const flags: ScanFlag[] = [];
+  const inboxPicks = new Map<string, ScanPick>();
   const unprocessed: ScanUnprocessed[] = [];
   const system = scanProse;
   let cost = 0;
   let tokens: Tokens | null = null;
   let hasCost = false;
 
-  const buildLine = (m: LearnMessage) => JSON.stringify({
+  const messageLine = (m: LearnMessage) => JSON.stringify({
     id: String(m.n),
     source: m.cli,
     repo: repoLabel(m.cwd),
     ownerMessage: oneLine(m.msg),
     precedingReply: oneLine(m.before),
   });
+  const inboxLine = (it: LearnInboxItem) => JSON.stringify({
+    id: it.id,
+    source: 'inbox',
+    repo: group.name,
+    ownerMessage: oneLine(it.text),
+    precedingReply: '',
+  });
 
-  const { chunks, oversized } = splitScanChunks(messages, buildLine, scanSpec.cli, system);
+  const items: ScanItem[] = [
+    ...messages.map(m => ({ id: String(m.n), inbox: false, message: m, line: messageLine(m) })),
+    ...inboxItems.map(it => ({ id: it.id, inbox: true, line: inboxLine(it) })),
+  ];
+  const topicsHeader = topics.length ? topics.map(t => `- ${t}`).join('\n') : '(none)';
+  const reposHeader = repos.length ? repos.map(r => `- ${r}`).join('\n') : '(none)';
+  const buildInput = (chunk: ScanItem[]) => `# Topics\n${topicsHeader}\n# Repos\n${reposHeader}\n\n${chunk.map(i => i.line).join('\n')}`;
+
+  const { chunks, oversized } = splitRequestChunks(items, buildInput, cfg('group_memory.learn_scan_batch_size'), scanSpec.cli, system);
   for (const o of oversized) {
     const reason = `oversized scan request (${o.bytes} bytes > limit ${o.limit})`;
-    console.error(`bank: group learn: ${reason} for event ${o.m.n}`);
-    unprocessed.push({ n: o.m.n, code: 'oversized_singleton', words: o.m.msg, reason });
+    console.error(`bank: group learn: ${reason} for event ${o.item.id}`);
+    if (o.item.inbox) { inboxPicks.set(o.item.id, { pages: [], repos: [] }); continue; }
+    unprocessed.push({ n: o.item.message!.n, code: 'oversized_singleton', words: o.item.message!.msg, reason });
   }
 
   for (const chunk of chunks) {
-    const expectedIds = chunk.map(m => String(m.n));
-    const byId = new Map<string, LearnMessage>(chunk.map(m => [String(m.n), m]));
-    const baseInput = chunk.map(buildLine).join('\n');
+    const expectedIds = chunk.map(i => i.id);
+    const byId = new Map<string, ScanItem>(chunk.map(i => [i.id, i]));
+    const baseInput = buildInput(chunk);
     let parsed: Extract<ScanParseResult, { ok: true }> | null = null;
     let lastErrors: string[] = [];
 
@@ -462,7 +530,7 @@ export async function scanMessages({ messages, group, ask, scanProse, scanSpec =
       cost += callCost;
       if (res?.tokens) tokens = addTokens(tokens, res.tokens);
       if (!res?.tokens || callCost > 0) hasCost = true;
-      const attemptParsed = parseScanNdjson(res?.text, expectedIds);
+      const attemptParsed = parseScanNdjson(res?.text, expectedIds, { pages: topics, repos });
       if ('errors' in attemptParsed) {
         lastErrors = attemptParsed.errors;
         continue;
@@ -474,20 +542,22 @@ export async function scanMessages({ messages, group, ask, scanProse, scanSpec =
     if (!parsed) {
       const reason = `scan validation failed: ${lastErrors.join('; ')}`;
       console.error(`bank: group learn: ${reason}`);
-      for (const m of chunk) {
-        unprocessed.push({ n: m.n, code: 'validation_failed', words: m.msg, reason });
+      for (const item of chunk) {
+        if (item.inbox) { inboxPicks.set(item.id, { pages: [], repos: [] }); continue; }
+        unprocessed.push({ n: item.message!.n, code: 'validation_failed', words: item.message!.msg, reason });
       }
       continue;
     }
 
     for (const r of parsed.results) {
-      if (r.result !== 'keep') continue;
-      const m = byId.get(r.id);
-      if (!m) continue;
-      flags.push({ n: m.n, words: m.msg, lesson: r.reason });
+      const item = byId.get(r.id);
+      if (!item) continue;
+      if (item.inbox) { inboxPicks.set(r.id, { pages: r.pages, repos: r.repos }); continue; }
+      if (r.result !== 'keep' || !item.message) continue;
+      flags.push({ n: item.message.n, words: item.message.msg, lesson: r.reason, pages: r.pages, repos: r.repos });
     }
   }
-  return { flags, unprocessed, cost, tokens, hasCost };
+  return { flags, inboxPicks, unprocessed, cost, tokens, hasCost };
 }
 
 function validateProposalPoint(p: SortPoint, { targetIds, group, errors }: { targetIds: Set<string>; group: string; errors: string[] }) {
@@ -869,7 +939,7 @@ function buildEvidenceCatalog({ meText, files, botFiles, repoDocs = [], framewor
   return catalog;
 }
 
-function buildSortEventRecord(m: LearnMessage, flag: { lesson: string }, repoLabel: (cwd?: string | null) => string): SortEventInput {
+function buildSortEventRecord(m: LearnMessage, flag: ScanFlag, repoLabel: (cwd?: string | null) => string): SortEventInput {
   const id = String(m.n);
   return {
     id,
@@ -882,10 +952,12 @@ function buildSortEventRecord(m: LearnMessage, flag: { lesson: string }, repoLab
     precedingReply: oneLine(m.before),
     scanReason: oneLine(flag.lesson),
     isInbox: false,
+    pages: flag.pages ?? [],
+    repos: flag.repos ?? [],
   };
 }
 
-function buildInboxEventRecord(it: LearnInboxItem, name: string): SortEventInput {
+function buildInboxEventRecord(it: LearnInboxItem, name: string, pick?: ScanPick): SortEventInput {
   return {
     id: it.id,
     source: 'inbox',
@@ -897,6 +969,8 @@ function buildInboxEventRecord(it: LearnInboxItem, name: string): SortEventInput
     precedingReply: '',
     scanReason: 'inbox entry',
     isInbox: true,
+    pages: pick?.pages ?? [],
+    repos: pick?.repos ?? [],
   };
 }
 
@@ -926,35 +1000,6 @@ function buildSortInput({ fixedSections, eventsChunk, catalogEntries, extraEvide
   })).join('\n')}`);
   if (followupNote) sections.push(followupNote);
   return sections.join('\n\n');
-}
-
-function splitSortChunks(allEvents: SortEventInput[], makeInput: (chunk: SortEventInput[]) => string, cli: string, system: string): { chunks: SortEventInput[][]; oversized: Array<{ ev: SortEventInput; bytes: number; limit: number }> } {
-  const maxItems = cfg('group_memory.learn_sort_max_items');
-  const limit = requestByteLimit(cli);
-  const chunks: SortEventInput[][] = [];
-  const oversized: Array<{ ev: SortEventInput; bytes: number; limit: number }> = [];
-  let current: SortEventInput[] = [];
-
-  const flush = () => {
-    if (!current.length) return;
-    chunks.push(current);
-    current = [];
-  };
-
-  for (const ev of allEvents) {
-    const next = [...current, ev];
-    if (current.length > 0 && (next.length > maxItems || measureRequestBytes(cli, system, makeInput(next)) > limit)) {
-      flush();
-    }
-    const singleBytes = measureRequestBytes(cli, system, makeInput([ev]));
-    if (singleBytes > limit) {
-      oversized.push({ ev, bytes: singleBytes, limit });
-      continue;
-    }
-    current.push(ev);
-  }
-  flush();
-  return { chunks, oversized };
 }
 
 function mergeProposalPointsAcrossChunks(points: SortPoint[], eventLinksByPoint: Map<string, Set<string>>): SortPoint[] {
@@ -995,6 +1040,58 @@ function mergeProposalPointsAcrossChunks(points: SortPoint[], eventLinksByPoint:
   return out;
 }
 
+const RULE_ID_PREFIX_RE = /^(.+)#L\d+$/;
+
+function historyTimeMs(value: unknown): number {
+  const t = Date.parse(String(value ?? ''));
+  return Number.isFinite(t) ? t : -Infinity;
+}
+
+function buildHistory({ name, priorDecisions, cases, max }: {
+  name: string;
+  priorDecisions: PriorDecision[];
+  cases: Array<Record<string, unknown>>;
+  max: number;
+}): { section: string; decisionIds: Set<string> } {
+  const groupPrefix = `groups/${name}/`;
+  const entries: Array<{ ms: number; line: string; decisionId?: string }> = [];
+  for (const d of priorDecisions) {
+    if (!d || typeof d.day !== 'string' || typeof d.number !== 'number' || !Number.isInteger(d.number)) continue;
+    const targets: unknown[] = Array.isArray(d.targets) ? d.targets : [];
+    const relevant = targets.some((t: unknown) => {
+      const target = isPlainObject(t) ? t : {};
+      return target.group === name || target.target === 'me.md' || String(target.target ?? '').startsWith(groupPrefix);
+    });
+    if (!relevant) continue;
+    const decision = isPlainObject(d.decision) ? d.decision : {};
+    const status = String(decision.status ?? 'waiting');
+    if (status !== 'rejected' && status !== 'waiting') continue;
+    const id = `dec:${d.day}#${d.number}`;
+    const first = isPlainObject(targets[0]) ? targets[0] : {};
+    const at = typeof decision.at === 'string' ? decision.at : '';
+    const atSuffix = at ? ` at=${at}` : '';
+    entries.push({
+      ms: historyTimeMs(at || d.day),
+      line: `- ${id} [${status}${atSuffix}] ${String(d.op)} ${String(first.target ?? '')}: ${oneLine(first.text || first.before)}`,
+      decisionId: id,
+    });
+  }
+  const seenRules = new Set<string>();
+  for (const c of cases) {
+    const row = parseCaseRow(c);
+    if (!row) continue;
+    const key = row.rule.trim();
+    if (!key || seenRules.has(key)) continue;
+    seenRules.add(key);
+    entries.push({ ms: historyTimeMs(row.date), line: `- ${key} (rejected at ${row.date})` });
+  }
+  entries.sort((a, b) => b.ms - a.ms || b.line.localeCompare(a.line));
+  const top = entries.slice(0, Math.max(0, max));
+  const decisionIds = new Set<string>();
+  for (const e of top) if (e.decisionId) decisionIds.add(e.decisionId);
+  return { section: `# history\n${top.length ? top.map(e => e.line).join('\n') : '(none)'}`, decisionIds };
+}
+
 export async function sortDirectives({
   name,
   bank,
@@ -1002,6 +1099,7 @@ export async function sortDirectives({
   messages,
   flags,
   inboxItems,
+  inboxPicks = new Map(),
   files,
   cases,
   ask,
@@ -1016,6 +1114,7 @@ export async function sortDirectives({
   messages: LearnMessage[];
   flags: ScanFlag[];
   inboxItems: LearnInboxItem[];
+  inboxPicks?: Map<string, ScanPick>;
   files: Map<string, LearnFile>;
   cases: Array<Record<string, unknown>>;
   ask: AskFn;
@@ -1038,62 +1137,66 @@ export async function sortDirectives({
   const { ruleIds, rulesList } = buildRuleIds(files, meRaw);
   const targetIds = new Set(['me', ...files.keys()]);
 
-  const groupPrefix = `groups/${name}/`;
-  const decisionIds = new Set<string>();
-  const decisionLines: string[] = [];
-  for (const d of priorDecisions) {
-    if (!d || typeof d.day !== 'string' || typeof d.number !== 'number' || !Number.isInteger(d.number)) continue;
-    const targets: unknown[] = Array.isArray(d.targets) ? d.targets : [];
-    const relevant = targets.some((t: unknown) => {
-      const target = isPlainObject(t) ? t : {};
-      return target.group === name || target.target === 'me.md' || String(target.target ?? '').startsWith(groupPrefix);
-    });
-    if (!relevant) continue;
-    const id = `dec:${d.day}#${d.number}`;
-    decisionIds.add(id);
-    const first = isPlainObject(targets[0]) ? targets[0] : {};
-    const decision = isPlainObject(d.decision) ? d.decision : {};
-    const atSuffix = typeof decision.at === 'string' && decision.at ? ` at=${decision.at}` : '';
-    decisionLines.push(`- ${id} [${String(decision.status ?? 'waiting')}${atSuffix}] ${String(d.op)} ${String(first.target ?? '')}: ${oneLine(first.text || first.before)}`);
-  }
+  const history = buildHistory({ name, priorDecisions, cases, max: cfg('group_memory.learn_history_max') });
+  const decisionIds = history.decisionIds;
+  const topicTargets = [...files.keys()].filter(k => k.startsWith('howto:')).sort();
 
-  const droppedLines: string[] = [];
-  const droppedSeen = new Set<string>();
-  for (const c of cases) {
-    const row = parseCaseRow(c);
-    if (!row) continue;
-    const key = row.rule.trim();
-    if (!key || droppedSeen.has(key)) continue;
-    droppedSeen.add(key);
-    droppedLines.push(key);
-  }
-
-  const fixedSections: string[] = [
+  const baseSections: string[] = [
     `# me.md\n${withRuleIds('me', meRaw).trim() || '(empty)'}`,
     `# guide.md\n${withRuleIds('guide', files.get('guide')?.text ?? '').trim() || '(empty)'}`,
+    `# topics\n${topicTargets.length ? topicTargets.map(t => `- ${t}`).join('\n') : '(none)'}`,
+    history.section,
   ];
-  const howtoBlocks = [...files.values()].filter(e => e.target !== 'guide').map(e => `# ${e.label}\n${withRuleIds(e.target, e.text).trim() || '(empty)'}`);
-  if (howtoBlocks.length) fixedSections.push(`# howto files\n${howtoBlocks.join('\n\n')}`);
-  fixedSections.push(`# dropped lines\n${droppedLines.length ? droppedLines.map(l => `- ${l}`).join('\n') : '(none)'}`);
-  if (decisionLines.length) fixedSections.push(`# prior decisions\n${decisionLines.join('\n')}`);
   for (const b of botFiles) {
-    fixedSections.push(`# bot file ${b.path} (read only)\n${b.text.trim() || '(empty)'}`);
+    baseSections.push(`# bot file ${b.path} (read only)\n${b.text.trim() || '(empty)'}`);
   }
-  const maxEvidenceBytes = cfg('group_memory.learn_evidence_max_bytes');
-  let includedRepoBytes = 0;
-  for (let i = 0; i < repoDocs.length; i++) {
-    const rd = repoDocs[i];
-    const section = `# repo doc ${rd.repo}/${rd.file} (read only)\n${rd.text}`;
-    const bytes = Buffer.byteLength(section, 'utf8');
-    if (includedRepoBytes + bytes <= maxEvidenceBytes) {
-      fixedSections.push(section);
-      includedRepoBytes += bytes;
+
+  const chunkSections = (chunk: SortEventInput[]): { sections: string[]; sentPages: Set<string> } => {
+    const pages = new Set<string>();
+    const repos = new Set<string>();
+    for (const ev of chunk) {
+      for (const p of ev.pages ?? []) {
+        const target = `howto:${p}`;
+        if (files.has(target)) pages.add(target);
+      }
+      for (const r of ev.repos ?? []) repos.add(r);
     }
-  }
+    const sections = [...baseSections];
+    if (pages.size) {
+      const blocks = [...pages].sort().map(t => {
+        const e = files.get(t)!;
+        return `# ${e.label}\n${withRuleIds(e.target, e.text).trim() || '(empty)'}`;
+      });
+      sections.push(`# topic pages\n${blocks.join('\n\n')}`);
+    }
+    const maxEvidenceBytes = cfg('group_memory.learn_evidence_max_bytes');
+    let includedRepoBytes = 0;
+    for (const rd of repoDocs) {
+      if (!repos.has(rd.repo)) continue;
+      const section = `# repo doc ${rd.repo}/${rd.file} (read only)\n${rd.text}`;
+      const bytes = Buffer.byteLength(section, 'utf8');
+      if (includedRepoBytes + bytes <= maxEvidenceBytes) {
+        sections.push(section);
+        includedRepoBytes += bytes;
+      }
+    }
+    return { sections, sentPages: pages };
+  };
+
+  const unsentPageTarget = (p: SortPoint, sentPages: Set<string>): string => {
+    let target = '';
+    if (p.kind === 'proposal') {
+      if (typeof p.target === 'string' && p.target.startsWith('howto:') && files.has(p.target)) target = p.target;
+    } else if (p.kind === 'repeat') {
+      const m = RULE_ID_PREFIX_RE.exec(typeof p.existingRuleId === 'string' ? p.existingRuleId.trim() : '');
+      if (m && m[1].startsWith('howto:') && files.has(m[1])) target = m[1];
+    }
+    return target && !sentPages.has(target) ? target : '';
+  };
 
   const allEvents: SortEventInput[] = [
     ...flags.map(f => buildSortEventRecord(byN.get(f.n) ?? { n: f.n, msg: f.words, cli: 'claude', cwd: '', before: '' }, f, repoLabel)),
-    ...inboxItems.map(it => buildInboxEventRecord(it, name)),
+    ...inboxItems.map(it => buildInboxEventRecord(it, name, inboxPicks.get(it.id))),
   ];
 
   const max = cfg('group_memory.guide_max_chars');
@@ -1118,12 +1221,16 @@ export async function sortDirectives({
     if (!res?.tokens || callCost > 0) hasCost = true;
   };
 
-  const makeChunkInput = (chunk: SortEventInput[]) => buildSortInput({ fixedSections, eventsChunk: chunk, catalogEntries });
-  const { chunks, oversized } = splitSortChunks(allEvents, makeChunkInput, sortSpec.cli, system);
+  const makeChunkInput = (chunk: SortEventInput[]) => buildSortInput({
+    fixedSections: chunkSections(chunk).sections,
+    eventsChunk: chunk,
+    catalogEntries,
+  });
+  const { chunks, oversized } = splitRequestChunks(allEvents, makeChunkInput, cfg('group_memory.learn_sort_max_items'), sortSpec.cli, system);
   for (const o of oversized) {
     const reason = `oversized sort request (${o.bytes} bytes > limit ${o.limit})`;
-    console.error(`bank: group learn: ${reason} for event ${o.ev.id}`);
-    unprocessed.push({ id: o.ev.id, code: 'oversized_singleton', words: o.ev.ownerMessage, reason });
+    console.error(`bank: group learn: ${reason} for event ${o.item.id}`);
+    unprocessed.push({ id: o.item.id, code: 'oversized_singleton', words: o.item.ownerMessage, reason });
   }
 
   type ValidatedCall = { ok: true; parsed: Extract<SortParseResult, { ok: true }> } | { ok: false; errors: string[] };
@@ -1152,6 +1259,7 @@ export async function sortDirectives({
 
   for (let cIdx = 0; cIdx < chunks.length; cIdx++) {
     const chunk = chunks[cIdx];
+    const { sections, sentPages } = chunkSections(chunk);
     const eventIds = chunk.map(ev => ev.id);
     const inboxEventIds = new Set<string>(chunk.filter(ev => ev.isInbox).map(ev => ev.id));
     const nonEventEvidenceIds = new Set<string>([...catalogIds, ...decisionIds]);
@@ -1159,7 +1267,7 @@ export async function sortDirectives({
     const evidenceIds = new Set<string>(nonEventEvidenceIds);
     for (const ev of chunk) evidenceIds.add(ev.evidenceRef);
 
-    const baseInput = makeChunkInput(chunk);
+    const baseInput = buildSortInput({ fixedSections: sections, eventsChunk: chunk, catalogEntries });
     const first = await runValidatedCall(baseInput, {
       eventIds,
       evidenceIds,
@@ -1184,16 +1292,32 @@ export async function sortDirectives({
     }
 
     const notCheckedByPoint: Map<string, string[]> = new Map();
+    const addNotChecked = (pid: string, note: string) => {
+      const list = notCheckedByPoint.get(pid) ?? [];
+      if (!list.includes(note)) list.push(note);
+      notCheckedByPoint.set(pid, list);
+    };
     const eventsById = new Map<string, SortEvent>(first.parsed.events.map(e => [e.id, { id: e.id, pointIds: [...e.pointIds] }]));
     const pointsById = new Map<string, SortPoint>(first.parsed.points.map(p => [p.id, { ...p }]));
 
-    if (first.parsed.requests.length > 0 && maxFollowupRounds > 0) {
-      const selectedEvidence: EvidenceEntry[] = [];
-      const includedEvidenceIds = new Set<string>();
-      let usedEvidenceBytes = 0;
+    const pageNeededBy = new Map<string, string>();
+    for (const p of first.parsed.points) {
+      const target = unsentPageTarget(p, sentPages);
+      if (target) pageNeededBy.set(p.id, `cat:${target}`);
+    }
 
-      const requestedUniqueIds = [...new Set(first.parsed.requests.map(r => r.evidenceId))];
-      const unresolvedPointIds = new Set(first.parsed.requests.map(r => r.pointId));
+    const requests = first.parsed.requests;
+    const checkedPages = new Set(sentPages);
+    if (maxFollowupRounds <= 0) {
+      for (const [pid, catId] of pageNeededBy) addNotChecked(pid, `${catId} (page not sent and follow-up is not available)`);
+    } else if (requests.length > 0 || pageNeededBy.size > 0) {
+      const selectedEvidence: EvidenceEntry[] = [];
+      let usedEvidenceBytes = 0;
+      const maxEvidenceBytes = cfg('group_memory.learn_evidence_max_bytes');
+
+      const requestedUniqueIds = [...new Set(requests.map(r => r.evidenceId))];
+      const evidenceIdOrder = [...new Set([...requestedUniqueIds, ...pageNeededBy.values()])];
+      const unresolvedPointIds = new Set<string>([...requests.map(r => r.pointId), ...pageNeededBy.keys()]);
       const linkedChunkEvents = chunk.filter(ev => {
         const mapped = eventsById.get(ev.id);
         return mapped && mapped.pointIds.some(pid => unresolvedPointIds.has(pid));
@@ -1210,37 +1334,39 @@ export async function sortDirectives({
         `Unresolved points per event: ${JSON.stringify(followupEventsMeta.map(e => ({ id: e.id, pointIds: e.unresolvedPointIds })))}`,
       ].join('\n');
 
-      for (const evId of requestedUniqueIds) {
+      for (const evId of evidenceIdOrder) {
+        const affected = new Set<string>([
+          ...requests.filter(r => r.evidenceId === evId).map(r => r.pointId),
+          ...[...pageNeededBy.entries()].filter(([, catId]) => catId === evId).map(([pid]) => pid),
+        ]);
         const cat = catalog.get(evId);
-        if (!cat) continue;
+        if (!cat) {
+          for (const pid of affected) addNotChecked(pid, `${evId} (not in evidence catalog)`);
+          continue;
+        }
         const entryText = cat.text || '(empty)';
         const entryBytes = Buffer.byteLength(`## ${cat.id} (${cat.label})\n${entryText}`, 'utf8');
         const nextList: EvidenceEntry[] = [...selectedEvidence, { id: cat.id, label: cat.label, text: entryText }];
         const probeInput = buildSortInput({
-          fixedSections,
+          fixedSections: sections,
           eventsChunk: followupEventsMeta,
           catalogEntries: [],
           extraEvidence: nextList,
           followupNote,
         });
         if (usedEvidenceBytes + entryBytes > maxEvidenceBytes || measureRequestBytes(sortSpec.cli, system, probeInput) > limit) {
-          for (const req of first.parsed.requests) {
-            if (req.evidenceId !== evId) continue;
-            const list = notCheckedByPoint.get(req.pointId) ?? [];
-            list.push(`${evId} (exceeds evidence or request byte limit)`);
-            notCheckedByPoint.set(req.pointId, list);
-          }
+          for (const pid of affected) addNotChecked(pid, `${evId} (exceeds evidence or request byte limit)`);
           continue;
         }
         selectedEvidence.push({ id: cat.id, label: cat.label, text: entryText });
-        includedEvidenceIds.add(evId);
+        if (cat.id.startsWith('cat:howto:')) checkedPages.add(cat.id.slice('cat:'.length));
         usedEvidenceBytes += entryBytes;
       }
 
       if (selectedEvidence.length > 0) {
         const followupEventIds = linkedChunkEvents.map(ev => ev.id);
         const followupInput = buildSortInput({
-          fixedSections,
+          fixedSections: sections,
           eventsChunk: followupEventsMeta,
           catalogEntries: [],
           extraEvidence: selectedEvidence,
@@ -1261,17 +1387,18 @@ export async function sortDirectives({
           unresolvedPointIds,
         });
         if ('errors' in followup) {
-          for (const pid of unresolvedPointIds) {
-            const list = notCheckedByPoint.get(pid) ?? [];
-            list.push(`follow-up validation failed: ${followup.errors.join('; ')}`);
-            notCheckedByPoint.set(pid, list);
-          }
+          for (const pid of unresolvedPointIds) addNotChecked(pid, `follow-up validation failed: ${followup.errors.join('; ')}`);
         } else {
           for (const fp of followup.parsed.points) {
             pointsById.set(fp.id, { ...fp });
           }
         }
       }
+    }
+
+    for (const [pid, current] of pointsById) {
+      const stillTarget = unsentPageTarget(current, checkedPages);
+      if (stillTarget) addNotChecked(pid, `cat:${stillTarget}`);
     }
 
     const prefix = chunks.length > 1 ? `c${cIdx}:` : '';

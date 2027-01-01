@@ -24,8 +24,8 @@ import { classifyCorrectionIncident, recordCorrectionIncident } from '../../enti
 import { LEARN_RECEIPT_VERSION, writeReceipt } from '../../entity/learn-receipt.ts';
 import {
   DEFAULT_PROMPTS_DIR, loadLearnPrompts, askModel, parseModelSpec, addTokens,
-  buildInGroup, scanMessages, sortDirectives, clipText, oneLine,
-  type AskFn, type LearnMessage, type LearnInboxItem, type LearnFile, type ScanFlag, type ScanUnprocessed,
+  buildInGroup, scanMessages, sortDirectives, clipText, oneLine, groupTopicPages, groupRepoLabels,
+  type AskFn, type LearnMessage, type LearnInboxItem, type LearnFile, type ScanFlag, type ScanPick, type ScanUnprocessed,
   type SortEvent, type SortPoint, type SortUnprocessed, type Tokens, type PriorDecision, type ModelSpec,
 } from './learn-model.ts';
 import { loadFiles, applyPoints, type ApplyResult } from './learn-apply.ts';
@@ -40,7 +40,8 @@ type MalformedInboxLine = { line: string; idx: number };
 type PendingIssue = ReturnType<typeof dedupeIssues>[number];
 type Cursor = NonNullable<ReturnType<typeof readCursor>>;
 type ReaderFn = (opts: { inGroup: (cwd: string) => boolean; sinceMs: number; untilMs: number; retry: PendingIssue[]; onIssue: (issue: PendingIssue) => void }) => LearnMessage[];
-type SharedScanCache = Map<string, { flag: { words: string; lesson: string } | null }>;
+type SharedScanEntry = { result: 'keep' | 'skip'; words: string; lesson: string; pages: string[]; repos: string[] };
+type SharedScanCache = Map<string, SharedScanEntry>;
 type WriteReportFn = (result: LearnResult) => void;
 type CommitResult = { error: string } | { created: Array<{ day: string; number: number }>; updated: Array<{ day: string; number: number }> };
 type LearnRunResolution =
@@ -293,24 +294,49 @@ async function runModelPasses({ name, bank, group, messages, inboxItems, files, 
   let hasCost = false;
   const flags: ScanFlag[] = [];
   const unprocessedScan: ScanUnprocessed[] = [];
-  if (messages.length) {
+  const ownTopics = new Set(groupTopicPages(files));
+  const ownRepos = new Set(groupRepoLabels(group));
+  const offeredTopics = new Set(ownTopics);
+  const offeredRepos = new Set(ownRepos);
+  let groups: GroupConfig[] = [];
+  try { groups = readGroups(bank); }
+  catch (e) { console.error(`bank: group learn: ${name}: ${(e as Error).message}`); }
+  for (const peerName of otherGroups) {
+    const peer = groups.find(g => g.name === peerName);
+    if (!peer) continue;
+    for (const t of groupTopicPages(loadFiles(peerName, bank))) offeredTopics.add(t);
+    for (const r of groupRepoLabels(peer)) offeredRepos.add(r);
+  }
+  const filterPages = (pages: string[]) => pages.filter(p => ownTopics.has(p));
+  const filterRepos = (repos: string[]) => repos.filter(r => ownRepos.has(r));
+  let inboxPicks = new Map<string, ScanPick>();
+  if (messages.length || inboxItems.length) {
     const uncached: LearnMessage[] = [];
     for (const m of messages) {
       const sid = eventSourceId(m);
-      const hit = sharedScanCache && sharedScanCache.get(sid);
+      const hit = sharedScanCache?.get(sid);
       if (sharedScanCache && sharedScanCache.has(sid)) {
-        if (hit?.flag) flags.push({ ...hit.flag, n: m.n });
+        if (hit?.result === 'keep') {
+          flags.push({ n: m.n, words: hit.words, lesson: hit.lesson, pages: filterPages(hit.pages), repos: filterRepos(hit.repos) });
+        }
       } else {
         uncached.push(m);
       }
     }
-    if (uncached.length) {
-      const scan = await scanMessages({ messages: uncached, group, ask, scanProse: prompts.scan, scanSpec });
+    if (uncached.length || inboxItems.length) {
+      const scan = await scanMessages({
+        messages: uncached, inboxItems, group,
+        topics: [...offeredTopics].sort(), repos: [...offeredRepos].sort(),
+        ask, scanProse: prompts.scan, scanSpec,
+      });
       cost += scan.cost;
       tokens = addTokens(tokens, scan.tokens);
       hasCost ||= Boolean(scan.hasCost);
-      flags.push(...scan.flags);
       unprocessedScan.push(...(scan.unprocessed ?? []));
+      for (const f of scan.flags) {
+        flags.push({ n: f.n, words: f.words, lesson: f.lesson, pages: filterPages(f.pages), repos: filterRepos(f.repos) });
+      }
+      inboxPicks = new Map([...scan.inboxPicks].map(([id, pick]) => [id, { pages: filterPages(pick.pages), repos: filterRepos(pick.repos) }]));
       if (sharedScanCache) {
         const flagByN = new Map<number, ScanFlag>(scan.flags.map(f => [f.n, f]));
         const unprocNs = new Set<number>((scan.unprocessed ?? []).map(u => u.n));
@@ -318,7 +344,9 @@ async function runModelPasses({ name, bank, group, messages, inboxItems, files, 
           if (unprocNs.has(m.n)) continue;
           const sid = eventSourceId(m);
           const f = flagByN.get(m.n);
-          sharedScanCache.set(sid, { flag: f ? { words: f.words, lesson: f.lesson } : null });
+          sharedScanCache.set(sid, f
+            ? { result: 'keep', words: f.words, lesson: f.lesson, pages: f.pages, repos: f.repos }
+            : { result: 'skip', words: '', lesson: '', pages: [], repos: [] });
         }
       }
     }
@@ -331,7 +359,7 @@ async function runModelPasses({ name, bank, group, messages, inboxItems, files, 
   let checkedCorrectionIds: string[] = [];
   if (flags.length || inboxItems.length) {
     const sorted = await sortDirectives({
-      name, bank, group, messages, flags, inboxItems, files, cases, ask,
+      name, bank, group, messages, flags, inboxItems, inboxPicks, files, cases, ask,
       otherGroups, priorDecisions, sortProse: prompts.sort, sortSpec,
     });
     cost += sorted.cost;

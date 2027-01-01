@@ -247,7 +247,7 @@ test('SM-44/SM-45/SM-34 synthetic fixture covers e1-e5, decision history and rec
       if (req.model === scanModel) {
         scanCalls++;
         return {
-          text: msgs.map(m => JSON.stringify({ id: String(m.n), result: 'keep', reason: `lesson ${m.n}` })).join('\n'),
+          text: msgs.map(m => JSON.stringify({ id: String(m.n), result: 'keep', reason: `lesson ${m.n}`, pages: [], repos: [] })).join('\n'),
           cost: 0,
         };
       }
@@ -357,7 +357,7 @@ test('shared-bot other_group handoff warns when unaccepted and rejects inbox han
       out: s => printed.push(s),
       reader: () => msgs,
       ask: async req => {
-        if (req.model === scanModel) return { text: JSON.stringify({ id: '1', result: 'keep', reason: 'rule' }), cost: 0 };
+        if (req.model === scanModel) return { text: JSON.stringify({ id: '1', result: 'keep', reason: 'rule', pages: [], repos: [] }), cost: 0 };
         if (req.input.includes('# guide.md\n# alpha')) {
           return {
             text: JSON.stringify({
@@ -485,7 +485,7 @@ test('learnGroup stops emitting raw active cases and records only eligible corre
     sinceMs: Date.parse('2026-12-21T00:00:00.000Z'),
     reader: () => msgs,
     ask: async req => {
-      if (req.model === scanModel) return { text: JSON.stringify({ id: '1', result: 'keep', reason: 'repeat smoke test' }), cost: 0 };
+      if (req.model === scanModel) return { text: JSON.stringify({ id: '1', result: 'keep', reason: 'repeat smoke test', pages: [], repos: [] }), cost: 0 };
       return {
         text: JSON.stringify({
           events: [{ id: '1', pointIds: ['r1'] }],
@@ -548,7 +548,7 @@ test('a correction event before the rule was accepted creates no repeat incident
     sinceMs: Date.parse('2026-12-21T00:00:00.000Z'),
     reader: () => msgs,
     ask: async req => {
-      if (req.model === scanModel) return { text: JSON.stringify({ id: '1', result: 'keep', reason: 'repeat smoke test' }), cost: 0 };
+      if (req.model === scanModel) return { text: JSON.stringify({ id: '1', result: 'keep', reason: 'repeat smoke test', pages: [], repos: [] }), cost: 0 };
       return {
         text: JSON.stringify({
           events: [{ id: '1', pointIds: ['r1'] }],
@@ -757,6 +757,7 @@ test('applyPoints passes a normalized proposal section to the primary add target
 test('applyPoints gates an edit only when its new text matches a rejected rule exactly and never when only before matches', () => {
   const { bank, repo, dir } = setup();
   writeFileSync(join(dir, 'guide.md'), '# Guide\n\n- Run the smoke test before opening a PR.\n- Check the queue.\n');
+  writeFileSync(join(dir, 'howto', 'ops.md'), '# Ops\n\n- Unrelated ops rule.\n');
   const files = loadFiles('cds', bank);
   const droppedAt = '2026-12-22T10:00:00.000Z';
   const cases = [
@@ -947,4 +948,93 @@ test('applyPoints strips the marker before the duplicate add and dropped line ch
   assert.equal(dup.text, 'Run the smoke test before opening a PR.');
   assert.equal(dup.kind, 'correction');
   assert.ok(res.unsure.some(u => u.text === 'skipped dropped line: event time is not after rejection'));
+});
+
+test('applyPoints matches an add or edit proposal against every current rule including an unsent page', () => {
+  const { bank, repo } = setup();
+  const files = loadFiles('cds', bank);
+  const messages: LearnMessage[] = [
+    { n: 1, cli: 'claude', cwd: repo, msg: 'queue rule add', before: '', sourceId: 'claude:s:1', evidenceRef: 'ev:1', at: '2026-12-23T09:00:00.000Z' },
+    { n: 2, cli: 'claude', cwd: repo, msg: 'queue rule edit', before: '', sourceId: 'claude:s:2', evidenceRef: 'ev:2', at: '2026-12-23T09:01:00.000Z' },
+  ];
+  const res = applyPoints({
+    points: [
+      prop({ id: 'pAdd', eventIds: ['1'], target: 'guide', text: 'Check the queue before a deploy.', signal: 'correction' }),
+      prop({ id: 'pEdit', eventIds: ['2'], op: 'edit', target: 'guide', before: '- Run the smoke test before opening a PR.', text: 'Check the queue before a deploy.' }),
+    ],
+    events: [{ id: '1', pointIds: ['pAdd'] }, { id: '2', pointIds: ['pEdit'] }],
+    messages,
+    inboxItems: [],
+    files,
+    cases: [],
+    name: 'cds',
+    bank,
+  });
+  assert.equal(res.proposalItems.length, 0);
+  const addInc = res.plannedIncidents.find(i => i.sourceId === 'claude:s:1');
+  assert.ok(addInc);
+  assert.equal(addInc.target, 'groups/cds/howto/ops.md');
+  assert.equal(addInc.text, 'Check the queue before a deploy.');
+  const editInc = res.plannedIncidents.find(i => i.sourceId === 'claude:s:2');
+  assert.ok(editInc);
+  assert.equal(editInc.target, 'groups/cds/howto/ops.md');
+});
+
+test('applyPoints gates an add or edit from the whole rejection history and lets a newer owner message reopen it', () => {
+  const { bank, repo } = setup();
+  const files = loadFiles('cds', bank);
+  const rejectedAt = '2026-12-22T10:00:00.000Z';
+  const priorDecisions = [{
+    day: '2026-12-22',
+    number: 3,
+    op: 'add',
+    targets: [{ group: 'cds', target: 'groups/cds/guide.md', before: '', text: '- Never skip the smoke test.' }],
+    decision: { status: 'rejected', at: rejectedAt, reason: 'not now' },
+  }];
+  const messages: LearnMessage[] = [
+    { n: 1, cli: 'claude', cwd: repo, msg: 'old before rejection', before: '', sourceId: 'claude:s:1', evidenceRef: 'ev:1', at: '2026-12-21T09:00:00.000Z' },
+    { n: 2, cli: 'claude', cwd: repo, msg: 'new after rejection', before: '', sourceId: 'claude:s:2', evidenceRef: 'ev:2', at: '2026-12-23T09:00:00.000Z' },
+  ];
+  const res = applyPoints({
+    points: [
+      prop({ id: 'pOld', eventIds: ['1'], target: 'guide', text: 'Never skip the smoke test.' }),
+      prop({ id: 'pNew', eventIds: ['2'], target: 'howto:ops.md', text: 'Never skip the smoke test.' }),
+    ],
+    events: [{ id: '1', pointIds: ['pOld'] }, { id: '2', pointIds: ['pNew'] }],
+    messages,
+    inboxItems: [],
+    files,
+    cases: [],
+    name: 'cds',
+    bank,
+    priorDecisions,
+  });
+  assert.equal(res.unsure.filter(u => u.text === 'skipped dropped line: event time is not after rejection').length, 1);
+  assert.equal(res.proposalItems.length, 1);
+  const reopened = res.proposalItems[0];
+  assert.equal(reopened.reconsideration, true);
+  assert.deepEqual(reopened.priorDecision, { day: '2026-12-22', number: 3, status: 'rejected', at: rejectedAt, reason: 'not now' });
+});
+
+test('applyPoints reports a repeat with notChecked as unsure and records no incident', () => {
+  const { bank, repo } = setup();
+  const files = loadFiles('cds', bank);
+  const messages: LearnMessage[] = [
+    { n: 1, cli: 'claude', cwd: repo, msg: 'queue repeat', before: '', sourceId: 'claude:s:1', evidenceRef: 'ev:1', at: '2026-12-23T09:00:00.000Z' },
+  ];
+  const res = applyPoints({
+    points: [{
+      id: 'r1', kind: 'repeat', signal: 'correction', existingRuleId: 'howto:ops.md#L3',
+      eventIds: ['1'], evidenceIds: [], reason: 'ops queue rule', notChecked: ['cat:howto:ops.md'],
+    }],
+    events: [{ id: '1', pointIds: ['r1'] }],
+    messages,
+    inboxItems: [],
+    files,
+    cases: [],
+    name: 'cds',
+    bank,
+  });
+  assert.equal(res.plannedIncidents.length, 0);
+  assert.ok(res.unsure.some(u => u.text.startsWith('repeat not checked') && u.text.includes('cat:howto:ops.md')));
 });

@@ -403,19 +403,6 @@ function replaceFilesTogether(writes: { path: string; content: string }[]) {
 const normText = (s: unknown) => String(s ?? '').trim().toLowerCase().replace(/\s+/g, ' ');
 
 export const normDroppedLine = (s: unknown) => normText(String(s).replace(/^-\s+/, ''));
-export function findDroppedCase(cases: Array<Record<string, any>>, line: string): CaseRow | null {
-  const n = normDroppedLine(line);
-  if (!n) return null;
-  for (const c of cases || []) {
-    const row = parseCaseRow(c);
-    if (!row) continue;
-    const t = normText(row.rule);
-    if (!t) continue;
-    if (n === t) return row;
-    if (Math.min(n.length, t.length) >= 12 && (n.includes(t) || t.includes(n))) return row;
-  }
-  return null;
-}
 
 function readDropTarget(path: string, rel: string) {
   let bytes;

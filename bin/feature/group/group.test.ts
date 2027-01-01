@@ -159,7 +159,7 @@ test('group inbox links the owner message when the session is known and learn co
     ask: async req => {
       if (req.model === scanModel) {
         scanInput = req.input;
-        return { text: JSON.stringify({ id: '1', result: 'keep', reason: 'Linked lesson.' }), cost: 0 };
+        return { text: JSON.stringify({ id: '1', result: 'keep', reason: 'Linked lesson.', pages: [], repos: [] }), cost: 0 };
       }
       sortInput = req.input;
       return {
@@ -225,7 +225,10 @@ test('group inbox writes no sourceLink when unrelated text shares a single long 
       agyDirPath: join(home, 'none-agy'),
     }),
     ask: async req => {
-      if (req.model === scanModel) return { text: JSON.stringify({ id: '1', result: 'skip', reason: '' }), cost: 0 };
+      if (req.model === scanModel) {
+        const ids = [...req.input.matchAll(/^\{"id":"([^"]+)"/gm)].map(m => m[1]);
+        return { text: ids.map(id => JSON.stringify({ id, result: 'skip', reason: '', pages: [], repos: [] })).join('\n'), cost: 0 };
+      }
       sortInput = req.input;
       return { text: JSON.stringify({ events: [], points: [], requests: [] }), cost: 0 };
     },

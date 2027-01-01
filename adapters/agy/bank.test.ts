@@ -97,6 +97,22 @@ test('SessionStart: a main session injects glossary, inbox, protocol and guide a
   assert.match(text, /GUIDE_WORD/);
 });
 
+test('SessionStart: SELENE_LEARN_AGY=1 adds nothing while a normal main session still injects context', async () => {
+  const repo = mkrepo('agy-learn-signal');
+  const bank = join(tmp('agy-learn-signal-'), 'bank');
+  put(bank, 'me.md', '## Replies\n- LEARN_SIGNAL_WORD\n');
+  put(bank, 'groups/cds/group.json', JSON.stringify({ repos: [repo], bots: [] }));
+  put(bank, 'groups/cds/guide.md', '## Guide\n- LEARN_SIGNAL_GUIDE\n');
+  const bin = fakeBin();
+  const env = { ...process.env, HOME: join(tmp('agy-learn-signal-home-'), 'home'), PATH: `${bin}:${process.env.PATH}`, ORCA_TERMINAL_HANDLE: '', ORCA_AGENT_LAUNCH: '', ORCA_AGENT_SESSION_ID: '' };
+  const event = { ...fixture('SessionStart'), cwd: repo };
+  const quiet = await invoke(bank, event, { ...env, SELENE_LEARN_AGY: '1' }, repo);
+  assert.equal(quiet, '');
+  const normal = await invoke(bank, event, { ...env, SELENE_LEARN_AGY: '' }, repo);
+  assert.match(injectText(normal), /LEARN_SIGNAL_WORD/);
+  assert.match(injectText(normal), /LEARN_SIGNAL_GUIDE/);
+});
+
 test('SessionStart: a child session runs subagent-start guards and injects the read-cap notice', async () => {
   const repo = mkrepo('agy-child-start');
   const bank = join(tmp('agy-child-start-'), 'bank');
