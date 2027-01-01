@@ -871,3 +871,80 @@ test('applyPoints sets guide pointer section to Index only when guide.md has an 
   });
   assert.equal(withIndex.proposalItems[0].targets[1].section, 'Index');
 });
+
+test('applyPoints strips the inline rule id marker the model copied into before and text', () => {
+  const { bank, repo } = setup();
+  const files = loadFiles('cds', bank);
+  const messages: LearnMessage[] = [
+    { n: 1, cli: 'claude', cwd: repo, msg: 'edit with marker', before: '', sourceId: 'claude:s:1', evidenceRef: 'ev:1' },
+    { n: 2, cli: 'claude', cwd: repo, msg: 'delete with marker', before: '', sourceId: 'claude:s:2', evidenceRef: 'ev:2' },
+    { n: 3, cli: 'claude', cwd: repo, msg: 'add with marker', before: '', sourceId: 'claude:s:3', evidenceRef: 'ev:3' },
+  ];
+  const res = applyPoints({
+    points: [
+      prop({ id: 'pEdit', eventIds: ['1'], op: 'edit', target: 'guide', before: '[guide#L3] - Run the smoke test before opening a PR.', text: '[guide#L3] - Run the smoke test first.' }),
+      prop({ id: 'pDelete', eventIds: ['2'], op: 'delete', target: 'howto:ops.md', before: '[howto:ops.md#L3] - Check the queue before a deploy.', text: '' }),
+      prop({ id: 'pAdd', eventIds: ['3'], op: 'add', target: 'me', text: '[me#L3] - Read the queue before replying.' }),
+    ],
+    events: [{ id: '1', pointIds: ['pEdit'] }, { id: '2', pointIds: ['pDelete'] }, { id: '3', pointIds: ['pAdd'] }],
+    messages,
+    inboxItems: [],
+    files,
+    cases: [],
+    name: 'cds',
+    bank,
+  });
+  assert.equal(res.proposalItems.length, 3);
+  const edit = res.proposalItems.find(p => p.op === 'edit');
+  assert.ok(edit);
+  assert.equal(edit.targets[0].before, '- Run the smoke test before opening a PR.');
+  assert.equal(edit.targets[0].text, '- Run the smoke test first.');
+  const del = res.proposalItems.find(p => p.op === 'delete');
+  assert.ok(del);
+  assert.equal(del.targets[0].before, '- Check the queue before a deploy.');
+  const add = res.proposalItems.find(p => p.op === 'add');
+  assert.ok(add);
+  assert.equal(add.targets[0].before, '');
+  assert.equal(add.targets[0].text, '- Read the queue before replying.');
+  assert.equal(res.meProposals[0].line, '- Read the queue before replying.');
+  const guide = files.get('guide');
+  const ops = files.get('howto:ops.md');
+  assert.ok(guide);
+  assert.ok(ops);
+  assert.equal(guide.text.includes('#L'), false);
+  assert.equal(guide.text.includes('- Run the smoke test first.'), true);
+  assert.equal(ops.text.includes('Check the queue'), false);
+  for (const item of [...res.proposalItems, ...res.changes, ...res.meProposals]) {
+    assert.equal(JSON.stringify(item).includes('#L'), false, JSON.stringify(item));
+  }
+});
+
+test('applyPoints strips the marker before the duplicate add and dropped line checks', () => {
+  const { bank, repo } = setup();
+  const files = loadFiles('cds', bank);
+  const droppedAt = '2026-12-22T10:00:00.000Z';
+  const cases = [{ at: droppedAt, droppedAt, text: 'Skip lint.', lesson: 'Skip lint.', count: 1, status: 'dropped' }];
+  const messages: LearnMessage[] = [
+    { n: 1, cli: 'claude', cwd: repo, msg: 'dup with marker', before: '', sourceId: 'claude:s:1', evidenceRef: 'ev:1', at: '2026-12-23T09:00:00.000Z' },
+    { n: 2, cli: 'claude', cwd: repo, msg: 'dropped with marker', before: '', sourceId: 'claude:s:2', evidenceRef: 'ev:2', at: '2026-12-21T09:00:00.000Z' },
+  ];
+  const res = applyPoints({
+    points: [
+      prop({ id: 'pDup', eventIds: ['1'], target: 'guide', signal: 'correction', text: '[guide#L3] - Run the smoke test before opening a PR.' }),
+      prop({ id: 'pDropped', eventIds: ['2'], target: 'guide', text: '[guide#L9] - Skip lint.' }),
+    ],
+    events: [{ id: '1', pointIds: ['pDup'] }, { id: '2', pointIds: ['pDropped'] }],
+    messages,
+    inboxItems: [],
+    files,
+    cases,
+    name: 'cds',
+    bank,
+  });
+  assert.equal(res.proposalItems.length, 0);
+  const dup = res.plannedIncidents.find(i => i.sourceId === 'claude:s:1');
+  assert.ok(dup);
+  assert.equal(dup.text, 'Run the smoke test before opening a PR.');
+  assert.equal(dup.kind, 'correction');
+  assert.ok(res.unsure.some(u => u.text === 'skipped dropped line: event time is not after rejection'));
+});

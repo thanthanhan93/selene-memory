@@ -33,7 +33,7 @@ Do not infer noncompliance from a file's existence or suggest another copy of th
 Use me.md for every repo, guide.md for common group work, and a named howto page for topic-specific work.
 Keep guide.md within {guide_max_chars} characters; if a change requires consolidation, state that for owner review.
 Preserve exact names, paths, conditions and exceptions in English rule text.
-For edit or delete, reproduce the exact existing line in before.
+For edit or delete, reproduce the exact existing rule text in before without the [id] prefix.
 Recommend accept only when all four answers are yes.
 For reject, name the failed question and cite available evidence.
 For unknown evidence, say “chưa rõ” and explain what is missing.
@@ -47,8 +47,8 @@ Every point has id, kind, evidenceIds and a short Vietnamese reason.
 Use supplied supporting evidence and decision ids in evidenceIds, including any prior rejection being reconsidered; use [] if none apply.
 For other_group add group, using the exact listed name.
 For repeat add signal (correction, reminder or unknown), existingRuleId (supplied rule id or null) and cause (violation, unknown or not_applicable).
-For non-repeat points (proposal, drop, fact or unclear), add signal as correction when the owner is correcting an agent action that was checked against the supplied rule ids.
-Existing rule ids are supplied in the input; cite an existing rule only by its supplied id.
+For non-repeat points (proposal, drop, fact or unclear), add signal as correction when the owner is correcting an agent action that was checked against the existing rule lines supplied with ids.
+Each existing rule line is supplied inline, starting with its id in brackets; cite an existing rule only by its supplied id.
 For repeat, set cause to violation when the observed action confirms the agent broke the accepted rule, unknown when it is unclear, and not_applicable when it does not apply to the action.
 For proposal add op (add, edit or delete), target, before, text, section, answers, title, situation, rule and recommendation.
 Use a supplied target id (me, guide or howto:<file>.md). For a new topic use howto:<kebab-name>.md and add guidePointer with the line “- When <situation>, read ~/bank/groups/{group}/howto/<file> first.”
