@@ -1257,6 +1257,41 @@ test('a scan model error still sends an unlinked inbox line to sort with empty p
   assert.equal(sortInput.includes('# repo doc'), false);
 });
 
+test('a scan model error in a chunk holding a message and an inbox line keeps the message unprocessed and sends the inbox line to sort', async () => {
+  const { bank, dir, repo } = setup();
+  writeFileSync(join(dir, 'inbox.jsonl'), JSON.stringify({ at: '2026-12-23T19:00:00.000Z', text: 'inbox note beside a message' }) + '\n');
+  let scanInput = '';
+  let sortInput = '';
+  const origErr = console.error;
+  console.error = () => {};
+  let res;
+  try {
+    res = await learnGroup({
+      name: 'cds', bank, nowMs: NOW, sinceMs: 0,
+      reader: () => [msg(repo, 'owner message in the failed chunk', { session: 's1', sourceEventId: 'e-mixed', at: '2026-12-23T10:00:00.000Z' })],
+      ask: async req => {
+        if (req.model === scanModel) {
+          scanInput = req.input;
+          throw new Error('scan model crashed on mixed chunk');
+        }
+        sortInput = req.input;
+        return { text: JSON.stringify({ events: [{ id: 'i1', pointIds: ['p1'] }], points: [mkProposal('p1', 'guide', 'Inbox rule.')], requests: [] }), cost: 0 };
+      },
+    });
+  } finally {
+    console.error = origErr;
+  }
+  assert.equal(res.error, undefined);
+  assert.equal(scanIds(scanInput).length, 2);
+  assert.ok(scanInput.includes('owner message in the failed chunk'), scanInput);
+  assert.ok(scanInput.includes('inbox note beside a message'), scanInput);
+  assert.match(res.report, /unprocessed scan line; cursor not advanced/);
+  assert.equal(readEventsState(bank).events['claude:s1:e-mixed'].groups.cds.errorCode, 'scan_unprocessed');
+  assert.ok(sortInput.includes('inbox note beside a message'), sortInput);
+  assert.equal(sortInput.includes('# topic pages'), false);
+  assert.equal(sortInput.includes('# repo doc'), false);
+});
+
 test('report write failure aborts without advancing cursor or clearing inbox', async () => {
   const { bank, dir } = setup();
   writeFileSync(join(dir, 'inbox.jsonl'), twoLineInbox());

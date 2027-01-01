@@ -498,6 +498,7 @@ export async function scanMessages({ messages, inboxItems = [], group, topics = 
     ...messages.map(m => ({ id: String(m.n), inbox: false, message: m, line: messageLine(m) })),
     ...inboxItems.map(it => ({ id: it.id, inbox: true, line: inboxLine(it) })),
   ];
+  const hasInboxItem = inboxItems.length > 0;
   const topicsHeader = topics.length ? topics.map(t => `- ${t}`).join('\n') : '(none)';
   const reposHeader = repos.length ? repos.map(r => `- ${r}`).join('\n') : '(none)';
   const buildInput = (chunk: ScanItem[]) => `# Topics\n${topicsHeader}\n# Repos\n${reposHeader}\n\n${chunk.map(i => i.line).join('\n')}`;
@@ -529,7 +530,7 @@ export async function scanMessages({ messages, inboxItems = [], group, topics = 
       try {
         res = await ask({ cli: scanSpec.cli, model: scanSpec.model, system, input });
       } catch (e) {
-        if (chunk.some(item => !item.inbox)) throw e;
+        if (!hasInboxItem) throw e;
         lastErrors = [`scan request failed: ${(e as Error).message}`];
         break;
       }
@@ -547,7 +548,7 @@ export async function scanMessages({ messages, inboxItems = [], group, topics = 
     }
 
     if (!parsed) {
-      const reason = `scan validation failed: ${lastErrors.join('; ')}`;
+      const reason = `scan failed: ${lastErrors.join('; ')}`;
       console.error(`bank: group learn: ${reason}`);
       for (const item of chunk) {
         if (item.inbox) { inboxPicks.set(item.id, { pages: [], repos: [] }); continue; }
