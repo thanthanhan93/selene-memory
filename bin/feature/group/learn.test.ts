@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmp, SCRIPT, snapshotTree } from '../../testkit.ts';
 import { spawnProc } from '../../testkit/proc.ts';
@@ -13,7 +13,7 @@ import { readOwnerMessages } from '../../entity/owner-messages.ts';
 import { hydrateProposal, proposalDayPath, readDayProposals, recordProposalsWithRefs } from '../../entity/learn-proposals.ts';
 import { learnDay } from '../../../plugin/lib/learn.ts';
 import { readReceipt } from '../../entity/learn-receipt.ts';
-import { readEventsState, evRefFor, readEvidence } from '../../entity/owner-events.ts';
+import { readEventsState, evRefFor, readEvidence, storeEvidence } from '../../entity/owner-events.ts';
 import { today } from '../../infra/time.ts';
 import { checkData } from '../bank/check.ts';
 import { learnGroup, runLearn } from './learn.ts';
@@ -611,6 +611,58 @@ test('attachPendingSince preserves issue.since when failing child sid is not a p
   assert.equal(attached[0].since, T0);
   assert.equal(attached[1].since, T0);
   assert.equal(attached[2].since, T1);
+});
+
+test('a real learn run prunes old unused message copies while keeping copies used by proposals and fresh ones; dry run deletes nothing', async () => {
+  const { bank, repo } = setup();
+  seedCursor(bank, 'cds', { runs: 1 });
+  const DAY = 86400000;
+  const res = await learnGroup({
+    name: 'cds', bank, nowMs: NOW, sinceMs: 0,
+    reader: () => [
+      msg(repo, 'first owner note', { n: 1, session: 's1', sourceEventId: 'e1' }),
+      msg(repo, 'second owner note', { n: 2, session: 's2', sourceEventId: 'e2' }),
+    ],
+    ask: async req => {
+      if (req.model === scanModel) {
+        return { text: '{"id":"1","result":"keep","reason":"first"}\n{"id":"2","result":"keep","reason":"second"}', cost: 0 };
+      }
+      return {
+        text: JSON.stringify({
+          events: [{ id: '1', pointIds: ['p1'] }, { id: '2', pointIds: ['p2'] }],
+          points: [mkProposal('p1', 'guide', 'First rule.'), mkProposal('p2', 'guide', 'Second rule.')],
+          requests: [],
+        }),
+        cost: 0,
+      };
+    },
+  });
+  assert.equal(res.error, undefined);
+  const day = today(new Date(NOW));
+  const proposals = readDayProposals(day, { bank });
+  assert.equal(proposals.length, 2);
+  const evFile = (ref: string) => join(bank, '.cache', 'owner-evidence', `${ref.slice(3)}.json`);
+  const waitingRef = proposals[0].sources[0].evidenceRef as string;
+  const rejectedRef = proposals[1].sources[0].evidenceRef as string;
+  assert.equal(applyDecisionsBatch(day, { numbers: [proposals[1].number], status: 'rejected', at: new Date(NOW + 1000).toISOString() }, { bank }).ok, true);
+
+  const oldUnusedRef = storeEvidence(bank, 'claude:s:unused-old', { msg: 'old unused copy' });
+  const freshRef = storeEvidence(bank, 'claude:s:unused-fresh', { msg: 'fresh unused copy' });
+  const old = new Date(NOW - 31 * DAY);
+  const now = new Date(NOW);
+  for (const ref of [waitingRef, rejectedRef, oldUnusedRef]) utimesSync(evFile(ref), old, old);
+  utimesSync(evFile(freshRef), now, now);
+
+  const dryRes = await learnGroup({ name: 'cds', bank, dry: true, nowMs: NOW + 2000, reader: () => [], ask: async () => ({ text: '', cost: 0 }) });
+  assert.equal(dryRes.error, undefined);
+  assert.equal(existsSync(evFile(oldUnusedRef)), true);
+
+  const realRes = await learnGroup({ name: 'cds', bank, nowMs: NOW + 3000, reader: () => [], ask: async () => ({ text: '', cost: 0 }) });
+  assert.equal(realRes.error, undefined);
+  assert.equal(existsSync(evFile(oldUnusedRef)), false);
+  assert.equal(existsSync(evFile(waitingRef)), true);
+  assert.equal(existsSync(evFile(rejectedRef)), true);
+  assert.equal(existsSync(evFile(freshRef)), true);
 });
 
 test('learnGroup records repeatChecked only when sort checked the event and rules existed', async () => {

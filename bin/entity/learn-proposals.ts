@@ -626,6 +626,20 @@ export function listAllProposals({ bank = bankDir() }: { bank?: string } = {}) {
   return out;
 }
 
+export function referencedEvidenceRefs(bank: string = bankDir()): Set<string> {
+  const refs = new Set<string>();
+  const visit = (value: unknown) => {
+    if (typeof value === 'string') {
+      if (EV_REF_RE.test(value)) refs.add(value);
+      return;
+    }
+    if (Array.isArray(value)) { for (const item of value) visit(item); return; }
+    if (value && typeof value === 'object') { for (const item of Object.values(value)) visit(item); }
+  };
+  for (const p of listAllProposals({ bank })) visit(p);
+  return refs;
+}
+
 /**
  * Resolves rule revision, scope, effective time, and prior decision strictly from explicit proposal history.
  * Returns `'unknown'` for missing history; never infers timing from file mtime, ingestion, or rule presence.

@@ -18,8 +18,8 @@ import {
   mergeSeen, messageFingerprint, legacyMessageFingerprints,
 } from '../../entity/learn-cursor.ts';
 import { readOwnerMessages } from '../../entity/owner-messages.ts';
-import { buildOwnerEvent, evRefFor, storeEvidence, updateEventGroupState } from '../../entity/owner-events.ts';
-import { listAllProposals, recordProposalsWithRefs, orderDayProposals, resolveDecisionHistory } from '../../entity/learn-proposals.ts';
+import { buildOwnerEvent, evRefFor, storeEvidence, updateEventGroupState, pruneUnusedEvidence } from '../../entity/owner-events.ts';
+import { listAllProposals, recordProposalsWithRefs, orderDayProposals, resolveDecisionHistory, referencedEvidenceRefs } from '../../entity/learn-proposals.ts';
 import { classifyCorrectionIncident, recordCorrectionIncident } from '../../entity/learn-incidents.ts';
 import { LEARN_RECEIPT_VERSION, writeReceipt } from '../../entity/learn-receipt.ts';
 import {
@@ -227,6 +227,16 @@ function loadGroupInputs({ name, bank, group, reader, resolvedSince, untilMs, pr
   return { snapshotRaw, inboxItems, linkedInboxItems, malformed, files, rawMessages, messages, pendingIssues };
 }
 
+function pruneMessageCopies(bank: string, nowMs: number): void {
+  try {
+    const days = Number(cfg('group_memory.message_copy_days'));
+    if (!Number.isFinite(days) || days < 0) return;
+    pruneUnusedEvidence(bank, { keepRefs: referencedEvidenceRefs(bank), maxAgeMs: days * 86400000, nowMs });
+  } catch (e) {
+    console.error(`bank: group learn: prune message copies: ${(e as Error).message}`);
+  }
+}
+
 function runNoInputOutcome({ name, bank, dry, untilMs, at, advanceLastRunAt, prevCursor, prevRuns, prevSeen, files, malformed, pendingIssues, previouslyCommitted, writeReport }: {
   name: string;
   bank: string;
@@ -254,6 +264,7 @@ function runNoInputOutcome({ name, bank, dry, untilMs, at, advanceLastRunAt, pre
     writeReport?.(result);
     const nextLastRunAt = advanceLastRunAt ? at : new Date(prevCursor ? prevCursor.lastRunAtMs : Date.now()).toISOString();
     writeCursor(name, bank, { lastRunAt: nextLastRunAt, cost: 0, runs: prevRuns, pending: pendingIssues, seen: prevSeen });
+    pruneMessageCopies(bank, untilMs);
   }
   return result;
 }
@@ -748,6 +759,7 @@ export async function learnGroup({ name, bank = bankDir(), dry = false, nowMs = 
     summary.result.createdRefs = commit.created ?? [];
     summary.result.updatedRefs = commit.updated ?? [];
     if (proposals.length) summary.result.proposalDay = day;
+    pruneMessageCopies(bank, ctx.untilMs);
     return summary.result;
   } catch (e) {
     if (!dry) markGroupEventsFailed(bank, name, ctx.at, loadedMessages, evidenceRefs, 'run_failed');

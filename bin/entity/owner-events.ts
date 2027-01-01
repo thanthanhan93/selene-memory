@@ -1,6 +1,6 @@
 // Owner events entity: the one owner of owner event records, evidence store and event state.
 import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, readFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, unlinkSync } from 'node:fs';
 import { join } from 'node:path';
 import { writeAtomic } from '../infra/fs.ts';
 import { cacheRoot, initCacheDir } from './cache.ts';
@@ -108,6 +108,27 @@ export function readEvidence(bank: string, evidenceRef: string): Record<string, 
     console.error(`bank: owner evidence: ${evidenceRef}: ${(e as Error).message}`);
     return null;
   }
+}
+
+export function pruneUnusedEvidence(bank: string, { keepRefs, maxAgeMs, nowMs = Date.now() }: { keepRefs: Set<string>; maxAgeMs: number; nowMs?: number }): string[] {
+  const dir = evidenceDir(bank);
+  if (!existsSync(dir) || !Number.isFinite(maxAgeMs) || maxAgeMs < 0) return [];
+  const cutoff = nowMs - maxAgeMs;
+  const removed: string[] = [];
+  for (const name of readdirSync(dir)) {
+    const m = /^([0-9a-f]{16})\.json$/.exec(name);
+    if (!m) continue;
+    const ref = `ev:${m[1]}`;
+    if (keepRefs.has(ref)) continue;
+    const file = join(dir, name);
+    let st;
+    try { st = statSync(file); }
+    catch (e) { console.error(`bank: owner evidence: ${ref}: ${(e as Error).message}`); continue; }
+    if (!st.isFile() || st.mtimeMs >= cutoff) continue;
+    try { unlinkSync(file); removed.push(ref); }
+    catch (e) { console.error(`bank: owner evidence: ${ref}: ${(e as Error).message}`); }
+  }
+  return removed;
 }
 
 export function readEventsState(bank: string): { version: number; events: Record<string, any> } {
