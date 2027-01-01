@@ -313,6 +313,8 @@ async function runModelPasses({ name, bank, group, messages, inboxItems, files, 
   let events: SortEvent[] = [];
   let points: SortPoint[] = [];
   let unprocessedSort: SortUnprocessed[] = [];
+  let rulesExist = false;
+  let checkedEventIds: string[] = [];
   if (flags.length || inboxItems.length) {
     const sorted = await sortDirectives({
       name, bank, group, messages, flags, inboxItems, files, cases, ask,
@@ -324,8 +326,10 @@ async function runModelPasses({ name, bank, group, messages, inboxItems, files, 
     events = sorted.events;
     points = sorted.points;
     unprocessedSort = sorted.unprocessed ?? [];
+    rulesExist = sorted.rulesExist;
+    checkedEventIds = sorted.checkedEventIds;
   }
-  return { flags, unprocessedScan, unprocessedSort, cases, events, points, cost, tokens, hasCost };
+  return { flags, unprocessedScan, unprocessedSort, cases, events, points, cost, tokens, hasCost, rulesExist, checkedEventIds };
 }
 
 function summarizeRun({ name, untilMs, dry, proposeOnly, files, messages, flags, unprocessedScan = [], unprocessedSort = [], inboxItems, linkedInboxItems = [], malformed, snapshotRaw, applied, pendingIssues, prevSeen, cost, tokens, hasCost }: {
@@ -572,7 +576,7 @@ function isDecisionRelevantToGroup(p: PriorDecision | null | undefined, name: st
   });
 }
 
-function recordGroupEventStates({ bank, name, at, messages, evidenceRefs, flags, unprocessedScan, unprocessedSort = [], processedIds, linkedInboxItems }: {
+function recordGroupEventStates({ bank, name, at, messages, evidenceRefs, flags, unprocessedScan, unprocessedSort = [], processedIds, linkedInboxItems, rulesExist, checkedEventIds = [] }: {
   bank: string;
   name: string;
   at: string;
@@ -583,10 +587,13 @@ function recordGroupEventStates({ bank, name, at, messages, evidenceRefs, flags,
   unprocessedSort?: SortUnprocessed[];
   processedIds: Set<string>;
   linkedInboxItems: LinkedInboxItem[];
+  rulesExist: boolean;
+  checkedEventIds?: string[];
 }): void {
   const flaggedNs = new Set(flags.map(f => f.n));
   const unprocessedScanNs = new Set(unprocessedScan.map(u => u.n));
   const unprocessedSortById = new Map<string, SortUnprocessed>(unprocessedSort.map(u => [String(u.id), u]));
+  const checkedIds = new Set(checkedEventIds);
   for (const m of messages) {
     const sid = eventSourceId(m);
     const evidenceRef = evidenceRefs.get(sid) ?? evRefFor(sid);
@@ -599,7 +606,12 @@ function recordGroupEventStates({ bank, name, at, messages, evidenceRefs, flags,
       else if (flaggedNs.has(m.n) && !processedIds.has(String(m.n))) { state = 'failed'; errorCode = 'flag_unprocessed'; }
       else if (flaggedNs.has(m.n)) { state = 'applied'; }
     }
-    updateEventGroupState(bank, sid, { evidenceRef, group: name, state, at, ...(errorCode ? { errorCode } : {}) });
+    const repeatChecked = rulesExist && checkedIds.has(String(m.n));
+    updateEventGroupState(bank, sid, {
+      evidenceRef, group: name, state, at,
+      ...(repeatChecked ? { repeatChecked: true } : {}),
+      ...(errorCode ? { errorCode } : {}),
+    });
   }
   const messagesBySourceId = new Map<string, LearnMessage>(messages.map(m => [eventSourceId(m), m]));
   for (const it of linkedInboxItems) {
@@ -731,6 +743,7 @@ export async function learnGroup({ name, bank = bankDir(), dry = false, nowMs = 
       flags: model.flags, unprocessedScan: model.unprocessedScan,
       unprocessedSort: model.unprocessedSort,
       processedIds: applied.processedIds, linkedInboxItems: inputs.linkedInboxItems,
+      rulesExist: model.rulesExist, checkedEventIds: model.checkedEventIds,
     });
     summary.result.createdRefs = commit.created ?? [];
     summary.result.updatedRefs = commit.updated ?? [];

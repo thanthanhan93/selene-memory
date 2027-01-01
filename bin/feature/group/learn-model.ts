@@ -131,6 +131,8 @@ export interface SortResult {
   cost: number;
   tokens: Tokens | null;
   hasCost: boolean;
+  rulesExist: boolean;
+  checkedEventIds: string[];
 }
 export interface PriorDecision {
   day?: unknown;
@@ -1091,6 +1093,7 @@ export async function sortDirectives({
   const allChunkEvents: SortEvent[] = [];
   const allChunkPoints: SortPoint[] = [];
   const eventLinksByPoint = new Map<string, Set<string>>();
+  const checkedEventIds: string[] = [];
 
   const recordUsage = (res: AskResult) => {
     const callCost = Number(res?.cost) || 0;
@@ -1164,6 +1167,7 @@ export async function sortDirectives({
       continue;
     }
 
+    checkedEventIds.push(...eventIds);
     const notCheckedByPoint: Map<string, string[]> = new Map();
     const eventsById = new Map<string, SortEvent>(first.parsed.events.map(e => [e.id, { id: e.id, pointIds: [...e.pointIds] }]));
     const pointsById = new Map<string, SortPoint>(first.parsed.points.map(p => [p.id, { ...p }]));
@@ -1278,5 +1282,5 @@ export async function sortDirectives({
   }
 
   const mergedPoints = mergeProposalPointsAcrossChunks(allChunkPoints, eventLinksByPoint);
-  return { events: allChunkEvents, points: mergedPoints, unprocessed, cost, tokens, hasCost };
+  return { events: allChunkEvents, points: mergedPoints, unprocessed, cost, tokens, hasCost, rulesExist: rulesList.length > 0, checkedEventIds };
 }

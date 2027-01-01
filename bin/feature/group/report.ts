@@ -208,6 +208,7 @@ export function buildLearnReport({
       confirmedViolations: incSummary.confirmedViolations,
       unresolvedCauses: incSummary.unresolvedCauses,
       opportunities: safeOpps,
+      measured: safeOpps > 0,
       byLesson: incSummary.byLesson,
     },
     errorStatus,
@@ -228,12 +229,39 @@ function formatLearnReport(report: ReturnType<typeof buildLearnReport>): string 
     `# Group learn report${report.group ? ` (${report.group})` : ''}`,
     `Proposals: new=${p.newCount} waiting=${p.waitingCount} decided=${p.decidedCount} (accepted=${p.acceptedCount} rejected=${p.rejectedCount} failed=${p.failedCount})`,
     `Oldest pending: ${p.oldestPendingAt ? `${p.oldestPendingAt} (${p.oldestPendingAgeDays}d)` : 'none'}`,
-    `Incidents: corrections=${i.corrections} confirmedViolations=${i.confirmedViolations} unresolvedCauses=${i.unresolvedCauses} opportunities=${i.opportunities}`,
+    i.measured
+      ? `Incidents: corrections=${i.corrections} confirmedViolations=${i.confirmedViolations} unresolvedCauses=${i.unresolvedCauses} opportunities=${i.opportunities}`
+      : 'Incidents: not measured (no correction was checked against an accepted rule)',
     `Error status: ${report.errorStatus}`,
     `Improvement: ${report.improvement.status}${report.improvement.comparable ? ` (delta=${report.improvement.delta})` : ''}`,
     `Sources: claude=${s.sources.claude} opencode=${s.sources.opencode} agy=${s.sources.agy} inbox=${s.sources.inbox} eventsSeen=${s.eventsSeen} receipts=${s.receiptsCount}`,
   ];
   return lines.join('\n');
+}
+
+function countRepeatChecked(eventsState: { events?: Record<string, any> } | undefined, { group, sinceMs, nowMs }: { group: string; sinceMs?: number; nowMs: number }): number {
+  const inWindow = (at: unknown) => {
+    if (sinceMs === undefined) return true;
+    const ms = Date.parse(String(at ?? ''));
+    return !Number.isFinite(ms) || (ms >= sinceMs && ms <= nowMs);
+  };
+  const isChecked = (entry: any) => Boolean(entry) && typeof entry === 'object' && entry.repeatChecked === true;
+  let count = 0;
+  for (const entry of Object.values(eventsState?.events ?? {})) {
+    if (!entry || typeof entry !== 'object') continue;
+    const groups = entry.groups && typeof entry.groups === 'object' ? entry.groups : {};
+    if (group) {
+      const groupEntry = groups[group];
+      if (!isChecked(groupEntry) || !inWindow(groupEntry.at)) continue;
+      count++;
+      continue;
+    }
+    for (const groupEntry of Object.values(groups)) {
+      if (!isChecked(groupEntry) || !inWindow((groupEntry as any).at)) continue;
+      count++;
+    }
+  }
+  return count;
 }
 
 export function runReport(args: string[] = [], { bank = bankDir(), out = (s: string) => console.log(s) }: { bank?: string; out?: (s: string) => void } = {}) {
@@ -247,14 +275,17 @@ export function runReport(args: string[] = [], { bank = bankDir(), out = (s: str
     sinceMs = t;
   }
   try {
+    const eventsState = readEventsState(bank);
+    const opportunities = countRepeatChecked(eventsState, { group: parsed.group, sinceMs, nowMs });
     const report = buildLearnReport({
       proposals: listAllProposals({ bank }),
       incidents: readIncidents(bank, { group: parsed.group || undefined }),
-      eventsState: readEventsState(bank),
+      eventsState,
       receiptsCount: countReceipts(bank),
       group: parsed.group,
       sinceMs,
       nowMs,
+      opportunities,
     });
     out(parsed.json ? JSON.stringify(report) : formatLearnReport(report));
     return 0;

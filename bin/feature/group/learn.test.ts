@@ -613,6 +613,34 @@ test('attachPendingSince preserves issue.since when failing child sid is not a p
   assert.equal(attached[2].since, T1);
 });
 
+test('learnGroup records repeatChecked only when sort checked the event and rules existed', async () => {
+  const { bank, repo, dir } = setup();
+  seedCursor(bank, 'cds', { runs: 1 });
+  const askDrop = async (req: AskInput) => {
+    if (req.model === scanModel) return { text: JSON.stringify({ id: '1', result: 'keep', reason: 'rule' }), cost: 0 };
+    return {
+      text: JSON.stringify({ events: [{ id: '1', pointIds: ['p1'] }], points: [{ id: 'p1', kind: 'drop', evidenceIds: [], reason: 'not a lesson' }], requests: [] }),
+      cost: 0,
+    };
+  };
+  const res = await learnGroup({
+    name: 'cds', bank, nowMs: NOW, sinceMs: 0, ask: askDrop,
+    reader: () => [msg(repo, 'drop this line', { session: 's1', sourceEventId: 'e1' })],
+  });
+  assert.equal(res.error, undefined);
+  assert.equal(readEventsState(bank).events['claude:s1:e1'].groups.cds.repeatChecked, true);
+
+  writeFileSync(join(bank, 'me.md'), '# How I work (me.md)\n');
+  writeFileSync(join(dir, 'guide.md'), '# Guide\n');
+  writeFileSync(join(dir, 'howto', 'ops.md'), '# Ops\n');
+  const res2 = await learnGroup({
+    name: 'cds', bank, nowMs: NOW, sinceMs: 0, ask: askDrop,
+    reader: () => [msg(repo, 'another line', { session: 's2', sourceEventId: 'e2' })],
+  });
+  assert.equal(res2.error, undefined);
+  assert.equal(readEventsState(bank).events['claude:s2:e2'].groups.cds.repeatChecked, undefined);
+});
+
 test('mirrored event across two groups sharing a bot is scanned once', async () => {
   const base = tmp('learn-shared-scan-');
   const bank = join(base, 'bank');

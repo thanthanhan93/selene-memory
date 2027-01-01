@@ -189,6 +189,37 @@ test('an unclear repeat cause is recorded as unknown and counted apart from conf
   assert.equal(rViolation.incidents.confirmedViolations, 1);
 });
 
+test('runReport counts repeat opportunities from events-state and shows not measured when nothing was checked', () => {
+  const bank = join(tmp('group-report-opps-'), 'bank');
+  mkdirSync(bank, { recursive: true });
+  updateEventGroupState(bank, 'claude:s1:ev1', { group: 'alpha', state: 'applied', at: '2026-12-24T09:00:00.000Z', repeatChecked: true });
+  updateEventGroupState(bank, 'opencode:s2:ev2', { group: 'alpha', state: 'applied', at: '2026-12-24T10:00:00.000Z' });
+  updateEventGroupState(bank, 'claude:s3:ev3', { group: 'beta', state: 'applied', at: '2026-12-24T11:00:00.000Z', repeatChecked: true });
+
+  const jsonOut: string[] = [];
+  assert.equal(runReport(['--group', 'alpha', '--now', '2026-12-25T12:00:00.000Z', '--json'], { bank, out: s => jsonOut.push(s) }), 0);
+  const parsed = JSON.parse(jsonOut.join('\n'));
+  assert.equal(parsed.incidents.opportunities, 1);
+  assert.equal(parsed.incidents.measured, true);
+  assert.equal(parsed.errorStatus, 'no_observed_errors');
+
+  const measuredText: string[] = [];
+  assert.equal(runReport(['--group', 'alpha', '--now', '2026-12-25T12:00:00.000Z'], { bank, out: s => measuredText.push(s) }), 0);
+  assert.equal(measuredText.join('\n').includes('not measured'), false);
+
+  const windowed: string[] = [];
+  assert.equal(runReport(['--group', 'alpha', '--since', '2026-12-25T00:00:00.000Z', '--now', '2026-12-25T12:00:00.000Z', '--json'], { bank, out: s => windowed.push(s) }), 0);
+  const outOfWindow = JSON.parse(windowed.join('\n'));
+  assert.equal(outOfWindow.incidents.opportunities, 0);
+  assert.equal(outOfWindow.incidents.measured, false);
+  assert.equal(outOfWindow.errorStatus, 'no_opportunities');
+
+  const unmeasuredText: string[] = [];
+  assert.equal(runReport(['--group', 'alpha', '--since', '2026-12-25T00:00:00.000Z', '--now', '2026-12-25T12:00:00.000Z'], { bank, out: s => unmeasuredText.push(s) }), 0);
+  assert.match(unmeasuredText.join('\n'), /not measured/);
+  assert.equal(unmeasuredText.join('\n').includes('corrections=0'), false);
+});
+
 test('buildLearnReport does not mix confirmedViolations with corrections, filters global sourceCoverage, and separates created/decided windows', () => {
   const sinceMs = Date.parse('2026-12-23T00:00:00.000Z');
   const proposals = [
