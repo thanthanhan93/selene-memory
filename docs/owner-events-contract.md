@@ -23,7 +23,8 @@ Built by `buildOwnerEvent()` in `bin/entity/owner-events.ts`:
 
 ## Invariants
 
-- Distinct events with identical message text in the same minute both survive; deduplication keys on `sourceId`, not text+minute.
+- Distinct events with identical message text in the same minute both survive; text and minute alone never identify a duplicate.
+- A message copied into a forked or resumed session is the same event as the original: the same source, exact timestamp and text count once, even when the copies have different `sourceId` values.
 - Provenance is classified per event, not by banning an entire session or enforcing a minimum message length.
 - Inbox items deduplicate against chat events only when `sourceLink` matches a verified `sourceId` or (`session` + `sourceEventId`).
 - When multiple groups run together in `runLearn`, a mirrored event sharing the same `sourceId` is scanned once and its scan result is routed to every eligible group.

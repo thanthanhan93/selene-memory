@@ -45,15 +45,17 @@ Behaviour is in `bin/`; the adapters and the Orca plugin are front ends to it.
 
 - **Command:** `bin/bank.ts` → `COMMANDS[].load` (`bin/registry.ts`) → `bin/cmd/<name>.ts` `run` → `bin/feature/`.
 - **Hook entry, per CLI:** Claude `hooks/hooks.json`; opencode `adapters/opencode/bank.js` (`hook*`, `watchTurns`); agy `adapters/agy/bank.ts` (`HANDLERS`). Each calls `bin/bank.ts` with Claude Code hook JSON.
-- **Session start:** hook → `bank context …` → `contextMain` → `resolveSessionRole` (worker or main) → group blocks and protocol → stdout; also `backlog sync --bg`.
-- **Guard:** hook → `bank guard run <moment> --cli <cli>` → `dispatch` (`bin/feature/guard/guard-dispatch.ts`) → `readGuards` → `matchGuard` → `decide` (child process) → `composeReply`; `appendSignal` records it. [Spec](spec/memory/README.md#10-guards)
-- **Ledger:** tool, subagent and stop hooks → `bank ledger-hook` → `processLedgerHook` → `appendAction` → `work/<p>/ledger/`. [Spec](spec/memory/README.md#8-ledger-roles-and-hooks)
-- **Bank sync:** session end (agy: every `Stop`) → `bank sync --bg` → `syncBank` → secret scan, commit, rebase, push. [Spec](spec/memory/README.md#4-sync)
-- **Ticket close:** `bank backlog sync` → `syncBacklog` → `gh` finds the merged PR → `closeItem` → `done/`. [Spec](spec/memory/README.md#7-backlog-sync)
-- **Group learn:** `bank group learn` → `runLearn` → `learnGroup` → `readOwnerMessages` → `scanMessages` → `sortDirectives` → `applyPoints` (propose-only: `proposeOnly: true`); writes evidence (`owner-evidence/`), `group-learn/events-state.json`, `group-learn/incidents.jsonl`, `group-learn/receipts/`, and `groups/learn/`; `bank group report` → `runReport` summarizes them; later `group decide` → `applyDecisionsBatch`. [Owner events](owner-events-contract.md), [Spec](spec/memory/README.md#group-learn)
+- **Session start:** hook → `bank context …` → `contextMain` → `resolveSessionRole` (worker or main) → group blocks and protocol → stdout; also `backlog sync --bg`. [Spec](spec/memory/context.md)
+- **Guard:** hook → `bank guard run <moment> --cli <cli>` → `dispatch` (`bin/feature/guard/guard-dispatch.ts`) → `readGuards` → `matchGuard` → `decide` (child process) → `composeReply`; `appendSignal` records it. [Spec](spec/memory/guards.md)
+- **Ledger:** tool, subagent and stop hooks → `bank ledger-hook` → `processLedgerHook` → `appendAction` → `work/<p>/ledger/`. [Spec](spec/memory/ledger.md)
+- **Bank sync:** session end (agy: every `Stop`) → `bank sync --bg` → `syncBank` → secret scan, commit, rebase, push. [Spec](spec/memory/knowledge.md#sync-shares-what-is-safe)
+- **Ticket close:** `bank backlog sync` → `syncBacklog` → `gh` finds the merged PR → `closeItem` → `done/`. [Spec](spec/memory/kanban.md#a-ticket-closes-only-when-its-work-is-finished)
+- **Group learn:** `bank group learn` → `runLearn` → `learnGroup` → `readOwnerMessages` → `scanMessages` → `sortDirectives` → `applyPoints` (propose-only: `proposeOnly: true`); writes evidence (`owner-evidence/`), `group-learn/events-state.json`, `group-learn/incidents.jsonl`, `group-learn/receipts/`, and `groups/learn/`; `bank group report` → `runReport` summarizes them; later `group decide` → `applyDecisionsBatch`. [Owner events](owner-events-contract.md), [Spec](spec/memory/learning.md)
 - **Plugin:** `plugin/worker.ts` handlers → `plugin/lib/` → `bin/entity/`; a ticket move runs `bank backlog status`. [Spec](spec/plugin/README.md)
 
 ## Data and storage layout
+
+What each store means and how they relate: [data model](spec/memory/data-model.md).
 
 | store | holds | owner |
 | --- | --- | --- |
