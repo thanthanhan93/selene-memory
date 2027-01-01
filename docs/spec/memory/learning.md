@@ -20,10 +20,11 @@ The owner can also start a run for one group at any time.
 
 A run uses a model in two passes.
 **Scan** reads the owner messages and inbox lines, and keeps what may hold a lesson.
-**Sort** reads what scan kept beside the current rules, and decides what each point is: a proposal, a repeat of an existing rule, a fact, unclear, a matter for another group, or nothing to keep.
+An inbox line that is not linked to a read message always goes on to sort.
+**Sort** reads what scan kept beside the current rules, splits it into points, and decides what each one is: a proposal, a repeat of an existing rule, a fact, unclear, a matter for another group, or nothing to keep.
 Code then checks the answers and records the proposals.
 
-Long input is split into batches, and each batch is one request.
+Long input is split into batches, and each batch is one request, repeated only when the answer is invalid.
 When sort lacks an instruction it needs, it gets one more request for that batch, called the follow-up.
 
 ## 2. Inputs
@@ -134,9 +135,9 @@ These hold in every situation, including when a run fails.
 | Any batch | Sort receives the global rules, the group guide, each bot's `SOUL.md` and `MEMORY.md`, the newest earlier decisions, and the names of every topic page and of the other instructions it can ask for. |
 | A message in the batch chose a topic page | Sort also receives that page. |
 | A message in the batch chose a repo | Sort also receives that repo's `AGENTS.md` and `CLAUDE.md`, as far as they fit the size limit. |
-| No message in the batch chose a page or repo | Its content is not sent at first. Sort can ask for it in the follow-up, and code still compares proposals with every topic page. |
+| No message in the batch chose a page or repo | Its content is not sent at first. Sort can ask for it in the follow-up, and code still compares add and edit proposals with every topic page. |
 | Sort needs a protocol, policy or bot prompt file | It asks for the file by name in the follow-up. These files are never sent at first. |
-| An earlier decision was accepted, or is older than the newest ones sent | Sort does not receive it. Code still compares proposals with every rejection. |
+| An earlier decision was accepted, or is older than the newest ones sent | Sort does not receive it. Code still compares add and edit proposals with every rejection that concerns the group. |
 | Two groups share a bot and one scan serves both | Scan can choose from the topic pages and repos of both groups. Each group uses only its own. |
 
 ### A page that was not sent is checked before a proposal stands
@@ -144,9 +145,9 @@ These hold in every situation, including when a run fails.
 | When | Then |
 | --- | --- |
 | A proposal or repeat point names an existing topic page that was not sent | That page is added to the follow-up, together with anything else sort asked for. |
-| The follow-up is not available, the page does not fit the size limit, the follow-up answer is invalid, or it names another page that was not sent | The point is marked as not checked, with the reason. A proposal recommends rejecting. A repeat is not recorded and the report shows it as not checked. |
+| The follow-up is not available, the page does not fit the size limit, the follow-up answer is invalid, or it names another page that was not sent | The point is marked as not checked, with the reason or the name of the page. A proposal recommends rejecting. A repeat is not recorded and the report shows it as not checked. |
 
-### A proposal is compared in code with every rule and rejection
+### An added or edited rule is compared in code with every rule and rejection
 
 | When | Then |
 | --- | --- |
@@ -225,7 +226,7 @@ These hold in every situation, including when a run fails.
 | A session cannot be read | The report names it. The next run tries it again, including its older messages. |
 | A message is too large, or the model answers but the answer stays invalid after retries | That input stays unprocessed and is reported. The rest is kept, and the next run skips what is finished. |
 | The model returns an error instead of an answer, or the rule files change during the run | The group records no proposals or progress, including from parts that finished. The next run processes the same input. |
-| An inbox line is not linked to a read message | Scan gives its pages and repos and it is always kept. It goes to sort even when scan skips it or its scan chunk fails. |
+| An inbox line is not linked to a read message | Scan gives its pages and repos and it is always kept. It goes to sort even when scan skips it or its scan batch fails. |
 | An inbox line is processed | It leaves the inbox after its result is recorded. Other lines stay. |
 | The run is a dry run | It shows the result and saves nothing. |
 | The scheduled check fails | The owner gets the error and one item that needs attention. The run is not marked verified. |
