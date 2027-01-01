@@ -43,7 +43,6 @@ export const EXPORT_ALLOWLIST = [
   { file: 'bin/entity/learn-receipt.ts', name: 'receiptPath', reason: 'test verifies receipt path layout and input validation' },
   { file: 'bin/entity/learn-receipt.ts', name: 'readReceipt', reason: 'test verifies durable receipt round-trip and missing vs empty' },
   { file: 'bin/entity/log-list.ts', name: 'recentData', reason: 'test imports it dynamically in evalIn subprocess' },
-  { file: 'bin/entity/log.ts', name: 'setClosedFrontmatter', reason: 'test checks closed-stamp frontmatter round trip' },
   { file: 'bin/entity/note.ts', name: 'factSources', reason: 'test checks fact source extraction helper' },
   { file: 'bin/entity/note.ts', name: 'SUMMARY_MAX', reason: 'test checks summary warning threshold boundary' },
   { file: 'bin/entity/owner-events.ts', name: 'OWNER_EVENT_VERSION', reason: 'test checks versioned owner-event contract constant' },

@@ -9,7 +9,7 @@ import { spawnBank, tmp, mkbank, mkrepo, snapshotTree } from './testkit.ts';
 import { runBank } from './testkit/cli.ts';
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
-const AGENT_HOOK_COMMANDS = ['context', 'group', 'guard', 'ledger', 'role-register', 'log-close', 'handoff', 'ledger-hook', 'context-check', 'git-guard', 'agent-isolation'];
+const AGENT_HOOK_COMMANDS = ['context', 'group', 'guard', 'ledger', 'role-register', 'handoff', 'ledger-hook', 'context-check', 'git-guard', 'agent-isolation'];
 const DEFAULT_COMMANDS = ['search', 'backlog', 'recent', 'check', 'sync', 'setup', 'uninstall'];
 
 const envFor = (home: string, bank: string, extra: Record<string, string> = {}): NodeJS.ProcessEnv => ({ ...process.env, HOME: home, MEMORY_BANK: bank, ...extra });
@@ -29,7 +29,6 @@ const ACCEPTED_FLAGS: Record<string, string[]> = {
   guard: ['--cli', '--scope', '--json'],
   ledger: ['--action', '--item', '--detail', '--branch', '--cli', '--session', '--project', '--actor', '--role', '--since'],
   'role-register': ['--terminal', '--role', '--item'],
-  'log-close': [],
   handoff: ['--project', '--by'],
   'ledger-hook': ['--cli'],
   'context-check': [],
@@ -267,9 +266,6 @@ test('wrong arguments print a short error naming the command help and exit non-z
     { args: ['role-register'], code: 2 },
     { args: ['search'], code: 2 },
     { args: ['search', 'topic', '--bogus'], code: 2 },
-    { args: ['log-close'], code: 2 },
-    { args: ['log-close', join(tmp(), 'missing-log.md')], code: 2 },
-    { args: ['log-close', join(tmp(), 'a.md'), join(tmp(), 'b.md')], code: 2 },
     { args: ['check', '--extra'], code: 2 },
     { args: ['sync', '--bogus'], code: 2 },
     { args: ['sync', '--msg'], code: 1 },
@@ -362,7 +358,7 @@ test('hook exit codes stay 0 and context usage errors stay exit 0', async () => 
   assert.equal(bgSync.status, 0);
 });
 
-test('context, search and log-close --help document their flags, positional args and output columns', async () => {
+test('context and search --help document their flags, positional args and output columns', async () => {
   const ctx = await runBank(['context', '--help'], { cwd: ROOT, env: missingBankEnv() });
   assert.equal(ctx.status, 0, ctx.stderr);
   assert.ok(ctx.stdout.includes('--inbox'), ctx.stdout);
@@ -376,8 +372,4 @@ test('context, search and log-close --help document their flags, positional args
   for (const col of ['path', 'via', 'cos=<n>|bm25=<n>', 'summary', '  > <snippet>']) {
     assert.ok(search.stdout.includes(col), `${col} missing from:\n${search.stdout}`);
   }
-
-  const logClose = await runBank(['log-close', '--help'], { cwd: ROOT, env: missingBankEnv() });
-  assert.equal(logClose.status, 0, logClose.stderr);
-  assert.ok(logClose.stdout.includes('<file>'), logClose.stdout);
 });

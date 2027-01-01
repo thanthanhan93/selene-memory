@@ -237,14 +237,6 @@ export const COMMANDS = [
     load: () => import('./cmd/role-register.ts'),
   },
   {
-    name: 'log-close',
-    section: 'agent',
-    summary: 'stamp a session log closed',
-    description: 'Stamp a session log file closed: <file>.',
-    examples: ['bank log-close work/demo/log/2026-01-01-0100-task.md'],
-    load: () => import('./cmd/log-close.ts'),
-  },
-  {
     name: 'handoff',
     section: 'agent',
     summary: 'check and post a handoff log',

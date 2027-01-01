@@ -16,7 +16,7 @@ import { usageError } from '../../infra/help.ts';
 import { assignParentColors, mutateItemRef, tagsOf, setTags, claimKey, linkText, ownerOf, bdir, itemPath, claimPath, items, doneItems, doneParents, byTaken, itemLine, isOpen, doneChecker, slug, okId, okNewId, ITEM_KEY_RE, ID_MAX, KINDS, STATUSES, DISPATCHER_LANES, deriveLane, intentOf, commentsOf, formatComment, appendComment, setIntent, setCause, setCatchable, setParent, updateTodos, formatShow, withItemLock, withKeyLock, projectKeyPrefix, nextKeyNum, resolveItemId, resolveItemFile, parentAncestors, openChildren, mutateItem, closeItem } from '../../entity/backlog.ts';
 
 const ADD_USAGE = `usage: bank backlog add "<title> (<=5 words)" --kind <${KINDS.join('|')}> [--parent <key|id>] [--id <id>] [--source <s>] [--intent "<finish line>"] [--assignee <agent>] [--waits-on <item|condition>] [--cause <path:line|PR n>] [--catchable yes|no]`;
-const DONE_REMINDER = 'reminder: update the session log in place; run log-close <logfile> if the user says the session is finished';
+const DONE_REMINDER = 'reminder: update the session log in place';
 const VERBS = ['list', 'show', 'add', 'tag', 'status', 'assign', 'comment', 'todo', 'claim', 'start', 'done', 'release', 'drop', 'sync'];
 
 const TODO_USAGE = 'usage: bank backlog todo <id> (--add "<text>" | --done <n,...> | --replace <n> "<text>")';

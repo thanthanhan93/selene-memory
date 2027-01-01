@@ -3,12 +3,12 @@ import { statSync } from 'node:fs';
 import { join } from 'node:path';
 import { bankDir } from '../infra/roots.ts';
 import { project } from '../infra/git.ts';
-import { dirs, mds, load2 } from '../infra/fs.ts';
-import { ageText, day, clock } from '../infra/time.ts';
-import { logSlug, logOpenMs, closedMs } from './log.ts';
+import { dirs, mds } from '../infra/fs.ts';
+import { today, day, clock } from '../infra/time.ts';
+import { logSlug, logOpenMs } from './log.ts';
 import { DAY_MS } from '../infra/config.ts';
 
-interface RecentEntry { t: number; f: string; run: string; openMs: number; closedMs: number; mtimeMs: number }
+interface RecentEntry { f: string; openMs: number; changedMs: number; archived: boolean }
 export function recentData(days: number, projectFilter?: string) {
   const since = Date.now() - days * DAY_MS;
   const byProj: Record<string, RecentEntry[]> = {};
@@ -21,25 +21,27 @@ export function recentData(days: number, projectFilter?: string) {
       ...mds(join(logBase, 'archive')).map(f => ({ f, file: join(logBase, 'archive', f), archived: true })),
     ];
     for (const { f, file, archived } of logFiles) {
-      const ft = load2(file), closed = closedMs(ft);
-      let t = closed, mtimeMs = 0;
-      try { mtimeMs = statSync(file).mtimeMs; } catch { continue; }
-      if (!t) t = mtimeMs;
-      if (t >= since) add(p, { t, f, run: archived ? 'archived' : '', openMs: logOpenMs(f) || t, closedMs: closed, mtimeMs });
+      let changedMs = 0;
+      try { changedMs = statSync(file).mtimeMs; } catch { continue; }
+      if (changedMs >= since) add(p, { f, openMs: logOpenMs(f) || changedMs, changedMs, archived });
     }
   }
   const me = project(), names = Object.keys(byProj).sort((a, b) => Number(b === me) - Number(a === me) || a.localeCompare(b));
   return names.map(p => ({ proj: p, entries: byProj[p].sort((a, b) => b.openMs - a.openMs || b.f.localeCompare(a.f)) }));
 }
-function logLines(e: RecentEntry, now: number) {
-  const o = new Date(e.openMs), c = e.closedMs ? new Date(e.closedMs) : null;
-  const end = c ? `${day(c) === day(o) ? '' : day(c) + ' '}${clock(c)} closed` : (e.run ? 'curated, no close time' : `open ${ageText(now - e.mtimeMs)}`);
-  return [`  ${day(o)} ${clock(o)} -> ${end}  ${logSlug(e.f)}`];
+const datedClock = (d: Date) => `${today(d)} ${clock(d)}`;
+const monthDayClock = (d: Date) => `${day(d)} ${clock(d)}`;
+function logLines(e: RecentEntry) {
+  const o = new Date(e.openMs), c = new Date(e.changedMs);
+  const arch = e.archived ? ' archived' : '';
+  if (o.getFullYear() !== c.getFullYear()) return [`  ${datedClock(o)} -> ${datedClock(c)}${arch}  ${logSlug(e.f)}`];
+  const changed = today(o) === today(c) ? clock(c) : monthDayClock(c);
+  return [`  ${monthDayClock(o)} -> ${changed}${arch}  ${logSlug(e.f)}`];
 }
-export function recentLines(days: number, now: number = Date.now(), projectFilter?: string) {
+export function recentLines(days: number, projectFilter?: string) {
   const lines: string[] = [];
   for (const { proj, entries } of recentData(days, projectFilter)) {
-    if (entries.length) lines.push(`${proj}:`, ...entries.flatMap(e => logLines(e, now)));
+    if (entries.length) lines.push(`${proj}:`, ...entries.flatMap(e => logLines(e)));
   }
   return { lines };
 }
