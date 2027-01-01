@@ -234,6 +234,58 @@ test('a long me.md is cut before the group list and names the me.md path, so a s
   assert.match(r.stderr, /bank: context glossary over 10000 chars; cut \d+ chars from me\.md and group list/);
 });
 
+test('claude subagent in a multi-group folder keeps the group list whole and names the me.md path when me.md is cut', async () => {
+  const { home, bank, repo } = fixture('ctx-sub-list-');
+  put(bank, 'me.md', '## Replies\n' + Array.from({ length: 140 }, (_, i) => `- SUB_ME_${i} ${'x'.repeat(70)}`).join('\n') + '\n');
+  put(bank, 'groups/ops/group.json', JSON.stringify({ repos: [repo], bots: [] }));
+  put(bank, 'groups/ops/guide.md', '## Guide\n- GUIDE_OPS\n');
+  const r = spawnBank(['context', 'subagent', '--cli', 'claude'], { env: envOf(home, bank), cwd: repo });
+  assert.equal(r.status, 0, r.stderr);
+  assert.ok(r.stdout.length <= 10000, `stdout ${r.stdout.length}`);
+  const text = JSON.parse(r.stdout).hookSpecificOutput.additionalContext;
+  assert.match(text, /# Groups/);
+  assert.match(text, /- cds:/);
+  assert.match(text, /- ops:/);
+  assert.match(text, /bank context group <name>/);
+  assert.ok(text.includes(mePath(bank)), 'names the me.md path to read the rest');
+  assert.match(text, /\[truncated to output cap; read the rest at /);
+  assert.match(r.stderr, /bank: subagent context over 10000 chars; truncated \d+ chars from me\.md/);
+});
+
+test('glossary in a multi-group folder keeps or cuts the group list within a small slice limit instead of dropping it', async () => {
+  const { home, bank, repo } = fixture('ctx-small-');
+  put(bank, 'me.md', '## Replies\n' + Array.from({ length: 140 }, (_, i) => `- SMALL_ME_${i} ${'x'.repeat(70)}`).join('\n') + '\n');
+  put(bank, 'groups/ops/group.json', JSON.stringify({ repos: [repo], bots: [] }));
+  put(bank, 'groups/ops/guide.md', '## Guide\n- GUIDE_OPS\n');
+  const run = (limit: string) => runBank(['context', 'glossary'], { env: envOf(home, bank, { BANK_CTX_SLICE_MAX_CHARS: limit }), cwd: repo });
+
+  const roomy = await run('400');
+  assert.equal(roomy.status, 0, roomy.stderr);
+  assert.ok(roomy.stdout.length <= 400, `roomy stdout ${roomy.stdout.length}`);
+  assert.match(roomy.stdout, /# Groups/);
+  assert.match(roomy.stdout, /- cds:/);
+  assert.match(roomy.stdout, /- ops:/);
+  assert.ok(roomy.stdout.includes(mePath(bank)), 'names the me.md path to read the rest');
+  assert.match(roomy.stdout, /\[truncated to output cap; read the rest at /);
+  assert.match(roomy.stderr, /bank: context glossary over 400 chars; cut \d+ chars from me\.md and group list/);
+
+  const medium = await run('250');
+  assert.equal(medium.status, 0, medium.stderr);
+  assert.ok(medium.stdout.length <= 250, `medium stdout ${medium.stdout.length}`);
+  assert.match(medium.stdout, /# Groups/);
+  assert.match(medium.stdout, /- cds:/);
+  assert.match(medium.stdout, /- ops:/);
+  assert.match(medium.stdout, /\[truncated to output cap/);
+  assert.match(medium.stderr, /bank: context glossary over 250 chars; cut \d+ chars from me\.md and group list/);
+
+  const tiny = await run('120');
+  assert.equal(tiny.status, 0, tiny.stderr);
+  assert.ok(tiny.stdout.length <= 120, `tiny stdout ${tiny.stdout.length}`);
+  assert.match(tiny.stdout, /^# Groups/);
+  assert.match(tiny.stdout, /\[truncated to output cap/);
+  assert.match(tiny.stderr, /bank: context glossary over 120 chars; cut \d+ chars from me\.md and group list/);
+});
+
 test('oversized pages cap at 10000 and name the cut source on stderr', async () => {
   const { home, bank, repo } = fixture('ctx-cap-');
   const meText = [

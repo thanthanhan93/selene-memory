@@ -1020,6 +1020,14 @@ test('subagent model: absent model records inherit; a Claude subagent with a mod
     agent_type: 'Explore',
   }, { cwd: wt, env }).status, 0);
   assert.equal(runHook('claude', {
+    hook_event_name: 'SubagentStop',
+    session_id: 'model-start',
+    cwd: wt,
+    agent_id: 'child-model-start',
+    agent_type: 'Explore',
+    last_assistant_message: 'ok',
+  }, { cwd: wt, env }).status, 0);
+  assert.equal(runHook('claude', {
     hook_event_name: 'PostToolUse',
     session_id: 'model-claude',
     cwd: wt,
@@ -1105,6 +1113,59 @@ test('one subagent hand-off is one dispatch row: SubagentStart and PostToolUse A
     'child-dup-start-first',
     'child-dup-post-first',
     'child-dup-post-again',
+  ]);
+});
+
+test('one subagent hand-off keeps the later PostToolUse details in its single dispatch row and the reviewer stop records a review', () => {
+  const { bank, wt, proj, env } = makeSandbox();
+  const startFirstChild = 'child-rich-start-first';
+  const postFirstChild = 'child-rich-post-first';
+  const start = (child: string) => runHook('claude', {
+    hook_event_name: 'SubagentStart',
+    session_id: `parent-${child}`,
+    cwd: wt,
+    agent_id: child,
+    agent_type: 'poteto-agent',
+  }, { cwd: wt, env });
+  const post = (child: string) => runHook('claude', {
+    hook_event_name: 'PostToolUse',
+    session_id: `parent-${child}`,
+    cwd: wt,
+    tool_name: 'Agent',
+    tool_input: { subagent_type: 'reviewer', model: 'sonnet', effort: 'high', prompt: 'review the diff' },
+    tool_response: { agentId: child, resolvedModel: 'role-strong', status: 'async_launched' },
+  }, { cwd: wt, env });
+  const stop = (child: string) => runHook('claude', {
+    hook_event_name: 'SubagentStop',
+    session_id: `parent-${child}`,
+    cwd: wt,
+    agent_id: child,
+    agent_type: 'poteto-agent',
+    last_assistant_message: 'VERDICT: APPROVE\nREVIEWED: 1111111..2222222',
+  }, { cwd: wt, env });
+
+  assert.equal(start(startFirstChild).status, 0);
+  assert.equal(post(startFirstChild).status, 0);
+  assert.equal(post(postFirstChild).status, 0);
+  assert.equal(start(postFirstChild).status, 0);
+  assert.equal(stop(startFirstChild).status, 0);
+  assert.equal(stop(postFirstChild).status, 0);
+
+  const rows = rowsOf(bank, proj);
+  const richOf = (child: string) => {
+    const dispatches = rows.filter(r => r.action === 'dispatch' && r.meta?.child_session === child);
+    assert.equal(dispatches.length, 1, `one dispatch row for ${child}`);
+    return [dispatches[0].role, dispatches[0].meta?.model, dispatches[0].meta?.resolved_model, dispatches[0].meta?.effort];
+  };
+  assert.deepEqual(richOf(startFirstChild), ['reviewer', 'sonnet', 'role-strong', 'high']);
+  assert.deepEqual(richOf(postFirstChild), richOf(startFirstChild));
+  assert.deepEqual(rows.filter(r => r.action === 'unit:done').map(r => [r.meta?.child_session, r.role]), [
+    [startFirstChild, 'reviewer'],
+    [postFirstChild, 'reviewer'],
+  ]);
+  assert.deepEqual(rows.filter(r => r.action === 'review' && r.meta?.via === 'subagent').map(r => [r.meta?.child_session, r.role, r.meta?.verdict]), [
+    [startFirstChild, 'reviewer', 'APPROVE'],
+    [postFirstChild, 'reviewer', 'APPROVE'],
   ]);
 });
 

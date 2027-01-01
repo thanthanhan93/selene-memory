@@ -454,6 +454,29 @@ test('check: a repo in the bank with notes but no overview.md warns and names th
   assert.match(r.stdout, /^bank check: ok/m);
 });
 
+test('check: a repo that only has work/ gets the missing-overview warning; adding overview.md passes', () => {
+  const bank = tmp('chk-work-overview-');
+  put(bank, 'work/p/backlog/item.md', '---\nkind: fix\nstatus: ready\n---\n# Item\n');
+  let r = checkRun(bank);
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  assert.match(r.stdout, /^bank check: 0 error, 1 warn/m);
+  assert.match(r.stdout, /\[Overviews\] 1/);
+  assert.match(r.stdout, /warn: knowledge\/p: no overview\.md/);
+  put(bank, 'knowledge/p/overview.md', note('ok'));
+  r = checkRun(bank);
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  assert.match(r.stdout, /^bank check: ok/m);
+});
+
+test('check: knowledge/global never gets the missing-overview warning', () => {
+  const bank = tmp('chk-global-overview-');
+  put(bank, 'knowledge/global/facts.md', note('ok'));
+  const r = checkRun(bank);
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  assert.equal(r.stdout.includes('no overview.md'), false, r.stdout);
+  assert.match(r.stdout, /^bank check: ok/m);
+});
+
 test('check: stale line ref warns; file-only ref passes', () => {
   const bank = tmp('chk-lineref-');
   put(bank, 'knowledge/p/overview.md', noteText());
