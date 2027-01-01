@@ -43,6 +43,9 @@ const FINAL_E_RE = /(?<=.{3})e$/u;
 const HEADING_RE = /^#{1,6}\s/;
 const HEADING_LINE_RE = /^(#{1,6})\s+(.*?)\s*$/;
 const LEGACY_LEARNED_HEADING = 'newly learned';
+const TOPIC_PAGES_PREFIX = 'topic pages';
+
+export const topicPagesHeading = (group: string) => `Topic pages in \`~/bank/groups/${group}/howto/\``;
 
 const wordBoundaryPrefix = (shorter: string, longer: string) => {
   if (!shorter || shorter.length >= longer.length || !longer.startsWith(shorter)) return false;
@@ -110,6 +113,23 @@ function findSectionHeading(lines: string[], name: string): number {
     if (fallback < 0) fallback = i;
   }
   return fallback;
+}
+
+function findTopicPagesHeading(lines: string[]): number {
+  let fallback = -1;
+  for (let i = 0; i < lines.length; i++) {
+    const h = headingOf(lines[i]);
+    if (!h || h.level < 2 || !h.text.startsWith(TOPIC_PAGES_PREFIX)) continue;
+    if (h.level === 2) return i;
+    if (fallback < 0) fallback = i;
+  }
+  return fallback;
+}
+
+export function topicPagesSection(content: string): string | null {
+  const { lines } = splitDoc(content);
+  const index = findTopicPagesHeading(lines);
+  return index < 0 ? null : normalizeSection(lines[index]);
 }
 
 export const isHeadingNamed = (line: string, name: string) => {
@@ -217,20 +237,44 @@ export function addRuleLine(content: string, line: string, section?: string): Ru
   return { content: joinDoc(lines, eol, hasTrailing), changed: true, alreadyApplied: false, ...placed };
 }
 
-export function addGuidePointer(content: string, line: string): RuleAddResult {
+function insertTopicPagesSection(lines: string[], heading: string, entry: string) {
+  const firstSection = lines.findIndex(l => {
+    const h = headingOf(l);
+    return h !== null && h.level >= 2;
+  });
+  const nextSection = firstSection < 0 ? lines.length : firstSection;
+  const hasFollowingSection = nextSection < lines.length;
+  let at = nextSection;
+  while (at > 0 && lines[at - 1].trim() === '') at -= 1;
+  const createdSeparator = at > 0;
+  lines.splice(at, nextSection - at);
+  const headingAt = at + (createdSeparator ? 1 : 0);
+  lines.splice(at, 0, ...(createdSeparator ? [''] : []), `## ${heading}`);
+  const placed = insertRuleLine(lines, headingAt + 1, entry);
+  if (hasFollowingSection) lines.splice(headingAt + 2, 0, '');
+  return { ...placed, createdSeparator };
+}
+
+export function addGuidePointer(content: string, line: string, group: string): RuleAddResult {
   const entry = stripDash(line);
   if (!entry) throw new Error('guide pointer: empty proposal text');
   if (hasLine(content, line)) return { content, changed: false, alreadyApplied: true };
   const { lines, eol, hasTrailing } = splitDoc(content);
-  const indexHeading = findSectionHeading(lines, 'index');
-  if (indexHeading >= 0) {
-    const at = sectionInsertIndex(lines, indexHeading);
+  const topicHeading = findTopicPagesHeading(lines);
+  if (topicHeading >= 0) {
+    const at = sectionInsertIndex(lines, topicHeading);
     const placed = insertRuleLine(lines, at, entry);
     return { content: joinDoc(lines, eol, hasTrailing), changed: true, alreadyApplied: false, ...placed };
   }
-  const at = preambleInsertIndex(lines);
-  const placed = insertRuleLine(lines, at, entry);
-  return { content: joinDoc(lines, eol, hasTrailing), changed: true, alreadyApplied: false, ...placed };
+  const heading = topicPagesHeading(group);
+  const created = insertTopicPagesSection(lines, heading, entry);
+  return {
+    content: joinDoc(lines, eol, hasTrailing),
+    changed: true,
+    alreadyApplied: false,
+    createdHeading: heading,
+    ...created,
+  };
 }
 
 function headingIndexAbove(lines: string[], index: number): number {
@@ -308,7 +352,10 @@ export function removeRuleLine(content: string, line: string, {
   }
   if (createdHeading) {
     const created = findSectionHeading(lines, createdHeading);
-    if (created >= 0) removeSectionIfEmpty(lines, created, createdSeparator !== false);
+    if (created >= 0) {
+      const bodyHasBlank = lines.slice(created + 1, sectionBodyEnd(lines, created)).some(l => l.trim() === '');
+      removeSectionIfEmpty(lines, created, createdSeparator !== false && !bodyHasBlank);
+    }
   }
 
   return { content: joinDoc(lines, eol, hasTrailing), changed: true, found: true };

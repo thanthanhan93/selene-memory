@@ -715,7 +715,7 @@ test('applyPoints gates rejected or dropped edits by event time and marks recons
   assert.deepEqual(decided.priorDecision, { day: '2026-12-22', number: 7, status: 'rejected', at: droppedAt, reason: 'not now' });
 });
 
-test('applyPoints passes a normalized proposal section to the primary add target only', () => {
+test('applyPoints passes a normalized proposal section to the primary add target and a page heading to the guide target', () => {
   const { bank, repo } = setup();
   const files = loadFiles('cds', bank);
   const messages: LearnMessage[] = [
@@ -731,7 +731,7 @@ test('applyPoints passes a normalized proposal section to the primary add target
         target: 'howto:new-page.md',
         text: 'Page rule.',
         section: 'Deploy',
-        guidePointer: '- When deploying, read ~/bank/groups/cds/howto/new-page.md first.',
+        guidePointer: '- When deploying, read `new-page.md` first.',
       }),
     ],
     events: [{ id: '1', pointIds: ['pSec'] }, { id: '2', pointIds: ['pPtr'] }],
@@ -751,7 +751,7 @@ test('applyPoints passes a normalized proposal section to the primary add target
   assert.equal(ptr.targets.length, 2);
   assert.equal(ptr.targets[0].section, 'Deploy');
   assert.equal(ptr.targets[1].target, 'groups/cds/guide.md');
-  assert.equal(ptr.targets[1].section, undefined);
+  assert.equal(ptr.targets[1].section, 'Topic pages in `~/bank/groups/cds/howto/`');
 });
 
 test('applyPoints gates an edit only when its new text matches a rejected rule exactly and never when only before matches', () => {
@@ -833,10 +833,10 @@ test('applyPoints keeps the normalized section on edit and delete proposal targe
   assert.equal(del.targets[0].before, '- Run the smoke test before opening a PR.');
 });
 
-test('applyPoints sets guide pointer section to Index only when guide.md has an Index section', () => {
+test('applyPoints sets a new page guide target to the guide Topic pages heading, else the canonical heading', () => {
   const { bank, repo, dir } = setup();
   const messages: LearnMessage[] = [
-    { n: 1, cli: 'claude', cwd: repo, msg: 'page without index', before: '', sourceId: 'claude:s:1', evidenceRef: 'ev:1' },
+    { n: 1, cli: 'claude', cwd: repo, msg: 'page without topic heading', before: '', sourceId: 'claude:s:1', evidenceRef: 'ev:1' },
   ];
   const point = prop({
     id: 'pPtr',
@@ -844,10 +844,10 @@ test('applyPoints sets guide pointer section to Index only when guide.md has an 
     target: 'howto:new-page.md',
     text: 'Page rule.',
     section: 'Deploy',
-    guidePointer: '- When deploying, read ~/bank/groups/cds/howto/new-page.md first.',
+    guidePointer: '- When deploying, read `new-page.md` first.',
   });
 
-  const withoutIndex = applyPoints({
+  const withoutHeading = applyPoints({
     points: [point],
     events: [{ id: '1', pointIds: ['pPtr'] }],
     messages,
@@ -857,10 +857,10 @@ test('applyPoints sets guide pointer section to Index only when guide.md has an 
     name: 'cds',
     bank,
   });
-  assert.equal(withoutIndex.proposalItems[0].targets[1].section, undefined);
+  assert.equal(withoutHeading.proposalItems[0].targets[1].section, 'Topic pages in `~/bank/groups/cds/howto/`');
 
-  writeFileSync(join(dir, 'guide.md'), '# Guide\n\n## Index\n- Existing pointer.\n\n## Rules\n- Rule one.\n');
-  const withIndex = applyPoints({
+  writeFileSync(join(dir, 'guide.md'), '# Guide\n\n## Topic pages\n- Existing pointer.\n\n## Rules\n- Rule one.\n');
+  const withHeading = applyPoints({
     points: [point],
     events: [{ id: '1', pointIds: ['pPtr'] }],
     messages,
@@ -870,7 +870,7 @@ test('applyPoints sets guide pointer section to Index only when guide.md has an 
     name: 'cds',
     bank,
   });
-  assert.equal(withIndex.proposalItems[0].targets[1].section, 'Index');
+  assert.equal(withHeading.proposalItems[0].targets[1].section, 'Topic pages');
 });
 
 test('applyPoints strips the inline rule id marker the model copied into before and text', () => {

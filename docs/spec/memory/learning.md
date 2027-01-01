@@ -194,6 +194,7 @@ These hold in every situation, including when a run fails.
 | The owner's words in chat do not make clear which proposal or which decision they mean | The agent asks and changes nothing. |
 | The owner accepts | The approved text is written as shown, under the section the proposal named. |
 | No section in the file fits the topic | The proposal names a new section. The text never goes under an unrelated one. |
+| A proposal creates a new topic page | The guide names the page in one line at the end of its Topic pages section: when to use the page, then the page file name. A guide without a Topic pages section gets that section first, holding the line. |
 | The owner rejects | The rejection is recorded and no rule changes. |
 | The same decision is sent twice | It is applied once. |
 | The target file no longer matches the proposal, or is not an allowed target | Nothing is written. |

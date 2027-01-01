@@ -3,7 +3,7 @@ import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { guidePath, howtoDir, normDroppedLine, mePath, parseCaseRow } from '../../entity/group-memory.ts';
 import { INCIDENT_CAUSES, compareEventToRejection } from '../../entity/learn-incidents.ts';
-import { appendLine, findLineIndex, normalizeSection, replaceLine, sectionRange, stripDash } from '../../entity/rule-text.ts';
+import { appendLine, findLineIndex, normalizeSection, replaceLine, stripDash, topicPagesHeading, topicPagesSection } from '../../entity/rule-text.ts';
 import { clipText, oneLine, stripRuleMarker, type LearnFile, type LearnMessage, type LearnInboxItem, type SortPoint } from './learn-model.ts';
 
 interface TargetInfo { target: string; isNew: boolean; targetPath: string; label: string; before: string }
@@ -294,7 +294,6 @@ function buildProposalTargets({ name, op, info, beforeLine, afterLine, section, 
     agentReply: '',
   };
   if (info.isNew && op === 'add' && typeof guidePointer === 'string' && guidePointer.trim()) {
-    const hasIndex = sectionRange(guideBefore.split(/\r?\n/), 'Index') !== null;
     return [
       primary,
       {
@@ -302,7 +301,7 @@ function buildProposalTargets({ name, op, info, beforeLine, afterLine, section, 
         target: `groups/${name}/guide.md`,
         before: '',
         text: guidePointer.trim(),
-        ...(hasIndex ? { section: 'Index' } : {}),
+        section: topicPagesSection(guideBefore) ?? topicPagesHeading(name),
         ownerWords: '',
         agentReply: '',
       },

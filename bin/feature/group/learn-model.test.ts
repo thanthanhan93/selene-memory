@@ -22,6 +22,8 @@ import {
   type SortCtx,
 } from './learn-model.ts';
 import { type GroupConfig } from '../../entity/group-memory.ts';
+import { applyDecisionsBatch } from '../../entity/learn-decisions.ts';
+import { recordProposalsWithRefs } from '../../entity/learn-proposals.ts';
 import { ROOT } from '../../infra/roots.ts';
 import { loadFiles } from './learn-apply.ts';
 
@@ -161,11 +163,21 @@ test('parseSortResponse validates links, kinds, proposals, new howto guidePointe
     events: [{ id: '1', pointIds: ['p1'] }],
     points: [makeProposal({
       target: 'howto:deploy-check.md',
-      guidePointer: '- When deploying, read ~/bank/groups/cds/howto/deploy-check.md first.',
+      guidePointer: '- When deploying, read `deploy-check.md` first.',
     })],
     requests: [],
   }), baseCtx);
   assert.equal(okHowto.ok, true);
+
+  const longPathHowto = parseSortResponse(JSON.stringify({
+    events: [{ id: '1', pointIds: ['p1'] }],
+    points: [makeProposal({
+      target: 'howto:deploy-check.md',
+      guidePointer: '- When deploying, read ~/bank/groups/cds/howto/deploy-check.md first.',
+    })],
+    requests: [],
+  }), baseCtx);
+  assert.equal(longPathHowto.ok, false);
 
   assert.equal(parseSortResponse(JSON.stringify({
     events: [{ id: '1', pointIds: ['p1'] }],
@@ -1076,6 +1088,49 @@ test('groupTopicOptions extracts howto guide lines, falls back to bare names, an
     { name: 'plain.md', line: 'When using plain.md helpers, keep queries bounded.' },
     { name: 'unlisted.md', line: 'unlisted.md' },
   ]);
+});
+
+test('a new topic page accepted into a guide offers scan the whole guide line for it', async () => {
+  const { bank, repo } = setup();
+  const pointer = '- When deploying, read `deploy-check.md` first.';
+  const day = '2026-12-22';
+  const at = '2026-12-22T09:00:00.000Z';
+  recordProposalsWithRefs(day, [{
+    op: 'add',
+    targets: [
+      { group: 'cds', target: 'groups/cds/howto/deploy-check.md', before: '', text: '- Verify staging health before prod.' },
+      { group: 'cds', target: 'groups/cds/guide.md', before: '', text: pointer },
+    ],
+    guidePointer: pointer,
+  }], { bank, now: at });
+  assert.equal(applyDecisionsBatch(day, { numbers: [1], status: 'accepted', at }, { bank }).ok, true);
+  assert.equal(
+    readFileSync(join(bank, 'groups', 'cds', 'guide.md'), 'utf8'),
+    '# Guide\n\n- Run the smoke test before opening a PR.\n\n## Topic pages in `~/bank/groups/cds/howto/`\n- When deploying, read `deploy-check.md` first.\n'
+  );
+
+  const options = groupTopicOptions(loadFiles('cds', bank));
+  assert.deepEqual(options.find(o => o.name === 'deploy-check.md'), {
+    name: 'deploy-check.md',
+    line: 'When deploying, read `deploy-check.md` first.',
+  });
+
+  const group: GroupConfig = { name: 'cds', repos: [repo], bots: [], autoApply: false };
+  const captured: string[] = [];
+  await scanMessages({
+    messages: [msg(1, repo, 'deploy check')],
+    group,
+    topics: options,
+    repos: ['repo'],
+    scanProse: loadLearnPrompts(DEFAULT_PROMPTS_DIR).scan,
+    scanSpec: { cli: 'claude', model: 'm' },
+    ask: async req => {
+      captured.push(req.input);
+      return { text: scanLine('1', 'keep', 'deploy check', ['deploy-check.md'], ['repo']), cost: 0 };
+    },
+  });
+  assert.equal(captured.length, 1);
+  assert.ok(captured[0].includes('- When deploying, read `deploy-check.md` first.'), captured[0]);
 });
 
 test('scanMessages renders topic guide lines under # Topics and validates returned bare filenames', async () => {

@@ -387,11 +387,17 @@ type OpResult = {
   trailingNewline?: boolean;
 };
 
-function applyOp(op: string, entry: Record<string, any>, content: string, info: { target: string; kind: string }, { pointer = false }: { pointer?: boolean } = {}): OpResult {
+const guideGroup = (entry: Record<string, any>, info: { target: string; group?: string | null }) => {
+  const group = info.group ?? GUIDE_RE.exec(info.target)?.[1] ?? (typeof entry.group === 'string' && SAFE_NAME_RE.test(entry.group) ? entry.group : '');
+  if (!group) throw new Error(`${info.target}: missing group for guide pointer`);
+  return group;
+};
+
+function applyOp(op: string, entry: Record<string, any>, content: string, info: { target: string; kind: string; group?: string | null }, { pointer = false }: { pointer?: boolean } = {}): OpResult {
   if (op === 'add') {
     const raw = entryText(entry);
     if (!stripDash(raw)) throw new Error(`${info.target}: empty proposal text`);
-    if (info.kind === 'guide' && pointer) return addGuidePointer(content, raw);
+    if (info.kind === 'guide' && pointer) return addGuidePointer(content, raw, guideGroup(entry, info));
     const section = typeof entry.section === 'string' ? entry.section : undefined;
     return addRuleLine(content, raw, section);
   }
@@ -654,7 +660,7 @@ function planCasesWrites(proposal: Record<string, any>, action: 'add' | 'remove'
 
 const cannotRevert = (target: string) => new Error(`${target}: target file changed there; cannot revert`);
 
-interface TargetInfo { target: string; fullPath: string; kind: string }
+interface TargetInfo { target: string; fullPath: string; kind: string; group: string | null }
 
 function checkEntry(entry: Record<string, any>, bank: string): TargetInfo {
   const info = validateWriteTarget(entry?.target, bank);
