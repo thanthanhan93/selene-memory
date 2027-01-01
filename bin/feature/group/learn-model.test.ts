@@ -655,6 +655,38 @@ test('parseSortResponse normalizes an add proposal section and rejects a missing
   }
 });
 
+test('parseSortResponse requires a section for edit and delete proposals too', () => {
+  const ctx: SortCtx = {
+    eventIds: ['1'],
+    evidenceIds: new Set(['ev:0000000000000001']),
+    catalogIds: new Set(),
+    ruleIds: new Set(),
+    targetIds: new Set(['me', 'guide']),
+    group: 'cds',
+    otherGroups: [],
+    inboxEventIds: new Set(),
+    allowFollowup: false,
+  };
+  const response = (point: Record<string, unknown>) => JSON.stringify({
+    events: [{ id: '1', pointIds: ['p1'] }],
+    points: [makeProposal(point)],
+    requests: [],
+  });
+
+  for (const op of ['edit', 'delete']) {
+    const fields = op === 'edit' ? { before: '- Old.', text: '- New.' } : { before: '- Old.', text: '' };
+    const missing = parseSortResponse(response({ op, ...fields, section: undefined }), ctx);
+    assert.equal(missing.ok, false, op);
+    if (!missing.ok) assert.ok(missing.errors.some(e => e.includes(`${op} proposal requires a non-empty section`)), op);
+    for (const bad of [42, '', '   ', '###  ']) {
+      assert.equal(parseSortResponse(response({ op, ...fields, section: bad }), ctx).ok, false, `${op} ${String(bad)}`);
+    }
+    const ok = parseSortResponse(response({ op, ...fields, section: '  ## Rules ' }), ctx);
+    assert.equal(ok.ok, true, op);
+    if (ok.ok) assert.equal(ok.points[0].section, 'Rules', op);
+  }
+});
+
 test('framework prompt files are catalogued on demand, absent from the base request, and follow-ups stay under the byte limit', async () => {
   const { bank, repo } = setup();
   const group: GroupConfig = { name: 'cds', repos: [repo], bots: [], autoApply: false };

@@ -49,7 +49,7 @@ For other_group add group, using the exact listed name.
 For repeat add signal (correction, reminder or unknown) and existingRuleId (supplied rule id or null).
 For proposal add op (add, edit or delete), target, before, text, section, answers, title, situation, rule and recommendation.
 Use a supplied target id (me, guide or howto:<file>.md). For a new topic use howto:<kebab-name>.md and add guidePointer with the line “- When <situation>, read ~/bank/groups/{group}/howto/<file> first.”
-For add, set section to the destination heading shown in the target file, or a short new section name when none fits.
+For add, set section to the destination heading shown in the target file, or a short new section name when none fits. For edit and delete, set section to the heading that holds the line.
 Use an empty string for before on add and for text on delete. Otherwise text is the exact English rule to write.
 Use a four-element answers array in question order, each value yes, no or unknown.
 Set recommendation to accept for four yes answers and reject otherwise.

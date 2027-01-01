@@ -1510,7 +1510,7 @@ test('a merged global me.md add with case variants and different sections writes
   assert.equal(readFileSync(me, 'utf8'), original);
 });
 
-test('add naming an existing Newly learned section lands there and an absent one is not created', () => {
+test('add naming an existing Newly learned section lands there and an absent one is refused without writing', () => {
   const { bank } = makeBank();
   const me = join(bank, 'me.md');
   writeFileSync(me, '# Me\n\n## Newly learned\n- Old.\n');
@@ -1520,13 +1520,19 @@ test('add naming an existing Newly learned section lands there and an absent one
   applyDecision(DAY, { numbers: [1], status: 'accepted', at: AT }, { bank });
   assert.equal(readFileSync(me, 'utf8'), '# Me\n\n## Newly learned\n- Old.\n- Fresh rule.\n');
 
-  writeFileSync(me, '# Me\n\n## Rules\n- Keep.\n');
+  const original = '# Me\n\n## Rules\n- Keep.\n';
+  writeFileSync(me, original);
   recordProposalsWithRefs(DAY2, [
     { group: 'me', op: 'add', target: 'me.md', before: '', text: '- Another rule.', section: 'Newly learned' },
   ], { bank, now: AT });
-  applyDecision(DAY2, { numbers: [1], status: 'accepted', at: AT }, { bank });
-  assert.equal(readFileSync(me, 'utf8'), '# Me\n- Another rule.\n\n## Rules\n- Keep.\n');
-  assert.equal(readFileSync(me, 'utf8').includes('Newly learned'), false);
+  assert.throws(
+    () => applyDecision(DAY2, { numbers: [1], status: 'accepted', at: AT }, { bank }),
+    /section not found/
+  );
+  assert.equal(readFileSync(me, 'utf8'), original);
+  const [stored] = readDayProposals(DAY2, { bank });
+  assert.equal(stored.decision.status, 'waiting');
+  assert.match(stored.decision.reason, /section not found/);
 });
 
 test('take back removes only the recorded written line and leaves an undashed owner duplicate', () => {
@@ -1597,4 +1603,184 @@ test('appending to an existing section or the file end keeps an absent final new
   assert.equal(readFileSync(me, 'utf8'), '# Me\n- One.\n- Three.');
   applyDecision(DAY2, { numbers: [1], status: 'waiting', at: AT }, { bank });
   assert.equal(readFileSync(me, 'utf8'), '# Me\n- One.');
+});
+
+test('punctuation variants of one global me.md rule are one proposal, write one line once, and take back restores', () => {
+  const { bank } = makeBank();
+  const me = join(bank, 'me.md');
+  const original = '# Me\n\n## Rules\n- Keep it simple.\n';
+  writeFileSync(me, original);
+  recordProposalsWithRefs(DAY, [
+    { group: 'alpha', op: 'add', target: 'me.md', before: '', text: '- Keep replies short.', section: 'Rules' },
+    { group: 'beta', op: 'add', target: 'me.md', before: '', text: 'Keep replies short', section: 'Delivery' },
+  ], { bank, now: AT });
+  const stored = readDayProposals(DAY, { bank });
+  assert.equal(stored.length, 1);
+  assert.equal(stored[0].targets.length, 2);
+
+  applyDecision(DAY, { numbers: [1], status: 'accepted', at: AT }, { bank });
+  assert.equal(readFileSync(me, 'utf8'), '# Me\n\n## Rules\n- Keep it simple.\n- Keep replies short.\n');
+
+  applyDecision(DAY, { numbers: [1], status: 'waiting', at: AT }, { bank });
+  assert.equal(readFileSync(me, 'utf8'), original);
+});
+
+test('merged global me.md edit under different sections writes once in the section that holds the line and take back restores', () => {
+  const { bank } = makeBank();
+  const me = join(bank, 'me.md');
+  const original = '# Me\n\n## Rules\n- Keep replies short.\n\n## Delivery\n- Ship on Friday.\n';
+  writeFileSync(me, original);
+  recordProposalsWithRefs(DAY, [
+    { group: 'alpha', op: 'edit', target: 'me.md', before: '- keep replies short.', text: '- Be brief.', section: 'Delivery' },
+    { group: 'beta', op: 'edit', target: 'me.md', before: '- Keep replies short.', text: '- Be brief.', section: 'Rules' },
+  ], { bank, now: AT });
+  const stored = readDayProposals(DAY, { bank });
+  assert.equal(stored.length, 1);
+  assert.equal(stored[0].targets.length, 2);
+
+  applyDecision(DAY, { numbers: [1], status: 'accepted', at: AT }, { bank });
+  assert.equal(
+    readFileSync(me, 'utf8'),
+    '# Me\n\n## Rules\n- Be brief.\n\n## Delivery\n- Ship on Friday.\n'
+  );
+
+  applyDecision(DAY, { numbers: [1], status: 'waiting', at: AT }, { bank });
+  assert.equal(readFileSync(me, 'utf8'), original);
+
+  applyDecision(DAY, { numbers: [1], status: 'rejected', at: AT }, { bank });
+  assert.equal(readCases('alpha', bank).length, 1);
+  assert.equal(readCases('beta', bank).length, 1);
+  assert.equal(readFileSync(me, 'utf8'), original);
+});
+
+test('merged global me.md edit whose line is in none of the named sections fails without writing', () => {
+  const { bank } = makeBank();
+  const me = join(bank, 'me.md');
+  const original = '# Me\n\n## Rules\n- Keep replies short.\n\n## Delivery\n- Ship on Friday.\n';
+  writeFileSync(me, original);
+  recordProposalsWithRefs(DAY, [
+    { group: 'alpha', op: 'edit', target: 'me.md', before: '- Keep replies short.', text: '- Keep replies short and kind.', section: 'Delivery' },
+    { group: 'beta', op: 'edit', target: 'me.md', before: '- Keep replies short.', text: '- Keep replies short and kind.', section: 'Elsewhere' },
+  ], { bank, now: AT });
+
+  assert.throws(
+    () => applyDecision(DAY, { numbers: [1], status: 'accepted', at: AT }, { bank }),
+    /changed since run/
+  );
+  assert.equal(readFileSync(me, 'utf8'), original);
+  const [p] = readDayProposals(DAY, { bank });
+  assert.equal(p.decision.status, 'waiting');
+  assert.match(p.decision.reason, /section|line not found/);
+});
+
+test('take back removes nothing when the written line was edited or only an unrelated duplicate matches', () => {
+  const { bank } = makeBank();
+  const me = join(bank, 'me.md');
+  writeFileSync(me, '# Me\n- Existing\n');
+  recordProposalsWithRefs(DAY, [
+    { group: 'me', op: 'add', target: 'me.md', before: '', text: '- Rule.' },
+  ], { bank, now: AT });
+  applyDecision(DAY, { numbers: [1], status: 'accepted', at: AT }, { bank });
+  assert.equal(readFileSync(me, 'utf8'), '# Me\n- Existing\n- Rule.\n');
+
+  writeFileSync(me, '# Me\n- Existing\n- Rule changed.\n');
+  assert.throws(
+    () => applyDecision(DAY, { numbers: [1], status: 'waiting', at: AT }, { bank }),
+    /cannot revert/
+  );
+  assert.equal(readFileSync(me, 'utf8'), '# Me\n- Existing\n- Rule changed.\n');
+  assert.equal(readDayProposals(DAY, { bank })[0].decision.status, 'accepted');
+
+  writeFileSync(me, '# Me\n- Existing\n- Rule changed.\n\n## Other\n- Rule.\n- Tail.\n');
+  assert.throws(
+    () => applyDecision(DAY, { numbers: [1], status: 'waiting', at: AT }, { bank }),
+    /cannot revert/
+  );
+  assert.equal(readFileSync(me, 'utf8'), '# Me\n- Existing\n- Rule changed.\n\n## Other\n- Rule.\n- Tail.\n');
+});
+
+test('take back finds the written line after an insertion above and removes only the recorded copy of a duplicate', () => {
+  const { bank } = makeBank();
+  const me = join(bank, 'me.md');
+  writeFileSync(me, '# Me\n- Existing\n');
+  recordProposalsWithRefs(DAY, [
+    { group: 'me', op: 'add', target: 'me.md', before: '', text: '- Rule.' },
+  ], { bank, now: AT });
+  applyDecision(DAY, { numbers: [1], status: 'accepted', at: AT }, { bank });
+  assert.equal(readFileSync(me, 'utf8'), '# Me\n- Existing\n- Rule.\n');
+
+  writeFileSync(me, '# Me\n- New.\n- Existing\n- Rule.\n');
+  applyDecision(DAY, { numbers: [1], status: 'waiting', at: AT }, { bank });
+  assert.equal(readFileSync(me, 'utf8'), '# Me\n- New.\n- Existing\n');
+
+  const second = makeBank();
+  const meSecond = join(second.bank, 'me.md');
+  writeFileSync(meSecond, '# Me\n- Existing\n');
+  recordProposalsWithRefs(DAY, [
+    { group: 'me', op: 'add', target: 'me.md', before: '', text: '- Rule.' },
+  ], { bank: second.bank, now: AT });
+  applyDecision(DAY, { numbers: [1], status: 'accepted', at: AT }, { bank: second.bank });
+  assert.equal(readFileSync(meSecond, 'utf8'), '# Me\n- Existing\n- Rule.\n');
+
+  writeFileSync(meSecond, '# Me\n- Existing\n- Rule.\n- Rule.\n');
+  applyDecision(DAY, { numbers: [1], status: 'waiting', at: AT }, { bank: second.bank });
+  assert.equal(readFileSync(meSecond, 'utf8'), '# Me\n- Existing\n- Rule.\n');
+});
+
+test('take back of an add into an existing empty Newly learned section keeps the pre-existing heading', () => {
+  const { bank } = makeBank();
+  const me = join(bank, 'me.md');
+  const original = '# Me\n\n## Newly learned\n';
+  writeFileSync(me, original);
+  recordProposalsWithRefs(DAY, [
+    { group: 'me', op: 'add', target: 'me.md', before: '', text: '- Fresh rule.', section: 'Newly learned' },
+  ], { bank, now: AT });
+  applyDecision(DAY, { numbers: [1], status: 'accepted', at: AT }, { bank });
+  assert.equal(readFileSync(me, 'utf8'), '# Me\n\n## Newly learned\n- Fresh rule.\n');
+
+  applyDecision(DAY, { numbers: [1], status: 'waiting', at: AT }, { bank });
+  assert.equal(readFileSync(me, 'utf8'), original);
+});
+
+test('edit and delete act only inside the named section and leave identical lines elsewhere', () => {
+  const { bank } = makeBank();
+  const guide = join(bank, 'groups', 'alpha', 'guide.md');
+  const original = '# Alpha\n\n## A\n- Do the thing.\n\n## B\n- Do the thing.\n- Tail.\n';
+  writeFileSync(guide, original);
+  recordProposalsWithRefs(DAY, [
+    { group: 'alpha', op: 'edit', target: 'groups/alpha/guide.md', before: '- Do the thing.', text: '- Do it well.', section: 'B' },
+  ], { bank, now: AT });
+  applyDecision(DAY, { numbers: [1], status: 'accepted', at: AT }, { bank });
+  assert.equal(readFileSync(guide, 'utf8'), '# Alpha\n\n## A\n- Do the thing.\n\n## B\n- Do it well.\n- Tail.\n');
+  applyDecision(DAY, { numbers: [1], status: 'waiting', at: AT }, { bank });
+  assert.equal(readFileSync(guide, 'utf8'), original);
+
+  recordProposalsWithRefs(DAY2, [
+    { group: 'alpha', op: 'delete', target: 'groups/alpha/guide.md', before: '- Do the thing.', text: '- Do the thing.', section: 'B' },
+  ], { bank, now: AT });
+  applyDecision(DAY2, { numbers: [1], status: 'accepted', at: AT }, { bank });
+  assert.equal(readFileSync(guide, 'utf8'), '# Alpha\n\n## A\n- Do the thing.\n\n## B\n- Tail.\n');
+  applyDecision(DAY2, { numbers: [1], status: 'waiting', at: AT }, { bank });
+  assert.equal(readFileSync(guide, 'utf8'), original);
+});
+
+test('edit and delete naming a missing section or a line outside it fail without writing', () => {
+  const { bank } = makeBank();
+  const guide = join(bank, 'groups', 'alpha', 'guide.md');
+  const original = '# Alpha\n\n## A\n- Only in A.\n\n## B\n- Other.\n';
+  writeFileSync(guide, original);
+  recordProposalsWithRefs(DAY, [
+    { group: 'alpha', op: 'edit', target: 'groups/alpha/guide.md', before: '- Only in A.', text: '- Changed.', section: 'Missing' },
+    { group: 'alpha', op: 'delete', target: 'groups/alpha/guide.md', before: '- Only in A.', text: '- Only in A.', section: 'Missing' },
+    { group: 'alpha', op: 'edit', target: 'groups/alpha/guide.md', before: '- Only in A.', text: '- Changed.', section: 'B' },
+    { group: 'alpha', op: 'delete', target: 'groups/alpha/guide.md', before: '- Only in A.', text: '- Only in A.', section: 'B' },
+  ], { bank, now: AT });
+
+  for (const number of [1, 2, 3, 4]) {
+    const res = applyDecisionsBatch(DAY, { numbers: [number], status: 'accepted', at: AT }, { bank });
+    assert.equal(res.ok, false, `proposal ${number}`);
+    assert.match(res.results[0].message || '', /changed since run/);
+    assert.equal(readFileSync(guide, 'utf8'), original, `proposal ${number}`);
+    assert.equal(readDayProposals(DAY, { bank }).find(p => p.number === number)?.decision.status, 'waiting');
+  }
 });

@@ -41,11 +41,13 @@ import {
   addGuidePointer,
   addRuleLine,
   findLineIndex,
-  hasLine,
   headingAbove,
+  isHeadingNamed,
   isRewordedLine,
   removeRuleLine,
+  ruleKey,
   sectionEnd,
+  sectionRange,
   stripDash,
 } from './rule-text.ts';
 
@@ -193,17 +195,36 @@ const entryText = (entry: Record<string, any>) => stripTrailingNewlines(entry.te
 const entryBefore = (entry: Record<string, any>) => stripTrailingNewlines(entry.before);
 const deleteLineText = (entry: Record<string, any>) => stripTrailingNewlines(entry.text || entry.before || '');
 const matchNeedle = (s: unknown) => stripTrailingNewlines(s).trim();
+const sectionOf = (entry: Record<string, any>) => matchNeedle(entry.section ?? '');
 
-function matchLineIndex(lines: string[], needle: string) {
-  const exact = matchNeedle(needle);
-  if (!exact) return -1;
-  for (let i = 0; i < lines.length; i++) {
-    if (lines[i].trim() === exact) return i;
-  }
-  return findLineIndex(lines, exact);
+type LineRange = { start: number; end: number };
+
+const wholeFile = (lines: string[]): LineRange => ({ start: 0, end: lines.length });
+
+function lineRange(lines: string[], section: string): LineRange | null {
+  if (!section) return wholeFile(lines);
+  const found = sectionRange(lines, section);
+  return found ? { start: found.start, end: found.end } : null;
 }
 
-const foldLine = (s: unknown) => matchNeedle(s).replace(/\s+/g, ' ').toLowerCase();
+function matchLineIndex(lines: string[], needle: string, range: LineRange = wholeFile(lines)) {
+  const exact = matchNeedle(needle);
+  if (!exact) return -1;
+  for (let i = range.start; i < range.end; i++) {
+    if (lines[i].trim() === exact) return i;
+  }
+  return findLineIndex(lines, exact, range.start, range.end);
+}
+
+function ruleLineIndex(lines: string[], needle: string, section: string) {
+  const range = lineRange(lines, section);
+  return range ? matchLineIndex(lines, needle, range) : -1;
+}
+
+function missingLineReason(lines: string[], section: string) {
+  if (!section) return 'line not found';
+  return lineRange(lines, section) === null ? `section not found: ${section}` : `line not found in section ${section}`;
+}
 
 const lineMatchesNeedle = (line: string, needle: string) => {
   const exact = matchNeedle(needle);
@@ -229,22 +250,22 @@ const nearestLineIndex = (lines: string[], needle: string, desired: number, from
 
 function editKey(op: unknown, entry: Record<string, any>, foldCase: boolean) {
   const target = String(entry.target ?? '');
-  const section = matchNeedle(entry.section ?? '');
+  const section = sectionOf(entry);
+  const keySection = target === 'me.md' ? '' : section;
   if (op === 'add') {
     const line = stripDash(entryText(entry));
-    const keySection = target === 'me.md' ? '' : section;
-    return `add\0${target}\0${keySection}\0${foldCase ? line.replace(/\s+/g, ' ').toLowerCase() : line}`;
+    return `add\0${target}\0${keySection}\0${foldCase ? ruleKey(line) : line}`;
   }
   if (op === 'edit') {
     const before = matchNeedle(entryBefore(entry));
     const after = entryText(entry);
-    return `edit\0${target}\0${section}\0${foldCase ? foldLine(stripDash(before)) : before}\0${foldCase ? foldLine(stripDash(after)) : after}`;
+    return `edit\0${target}\0${keySection}\0${foldCase ? ruleKey(before) : before}\0${foldCase ? ruleKey(after) : after}`;
   }
   if (op === 'delete') {
     const line = matchNeedle(deleteLineText(entry));
-    return `delete\0${target}\0${section}\0${foldCase ? foldLine(stripDash(line)) : line}`;
+    return `delete\0${target}\0${keySection}\0${foldCase ? ruleKey(line) : line}`;
   }
-  return JSON.stringify([op, target, section, entryText(entry), entryBefore(entry)]);
+  return JSON.stringify([op, target, keySection, entryText(entry), entryBefore(entry)]);
 }
 
 function groupByKey(op: unknown, entries: Array<Record<string, any>>, foldCase: boolean) {
@@ -274,7 +295,7 @@ function recordedWriter(proposal: Record<string, any>): ProposalEditPlan {
 
 function splitEditByMatchedLine(variants: Array<Record<string, any>>, lines: string[] | null) {
   if (!lines || variants.length < 2) return [variants];
-  const matched = variants.map(entry => ({ entry, idx: matchLineIndex(lines, entryBefore(entry)) }));
+  const matched = variants.map(entry => ({ entry, idx: ruleLineIndex(lines, entryBefore(entry), sectionOf(entry)) }));
   const lineIndices = new Set(matched.filter(m => m.idx !== -1).map(m => m.idx));
   if (lineIndices.size <= 1) return [variants];
   const byLine = new Map<number, Array<Record<string, any>>>();
@@ -313,7 +334,11 @@ function plannedEdits(proposal: Record<string, any>, writer: ProposalEditPlan, b
     const split = op === 'edit' && bank
       ? groups.flatMap(variants => splitEditByMatchedLine(variants, readTargetLines(variants[0], bank, cache)))
       : groups;
-    return split.flatMap(variants => entriesLike(op, variants[0], variants, meOnly));
+    return split.flatMap(variants => {
+      const lines = bank ? readTargetLines(variants[0], bank, cache) : null;
+      const chosen = lines ? pickVariant(op, variants, lines) : variants[0];
+      return entriesLike(op, chosen, variants, meOnly);
+    });
   }
   const everyEntryWritten = (writer === 'legacy' && op === 'edit') || (op !== 'add' && !meOnly);
   if (everyEntryWritten) return entries;
@@ -335,13 +360,14 @@ export function proposalEdits(proposal: Record<string, any>, bank?: string): Arr
   return proposal?.decision?.status === 'accepted' ? acceptedEdits(proposal) : plannedEdits(proposal, 'deduped', bank);
 }
 
-function pickVariant(op: string, variants: Array<Record<string, any>>, content: string): Record<string, any> {
+function pickVariant(op: string, variants: Array<Record<string, any>>, lines: string[]): Record<string, any> {
   const [first] = variants;
   if (op === 'add') return first;
-  const { lines } = splitLines(content);
-  const has = (text: string) => matchLineIndex(lines, text) !== -1;
-  if (op === 'delete') return variants.find(entry => has(deleteLineText(entry))) ?? first;
-  return variants.find(entry => has(entryBefore(entry))) ?? variants.find(entry => has(entryText(entry))) ?? first;
+  const has = (entry: Record<string, any>, text: string) => ruleLineIndex(lines, text, sectionOf(entry)) !== -1;
+  if (op === 'delete') return variants.find(entry => has(entry, deleteLineText(entry))) ?? first;
+  return variants.find(entry => has(entry, entryBefore(entry)))
+    ?? variants.find(entry => has(entry, entryText(entry)))
+    ?? first;
 }
 
 type OpResult = {
@@ -369,13 +395,15 @@ function applyOp(op: string, entry: Record<string, any>, content: string, info: 
     return addRuleLine(content, raw, section);
   }
   const { lines, eol, hasTrailingNewline } = splitLines(content);
+  const section = sectionOf(entry);
+  const range = lineRange(lines, section);
   if (op === 'edit') {
     const before = entryBefore(entry);
     const after = entryText(entry);
-    const idx = matchLineIndex(lines, before);
+    const idx = range ? matchLineIndex(lines, before, range) : -1;
     if (idx === -1) {
-      if (matchLineIndex(lines, after) !== -1) return { content, changed: false, alreadyApplied: true };
-      throw new Error(`${info.target}: target file changed since run (line not found)`);
+      if (range && matchLineIndex(lines, after, range) !== -1) return { content, changed: false, alreadyApplied: true };
+      throw new Error(`${info.target}: target file changed since run (${missingLineReason(lines, section)})`);
     }
     if (before === after || lines[idx] === after) return { content, changed: false, alreadyApplied: true };
     const line = lines[idx];
@@ -384,10 +412,11 @@ function applyOp(op: string, entry: Record<string, any>, content: string, info: 
   }
   if (op === 'delete') {
     const lineText = deleteLineText(entry);
-    const idx = matchLineIndex(lines, lineText);
+    const idx = range ? matchLineIndex(lines, lineText, range) : -1;
     if (idx === -1) {
-      if (lines.some(l => isRewordedLine(l, lineText))) {
-        throw new Error(`${info.target}: target file changed since run (line not found)`);
+      const reworded = range !== null && lines.some((l, i) => i >= range.start && i < range.end && isRewordedLine(l, lineText));
+      if (section || reworded) {
+        throw new Error(`${info.target}: target file changed since run (${missingLineReason(lines, section)})`);
       }
       return { content, changed: false, alreadyApplied: true };
     }
@@ -429,18 +458,22 @@ function revertOp(op: string, entry: Record<string, any>, content: string, info:
     return { content: res.content, changed: res.changed };
   }
   const { lines, eol, hasTrailingNewline } = splitLines(content);
+  const section = sectionOf(entry);
+  const range = lineRange(lines, section);
   if (op === 'edit') {
     const before = entryBefore(entry);
     const after = entryText(entry);
-    const idx = matchLineIndex(lines, after);
+    const idx = range ? matchLineIndex(lines, after, range) : -1;
     if (idx === -1) return { content, changed: false };
     lines[idx] = before;
     return { content: joinLines(lines, eol, hasTrailingNewline), changed: true };
   }
   if (op === 'delete') {
     const lineText = deleteLineText(entry);
-    if (hasLine(content, lineText)) return { content, changed: false };
-    return addRuleLine(content, lineText);
+    if (!range) throw cannotRevert(info.target);
+    const present = matchLineIndex(lines, lineText, range) !== -1;
+    if (present) return { content, changed: false };
+    return addRuleLine(content, lineText, section || undefined);
   }
   throw new Error(`invalid proposal op: ${String(op)}`);
 }
@@ -665,9 +698,13 @@ function clampedIndex(index: unknown, length: number) {
 type Section = { heading: number; end: number };
 
 function recordedSections(lines: string[], heading: string | null): Section[] {
-  const headings = heading === null ? [-1] : lines.flatMap((l, i) => lineMatchesNeedle(l, heading) ? [i] : []);
+  const headings = heading === null ? [-1] : lines.flatMap((l, i) => isHeadingNamed(l, heading) ? [i] : []);
   return headings.map(i => ({ heading: i, end: sectionEnd(lines, i) }));
 }
+
+const clampToBounds = (index: unknown, bounds: LineRange) => typeof index === 'number' && Number.isFinite(index)
+  ? Math.max(bounds.start, Math.min(Math.trunc(index), bounds.end))
+  : bounds.end;
 
 function anchoredPoint(lines: string[], rec: EditRecord, recorded: number, sections: Section[]): number | null {
   const anchors = [
@@ -685,26 +722,31 @@ function anchoredPoint(lines: string[], rec: EditRecord, recorded: number, secti
   return null;
 }
 
-function insertionPoint(lines: string[], rec: EditRecord, recorded: number): number | null {
+function insertionPoint(lines: string[], rec: EditRecord, recorded: number, section: string): number | null {
   const hasAnchors = rec.prevLine !== undefined || rec.nextLine !== undefined;
-  if (!hasAnchors) return clampedIndex(rec.index, lines.length);
+  const named = section ? sectionRange(lines, section) : null;
+  if (section && !named) return null;
+  const bounds: LineRange | null = named ? { start: named.start, end: named.end } : null;
+  if (!hasAnchors) return bounds ? clampToBounds(rec.index, bounds) : clampedIndex(rec.index, lines.length);
   const heading = rec.heading ?? null;
-  const sections = recordedSections(lines, heading);
+  const sections: Section[] = named ? [{ heading: named.heading, end: named.end }] : recordedSections(lines, heading);
   const anchored = anchoredPoint(lines, rec, recorded, sections);
   if (anchored !== null) return anchored;
-  if (rec.prevLine === null && rec.nextLine === null) return clampedIndex(rec.index, lines.length);
-  const section = sections.sort((a, b) => Math.abs(a.heading - recorded) - Math.abs(b.heading - recorded))[0];
-  if (!section || recorded < lines.length) return null;
-  if (heading === null && section.end < lines.length) return null;
-  return section.end;
+  if (rec.prevLine === null && rec.nextLine === null) {
+    return bounds ? clampToBounds(rec.index, bounds) : clampedIndex(rec.index, lines.length);
+  }
+  const picked = sections.sort((a, b) => Math.abs(a.heading - recorded) - Math.abs(b.heading - recorded))[0];
+  if (!picked || recorded < lines.length) return null;
+  if (!named && heading === null && picked.end < lines.length) return null;
+  return picked.end;
 }
 
-function restoreDeletedLine(content: string, rec: EditRecord, fallbackLine: string, target: string) {
+function restoreDeletedLine(content: string, rec: EditRecord, fallbackLine: string, target: string, section: string) {
   const line = typeof rec.line === 'string' ? rec.line : fallbackLine;
   const { lines, eol, hasTrailingNewline } = splitLines(content);
   if (typeof rec.priorCount === 'number' && countMatchingLines(lines, line) >= rec.priorCount) return null;
   const recorded = typeof rec.index === 'number' && Number.isFinite(rec.index) ? Math.trunc(rec.index) : lines.length;
-  const at = insertionPoint(lines, rec, recorded);
+  const at = insertionPoint(lines, rec, recorded, section);
   if (at === null) throw cannotRevert(target);
   const nextEol = content === '' && typeof rec.eol === 'string' ? rec.eol : eol;
   const nextTrailing = content === '' && typeof rec.trailingNewline === 'boolean' ? rec.trailingNewline : hasTrailingNewline;
@@ -725,7 +767,7 @@ function revertRecordedTargets(op: string, validated: ValidatedEdit[], record: E
       const rec = record[i];
       if (!rec?.written) continue;
       const { entry, info } = validated[i];
-      const next = restoreDeletedLine(files.read(info.fullPath), rec, deleteLineText(entry), info.target);
+      const next = restoreDeletedLine(files.read(info.fullPath), rec, deleteLineText(entry), info.target, sectionOf(entry));
       if (next === null) continue;
       files.write(info.fullPath, next);
     }
@@ -797,8 +839,9 @@ function planApply(proposal: Record<string, any>, bank: string): TargetPlan & { 
   const ordered: Array<{ entry: Record<string, any>; record: EditRecord; index: number }> = [];
   const editsByPath = new Map<string, Array<{ entry: Record<string, any>; record: EditRecord; index: number }>>();
   for (const { variants, info } of groups) {
-    const chosen = pickVariant(op, variants, files.read(info.fullPath));
-    const found = op === 'edit' && matchLineIndex(splitLines(files.read(info.fullPath)).lines, entryBefore(chosen)) !== -1;
+    const lines = splitLines(files.read(info.fullPath)).lines;
+    const chosen = pickVariant(op, variants, lines);
+    const found = op === 'edit' && ruleLineIndex(lines, entryBefore(chosen), sectionOf(chosen)) !== -1;
     const written = found ? { ...chosen, text: variants[0].text } : chosen;
     const guidePointer = typeof proposal.guidePointer === 'string' ? proposal.guidePointer : '';
     const pointer = op === 'add' && info.kind === 'guide' && guidePointer !== '' && stripDash(written.text) === stripDash(guidePointer);

@@ -939,6 +939,24 @@ test('two groups proposing the same global me.md add under different sections me
   assert.equal(stored[0].decision.status, 'waiting');
 });
 
+test('punctuation variants of one global me.md rule across groups merge into one waiting proposal', () => {
+  const bank = makeBank();
+  const first = recordProposalsWithRefs(DAY, [
+    { group: 'alpha', op: 'add', target: 'me.md', before: '', text: '- Keep replies short.', section: 'Rules' },
+  ], { bank, now: AT });
+  assert.equal(first.created.length, 1);
+
+  const second = recordProposalsWithRefs(DAY, [
+    { group: 'beta', op: 'add', target: 'me.md', before: '', text: 'Keep replies short', section: 'Delivery' },
+  ], { bank, now: AT });
+  assert.equal(second.created.length, 0);
+
+  const stored = readDayProposals(DAY, { bank });
+  assert.equal(stored.length, 1);
+  assert.equal(stored[0].decision.status, 'waiting');
+  assert.deepEqual(stored[0].targets.map((t: { group: string }) => t.group), ['alpha', 'beta']);
+});
+
 test('a proposal whose section contains a secret pattern is skipped and nothing is stored', () => {
   const bank = makeBank();
   const fakeAws = 'AKIA' + '1234567890ABCDEF';

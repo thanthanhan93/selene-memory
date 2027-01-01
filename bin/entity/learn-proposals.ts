@@ -10,6 +10,7 @@ import { DATE_RE } from '../infra/time.ts';
 import { cacheRoot, initCacheDir } from './cache.ts';
 import { groupsRoot } from './group-memory.ts';
 import { readEvidence } from './owner-events.ts';
+import { ruleKey } from './rule-text.ts';
 
 export const LEARN_DIR_NAME = 'learn';
 export const PROPOSAL_STATUSES = ['waiting', 'accepted', 'rejected', 'failed'];
@@ -35,9 +36,9 @@ function normRuleText(text: string) {
 }
 
 function ruleDedupKey(op: string, text: string, before = '') {
-  if (op === 'edit') return `${op}\0${normRuleText(before)}\0${normRuleText(text)}`;
-  if (op === 'delete') return `${op}\0${normRuleText(text || before)}`;
-  return `${op}\0${normRuleText(text)}`;
+  if (op === 'edit') return `${op}\0${ruleKey(before)}\0${ruleKey(text)}`;
+  if (op === 'delete') return `${op}\0${ruleKey(text || before)}`;
+  return `${op}\0${ruleKey(text)}`;
 }
 
 function proposalTargets(proposal: Record<string, any>): string[] {
@@ -633,8 +634,8 @@ export function resolveDecisionHistory(proposals: Array<Record<string, any>>, { 
   const unknown = { ruleRevision: 'unknown', scope: 'unknown', effectiveAt: 'unknown', priorDecision: null };
   if (!Array.isArray(proposals) || !target) return unknown;
   const wantTarget = normTargetPath(target);
-  const wantText = normRuleText(text);
-  const wantBefore = normRuleText(before);
+  const wantText = ruleKey(text);
+  const wantBefore = ruleKey(before);
   const incidentMs = typeof incidentAt === 'string' && Number.isFinite(Date.parse(incidentAt))
     ? Date.parse(incidentAt)
     : null;
@@ -652,8 +653,8 @@ export function resolveDecisionHistory(proposals: Array<Record<string, any>>, { 
     const targets = Array.isArray(p.targets) ? p.targets : [];
     const hit = targets.find(t => {
       if (!t || normTargetPath(t.target) !== wantTarget) return false;
-      const tText = normRuleText(t.text);
-      const tBefore = normRuleText(t.before);
+      const tText = ruleKey(t.text);
+      const tBefore = ruleKey(t.before);
       if (wantText && tText === wantText) return true;
       if (wantBefore && (tText === wantBefore || tBefore === wantBefore)) return true;
       if (!wantText && !wantBefore) return true;
