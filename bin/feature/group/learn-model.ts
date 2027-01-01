@@ -345,7 +345,7 @@ function makeRepoLabel(group: GroupConfig): (cwd?: string | null) => string {
 
 export interface TopicOption { name: string; line: string }
 
-export function groupTopicPages(files: Map<string, LearnFile>): string[] {
+function groupTopicPages(files: Map<string, LearnFile>): string[] {
   return [...files.keys()].filter(k => k.startsWith('howto:')).map(k => k.slice('howto:'.length)).sort();
 }
 
