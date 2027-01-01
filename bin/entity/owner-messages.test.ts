@@ -279,9 +279,15 @@ test('an owner message ending in a Markdown list after a SOUL.md block is kept w
 test('machine paragraphs following a Markdown heading inside a SOUL.md block are not admitted as owner words', () => {
   const singleHeading = '[Your SOUL.md was updated; this replaces your earlier SOUL.md. The content below is your new SOUL.md.]\n# Voice\n\nYou are a helpful synthetic bot.';
   assertEveryCli(singleHeading, []);
+  const headingWithBullet = '[Your SOUL.md was updated; this replaces your earlier SOUL.md. The content below is your new SOUL.md.]\n# Voice\n\nIntro paragraph.\n\n- bullet item';
+  assertEveryCli(headingWithBullet, []);
+  const headingTwoParas = '[Your SOUL.md was updated; this replaces your earlier SOUL.md. The content below is your new SOUL.md.]\n# Voice\n\nFirst para.\n\nSecond SOUL para.';
+  assertEveryCli(headingTwoParas, []);
   const multiHeading = '[Your SOUL.md was updated; this replaces your earlier SOUL.md. The content below is your new SOUL.md.]\n# Voice\n\nYou are helpful.\n\n# Rules\n\nNever delete tickets.';
   assertEveryCli(multiHeading, []);
-  assertEveryCli(`${multiHeading}\n\nowner words after headings`, ['owner words after headings']);
+  assertEveryCli(`${multiHeading}\n\nowner words after headings`, []);
+  assertEveryCli(`${headingWithBullet}\n\nOwner words`, ['Owner words']);
+  assertEveryCli('[Your SOUL.md was updated; this replaces your earlier SOUL.md. The content below is your new SOUL.md.]\n# Voice\n\nIntro.\n\nPlease fix:\n\n- a\n- b', ['Please fix:\n\n- a\n- b']);
 });
 
 test('stacked Orca blocks before owner words keep only the owner words on every CLI', () => {
@@ -851,6 +857,7 @@ test('Orca rules update and agent mail blocks are stripped and only the owner se
   const rules = '[Orca rules update: your name and the Orca instructions below replace all earlier Orca instructions.]\n\nYour name is Synthetic.\n\n- synthetic rule line one';
   assertEveryCli(`${rules}\n\nowner rules words`, ['owner rules words']);
   assertEveryCli(rules, []);
+  assertEveryCli('[Orca rules update: synthetic]\nRule text\n\nPlease fix:\n\n- a\n- b', ['Please fix:\n\n- a\n- b']);
   assertEveryCli('[Agent mail. Status never wakes: synthetic text.]\n\nsynthetic agent mail body', []);
   assertEveryCli('[Request interrupted by user]', []);
   assertEveryCli('[Since your last message: 1 synthetic automation result arrived.]', []);
@@ -1089,4 +1096,105 @@ test('a failed Orca agy-sessions discovery is reported and a retry entry reads o
     if (saved === undefined) delete process.env.ORCA_USER_DATA_PATH;
     else process.env.ORCA_USER_DATA_PATH = saved;
   }
+});
+
+test('discovery retry works when both the Orca data parent dir and profile or agy-session folder are symlinked', (t) => {
+  const base = tmp('owner-msg-symlink-parent-discovery-');
+  const realData = join(base, 'real-data');
+  const linkData = join(base, 'link-data');
+  const realProjects = join(base, 'real-projects');
+  const realAgySession = join(base, 'real-agy-session');
+  const oldMs = T0 - 50_000;
+  const floorIso = new Date(oldMs - 1000).toISOString();
+
+  mkdirSync(join(realProjects, 'p'), { recursive: true });
+  writeFileSync(join(realProjects, 'p', 's.jsonl'), JSON.stringify({
+    type: 'user', uuid: 'u_sym', sessionId: 'ses-sym', timestamp: new Date(oldMs).toISOString(), cwd: repo, message: { content: 'symlink parent claude' },
+  }) + '\n');
+
+  mkdirSync(realAgySession, { recursive: true });
+  const agyDb = new DatabaseSync(join(realAgySession, 'conversation_summaries.db'));
+  agyDb.exec('create table conversation_summaries (conversation_id text primary key, workspace_uris text, parent_conversation_id text)');
+  agyDb.prepare('insert into conversation_summaries values (?,?,?)').run('c_sym', JSON.stringify([repo]), '');
+  agyDb.close();
+  const agyLogs = join(realAgySession, 'brain', 'c_sym', '.system_generated', 'logs');
+  mkdirSync(agyLogs, { recursive: true });
+  writeFileSync(join(agyLogs, 'transcript.jsonl'), JSON.stringify({
+    type: 'USER_INPUT', created_at: new Date(oldMs).toISOString(), content: '<USER_REQUEST>symlink parent agy</USER_REQUEST>',
+  }) + '\n');
+
+  const profileHome = join(realData, 'claude-profiles', 'work1', 'home');
+  const agySessionsDir = join(realData, 'agy-sessions');
+  mkdirSync(profileHome, { recursive: true });
+  mkdirSync(agySessionsDir, { recursive: true });
+  try {
+    symlinkSync(realData, linkData, 'dir');
+    symlinkSync(realProjects, join(profileHome, 'projects'), 'dir');
+    symlinkSync(realAgySession, join(agySessionsDir, 's1'), 'dir');
+  } catch (e) {
+    t.skip(`cannot create a symlink: ${(e as Error).message}`);
+    return;
+  }
+
+  const saved = process.env.ORCA_USER_DATA_PATH;
+  process.env.ORCA_USER_DATA_PATH = linkData;
+  try {
+    const msgs = readOwnerMessages({
+      inGroup: cwd => cwd === repo,
+      sinceMs: T0,
+      untilMs,
+      opencodeDb: join(base, 'none.db'),
+      home: join(base, 'unused-home'),
+      retry: [
+        { cli: 'claude', sid: join(realpathSync(realData), 'claude-profiles'), cwd: '', since: floorIso },
+        { cli: 'agy', sid: join(realpathSync(realData), 'agy-sessions'), cwd: '', since: floorIso },
+      ],
+    });
+    assert.deepEqual(msgs.map(m => m.msg).sort(), ['symlink parent agy', 'symlink parent claude']);
+  } finally {
+    if (saved === undefined) delete process.env.ORCA_USER_DATA_PATH;
+    else process.env.ORCA_USER_DATA_PATH = saved;
+  }
+});
+
+test('failing OpenCode and agy children inherit the recovered parent retry floor as issue.since', () => {
+  const base = tmp('owner-msg-child-since-');
+  const floorMs = T0 - 50_000;
+  const floorIso = new Date(floorMs).toISOString();
+
+  const dbPath = join(base, 'opencode.db');
+  const db = new DatabaseSync(dbPath);
+  db.exec('create table session_v2 (id text primary key, directory text, parent_id text, time_updated integer)');
+  db.exec('create table session_message (id text primary key, session_id text, type text, time_created integer, data text)');
+  db.prepare('insert into session_v2 values (?,?,?,?)').run('ses_child', repo, null, floorMs + 1000);
+  db.prepare('insert into session_message values (?,?,?,?,?)').run('m_bad', 'ses_child', 'user', floorMs + 1000, '{bad');
+  db.close();
+
+  const agy = join(base, 'agy');
+  mkdirSync(agy, { recursive: true });
+  const agyDb = new DatabaseSync(join(agy, 'conversation_summaries.db'));
+  agyDb.exec('create table conversation_summaries (conversation_id text primary key, workspace_uris text, parent_conversation_id text)');
+  agyDb.prepare('insert into conversation_summaries values (?,?,?)').run('c_child', JSON.stringify([repo]), '');
+  agyDb.close();
+
+  const issues: Array<{ cli: string; sid: string; cwd: string; reason: string; since?: string }> = [];
+  readOwnerMessages({
+    inGroup: cwd => cwd === repo,
+    sinceMs: T0,
+    untilMs,
+    claudeRoots: [],
+    opencodeDb: dbPath,
+    agyDirPath: agy,
+    retry: [
+      { cli: 'opencode', sid: realpathSync(dbPath), cwd: '', since: floorIso },
+      { cli: 'agy', sid: realpathSync(agy), cwd: '', since: floorIso },
+    ],
+    onIssue: i => issues.push(i),
+  });
+  const opencodeIssue = issues.find(i => i.cli === 'opencode' && i.sid === 'ses_child');
+  const agyIssue = issues.find(i => i.cli === 'agy' && i.sid === 'c_child');
+  assert.ok(opencodeIssue);
+  assert.equal(opencodeIssue.since, floorIso);
+  assert.ok(agyIssue);
+  assert.equal(agyIssue.since, floorIso);
 });

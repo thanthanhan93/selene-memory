@@ -17,8 +17,14 @@ const MACHINE_BLOCK = /^\s*\[(?:Orca:|Orca rules update:|Orca sent this automati
 const OWNER_TAIL_BLOCK = /^\s*\[(?:Your SOUL\.md|Orca rules update:|The skills from your linked projects|You have no skills from linked projects)/;
 const BLOCK_TO_END = /^\s*\[(?:Agent mail\.)/;
 
-type ReadIssue = { cli: string; sid: string; cwd: string; reason: string };
+type ReadIssue = { cli: string; sid: string; cwd: string; reason: string; since?: string };
 const errorText = (e: unknown) => (e instanceof Error ? e.message : String(e));
+
+function issueWithRetry(issue: ReadIssue, retry: RetryState): ReadIssue {
+  return retry.retried && retry.floor !== null
+    ? { ...issue, since: new Date(retry.floor).toISOString() }
+    : issue;
+}
 
 function canonicalPath(p: string) {
   if (!p) return '';
@@ -119,32 +125,41 @@ function isHeadingOnlyParagraph(lines: string[], start: number, end: number) {
   return true;
 }
 
+function isProseListIntro(lines: string[], start: number, end: number) {
+  if (MARKDOWN_BODY.test(lines[start])) return false;
+  const pEnd = paragraphEnd(lines, start, end);
+  return pEnd > start && lines[pEnd - 1].trim().endsWith(':');
+}
+
 function ownerTailStart(lines: string[], start: number, end: number) {
   const starts = paragraphStarts(lines, start, end);
   if (starts.length < 2) return -1;
-  if (HEADING_ONLY.test(lines[starts[0]])) {
+  if (isHeadingOnlyParagraph(lines, starts[0], end)) {
     let i = 0;
+    let sawMarkdownBody = false;
     while (i < starts.length) {
       if (isHeadingOnlyParagraph(lines, starts[i], end)) {
-        i += 2;
-        continue;
-      }
-      if (i === 0) {
         i += 1;
+        sawMarkdownBody = false;
         continue;
       }
-      return starts[i];
+      if (MARKDOWN_BODY.test(lines[starts[i]])) {
+        i += 1;
+        sawMarkdownBody = true;
+        continue;
+      }
+      if (isProseListIntro(lines, starts[i], end) && i + 1 < starts.length && MARKDOWN_BODY.test(lines[starts[i + 1]]) && !isHeadingOnlyParagraph(lines, starts[i + 1], end)) {
+        return starts[i];
+      }
+      if (sawMarkdownBody) return starts[i];
+      i += 1;
     }
     return -1;
   }
-  const markdownParagraphs = starts.filter(s => MARKDOWN_BODY.test(lines[s]));
-  if (markdownParagraphs.length) {
-    const lastMarkdown = markdownParagraphs[markdownParagraphs.length - 1];
-    let idx = starts.indexOf(lastMarkdown);
-    idx += isHeadingOnlyParagraph(lines, lastMarkdown, end) ? 2 : 1;
-    return idx < starts.length ? starts[idx] : -1;
-  }
-  return starts[starts.length - 1];
+  if (HEADING_ONLY.test(lines[starts[0]])) return starts[1];
+  let i = 1;
+  while (i < starts.length && MARKDOWN_BODY.test(lines[starts[i]])) i += 1;
+  return i < starts.length ? starts[i] : -1;
 }
 
 function fenceEnd(lines: string[], start: number) {
@@ -366,12 +381,12 @@ function readJsonl(file: string, onLineIssue: (reason: string) => void = () => {
 }
 
 function orcaProjectsDirs(home: string, onIssue: (issue: ReadIssue) => void) {
-  const base = orcaClaudeProfilesDir(home);
+  const base = canonicalPath(orcaClaudeProfilesDir(home));
   let names;
   try { names = readdirSync(base); }
   catch (e) {
     if (missing(e)) return [];
-    onIssue({ cli: 'claude', sid: canonicalPath(base), cwd: '', reason: errorText(e) });
+    onIssue({ cli: 'claude', sid: base, cwd: '', reason: errorText(e) });
     return [];
   }
   const out: string[] = [];
@@ -390,12 +405,12 @@ function orcaProjectsDirs(home: string, onIssue: (issue: ReadIssue) => void) {
 }
 
 function orcaAgyDirs(home: string, onIssue: (issue: ReadIssue) => void) {
-  const base = orcaAgySessionsDir(home);
+  const base = canonicalPath(orcaAgySessionsDir(home));
   let names;
   try { names = readdirSync(base); }
   catch (e) {
     if (missing(e)) return [];
-    onIssue({ cli: 'agy', sid: canonicalPath(base), cwd: '', reason: errorText(e) });
+    onIssue({ cli: 'agy', sid: base, cwd: '', reason: errorText(e) });
     return [];
   }
   const out: string[] = [];
@@ -428,7 +443,7 @@ function readClaudeFile(file: string, inGroup: (cwd: string) => boolean, sinceMs
   try { st = statSync(file); }
   catch (e) {
     if (missing(e)) return [];
-    onIssue({ cli: 'claude', sid: file, cwd: '', reason: errorText(e) });
+    onIssue(issueWithRetry({ cli: 'claude', sid: file, cwd: '', reason: errorText(e) }, retry));
     return [];
   }
   if (!st.isFile() || (!retry.retried && st.mtimeMs < sinceMs)) return [];
@@ -436,12 +451,12 @@ function readClaudeFile(file: string, inGroup: (cwd: string) => boolean, sinceMs
   let entries;
   try { entries = readJsonl(file, reason => lineIssues.push(reason)); }
   catch (e) {
-    onIssue({ cli: 'claude', sid: file, cwd: '', reason: errorText(e) });
+    onIssue(issueWithRetry({ cli: 'claude', sid: file, cwd: '', reason: errorText(e) }, retry));
     return [];
   }
   const cwd = entries.find(e => typeof e.rec.cwd === 'string')?.rec?.cwd || '';
   if (!cwd || !inGroup(cwd)) return [];
-  for (const reason of lineIssues) onIssue({ cli: 'claude', sid: file, cwd, reason });
+  for (const reason of lineIssues) onIssue(issueWithRetry({ cli: 'claude', sid: file, cwd, reason }, retry));
   const userOwned = new Set<string>();
   for (const { rec: r } of entries) {
     if (r.type !== 'user' || r.isSidechain === true || r.isMeta === true) continue;
@@ -495,7 +510,7 @@ function readClaudeRows(roots: string[], inGroup: (cwd: string) => boolean, sinc
     try { entries = readdirSync(rootPath); }
     catch (e) {
       if (missing(e)) continue;
-      onIssue({ cli: 'claude', sid: rootPath, cwd: '', reason: errorText(e) });
+      onIssue(issueWithRetry({ cli: 'claude', sid: rootPath, cwd: '', reason: errorText(e) }, retryFor(retryFloors, 'claude', [...rawRoots])));
       continue;
     }
     for (const d of entries) {
@@ -514,7 +529,8 @@ function readClaudeRows(roots: string[], inGroup: (cwd: string) => boolean, sinc
     try { files = readdirSync(dir).filter(f => f.endsWith('.jsonl')).sort(); }
     catch (e) {
       if (missing(e)) continue;
-      onIssue({ cli: 'claude', sid: dir, cwd: '', reason: errorText(e) });
+      const parents = dirParents.get(dir) ?? new Set<string>();
+      onIssue(issueWithRetry({ cli: 'claude', sid: dir, cwd: '', reason: errorText(e) }, retryFor(retryFloors, 'claude', [...rawDirs, ...parents])));
       continue;
     }
     const parents = dirParents.get(dir) ?? new Set<string>();
@@ -587,10 +603,10 @@ function readOpencodeRows(dbPath: string, inGroup: (cwd: string) => boolean, sin
       for (const m of msgs) {
         let j;
         try { j = JSON.parse(m.data); }
-        catch (e) { onIssue({ cli: 'opencode', sid: s.id, cwd: s.directory, reason: `message parse failed: ${errorText(e)}` }); continue; }
+        catch (e) { onIssue(issueWithRetry({ cli: 'opencode', sid: s.id, cwd: s.directory, reason: `message parse failed: ${errorText(e)}` }, retry)); continue; }
         let text = j?.text ?? textOf(j?.content);
         if (!text && m.type === 'assistant' && partStmt) {
-          text = assistantPartsText(partStmt, m.id, reason => onIssue({ cli: 'opencode', sid: s.id, cwd: s.directory, reason }));
+          text = assistantPartsText(partStmt, m.id, reason => onIssue(issueWithRetry({ cli: 'opencode', sid: s.id, cwd: s.directory, reason }, retry)));
         }
         if (!text) continue;
         if (m.type === 'assistant') { if (String(text).trim() !== 'NO_REPLY') before = String(text); continue; }
@@ -653,28 +669,28 @@ function agyTranscriptFile(agyPath: string, id: string) {
   return '';
 }
 
-function readAgyConversation({ agyPath, conv, cwd, timeCols, sinceMs, retryFloors, onIssue }: {
+function readAgyConversation({ agyPath, agyAliases, conv, cwd, timeCols, sinceMs, retry, onIssue }: {
   agyPath: string;
+  agyAliases: string[];
   conv: any;
   cwd: string;
   timeCols: string[];
   sinceMs: number;
-  retryFloors: RetryFloors;
+  retry: RetryState;
   onIssue: (issue: ReadIssue) => void;
 }) {
   const conversationId = conv.conversation_id;
   const rows: any[] = [];
-  const retry = retryFor(retryFloors, 'agy', [conversationId, agyPath]);
   const effectiveSince = retry.retried ? (retry.floor ?? 0) : sinceMs;
   const times = timeCols.map(col => agyTimeMs(conv[col])).filter(Number.isFinite);
   if (!retry.retried && times.length && Math.max(...times) < effectiveSince) return rows;
   const file = agyTranscriptFile(agyPath, conversationId);
   if (!file) {
-    onIssue({ cli: 'agy', sid: conversationId, cwd, reason: 'transcript not found' });
+    onIssue(issueWithRetry({ cli: 'agy', sid: conversationId, cwd, reason: 'transcript not found' }, retry));
     return rows;
   }
   if (!retry.retried && statSync(file).mtimeMs < effectiveSince) return rows;
-  const entries = readJsonl(file, reason => onIssue({ cli: 'agy', sid: conversationId, cwd, reason }));
+  const entries = readJsonl(file, reason => onIssue(issueWithRetry({ cli: 'agy', sid: conversationId, cwd, reason }, retry)));
   let before = '';
   for (const { rec, lineIndex } of entries) {
     const text = textOf(rec.content);
@@ -702,7 +718,7 @@ function readAgyConversation({ agyPath, conv, cwd, timeCols, sinceMs, retryFloor
   return rows;
 }
 
-function readAgyRows(agyPath: string, inGroup: (cwd: string) => boolean, sinceMs: number, retryFloors: RetryFloors, onIssue: (issue: ReadIssue) => void) {
+function readAgyRows(agyPath: string, agyAliases: string[], inGroup: (cwd: string) => boolean, sinceMs: number, retryFloors: RetryFloors, onIssue: (issue: ReadIssue) => void) {
   if (!agyPath) return [];
   const dbPath = join(agyPath, 'conversation_summaries.db');
   try { statSync(dbPath); }
@@ -721,10 +737,11 @@ function readAgyRows(agyPath: string, inGroup: (cwd: string) => boolean, sinceMs
     for (const c of convs) {
       const cwd = parseAgyCwd(c.workspace_uris);
       if (!cwd || !inGroup(cwd)) continue;
+      const retry = retryFor(retryFloors, 'agy', [c.conversation_id, agyPath, ...agyAliases]);
       try {
-        out.push(...readAgyConversation({ agyPath, conv: c, cwd, timeCols, sinceMs, retryFloors, onIssue }));
+        out.push(...readAgyConversation({ agyPath, agyAliases, conv: c, cwd, timeCols, sinceMs, retry, onIssue }));
       } catch (e) {
-        onIssue({ cli: 'agy', sid: c.conversation_id, cwd, reason: errorText(e) });
+        onIssue(issueWithRetry({ cli: 'agy', sid: c.conversation_id, cwd, reason: errorText(e) }, retry));
       }
     }
   } catch (e) {
@@ -752,16 +769,23 @@ export function readOwnerMessages({ inGroup, sinceMs = 0, untilMs = Date.now() +
 } = {} as any) {
   const roots = claudeRoots ?? [claudeProjectsDir(), ...orcaProjectsDirs(home, onIssue)];
   const db = canonicalPath(opencodeDb ?? opencodeDbPath());
-  const agyDirs = (agyDirPaths ?? (agyDirPath ? [agyDirPath] : [agyDir(), ...orcaAgyDirs(home, onIssue)])).map(canonicalPath);
+  const rawAgyDirs = agyDirPaths ?? (agyDirPath ? [agyDirPath] : [agyDir(), ...orcaAgyDirs(home, onIssue)]);
+  const agyDirAliases = new Map<string, Set<string>>();
+  for (const rawDir of rawAgyDirs) {
+    const canonical = canonicalPath(rawDir);
+    if (!canonical) continue;
+    addAlias(agyDirAliases, canonical, rawDir);
+    addAlias(agyDirAliases, canonical, canonical);
+  }
   const retryFloors = retryFloorMap(retry);
   const rows: any[] = [];
   rows.push(...readClaudeRows(roots, inGroup, sinceMs, retryFloors, onIssue));
   try { rows.push(...readOpencodeRows(db, inGroup, sinceMs, retryFloors, onIssue)); }
-  catch (e) { onIssue({ cli: 'opencode', sid: db, cwd: '', reason: errorText(e) }); }
-  for (const dir of agyDirs) {
-    if (!dir) continue;
-    try { rows.push(...readAgyRows(dir, inGroup, sinceMs, retryFloors, onIssue)); }
-    catch (e) { onIssue({ cli: 'agy', sid: dir, cwd: '', reason: errorText(e) }); }
+  catch (e) { onIssue(issueWithRetry({ cli: 'opencode', sid: db, cwd: '', reason: errorText(e) }, retryFor(retryFloors, 'opencode', [db]))); }
+  for (const [dir, aliases] of agyDirAliases) {
+    const aliasList = [...aliases];
+    try { rows.push(...readAgyRows(dir, aliasList, inGroup, sinceMs, retryFloors, onIssue)); }
+    catch (e) { onIssue(issueWithRetry({ cli: 'agy', sid: dir, cwd: '', reason: errorText(e) }, retryFor(retryFloors, 'agy', aliasList))); }
   }
   const inWindow = rows.filter(r => {
     if (!Number.isFinite(r.ms)) return true;

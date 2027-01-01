@@ -95,6 +95,10 @@ export function attachPendingSince(issues: any[], prevPending: any[], resolvedSi
     const real = safeRealpath(i.sid);
     if (real && real !== i.sid) candidates.push(real);
     let best: { since: string; ms: number } | null = null;
+    if (typeof i.since === 'string') {
+      const ms = Date.parse(i.since);
+      if (Number.isFinite(ms)) best = { since: i.since, ms };
+    }
     for (const sid of candidates) {
       for (const ancestor of pathAncestors(sid)) {
         const hit = prevMap.get(`${i.cli}\0${ancestor}`);

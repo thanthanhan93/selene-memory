@@ -593,6 +593,24 @@ test('attachPendingSince preserves parent retry floor when recovered parent expo
   assert.equal(attached[1].since, T1);
 });
 
+test('attachPendingSince preserves issue.since when failing child sid is not a path descendant', () => {
+  const T0 = '2026-12-23T08:00:00.000Z';
+  const T1 = '2026-12-23T10:00:00.000Z';
+  const prevPending = [
+    { cli: 'opencode', sid: '/data/opencode.db', cwd: '', reason: 'corrupt', since: T0 },
+    { cli: 'agy', sid: '/data/agy-sessions', cwd: '', reason: 'EACCES', since: T0 },
+  ];
+  const issues = [
+    { cli: 'opencode', sid: 'ses_child', cwd: '/repo', reason: 'message parse failed', since: T0 },
+    { cli: 'agy', sid: 'c_child', cwd: '/repo', reason: 'transcript not found', since: T0 },
+    { cli: 'agy', sid: 'c_new', cwd: '/repo', reason: 'transcript not found' },
+  ];
+  const attached = attachPendingSince(issues, prevPending, T1);
+  assert.equal(attached[0].since, T0);
+  assert.equal(attached[1].since, T0);
+  assert.equal(attached[2].since, T1);
+});
+
 test('mirrored event across two groups sharing a bot is scanned once', async () => {
   const base = tmp('learn-shared-scan-');
   const bank = join(base, 'bank');
