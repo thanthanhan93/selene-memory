@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { bankDir } from '../infra/roots.ts';
 import { project } from '../infra/git.ts';
 import { dirs, mds } from '../infra/fs.ts';
-import { day, clock } from '../infra/time.ts';
+import { today, day, clock } from '../infra/time.ts';
 import { logSlug, logOpenMs } from './log.ts';
 import { DAY_MS } from '../infra/config.ts';
 
@@ -29,10 +29,13 @@ export function recentData(days: number, projectFilter?: string) {
   const me = project(), names = Object.keys(byProj).sort((a, b) => Number(b === me) - Number(a === me) || a.localeCompare(b));
   return names.map(p => ({ proj: p, entries: byProj[p].sort((a, b) => b.openMs - a.openMs || b.f.localeCompare(a.f)) }));
 }
+const datedClock = (d: Date) => `${today(d)} ${clock(d)}`;
+const monthDayClock = (d: Date) => `${day(d)} ${clock(d)}`;
 function logLines(e: RecentEntry) {
   const o = new Date(e.openMs), c = new Date(e.changedMs);
-  const changed = `${day(c) === day(o) ? '' : day(c) + ' '}${clock(c)}`;
-  return [`  ${day(o)} ${clock(o)} -> ${changed}  ${logSlug(e.f)}`];
+  if (o.getFullYear() !== c.getFullYear()) return [`  ${datedClock(o)} -> ${datedClock(c)}  ${logSlug(e.f)}`];
+  const changed = today(o) === today(c) ? clock(c) : monthDayClock(c);
+  return [`  ${monthDayClock(o)} -> ${changed}  ${logSlug(e.f)}`];
 }
 export function recentLines(days: number, projectFilter?: string) {
   const lines: string[] = [];

@@ -8,6 +8,7 @@ const put = mkput(0);
 const pad = (n: number) => String(n).padStart(2, '0');
 const tag = (dt: Date) => `${dt.getFullYear()}-${pad(dt.getMonth() + 1)}-${pad(dt.getDate())}-${pad(dt.getHours())}${pad(dt.getMinutes())}`;
 const md = (ms: number) => { const d = new Date(ms); return `${pad(d.getMonth() + 1)}-${pad(d.getDate())}`; };
+const dateIn = (ms: number, refMs: number) => new Date(refMs).getFullYear() === new Date(ms).getFullYear() ? md(ms) : `${new Date(ms).getFullYear()}-${md(ms)}`;
 const hm = (ms: number) => { const d = new Date(ms); return `${pad(d.getHours())}:${pad(d.getMinutes())}`; };
 const at = (now: number, daysAgo: number, h: number, m: number) => { const d = new Date(now); d.setDate(d.getDate() - daysAgo); d.setHours(h, m, 0, 0); return d.getTime(); };
 const putAt = (bank: string, rel: string, text: string, mtimeMs: number) => { put(bank, rel, text); utimesSync(join(bank, rel), mtimeMs / 1000, mtimeMs / 1000); };
@@ -39,7 +40,7 @@ test('recent: window on last change, closed: frontmatter, archived log, current 
     'cur:',
     `  ${md(stampedOpen)} ${hm(stampedOpen)} -> ${hm(stampedChanged)}  stamped-log`,
     `  ${md(plainOpen)} ${hm(plainOpen)} -> ${hm(plainChanged)}  plain-log`,
-    `  ${md(archOpen)} ${hm(archOpen)} -> ${md(archChanged)} ${hm(archChanged)}  archived-log`,
+    `  ${dateIn(archOpen, archChanged)} ${hm(archOpen)} -> ${dateIn(archChanged, archOpen)} ${hm(archChanged)}  archived-log`,
     'aaa:',
     `  ${md(otherOpen)} ${hm(otherOpen)} -> ${hm(otherChanged)}  other-log`,
   ]);

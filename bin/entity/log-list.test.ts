@@ -10,8 +10,10 @@ const put = mkput(0);
 const pad = (n: number) => String(n).padStart(2, '0');
 const tag = (dt: Date) => `${dt.getFullYear()}-${pad(dt.getMonth() + 1)}-${pad(dt.getDate())}-${pad(dt.getHours())}${pad(dt.getMinutes())}`;
 const md = (ms: number) => { const d = new Date(ms); return `${pad(d.getMonth() + 1)}-${pad(d.getDate())}`; };
+const ymd = (ms: number) => { const d = new Date(ms); return `${d.getFullYear()}-${md(ms)}`; };
 const hm = (ms: number) => { const d = new Date(ms); return `${pad(d.getHours())}:${pad(d.getMinutes())}`; };
 const at = (now: number, daysAgo: number, h: number, m: number) => { const d = new Date(now); d.setDate(d.getDate() - daysAgo); d.setHours(h, m, 0, 0); return d.getTime(); };
+const dateIn = (ms: number, refMs: number) => new Date(refMs).getFullYear() === new Date(ms).getFullYear() ? md(ms) : ymd(ms);
 const putAt = (bank: string, rel: string, text: string, mtimeMs: number) => { put(bank, rel, text); utimesSync(join(bank, rel), mtimeMs / 1000, mtimeMs / 1000); };
 
 function evalIn(bank: string, repo: string, code: string) {
@@ -48,9 +50,9 @@ test('recentData and recentLines: sorts projects (current first) and entries, sh
     'proj-me:',
     `  ${md(open1)} ${hm(open1)} -> ${hm(changed1)}  bravo-fm`,
     `  ${md(open2)} ${hm(open2)} -> ${hm(changed2)}  alpha-log`,
-    `  ${md(open3)} ${hm(open3)} -> ${md(changed3)} ${hm(changed3)}  charlie-arch`,
+    `  ${dateIn(open3, changed3)} ${hm(open3)} -> ${dateIn(changed3, open3)} ${hm(changed3)}  charlie-arch`,
     'alpha:',
-    `  ${md(open5)} ${hm(open5)} -> ${md(changed5)} ${hm(changed5)}  echo-cross`,
+    `  ${dateIn(open5, changed5)} ${hm(open5)} -> ${dateIn(changed5, open5)} ${hm(changed5)}  echo-cross`,
   ]);
 
   const out = lines.join('\n');
@@ -60,6 +62,22 @@ test('recentData and recentLines: sorts projects (current first) and entries, sh
 
   const long = evalIn(bank, repo, 'console.log(JSON.stringify(recentData(60).map(d => d.proj)));') as string[];
   assert.deepEqual(long, ['proj-me', 'alpha', 'zeta']);
+});
+
+test('recentLines: an open and a change on the same month-day in different years show the year on both dates', () => {
+  const bank = tmp(), repo = mkrepo('proj-year');
+  const now = Date.now();
+  const changed = at(now, 1, 14, 45);
+  const openDt = new Date(changed);
+  openDt.setFullYear(openDt.getFullYear() - 1);
+  const open = openDt.getTime();
+  putAt(bank, `work/proj-year/log/${tag(openDt)}-year-span.md`, '---\nsession: sy\n---\n', changed);
+
+  const lines = evalIn(bank, repo, 'console.log(JSON.stringify(recentLines(7).lines));') as string[];
+  assert.deepEqual(lines, [
+    'proj-year:',
+    `  ${ymd(open)} ${hm(open)} -> ${ymd(changed)} ${hm(changed)}  year-span`,
+  ]);
 });
 
 test('recentData: a log whose last change equals the window start is included', () => {
