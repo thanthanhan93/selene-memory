@@ -1014,7 +1014,7 @@ export async function sortDirectives({
   const catalog = buildEvidenceCatalog({ meText, files, botFiles, repoDocs, frameworkFiles });
   const catalogEntries = [...catalog.values()].map(({ id, label }) => ({ id, label }));
   const catalogIds = new Set(catalog.keys());
-  const { ruleIds } = buildRuleIds(files, meText);
+  const { ruleIds, rulesList } = buildRuleIds(files, meText);
   const targetIds = new Set(['me', ...files.keys()]);
 
   const groupPrefix = `groups/${name}/`;
@@ -1055,6 +1055,7 @@ export async function sortDirectives({
   ];
   const howtoBlocks = [...files.values()].filter(e => e.target !== 'guide').map(e => `# ${e.label}\n${e.text.trim() || '(empty)'}`);
   if (howtoBlocks.length) fixedSections.push(`# howto files\n${howtoBlocks.join('\n\n')}`);
+  fixedSections.push(`# rule ids\n${rulesList.length ? rulesList.map(r => `- ${r.id}: ${r.text}`).join('\n') : '(none)'}`);
   fixedSections.push(`# dropped lines\n${droppedLines.length ? droppedLines.map(l => `- ${l}`).join('\n') : '(none)'}`);
   if (decisionLines.length) fixedSections.push(`# prior decisions\n${decisionLines.join('\n')}`);
   for (const b of botFiles) {

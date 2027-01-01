@@ -515,6 +515,62 @@ test('learnGroup stops emitting raw active cases and records only eligible corre
   assert.equal(incidents[0].violationConfirmed, false);
 });
 
+test('a correction event before the rule was accepted creates no repeat incident', async () => {
+  const { bank, repo } = setup();
+  recordProposalsWithRefs('2026-12-22', [{
+    op: 'add',
+    group: 'cds',
+    target: 'groups/cds/guide.md',
+    before: '',
+    text: '- Run the smoke test before opening a PR.',
+    ownerWords: '',
+    agentReply: '',
+    status: 'accepted',
+  }], { bank, now: '2026-12-22T09:00:00.000Z' });
+
+  const msgs: LearnMessage[] = [{
+    n: 1,
+    cli: 'claude',
+    session: 's1',
+    sourceEventId: 'ev-inc-before',
+    cwd: repo,
+    at: '2026-12-21T10:00:00.000Z',
+    ms: Date.parse('2026-12-21T10:00:00.000Z'),
+    d: '2026-12-21T10:00:00.000Z',
+    before: 'I opened the PR without smoke test.',
+    msg: 'You forgot the smoke test again.',
+  }];
+  const res = await learnGroup({
+    name: 'cds',
+    bank,
+    nowMs: NOW,
+    sinceMs: Date.parse('2026-12-21T00:00:00.000Z'),
+    reader: () => msgs,
+    ask: async req => {
+      if (req.model === scanModel) return { text: JSON.stringify({ id: '1', result: 'keep', reason: 'repeat smoke test' }), cost: 0 };
+      return {
+        text: JSON.stringify({
+          events: [{ id: '1', pointIds: ['r1'] }],
+          points: [{
+            id: 'r1',
+            kind: 'repeat',
+            signal: 'correction',
+            cause: 'violation',
+            existingRuleId: 'guide#L3',
+            eventIds: ['1'],
+            evidenceIds: [],
+            reason: 'Run the smoke test before opening a PR.',
+          }],
+          requests: [],
+        }),
+        cost: 0,
+      };
+    },
+  });
+  assert.equal(res.error, undefined);
+  assert.deepEqual(readIncidents(bank), []);
+});
+
 test('applyPoints resolves repeat incidents from existingRuleId, guards duplicate add kind, and filters multi-source reconsideration', () => {
   const { bank, repo } = setup();
   const files = loadFiles('cds', bank);

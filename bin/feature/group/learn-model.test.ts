@@ -593,6 +593,35 @@ test('repo docs catalog includes deduplicated AGENTS.md/CLAUDE.md and rejects sy
   assert.equal(sortInput.includes('OUTSIDE_SYMLINK_SECRET'), false);
 });
 
+test('sortDirectives sends each rule id with its target line text so the model can cite existing rules', async () => {
+  const { bank, repo } = setup();
+  const group: GroupConfig = { name: 'cds', repos: [repo], bots: [], autoApply: false };
+  const files = loadFiles('cds', bank);
+  const prompts = loadLearnPrompts(DEFAULT_PROMPTS_DIR);
+  const messages = [msg(1, repo, 'you forgot the smoke test again')];
+  const flags = [{ n: 1, words: 'you forgot the smoke test again', lesson: 'repeat smoke test' }];
+  let sortInput = '';
+  const res = await sortDirectives({
+    name: 'cds', bank, group, messages, flags, inboxItems: [], files, cases: [],
+    sortProse: prompts.sort, sortSpec: { cli: 'claude', model: 'm' },
+    ask: async req => {
+      sortInput = req.input;
+      return {
+        text: JSON.stringify({
+          events: [{ id: '1', pointIds: ['r1'] }],
+          points: [{ id: 'r1', kind: 'repeat', signal: 'correction', existingRuleId: 'guide#L3', evidenceIds: [], reason: 'Đã có quy tắc.' }],
+          requests: [],
+        }),
+        cost: 0,
+      };
+    },
+  });
+  assert.equal(res.points.length, 1);
+  assert.ok(sortInput.includes('- guide#L3: - Run the smoke test before opening a PR.'), sortInput);
+  assert.ok(sortInput.includes('- me#L3: - Keep replies short.'), sortInput);
+  assert.ok(sortInput.includes('- howto:ops.md#L3: - Check the queue before a deploy.'), sortInput);
+});
+
 test('parseSortResponse validates optional repeat cause and preserves valid value', () => {
   const ctx: SortCtx = {
     eventIds: ['1'],
