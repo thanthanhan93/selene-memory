@@ -5,7 +5,7 @@ import { spawnSync } from 'node:child_process';
 import { join } from 'node:path';
 import { SCRIPT, tmp, mkrepo, g } from '../../testkit.ts';
 import { spawnProc } from '../../testkit/proc.ts';
-import { readActions, withLedgerLock } from '../../entity/action-ledger.ts';
+import { appendAction, readActions, withLedgerLock } from '../../entity/action-ledger.ts';
 import { writeRoleEntry, readRoleEntry, readSessionRoles, sessionHandleDir, sessionHandlePath } from '../../entity/role-map.ts';
 import { linkText } from '../../entity/backlog.ts';
 
@@ -291,7 +291,8 @@ test('reviewer subagent with a dispatch row: a second, different verdict after u
   ]);
 });
 
-test('subagent reviewer verdict after a generic unit:done takes the reviewer role from a dispatch row for the same child', () => {
+// Delete once no bank ledger holds two dispatch rows for one subagent child (written before dispatch rows were deduped).
+test('subagent reviewer verdict after a generic unit:done takes the reviewer role from the latest dispatch row for the same child', () => {
   const { bank, wt, proj, env } = makeSandbox();
   assert.equal(runHook('claude', {
     hook_event_name: 'PostToolUse',
@@ -309,14 +310,15 @@ test('subagent reviewer verdict after a generic unit:done takes the reviewer rol
     agent_type: 'poteto-agent',
     last_assistant_message: 'Done.',
   }, { cwd: wt, env }).status, 0);
-  assert.equal(runHook('claude', {
-    hook_event_name: 'PostToolUse',
-    session_id: 'parent-late',
-    cwd: wt,
-    tool_name: 'Agent',
-    tool_input: { subagent_type: 'reviewer', prompt: 'review' },
-    tool_response: { agentId: 'child-late' },
-  }, { cwd: wt, env }).status, 0);
+  assert.ok(appendAction({
+    action: 'dispatch',
+    cli: 'claude',
+    session: 'parent-late',
+    role: 'reviewer',
+    item: 'feat-ledger',
+    detail: 'via=subagent role=reviewer model=inherit effort=- child=child-late',
+    meta: { via: 'subagent', model: 'inherit', effort: null, child_session: 'child-late', dispatch_id: null },
+  }, { bank, cwd: wt, env }));
   assert.equal(runHook('claude', {
     hook_event_name: 'SubagentStop',
     session_id: 'parent-late',

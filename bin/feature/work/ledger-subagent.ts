@@ -66,6 +66,9 @@ export function dispatchItem(proj: string, bank: string, targetBranch: string | 
   return keyMatched.size === 1 ? [...keyMatched][0] : '';
 }
 
+const dispatchRecorded = (rows: LedgerRow[], cli: string, childSession: string) => childSession !== ''
+  && rows.some(r => r.action === 'dispatch' && r.cli === cli && r.meta?.child_session === childSession);
+
 export function handleSubagentStart(event: Record<string, unknown>, { bank, cwd, env, cli }: HookCtx) {
   const childSession = firstString(event.agent_id);
   let role = normalizeRole(event.agent_type);
@@ -78,18 +81,21 @@ export function handleSubagentStart(event: Record<string, unknown>, { bank, cwd,
   const br = branch(cwd) || '';
   const item = proj ? dispatchItem(proj, bank, br, cwd, String(event.prompt ?? '')) : '';
   const detail = `via=subagent role=${role} model=${model} effort=- child=${childSession || '-'}`;
-  appendAction(
-    {
-      action: 'dispatch',
-      cli,
-      session: stringField(event.session_id),
-      role,
-      ...(item ? { item } : {}),
-      detail,
-      meta: { via: 'subagent', model, effort: null, child_session: childSession, dispatch_id: null },
-    },
-    { bank, cwd, env },
-  );
+  withLedgerLock(proj, () => {
+    if (dispatchRecorded(readActions({ project: proj, bank }), cli, childSession || '')) return;
+    appendAction(
+      {
+        action: 'dispatch',
+        cli,
+        session: stringField(event.session_id),
+        role,
+        ...(item ? { item } : {}),
+        detail,
+        meta: { via: 'subagent', model, effort: null, child_session: childSession, dispatch_id: null },
+      },
+      { bank, cwd, env },
+    );
+  }, { bank });
 }
 
 export function handleSubagentDispatch(event: Record<string, unknown>, { bank, cwd, env, cli }: HookCtx) {
@@ -110,18 +116,21 @@ export function handleSubagentDispatch(event: Record<string, unknown>, { bank, c
   const br = branch(cwd) || '';
   const item = proj ? dispatchItem(proj, bank, br, cwd, String(input.prompt ?? '')) : '';
   const detail = `via=subagent role=${role} model=${model} effort=${effort || '-'} child=${childSession || '-'}`;
-  appendAction(
-    {
-      action: 'dispatch',
-      cli,
-      session: stringField(event.session_id),
-      role,
-      ...(item ? { item } : {}),
-      detail,
-      meta: { via: 'subagent', model, ...(resolvedModel ? { resolved_model: resolvedModel } : {}), effort, child_session: childSession, dispatch_id: null },
-    },
-    { bank, cwd, env },
-  );
+  withLedgerLock(proj, () => {
+    if (dispatchRecorded(readActions({ project: proj, bank }), cli, childSession || '')) return;
+    appendAction(
+      {
+        action: 'dispatch',
+        cli,
+        session: stringField(event.session_id),
+        role,
+        ...(item ? { item } : {}),
+        detail,
+        meta: { via: 'subagent', model, ...(resolvedModel ? { resolved_model: resolvedModel } : {}), effort, child_session: childSession, dispatch_id: null },
+      },
+      { bank, cwd, env },
+    );
+  }, { bank });
 }
 
 function findUnmatchedSubagent(arr: LedgerRow[], cli: string, session: string, actor: string) {
