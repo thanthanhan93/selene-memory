@@ -129,6 +129,8 @@ These hold in every situation, including when a run fails.
 | The history list is built | It holds the 40 newest rejected or waiting earlier decisions and rejected-rule rows, newest first. Accepted decisions and older entries are not sent. |
 | Two groups share a bot and one scan serves both | The scan is offered each topic page's guide line (or its bare file name when unnamed) and repo names of both groups. Each group uses only its own pages and repos. |
 
+Sending only the pages and repo instructions chosen for the batch applies to the first sort request; in the one follow-up round, any evidence id listed in the catalog (including repo `AGENTS.md` and `CLAUDE.md`) is served within the evidence limit.
+
 ### A page that was not sent is checked before a proposal stands
 
 | When | Then |
