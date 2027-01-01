@@ -629,13 +629,33 @@ test('context protocol matches a group whose paths start with ~/ and skips a pat
   assert.equal(p1.status, 0, p1.stderr);
   assert.equal(p1.stderr, '');
   assert.match(p1.stdout, /# Group memory protocol/);
-  assert.ok(p1.stdout.includes(`${bank}/knowledge/`), 'part 1 names the bank from MEMORY_BANK');
+  assert.equal(p1.stdout.split(bank).length - 1, 3, 'all three bank references use the selected bank');
+  assert.equal(p1.stdout.includes('${MEMORY_BANK'), false);
   assert.doesNotMatch(p1.stdout, /~\/bank/);
 
   const p2 = await runBank(['context', 'protocol', '--part', '2'], { env, cwd: repo });
   assert.equal(p2.status, 0, p2.stderr);
   assert.equal(p2.stderr, '');
   assert.match(p2.stdout, /# Group demo guide[\s\S]*GUIDE_DEMO/);
+});
+
+test('context protocol keeps a bank path containing $& intact in every substitution', async () => {
+  const base = tmp('ctx-dollar-');
+  const home = join(base, 'home');
+  const oddBank = join(base, 'sm103-$&-bank');
+  const repo = join(home, 'workspace/proj');
+  mkdirSync(repo, { recursive: true });
+  g(repo, 'init', '-q');
+  g(repo, 'commit', '-q', '--allow-empty', '-m', 'i');
+  put(oddBank, 'groups/demo/group.json', JSON.stringify({ repos: [repo], bots: [] }));
+  put(oddBank, 'groups/demo/guide.md', '## Guide\n- GUIDE_DEMO\n');
+  const env = envOf(home, oddBank, { ORCA_TERMINAL_HANDLE: '', ORCA_AGENT_SESSION_ID: '' });
+
+  const p1 = await runBank(['context', 'protocol', '--part', '1'], { env, cwd: repo });
+  assert.equal(p1.status, 0, p1.stderr);
+  assert.equal(p1.stderr, '');
+  assert.ok(p1.stdout.includes(`${oddBank}/knowledge/`), 'stdout keeps the bank path with $&');
+  assert.equal(p1.stdout.includes('${MEMORY_BANK'), false);
 });
 
 test('context rules with no bank explains the fix on stderr only and exits 0', () => {
