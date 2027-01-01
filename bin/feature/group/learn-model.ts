@@ -515,7 +515,11 @@ function validateProposalPoint(p: SortPoint, { targetIds, group, errors }: { tar
   else if (p.op === 'delete' && p.text !== '') errors.push(`point ${p.id}: delete proposal must have empty text`);
   else if ((p.op === 'add' || p.op === 'edit') && !p.text.trim()) errors.push(`point ${p.id}: ${p.op} proposal must have non-empty text`);
 
-  if (p.section !== undefined && p.section !== null) {
+  if (p.op === 'add') {
+    if (typeof p.section !== 'string' || !normalizeSection(p.section)) {
+      errors.push(`point ${p.id}: add proposal requires a non-empty section`);
+    }
+  } else if (p.section !== undefined && p.section !== null) {
     if (typeof p.section !== 'string') errors.push(`point ${p.id}: section must be a string`);
     else if (!normalizeSection(p.section)) errors.push(`point ${p.id}: section must be a non-empty string`);
   }

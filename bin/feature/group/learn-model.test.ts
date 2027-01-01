@@ -52,6 +52,7 @@ const makeProposal = (overrides = {}) => ({
   target: 'guide',
   before: '',
   text: 'Check the setting before asking.',
+  section: 'Rules',
   answers: ['yes', 'yes', 'yes', 'yes'],
   title: 'Kiểm tra cài đặt',
   situation: 'Agent hỏi khi chưa kiểm tra.',
@@ -623,7 +624,7 @@ test('parseSortResponse validates optional repeat cause and preserves valid valu
   assert.ok(invalid.errors.some(e => e.includes('repeat cause must be violation|unknown|not_applicable')));
 });
 
-test('parseSortResponse accepts and normalizes proposal section and rejects invalid values', () => {
+test('parseSortResponse normalizes an add proposal section and rejects a missing or invalid one', () => {
   const ctx: SortCtx = {
     eventIds: ['1'],
     evidenceIds: new Set(['ev:0000000000000001']),
@@ -645,9 +646,9 @@ test('parseSortResponse accepts and normalizes proposal section and rejects inva
   assert.equal(ok.ok, true);
   if (ok.ok) assert.equal(ok.points[0].section, 'Rules');
 
-  const none = parseSortResponse(JSON.stringify({ events: [{ id: '1', pointIds: ['p1'] }], points: [makeProposal()], requests: [] }), ctx);
-  assert.equal(none.ok, true);
-  if (none.ok) assert.equal(none.points[0].section, undefined);
+  const none = parseSortResponse(JSON.stringify({ events: [{ id: '1', pointIds: ['p1'] }], points: [makeProposal({ section: undefined })], requests: [] }), ctx);
+  assert.equal(none.ok, false);
+  if (!none.ok) assert.ok(none.errors.some(e => e.includes('add proposal requires a non-empty section')));
 
   for (const bad of [42, '', '   ', '###  ']) {
     assert.equal(parseSortResponse(response(bad), ctx).ok, false, String(bad));

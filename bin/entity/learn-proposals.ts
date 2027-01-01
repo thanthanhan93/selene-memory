@@ -447,7 +447,7 @@ function proposalScope(target: string, group?: string) {
 function itemDedupKey(item: Record<string, any>, primaryEntry: Record<string, any>) {
   const base = ruleDedupKey(item.op, primaryEntry.text, primaryEntry.before);
   const scope = proposalScope(primaryEntry.target, primaryEntry.group ?? item.group);
-  const section = typeof primaryEntry.section === 'string' && primaryEntry.section.trim()
+  const section = scope !== 'global' && typeof primaryEntry.section === 'string' && primaryEntry.section.trim()
     ? `\0sec:${normRuleText(primaryEntry.section)}`
     : '';
   const scoped = `${base}\0scope:${scope}${section}`;
@@ -456,6 +456,12 @@ function itemDedupKey(item: Record<string, any>, primaryEntry: Record<string, an
   }
   return scoped;
 }
+
+const sameTargetEntry = (a: Record<string, any>, b: Record<string, any>) => {
+  if (a.target !== b.target || a.before !== b.before || a.text !== b.text) return false;
+  if (a.target === 'me.md') return true;
+  return a.group === b.group && (a.section ?? '') === (b.section ?? '');
+};
 
 export function recordProposalsWithRefs(day: string, items: Array<Record<string, any>>, { bank = bankDir(), now = new Date().toISOString() }: { bank?: string; now?: string } = {}) {
   assertDay(day);
@@ -516,7 +522,7 @@ export function recordProposalsWithRefs(day: string, items: Array<Record<string,
       const targetEntries = normalizeTargetEntries(item);
       const hits = [];
       for (const t of targetEntries) {
-        hits.push(...secretHits(t.text), ...secretHits(t.before));
+        hits.push(...secretHits(t.text), ...secretHits(t.before), ...secretHits(t.section ?? ''));
       }
       if (hits.length > 0) {
         const names = [...new Set(hits.map(h => h.name))];
@@ -539,7 +545,7 @@ export function recordProposalsWithRefs(day: string, items: Array<Record<string,
         if (match && matchDay) {
           let recordChanged = false;
           for (const entry of targetEntries) {
-            const dup = match.targets.some((t: Record<string, any>) => t.group === entry.group && t.target === entry.target && (t.section ?? '') === (entry.section ?? '') && t.before === entry.before && t.text === entry.text);
+            const dup = match.targets.some((t: Record<string, any>) => sameTargetEntry(t, entry));
             if (!dup) {
               match.targets.push(entry);
               recordChanged = true;

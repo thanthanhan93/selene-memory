@@ -617,6 +617,7 @@ function checkEntry(entry: Record<string, any>, bank: string): TargetInfo {
   const info = validateWriteTarget(entry?.target, bank);
   assertNoSecrets(entry?.text ?? '', `${entry.target} (text)`);
   assertNoSecrets(entry?.before ?? '', `${entry.target} (before)`);
+  assertNoSecrets(entry?.section ?? '', `${entry.target} (section)`);
   return info;
 }
 

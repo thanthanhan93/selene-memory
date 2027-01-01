@@ -57,6 +57,7 @@ const mkProposal = (id: string, target: string, text: string, overrides: Record<
   target,
   before: '',
   text,
+  section: 'Rules',
   answers: ['yes', 'yes', 'yes', 'yes'],
   title: `Title ${id}`,
   situation: `Situation ${id}`,
@@ -688,6 +689,48 @@ test('shared-bot message about another group yields no proposal for the wrong gr
   assert.equal(stored[0].targets[0].target, 'me.md');
   assert.equal(stored[0].targets[0].group, 'beta');
   assert.equal(stored.some(p => p.targets.some((t: { group?: string }) => t.group === 'alpha')), false);
+});
+
+test('two groups sharing a bot that both propose the same global me.md rule under different sections store one proposal', async () => {
+  const base = tmp('learn-shared-global-');
+  const bank = join(base, 'bank');
+  const bot = join(base, 'bot');
+  mkdirSync(bot, { recursive: true });
+  for (const name of ['alpha', 'beta']) {
+    const dir = join(bank, 'groups', name);
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, 'group.json'), JSON.stringify({ repos: [], bots: [bot] }));
+    writeFileSync(join(dir, 'guide.md'), `# ${name}\n`);
+    writeFileSync(join(dir, 'cases.jsonl'), '');
+    writeFileSync(join(dir, 'inbox.jsonl'), '');
+  }
+  writeFileSync(join(bank, 'me.md'), '# Me\n');
+  const shared = msg(bot, 'apply to every repo', { session: 'sg', sourceEventId: 'eg', sourceId: 'claude:sg:eg', ms: NOW - 2000 });
+  const code = await runLearn(['--now', new Date(NOW).toISOString(), '--since', '0'], {
+    bank,
+    out: () => {},
+    reader: ({ inGroup }) => (inGroup(bot) ? [shared] : []),
+    ask: async req => {
+      if (req.model === scanModel) return { text: JSON.stringify({ id: '1', result: 'keep', reason: 'Global.' }), cost: 0 };
+      const isAlpha = req.input.includes('# guide.md\n# alpha');
+      const section = isAlpha ? 'Rules' : 'Delivery';
+      return {
+        text: JSON.stringify({
+          events: [{ id: '1', pointIds: ['p1'] }],
+          points: [mkProposal('p1', 'me', 'Apply to every repo.', { section })],
+          requests: [],
+        }),
+        cost: 0,
+      };
+    },
+  });
+  assert.equal(code, 0);
+  const stored = readDayProposals(today(new Date(NOW)), { bank });
+  assert.equal(stored.length, 1);
+  assert.equal(stored[0].targets.length, 1);
+  assert.equal(stored[0].targets[0].target, 'me.md');
+  assert.equal(stored[0].targets[0].group, 'alpha');
+  assert.equal(stored[0].targets[0].section, 'Rules');
 });
 
 test('--since later than cursor does not advance lastRunAt; at or before advances', async () => {

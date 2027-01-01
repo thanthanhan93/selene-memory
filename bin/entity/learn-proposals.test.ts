@@ -919,3 +919,41 @@ test('section is preserved through normalization and separates waiting proposals
   assert.equal(stored.length, 2);
   assert.deepEqual(stored.map(p => p.targets[0].section), ['Rules', 'Deploy']);
 });
+
+test('two groups proposing the same global me.md add under different sections merge into one waiting proposal', () => {
+  const bank = makeBank();
+  const first = recordProposalsWithRefs(DAY, [
+    { group: 'alpha', op: 'add', target: 'me.md', before: '', text: '- Deploy from main.', section: 'Rules' },
+  ], { bank, now: AT });
+  assert.equal(first.created.length, 1);
+
+  const second = recordProposalsWithRefs(DAY, [
+    { group: 'beta', op: 'add', target: 'me.md', before: '', text: '- Deploy from main.', section: 'Delivery' },
+  ], { bank, now: AT });
+  assert.equal(second.created.length, 0);
+
+  const stored = readDayProposals(DAY, { bank });
+  assert.equal(stored.length, 1);
+  assert.equal(stored[0].targets.length, 1);
+  assert.equal(stored[0].targets[0].section, 'Rules');
+  assert.equal(stored[0].decision.status, 'waiting');
+});
+
+test('a proposal whose section contains a secret pattern is skipped and nothing is stored', () => {
+  const bank = makeBank();
+  const fakeAws = 'AKIA' + '1234567890ABCDEF';
+  const origErr = console.error;
+  const errs: string[] = [];
+  console.error = (...a) => { errs.push(a.join(' ')); };
+  let res;
+  try {
+    res = recordProposalsWithRefs(DAY, [
+      { group: 'alpha', op: 'add', target: 'groups/alpha/guide.md', before: '', text: '- Use the shared key.', section: `Keys ${fakeAws}` },
+    ], { bank, now: AT });
+  } finally {
+    console.error = origErr;
+  }
+  assert.equal(res.created.length, 0);
+  assert.equal(existsSync(proposalDayPath(DAY, bank)), false);
+  assert.ok(errs.some(e => e.includes('secret pattern')));
+});

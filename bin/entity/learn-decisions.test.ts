@@ -344,6 +344,132 @@ test('section add places the rule in an existing heading, keeps pre-existing hea
   assert.equal(readFileSync(guide, 'utf8'), '# Alpha\n\n## Rules\n\n## Other\n- Last.\n');
 });
 
+test('section add appends to the named section own body before nested child headings', () => {
+  const { bank } = makeBank();
+  const guide = join(bank, 'groups', 'alpha', 'guide.md');
+  writeFileSync(guide, '# Alpha\n\n## Work\n- One.\n\n### Deploy\n- Run deploy.\n\n## Other\n- Last.\n');
+  recordProposalsWithRefs(DAY, [
+    { group: 'alpha', op: 'add', target: 'groups/alpha/guide.md', before: '', text: '- New work rule.', section: 'Work' },
+  ], { bank, now: AT });
+  applyDecision(DAY, { numbers: [1], status: 'accepted', at: AT }, { bank });
+  assert.equal(
+    readFileSync(guide, 'utf8'),
+    '# Alpha\n\n## Work\n- One.\n- New work rule.\n\n### Deploy\n- Run deploy.\n\n## Other\n- Last.\n'
+  );
+});
+
+test('guide pointer lands in the Index section own body before nested child headings', () => {
+  const { bank } = makeBank();
+  const guide = join(bank, 'groups', 'alpha', 'guide.md');
+  const howto = join(bank, 'groups', 'alpha', 'howto', 'deploy-check.md');
+  const pointer = '- When deploying, read ~/bank/groups/alpha/howto/deploy-check.md first.';
+  writeFileSync(guide, '# Alpha\n\n## Index\n- When reviewing, read ~/bank/groups/alpha/howto/review.md first.\n\n### Detail\n- Sub note.\n\n## Rules\n- Rule one.\n');
+  recordProposalsWithRefs(DAY, [{
+    op: 'add',
+    targets: [
+      { group: 'alpha', target: 'groups/alpha/howto/deploy-check.md', before: '', text: '- Verify staging health before prod.' },
+      { group: 'alpha', target: 'groups/alpha/guide.md', before: '', text: pointer },
+    ],
+    guidePointer: pointer,
+  }], { bank, now: AT });
+
+  assert.equal(applyDecisionsBatch(DAY, { numbers: [1], status: 'accepted', at: AT }, { bank }).ok, true);
+  assert.equal(
+    readFileSync(guide, 'utf8'),
+    '# Alpha\n\n## Index\n- When reviewing, read ~/bank/groups/alpha/howto/review.md first.\n- When deploying, read ~/bank/groups/alpha/howto/deploy-check.md first.\n\n### Detail\n- Sub note.\n\n## Rules\n- Rule one.\n'
+  );
+  assert.equal(readFileSync(howto, 'utf8'), '- Verify staging health before prod.\n');
+});
+
+test('two groups proposing the same global me.md rule under different sections write it once and take back cleanly', () => {
+  const { bank } = makeBank();
+  const me = join(bank, 'me.md');
+  writeFileSync(me, '# Me\n\n## Rules\n- Keep replies short.\n');
+  recordProposalsWithRefs(DAY, [
+    { group: 'alpha', op: 'add', target: 'me.md', before: '', text: '- Deploy from main.', section: 'Rules' },
+    { group: 'beta', op: 'add', target: 'me.md', before: '', text: '- Deploy from main.', section: 'Delivery' },
+  ], { bank, now: AT });
+
+  applyDecision(DAY, { numbers: [1], status: 'accepted', at: AT }, { bank });
+  assert.equal(readFileSync(me, 'utf8'), '# Me\n\n## Rules\n- Keep replies short.\n- Deploy from main.\n');
+
+  applyDecision(DAY, { numbers: [1], status: 'waiting', at: AT }, { bank });
+  assert.equal(readFileSync(me, 'utf8'), '# Me\n\n## Rules\n- Keep replies short.\n');
+});
+
+test('guide add take back keeps an unrelated empty Newly learned heading and CRLF line endings', () => {
+  const { bank } = makeBank();
+  const guide = join(bank, 'groups', 'alpha', 'guide.md');
+  writeFileSync(guide, '# Alpha\r\n\r\n## Newly learned\r\n\r\n## Rules\r\n- One.\r\n');
+  recordProposalsWithRefs(DAY, [
+    { group: 'alpha', op: 'add', target: 'groups/alpha/guide.md', before: '', text: '- Two.', section: 'Rules' },
+  ], { bank, now: AT });
+
+  applyDecision(DAY, { numbers: [1], status: 'accepted', at: AT }, { bank });
+  assert.equal(readFileSync(guide, 'utf8'), '# Alpha\r\n\r\n## Newly learned\r\n\r\n## Rules\r\n- One.\r\n- Two.\r\n');
+
+  applyDecision(DAY, { numbers: [1], status: 'waiting', at: AT }, { bank });
+  assert.equal(readFileSync(guide, 'utf8'), '# Alpha\r\n\r\n## Newly learned\r\n\r\n## Rules\r\n- One.\r\n');
+});
+
+test('accepting a proposal whose section contains a secret pattern refuses to write', () => {
+  const { bank } = makeBank();
+  const guide = join(bank, 'groups', 'alpha', 'guide.md');
+  writeFileSync(guide, '# Alpha\n\n## Rules\n- One.\n');
+  const fakeAws = 'AKIA' + '1234567890ABCDEF';
+  writeRawProposal(DAY, {
+    day: DAY,
+    number: 1,
+    op: 'add',
+    targets: [{ group: 'alpha', target: 'groups/alpha/guide.md', before: '', text: '- Safe rule.', section: `Keys ${fakeAws}` }],
+    decision: { status: 'waiting', at: AT },
+  }, bank);
+
+  assert.throws(
+    () => applyDecision(DAY, { numbers: [1], status: 'accepted', at: AT }, { bank }),
+    /secret pattern.*aws key/
+  );
+  assert.equal(readFileSync(guide, 'utf8'), '# Alpha\n\n## Rules\n- One.\n');
+});
+
+test('accepting a proposal whose section contains a secret pattern is refused even when no rule line would be written', () => {
+  const { bank } = makeBank();
+  const me = join(bank, 'me.md');
+  writeFileSync(me, '# Me\n\n## Rules\n- Keep replies short.\n');
+  const fakeAws = 'AKIA' + '1234567890ABCDEF';
+  writeRawProposal(DAY, {
+    day: DAY,
+    number: 1,
+    op: 'add',
+    targets: [{ group: 'me', target: 'me.md', before: '', text: '- Keep replies short.', section: `Keys ${fakeAws}` }],
+    decision: { status: 'waiting', at: AT },
+  }, bank);
+
+  assert.throws(
+    () => applyDecision(DAY, { numbers: [1], status: 'accepted', at: AT }, { bank }),
+    /secret pattern.*aws key/
+  );
+  assert.equal(readFileSync(me, 'utf8'), '# Me\n\n## Rules\n- Keep replies short.\n');
+  assert.equal(readDayProposals(DAY, { bank })[0].decision.status, 'waiting');
+});
+
+test('status waiting returns a rejected proposal to waiting and removes its dropped case', () => {
+  const { bank } = makeBank();
+  const guide = join(bank, 'groups', 'alpha', 'guide.md');
+  writeFileSync(guide, '# Alpha\n');
+  recordProposalsWithRefs(DAY, [
+    { group: 'alpha', op: 'add', target: 'groups/alpha/guide.md', before: '', text: '- Rule waiting.' },
+  ], { bank, now: AT });
+
+  applyDecision(DAY, { numbers: [1], status: 'rejected', at: AT }, { bank });
+  assert.equal(readCases('alpha', bank).length, 1);
+
+  applyDecision(DAY, { numbers: [1], status: 'waiting', at: AT }, { bank });
+  assert.equal(readCases('alpha', bank).length, 0);
+  assert.equal(readDayProposals(DAY, { bank })[0].decision.status, 'waiting');
+  assert.equal(readFileSync(guide, 'utf8'), '# Alpha\n');
+});
+
 test('new topic page accepts with its section and the guide pointer lands in the guide index before area sections', () => {
   const { bank } = makeBank();
   const guide = join(bank, 'groups', 'alpha', 'guide.md');

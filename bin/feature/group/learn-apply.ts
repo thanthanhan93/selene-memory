@@ -1,7 +1,7 @@
 // Group learn apply: resolves proposal points against guide and howto files and applies them.
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
-import { guidePath, howtoDir, findDroppedCase, mePath } from '../../entity/group-memory.ts';
+import { guidePath, howtoDir, findDroppedCase, normDroppedLine, mePath } from '../../entity/group-memory.ts';
 import { INCIDENT_CAUSES, compareEventToRejection } from '../../entity/learn-incidents.ts';
 import { appendLine, findLineIndex, hasLine, replaceLine, stripDash } from '../../entity/rule-text.ts';
 import { clipText, type LearnFile, type LearnMessage, type LearnInboxItem, type SortPoint } from './learn-model.ts';
@@ -125,6 +125,18 @@ function resolveSourcesForPoint(eventIds: unknown, byN: Map<number, LearnMessage
     });
   }
   return sources;
+}
+
+function findExactDroppedCase(cases: Array<Record<string, any>>, line: string) {
+  const want = normDroppedLine(line);
+  if (!want) return null;
+  for (const c of cases || []) {
+    if (!c || c.status !== 'dropped') continue;
+    for (const field of [c.lesson, c.text]) {
+      if (normDroppedLine(field) === want) return c;
+    }
+  }
+  return null;
 }
 
 function findPriorDecision(evidenceIds: unknown, priorDecisionsById: Map<string, ApplyPriorDecision>): PriorDecisionInfo | null {
@@ -322,13 +334,7 @@ export function applyPoints({
 
       if (p.op === 'add' || p.op === 'edit') {
         const rawText = String(p.text ?? '').trim();
-        const candidates = p.op === 'add' ? [rawText] : [rawText, stripDash(rawText), String(p.before ?? '').trim()];
-        let droppedCase: ReturnType<typeof findDroppedCase> = null;
-        for (const cand of candidates) {
-          if (!cand) continue;
-          droppedCase = findDroppedCase(cases, cand);
-          if (droppedCase) break;
-        }
+        const droppedCase = p.op === 'add' ? findDroppedCase(cases, rawText) : findExactDroppedCase(cases, rawText);
         if (priorDecision?.status === 'rejected' || droppedCase) {
           const rejectionAt = priorDecision?.status === 'rejected'
             ? priorDecision.at

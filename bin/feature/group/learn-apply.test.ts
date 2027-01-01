@@ -44,6 +44,7 @@ const prop = (overrides = {}) => ({
   target: 'guide',
   before: '',
   text: 'Check setting before asking.',
+  section: 'Rules',
   answers: ['yes', 'yes', 'yes', 'yes'],
   title: 'Kiểm tra cài đặt',
   situation: 'Agent hỏi thừa.',
@@ -694,4 +695,50 @@ test('applyPoints passes a normalized proposal section to the primary add target
   assert.equal(ptr.targets[0].section, 'Deploy');
   assert.equal(ptr.targets[1].target, 'groups/cds/guide.md');
   assert.equal(ptr.targets[1].section, undefined);
+});
+
+test('applyPoints gates an edit only when its new text matches a rejected rule exactly and never when only before matches', () => {
+  const { bank, repo, dir } = setup();
+  writeFileSync(join(dir, 'guide.md'), '# Guide\n\n- Run the smoke test before opening a PR.\n- Check the queue.\n');
+  const files = loadFiles('cds', bank);
+  const droppedAt = '2026-12-22T10:00:00.000Z';
+  const cases = [
+    { at: droppedAt, droppedAt, text: '- Run the smoke test before opening a PR.', lesson: 'Run the smoke test before opening a PR.', count: 1, status: 'dropped' },
+    { at: droppedAt, droppedAt, text: '- Check the queue before a deploy.', lesson: 'Check the queue before a deploy.', count: 1, status: 'dropped' },
+  ];
+  const messages: LearnMessage[] = [
+    { n: 1, cli: 'claude', cwd: repo, msg: 'unrelated before drop', before: '', sourceId: 'claude:s:1', evidenceRef: 'ev:1', at: '2026-12-21T09:00:00.000Z' },
+    { n: 2, cli: 'claude', cwd: repo, msg: 'exact before drop', before: '', sourceId: 'claude:s:2', evidenceRef: 'ev:2', at: '2026-12-21T09:00:00.000Z' },
+    { n: 3, cli: 'claude', cwd: repo, msg: 'exact after drop', before: '', sourceId: 'claude:s:3', evidenceRef: 'ev:3', at: '2026-12-23T09:00:00.000Z' },
+  ];
+  const res = applyPoints({
+    points: [
+      prop({
+        id: 'pUnrelated',
+        eventIds: ['1'],
+        op: 'edit',
+        before: '- Run the smoke test before opening a PR.',
+        text: '- Run the smoke test before opening a PR, and check the queue.',
+      }),
+      prop({ id: 'pExactBefore', eventIds: ['2'], op: 'edit', before: '- Check the queue.', text: '- Check the queue before a deploy.' }),
+      prop({ id: 'pExactAfter', eventIds: ['3'], op: 'edit', before: '- Check the queue.', text: '- Check the queue before a deploy.' }),
+    ],
+    events: [{ id: '1', pointIds: ['pUnrelated'] }, { id: '2', pointIds: ['pExactBefore'] }, { id: '3', pointIds: ['pExactAfter'] }],
+    messages,
+    inboxItems: [],
+    files,
+    cases,
+    name: 'cds',
+    bank,
+  });
+  const unrelated = res.proposalItems.find(p => p.targets[0].text === '- Run the smoke test before opening a PR, and check the queue.');
+  assert.ok(unrelated);
+  assert.equal(unrelated.reconsideration, undefined);
+  assert.equal(res.unsure.filter(u => u.text === 'skipped dropped line: event time is not after rejection').length, 1);
+  const gated = res.proposalItems.filter(p => p.targets[0].text === '- Check the queue before a deploy.');
+  assert.equal(gated.length, 1);
+  assert.equal(gated[0].reconsideration, true);
+  assert.deepEqual(gated[0].priorDecision, { status: 'rejected', at: droppedAt, source: 'cases.jsonl' });
+  assert.equal(gated[0].sources.length, 1);
+  assert.equal(gated[0].sources[0].evidenceRef, 'ev:3');
 });
