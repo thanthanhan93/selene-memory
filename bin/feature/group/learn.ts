@@ -48,9 +48,9 @@ type LearnRunResolution =
   | { errorCode: number }
   | { dry: boolean; nowMs: number; sinceMs: number | undefined; names: string[]; peersByGroup: Map<string, string[]> };
 type RunOneGroupStep =
-  | { fatal: true }
   | { errorCode: number; error: string; previouslyCommitted?: ProposalRef[]; result?: LearnResult }
   | { result: LearnResult };
+type OutputPart = string | (() => string);
 interface LearnPrompts { scan: string; sort: string }
 interface ReportChange { id: string; file: string; before: string; after: string; words: string; reply: string }
 interface ReportMeProposal { line: string; words: string; reply: string }
@@ -66,6 +66,7 @@ type ProposalRefEntry = { day: string; number: number };
 export interface LearnResult {
   group: string;
   report: string;
+  renderReport?: (unsure: ReportUnsure[]) => string;
   diff: string;
   cost: number;
   tokens: Tokens | null;
@@ -172,7 +173,7 @@ function buildReport({ name, untilMs, files, changes, meProposals, unsure, unsur
   const finalGuide = files.get('guide')?.text ?? '';
   const max = cfg('group_memory.guide_max_chars');
   if (finalGuide.length > max) lines.push(`- note: guide.md is ${finalGuide.length} characters (over ${max})`);
-  if (!hasBody) lines.push('Nothing changed.');
+  if (!hasBody) lines.push(`${name}: Nothing changed.`);
   return lines.join('\n');
 }
 
@@ -287,7 +288,7 @@ function runNoInputOutcome({ name, bank, dry, untilMs, at, advanceLastRunAt, pre
   const unsure: ReportUnsure[] = malformed.map(m => ({ text: 'malformed inbox line kept', words: clipText(m.line, 200), reply: '' }));
   const report = buildReport({
     name, untilMs, files, changes: [], meProposals: [], unsure, unsureBy: new Map(), issues: pendingIssues,
-    counts: { messagesRead: 0, skippedByScan: 0, sentToSort: 0, inboxLines: 0, linkedRemoved: 0 },
+    counts: { messagesRead: 0, skippedByScan: 0, sentToSort: 0, inboxLines: malformed.length, linkedRemoved: 0 },
   });
   const result: LearnResult = {
     group: name, report, diff: '', cost: 0, tokens: null, hasCost: true,
@@ -485,24 +486,25 @@ function summarizeRun({ name, untilMs, dry, proposeOnly, files, messages, flags,
   }
   const repeats: ReportRepeat[] = applied.repeats.map(r => ({
     rule: r.rule, file: r.file, words: r.words,
-    counted: r.incidentIndexes.some(i => incidentOutcomes[i]?.eligible === true),
+    counted: r.incidentIndex !== null && incidentOutcomes[r.incidentIndex]?.eligible === true,
   }));
   const counts: ReportCounts = {
     messagesRead: messages.length,
     skippedByScan: messages.length - flags.length - unprocessedScan.length,
     sentToSort: flags.length,
-    inboxLines: inboxItems.length + linkedInboxItems.length,
+    inboxLines: inboxItems.length + linkedInboxItems.length + malformed.length,
     linkedRemoved,
   };
   const mutatedFiles = [...files.values()].filter(e => e.text !== e.before);
   const writtenFiles: LearnFile[] = proposeOnly ? [] : mutatedFiles;
   const diff = (dry ? mutatedFiles : writtenFiles).map(e => `--- ${e.label}\n${diffLines(e.before, e.text)}`).join('');
-  const report = buildReport({
-    name, untilMs, files, changes: applied.changes, meProposals: applied.meProposals, unsure, unsureBy: applied.unsureBy,
+  const reportInputs = {
+    name, untilMs, files, changes: applied.changes, meProposals: applied.meProposals, unsureBy: applied.unsureBy,
     facts: applied.facts, issues: pendingIssues, dropped: applied.dropped, repeats, counts, proposeOnly,
-  });
+  };
+  const report = buildReport({ ...reportInputs, unsure });
   const result: LearnResult = {
-    group: name, report, diff, cost, tokens, hasCost,
+    group: name, report, renderReport: (u: ReportUnsure[]) => buildReport({ ...reportInputs, unsure: u }), diff, cost, tokens, hasCost,
     changed: dry ? [] : writtenFiles.map(e => e.label),
     meProposals: applied.meProposals,
     unsure,
@@ -963,7 +965,7 @@ function formatUsage(res: LearnResult): string {
   return lines.join('');
 }
 
-async function runOneGroup({ name, bank, dry, nowMs, sinceMs, ask, reader, otherGroups, promptsDir, sharedScanCache, out, tryOut }: {
+async function runOneGroup({ name, bank, dry, nowMs, sinceMs, ask, reader, otherGroups, promptsDir, sharedScanCache }: {
   name: string;
   bank: string;
   dry: boolean;
@@ -974,13 +976,11 @@ async function runOneGroup({ name, bank, dry, nowMs, sinceMs, ask, reader, other
   otherGroups: string[];
   promptsDir?: string;
   sharedScanCache: SharedScanCache | null;
-  out: (s: string) => void;
-  tryOut: (s: string) => boolean;
-}): Promise<RunOneGroupStep> {
-  if (!tryOut(`# Group ${name}\n`)) return { fatal: true };
+}): Promise<{ step: RunOneGroupStep; output: OutputPart[] }> {
+  const output: OutputPart[] = [`# Group ${name}\n`];
   const writeReport = dry ? undefined : (res: LearnResult) => {
-    out(res.report.endsWith('\n') ? res.report : `${res.report}\n`);
-    out(formatUsage(res));
+    output.push(() => (res.report.endsWith('\n') ? res.report : `${res.report}\n`));
+    output.push(formatUsage(res));
   };
   let res: LearnResult;
   try {
@@ -988,25 +988,25 @@ async function runOneGroup({ name, bank, dry, nowMs, sinceMs, ask, reader, other
   } catch (e) {
     const msg = (e as Error).message;
     console.error(`bank: group learn: ${name}: ${msg}`);
-    tryOut(`${name}: error: ${msg}\n`);
-    return { errorCode: 1, error: msg };
+    return { step: { errorCode: 1, error: msg }, output: [...output, `${name}: error: ${msg}\n`] };
   }
   if (res.error) {
-    tryOut(`${name}: error: ${res.error}\n`);
-    return { errorCode: 1, error: res.error, previouslyCommitted: res.previouslyCommitted ?? [] };
+    return { step: { errorCode: 1, error: res.error, previouslyCommitted: res.previouslyCommitted ?? [] }, output: [...output, `${name}: error: ${res.error}\n`] };
   }
   if (dry) {
-    const diff = !res.diff || res.diff.endsWith('\n') ? res.diff : `${res.diff}\n`;
-    const report = res.report.endsWith('\n') ? res.report : `${res.report}\n`;
-    if (!tryOut(`${diff}${report}${formatUsage(res)}`)) return { fatal: true };
+    output.push(() => {
+      const diff = !res.diff || res.diff.endsWith('\n') ? res.diff : `${res.diff}\n`;
+      const report = res.report.endsWith('\n') ? res.report : `${res.report}\n`;
+      return `${diff}${report}${formatUsage(res)}`;
+    });
   }
   if (res.incomplete) {
-    return { errorCode: 1, error: (res.incompleteReasons ?? []).join('; ') || 'incomplete run', result: res };
+    return { step: { errorCode: 1, error: (res.incompleteReasons ?? []).join('; ') || 'incomplete run', result: res }, output };
   }
-  return { result: res };
+  return { step: { result: res }, output };
 }
 
-function reportUnacceptedHandoffs(results: LearnResult[], tryOut: (s: string) => boolean): boolean {
+function addHandoffWarnings(results: LearnResult[]): void {
   const byKey = new Map<string, { words: string; reply: string; handoffs: Set<string>; accepted: Set<string> }>();
   for (const res of results) {
     for (const h of res.handoffs ?? []) {
@@ -1027,11 +1027,11 @@ function reportUnacceptedHandoffs(results: LearnResult[], tryOut: (s: string) =>
     if (entry.handoffs.size === 0 || entry.accepted.size > 0) continue;
     const text = `handed off by ${[...entry.handoffs].sort().join(', ')} and accepted by no group`;
     for (const res of results) {
-      if (entry.handoffs.has(res.group)) res.unsure.push({ text, words: entry.words, reply: entry.reply });
+      if (!entry.handoffs.has(res.group)) continue;
+      res.unsure.push({ text, words: entry.words, reply: entry.reply });
+      if (res.renderReport) res.report = res.renderReport(res.unsure);
     }
-    if (!tryOut(`- unsure: ${text} (owner words: "${oneLine(entry.words)}")\n  - ${replyLine(entry.reply)}\n`)) return false;
   }
-  return true;
 }
 
 export async function runLearn(args: string[] = [], { bank = bankDir(), ask, reader, out = s => writeFileSync(1, s), promptsDir }: { bank?: string; ask?: AskFn; reader?: ReaderFn; out?: (s: string) => void; promptsDir?: string } = {}) {
@@ -1043,16 +1043,23 @@ export async function runLearn(args: string[] = [], { bank = bankDir(), ask, rea
     try { out(s); return true; }
     catch (e) { console.error(`bank: group learn: output failed: ${(e as Error).message}`); return false; }
   };
+  const flush = (parts: OutputPart[]): boolean => {
+    for (const part of parts) {
+      if (!tryOut(typeof part === 'string' ? part : part())) return false;
+    }
+    return true;
+  };
   let code = 0;
   const results: LearnResult[] = [];
   const receiptGroups: Array<Record<string, unknown>> = [];
   const sharedScanCache: SharedScanCache = new Map();
+  const outputParts: OutputPart[] = [];
   for (const name of resolved.names) {
-    const step = await runOneGroup({
+    const { step, output } = await runOneGroup({
       name, bank, dry: resolved.dry, nowMs: resolved.nowMs, sinceMs: resolved.sinceMs,
-      ask, reader, otherGroups: resolved.peersByGroup.get(name) ?? [], promptsDir, sharedScanCache, out, tryOut,
+      ask, reader, otherGroups: resolved.peersByGroup.get(name) ?? [], promptsDir, sharedScanCache,
     });
-    if ('fatal' in step) return 1;
+    outputParts.push(...output);
     if ('errorCode' in step) {
       code = step.errorCode;
       if (step.result) {
@@ -1092,6 +1099,8 @@ export async function runLearn(args: string[] = [], { bank = bankDir(), ask, rea
       errors: [],
     });
   }
+  addHandoffWarnings(results);
+  if (!flush(outputParts)) return 1;
   if (!resolved.dry) {
     const proposalDays = new Set<string>(results.map(r => r.proposalDay).filter((d): d is string => typeof d === 'string' && d !== ''));
     for (const day of proposalDays) orderDayProposals(day, { bank });
@@ -1106,6 +1115,5 @@ export async function runLearn(args: string[] = [], { bank = bankDir(), ask, rea
     }, bank);
     if (!tryOut(`Receipt: ${receiptFile}\n`)) return 1;
   }
-  if (!reportUnacceptedHandoffs(results, tryOut)) return 1;
   return code;
 }

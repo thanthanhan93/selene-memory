@@ -1225,7 +1225,11 @@ test('malformed inbox line stays with warning and does not hold cursor', async (
   assert.equal(r1.error, undefined);
   assert.equal(readFileSync(join(dir, 'inbox.jsonl'), 'utf8'), '{not json\n');
   assert.match(r1.report, /malformed inbox line kept/);
+  assert.ok(r1.report.startsWith(reportHead('cds', { read: 1, skipped: 1, sorted: 0, inbox: 1, removed: 0, facts: 0, unclear: 1 })), r1.report);
   assert.equal(JSON.parse(readFileSync(join(bank, '.cache', 'group-learn', 'cds.json'), 'utf8')).lastRunAt, new Date(NOW).toISOString());
+  const r2 = await learnGroup({ name: 'cds', bank, nowMs: NOW + 1000, reader: () => [], ask: async () => ({ text: '', cost: 0 }) });
+  assert.equal(r2.error, undefined);
+  assert.ok(r2.report.startsWith(reportHead('cds', { read: 0, skipped: 0, sorted: 0, inbox: 1, removed: 0, facts: 0, unclear: 1 })), r2.report);
 });
 
 test('an unlinked inbox line is scanned and still sent to sort when scan skips it or fails', async () => {
@@ -1949,7 +1953,7 @@ test('a run where scan skips every message reports the skip count and Nothing ch
     },
   });
   assert.equal(res.error, undefined);
-  assert.equal(res.report, `${reportHead('cds', { read: 1, skipped: 1, sorted: 0, inbox: 0, removed: 0, facts: 0, unclear: 0 })}\nNothing changed.`);
+  assert.equal(res.report, `${reportHead('cds', { read: 1, skipped: 1, sorted: 0, inbox: 0, removed: 0, facts: 0, unclear: 0 })}\ncds: Nothing changed.`);
 });
 
 test('a run with no input reports zero counts and Nothing changed', async () => {
@@ -1961,7 +1965,7 @@ test('a run with no input reports zero counts and Nothing changed', async () => 
     ask: async () => ({ text: '', cost: 0 }),
   });
   assert.equal(res.error, undefined);
-  assert.equal(res.report, `${reportHead('cds', { read: 0, skipped: 0, sorted: 0, inbox: 0, removed: 0, facts: 0, unclear: 0 })}\nNothing changed.`);
+  assert.equal(res.report, `${reportHead('cds', { read: 0, skipped: 0, sorted: 0, inbox: 0, removed: 0, facts: 0, unclear: 0 })}\ncds: Nothing changed.`);
 });
 
 test('the report lists each dropped point with its reason and the owner words', async () => {
@@ -2077,4 +2081,81 @@ test('a proposal whose exact text is already a rule is listed as a repeat and co
   assert.match(res.report, /## Repeats\n- Check the queue before a deploy\. in groups\/cds\/howto\/ops\.md \(owner words: "you did not check the queue"\) - counted as a repeat record/);
   assert.equal(readIncidents(bank, { group: 'cds' }).length, 1);
   assert.equal(existsSync(join(bank, 'groups', 'learn', `${today(new Date(NOW))}.jsonl`)), false);
+});
+
+test('each message linked to one dropped or repeat point gets its own report line and repeat count', async () => {
+  const { bank, repo } = setup();
+  seedCursor(bank, 'cds', { runs: 1 });
+  acceptGuideSmokeRule(bank, '2026-12-21T12:00:00.000Z');
+  const msgs: LearnMessage[] = [
+    { n: 1, cli: 'claude', cwd: repo, session: 's1', sourceEventId: 'e1', at: '2026-12-21T10:00:00.000Z', ms: Date.parse('2026-12-21T10:00:00.000Z'), d: '2026-12-21T10:00:00.000Z', before: 'I opened the PR.', msg: 'smoke test skipped early' },
+    { n: 2, cli: 'claude', cwd: repo, session: 's1', sourceEventId: 'e2', at: '2026-12-21T14:00:00.000Z', ms: Date.parse('2026-12-21T14:00:00.000Z'), d: '2026-12-21T14:00:00.000Z', before: 'I opened it again.', msg: 'smoke test skipped again' },
+  ];
+  const res = await learnGroup({
+    name: 'cds', bank, nowMs: NOW, sinceMs: Date.parse('2026-12-21T00:00:00.000Z'),
+    reader: () => msgs,
+    ask: async req => {
+      if (req.model === scanModel) {
+        return { text: '{"id":"1","result":"keep","reason":"smoke test repeated","pages":[],"repos":[]}\n{"id":"2","result":"keep","reason":"smoke test repeated","pages":[],"repos":[]}', cost: 0 };
+      }
+      return {
+        text: JSON.stringify({
+          events: [{ id: '1', pointIds: ['d1', 'r1'] }, { id: '2', pointIds: ['d1', 'r1'] }],
+          points: [
+            { id: 'd1', kind: 'drop', evidenceIds: [], reason: 'Not a lasting rule.' },
+            { id: 'r1', kind: 'repeat', signal: 'correction', cause: 'violation', existingRuleId: 'guide#L3', evidenceIds: [], reason: 'Run the smoke test before opening a PR.' },
+          ],
+          requests: [],
+        }),
+        cost: 0,
+      };
+    },
+  });
+  assert.equal(res.error, undefined);
+  assert.match(res.report, /## Dropped points\n- Not a lasting rule\. \(owner words: "smoke test skipped early"\)\n- Not a lasting rule\. \(owner words: "smoke test skipped again"\)/);
+  const rule = 'Run the smoke test before opening a PR\\. in groups/cds/guide\\.md';
+  assert.match(res.report, new RegExp(`## Repeats\n- ${rule} \\(owner words: "smoke test skipped early"\\) - not counted as a repeat record\n- ${rule} \\(owner words: "smoke test skipped again"\\) - counted as a repeat record`));
+  assert.equal(readIncidents(bank, { group: 'cds' }).length, 1);
+});
+
+test('an unaccepted handoff is counted in unclear and listed inside the affected group reports', async () => {
+  const base = tmp('learn-handoff-report-');
+  const bank = join(base, 'bank');
+  const bot = join(base, 'bot');
+  mkdirSync(bot, { recursive: true });
+  for (const name of ['alpha', 'beta']) {
+    const dir = join(bank, 'groups', name);
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, 'group.json'), JSON.stringify({ repos: [], bots: [bot] }));
+    writeFileSync(join(dir, 'guide.md'), `# ${name}\n`);
+    writeFileSync(join(dir, 'cases.jsonl'), '');
+    writeFileSync(join(dir, 'inbox.jsonl'), '');
+    seedCursor(bank, name, { runs: 1 });
+  }
+  const shared = msg(bot, 'unaccepted handoff words', { session: 'sh', sourceEventId: 'eh', sourceId: 'claude:sh:eh' });
+  const printed: string[] = [];
+  const code = await runLearn(['--now', new Date(NOW).toISOString()], {
+    bank, out: s => printed.push(s),
+    reader: ({ inGroup }) => (inGroup(bot) ? [shared] : []),
+    ask: async req => {
+      if (req.model === scanModel) return { text: JSON.stringify({ id: '1', result: 'keep', reason: 'rule', pages: [], repos: [] }), cost: 0 };
+      const to = req.input.includes('# guide.md\n# alpha') ? 'beta' : 'alpha';
+      return {
+        text: JSON.stringify({
+          events: [{ id: '1', pointIds: ['p1'] }],
+          points: [{ id: 'p1', kind: 'other_group', group: to, evidenceIds: [], reason: `${to} rule` }],
+          requests: [],
+        }),
+        cost: 0,
+      };
+    },
+  });
+  assert.equal(code, 0);
+  const output = printed.join('');
+  const alphaSection = output.slice(output.indexOf('# Group alpha\n'), output.indexOf('# Group beta\n'));
+  const betaSection = output.slice(output.indexOf('# Group beta\n'), output.indexOf('Receipt: '));
+  for (const section of [alphaSection, betaSection]) {
+    assert.match(section, /Facts: 0; unclear: 1\./);
+    assert.match(section, /- unsure: handed off by alpha, beta and accepted by no group \(owner words: "unaccepted handoff words"\)/);
+  }
 });

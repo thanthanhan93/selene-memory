@@ -16,7 +16,7 @@ interface ChangeItem { id: string; file: string; before: string; after: string; 
 interface MeProposal { line: string; words: string; reply: string }
 interface UnsureItem { text: string; words: string; reply: string }
 interface DroppedPoint { reason: string; words: string }
-interface RepeatEntry { rule: string | null; file: string; words: string; incidentIndexes: number[] }
+interface RepeatEntry { rule: string | null; file: string; words: string; incidentIndex: number | null }
 interface PlannedIncident { lessonKey: string; group: string; target: string; text: string; sourceId: string | null; evidenceRef: string | null; eventAt: string | null; kind: string; cause: string }
 interface ProposalItem {
   op: unknown;
@@ -131,6 +131,20 @@ function resolveSourcesForPoint(eventIds: unknown, byN: Map<number, LearnMessage
     });
   }
   return sources;
+}
+
+function repeatEntriesForSources({ rule, file, sources, incidentIndexes = [] }: {
+  rule: string | null;
+  file: string;
+  sources: ApplySource[];
+  incidentIndexes?: number[];
+}): RepeatEntry[] {
+  return (sources.length ? sources : [EMPTY_SOURCE]).map((s, i) => ({
+    rule,
+    file,
+    words: oneLine(s.ownerWords),
+    incidentIndex: incidentIndexes[i] ?? null,
+  }));
 }
 
 function resolveRepeatRule(p: SortPoint, { files, name, bank }: { files: Map<string, LearnFile>; name: string; bank: string }): { rule: string; file: string } | null {
@@ -358,7 +372,9 @@ export function applyPoints({
     const primarySource = sources[0] ?? EMPTY_SOURCE;
 
     if (p.kind === 'drop') {
-      dropped.push({ reason: oneLine(p.reason), words: oneLine(primarySource.ownerWords) });
+      for (const s of sources.length ? sources : [EMPTY_SOURCE]) {
+        dropped.push({ reason: oneLine(p.reason), words: oneLine(s.ownerWords) });
+      }
       continue;
     }
     if (p.kind === 'other_group') {
@@ -388,23 +404,18 @@ export function applyPoints({
     }
     if (p.kind === 'repeat') {
       const notCheckedNotes = Array.isArray(p.notChecked) ? p.notChecked.filter((x): x is string => typeof x === 'string' && x.trim() !== '') : [];
-      const words = oneLine(primarySource.ownerWords);
       const existing = resolveRepeatRule(p, { files, name, bank });
-      const repeatEntry = (incidentIndexes: number[]): RepeatEntry => ({
-        rule: existing ? existing.rule : null,
-        file: existing ? existing.file : '',
-        words,
-        incidentIndexes,
-      });
+      const rule = existing ? existing.rule : null;
+      const file = existing ? existing.file : '';
       if (notCheckedNotes.length) {
         const text = `repeat not checked: ${notCheckedNotes.join(', ')}`;
         unsure.push({ text, words: primarySource.ownerWords, reply: primarySource.agentReply });
         for (const s of sources) unsureBy.set(s.eventId, text);
-        repeats.push(repeatEntry([]));
+        repeats.push(...repeatEntriesForSources({ rule, file, sources }));
         continue;
       }
       if (!existing) {
-        repeats.push(repeatEntry([]));
+        repeats.push(...repeatEntriesForSources({ rule, file, sources }));
         continue;
       }
       const repeatKind = p.signal === 'correction' || p.signal === 'reminder' ? p.signal : 'other';
@@ -423,7 +434,7 @@ export function applyPoints({
           cause: repeatCause,
         }) - 1);
       }
-      repeats.push(repeatEntry(incidentIndexes));
+      repeats.push(...repeatEntriesForSources({ rule: existing.rule, file: existing.file, sources, incidentIndexes }));
       continue;
     }
     if (p.kind === 'proposal') {
@@ -449,12 +460,11 @@ export function applyPoints({
           const match = currentRules.find(r => r.norm === normText);
           if (match) {
             const notCheckedNotes = Array.isArray(p.notChecked) ? p.notChecked.filter((x): x is string => typeof x === 'string' && x.trim() !== '') : [];
-            const words = oneLine(primarySource.ownerWords);
             if (notCheckedNotes.length) {
               const text = `proposal not checked: ${notCheckedNotes.join(', ')}`;
               unsure.push({ text, words: primarySource.ownerWords, reply: primarySource.agentReply });
               for (const s of sources) unsureBy.set(s.eventId, text);
-              repeats.push({ rule: match.line, file: match.targetPath, words, incidentIndexes: [] });
+              repeats.push(...repeatEntriesForSources({ rule: match.line, file: match.targetPath, sources }));
               continue;
             }
             const dupKind = p.signal === 'correction' ? 'correction' : (p.signal === 'reminder' ? 'reminder' : 'ambiguous');
@@ -472,7 +482,7 @@ export function applyPoints({
                 cause: 'unknown',
               }) - 1);
             }
-            repeats.push({ rule: match.line, file: match.targetPath, words, incidentIndexes });
+            repeats.push(...repeatEntriesForSources({ rule: match.line, file: match.targetPath, sources, incidentIndexes }));
             continue;
           }
           const rejection = pickLatestRejection(collectRejectionCandidates({

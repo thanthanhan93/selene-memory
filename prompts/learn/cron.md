@@ -12,6 +12,7 @@ If both reference lists are empty, skip day queries; this is a valid result.
 Only after all checks pass, atomically write <YYYY-MM-DD>.verified.json containing the local date, run id and verified status.
 On partial failure, identify affected groups and preserve successful results for safe resume.
 On failure or a missing proposal, report the first error and create or update one Needs you item for this incident.
+On success, write the captured stdout and stderr to <report folder>/<YYYY-MM-DD>.md for today's local date.
 On success, reply with one short Vietnamese status line and point to Học if anything awaits review.
 When the report's counts line shows facts or unclear above zero, add one Vietnamese line with both numbers and the report path <report folder>/<YYYY-MM-DD>.md for today's local date.
 Never rejudge proposals, run a separate explanation pass, decide a line, run bank setup or run Git in the bank.
