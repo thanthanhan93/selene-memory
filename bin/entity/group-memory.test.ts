@@ -5,7 +5,7 @@ import { syncBuiltinESMExports } from 'node:module';
 import { join } from 'node:path';
 import { g, mkrepo, put, snapshotTree, tmp } from '../testkit.ts';
 import {
-  appendInbox, readGroups, resolveGroup, readCases, readInbox, snapshotInboxItems, dropLesson, meDroppedSectionsText, findDroppedCase,
+  appendInbox, readGroups, resolveGroup, readCases, readInbox, snapshotInboxItems, dropLesson, meDroppedSectionsText,
   parseCaseRow, shareCasesFiles, withGroupWriteLock,
 } from './group-memory.ts';
 
@@ -121,7 +121,6 @@ test('dropLesson removes guide and howto lines and records the dropped case', ()
   const date = new Date(1700000000000).toISOString();
   const cases = readCases('cds', bank);
   assert.deepEqual(cases, [{ rule: 'old lesson', date }]);
-  assert.deepEqual(findDroppedCase(cases, 'old lesson'), { rule: 'old lesson', date });
   const rawCases = readFileSync(join(dir, 'cases.jsonl'), 'utf8');
   assert.deepEqual(JSON.parse(rawCases.trim()), { rule: 'old lesson', date });
   assert.deepEqual(Object.keys(JSON.parse(rawCases.trim())).sort(), ['date', 'rule']);
@@ -174,7 +173,6 @@ test('readCases normalizes canonical and legacy dropped rows and rejects rows ca
     { rule: 'Check setting.', date: '2026-12-20T10:00:00.000Z' },
     { rule: 'Skip lint.', date: '2026-12-21T10:00:00.000Z' },
   ]);
-  assert.deepEqual(findDroppedCase(cases, 'Skip lint.'), { rule: 'Skip lint.', date: '2026-12-21T10:00:00.000Z' });
   for (const bad of [
     JSON.stringify({ rule: 'Check setting.' }),
     JSON.stringify({ date: '2026-12-20T10:00:00.000Z' }),
@@ -194,7 +192,6 @@ test('legacy active case rows are never read as rejected rules', () => {
   const activeWithRule = { rule: 'Also active.', date: '2026-12-22T10:00:00.000Z', status: 'active' };
   assert.equal(parseCaseRow(active), null);
   assert.equal(parseCaseRow(activeWithRule), null);
-  assert.equal(findDroppedCase([active, activeWithRule], 'Old active rule.'), null);
   const dropped = { rule: 'Rejected rule.', date: '2026-12-21T10:00:00.000Z' };
   writeFileSync(join(dir, 'cases.jsonl'), [JSON.stringify(active), JSON.stringify(dropped)].join('\n') + '\n');
   assert.deepEqual(readCases('cds', bank), [dropped]);

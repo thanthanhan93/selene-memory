@@ -71,9 +71,13 @@ const mkProposal = (id: string, target: string, text: string, overrides: Record<
   ...overrides,
 });
 
+const scanIds = (input: string): string[] => [...input.matchAll(/^\{"id":"([^"]+)"/gm)].map(m => m[1]);
 const askAll = async (req: AskInput) => {
   if (req.model === scanModel) {
-    return { text: JSON.stringify({ id: '1', result: 'keep', reason: 'Run smoke test first.' }), cost: 0.25 };
+    return {
+      text: scanIds(req.input).map(id => JSON.stringify({ id, result: 'keep', reason: 'Run smoke test first.', pages: ['ops.md'], repos: [] })).join('\n'),
+      cost: 0.25,
+    };
   }
   return {
     text: JSON.stringify({
@@ -198,7 +202,7 @@ test('runLearn writes durable receipt for empty and non-empty runs and orders pr
     },
     ask: async req => {
       if (req.model === scanModel) {
-        return { text: JSON.stringify({ id: '1', result: 'keep', reason: 'rule' }), cost: 0 };
+        return { text: JSON.stringify({ id: '1', result: 'keep', reason: 'rule', pages: [], repos: [] }), cost: 0 };
       }
       const isAlpha = req.input.includes('alpha rule');
       const g = isAlpha ? 'alpha' : 'beta';
@@ -284,7 +288,7 @@ test('partial group failure keeps successful group committed and retries failed 
       },
       ask: async req => {
         if (req.input.includes('beta boom')) throw new Error('model crashed');
-        if (req.model === scanModel) return { text: JSON.stringify({ id: '1', result: 'keep', reason: 'ok' }), cost: 0 };
+        if (req.model === scanModel) return { text: JSON.stringify({ id: '1', result: 'keep', reason: 'ok', pages: [], repos: [] }), cost: 0 };
         return { text: JSON.stringify({ events: [{ id: '1', pointIds: ['p1'] }], points: [mkProposal('p1', 'guide', 'Alpha rule.')], requests: [] }), cost: 0 };
       },
     });
@@ -341,7 +345,7 @@ test('CLI --group with unknown name exits 2 and stub agy failures exit 1 without
   writeFileSync(join(bank, 'groups', 'cds', 'cases.jsonl'), '');
   writeFileSync(join(bank, 'groups', 'cds', 'inbox.jsonl'), JSON.stringify({ at: '2026-12-23T19:00:00.000Z', text: 'check first' }) + '\n');
 
-  const env = { ...process.env, HOME: home, MEMORY_BANK: bank, PATH: `${stubs}:${process.env.PATH || ''}`, BANK_GROUP_LEARN_SCAN_MODEL: 'claude:sonnet', BANK_GROUP_LEARN_SORT_MODEL: 'agy:gemini-helium-medium' };
+  const env = { ...process.env, HOME: home, MEMORY_BANK: bank, PATH: `${stubs}:${process.env.PATH || ''}`, BANK_GROUP_LEARN_SCAN_MODEL: 'agy:gemini-helium-medium', BANK_GROUP_LEARN_SORT_MODEL: 'agy:gemini-helium-medium' };
   const unknown = await spawnProc(process.execPath, [SCRIPT, 'group', 'learn', '--group', 'missing'], { env, cwd: repo, t }).done;
   assert.equal(unknown.code, 2);
 
@@ -362,7 +366,7 @@ test('evidence file under .cache/owner-evidence is written with mode 0o600', asy
   const res = await learnGroup({
     name: 'cds', bank, nowMs: NOW, sinceMs: 0,
     reader: () => [msg(repo, 'private owner note', { session: 's9', sourceEventId: 'e9' })],
-    ask: async () => ({ text: JSON.stringify({ id: '1', result: 'skip', reason: '' }), cost: 0 }),
+    ask: async () => ({ text: JSON.stringify({ id: '1', result: 'skip', reason: '', pages: [], repos: [] }), cost: 0 }),
   });
   assert.equal(res.error, undefined);
   const ref = evRefFor('claude:s9:e9');
@@ -443,7 +447,7 @@ test('recordGroupEventStates and linkedItemOutcome record actual unprocessedSort
       name: 'cds', bank, nowMs: NOW,
       reader: () => [chatMsg],
       ask: async req => {
-        if (req.model === scanModel) return { text: JSON.stringify({ id: '1', result: 'keep', reason: 'rule' }), cost: 0 };
+        if (req.model === scanModel) return { text: JSON.stringify({ id: '1', result: 'keep', reason: 'rule', pages: [], repos: [] }), cost: 0 };
         return { text: 'not json sort output', cost: 0 };
       },
     });
@@ -490,7 +494,7 @@ test('sourceLink deduplicates inbox item, retains on scan/sort fail, and clears 
     const ok = await learnGroup({
       name: 'cds', bank, nowMs: NOW + 1000, reader: () => [chatMsg],
       ask: async req => {
-        if (req.model === scanModel) return { text: JSON.stringify({ id: '1', result: 'keep', reason: 'Retry lesson.' }), cost: 0 };
+        if (req.model === scanModel) return { text: JSON.stringify({ id: '1', result: 'keep', reason: 'Retry lesson.', pages: [], repos: [] }), cost: 0 };
         sortInput = req.input;
         return { text: JSON.stringify({ events: [{ id: '1', pointIds: ['p1'] }], points: [mkProposal('p1', 'guide', 'Retry lesson.')], requests: [] }), cost: 0 };
       },
@@ -516,7 +520,7 @@ test('events-state.json privacy canary never leaks raw message/reply text and me
   const res = await learnGroup({
     name: 'cds', bank, nowMs: NOW, reader: () => [m],
     ask: async req => req.model === scanModel
-      ? { text: JSON.stringify({ id: '1', result: 'keep', reason: 'Redacted lesson.' }), cost: 0 }
+      ? { text: JSON.stringify({ id: '1', result: 'keep', reason: 'Redacted lesson.', pages: [], repos: [] }), cost: 0 }
       : { text: JSON.stringify({ events: [{ id: '1', pointIds: ['p1'] }], points: [mkProposal('p1', 'guide', 'Redacted lesson.')], requests: [] }), cost: 0 },
   });
   assert.equal(res.error, undefined);
@@ -557,7 +561,7 @@ test('a message already seen under the earlier fingerprint formula stays seen af
     name: 'cds', bank, nowMs: NOW, reader: () => [m],
     ask: async req => {
       scanInput = req.input;
-      return { text: JSON.stringify({ id: '1', result: 'skip', reason: '' }), cost: 0 };
+      return { text: JSON.stringify({ id: '1', result: 'skip', reason: '', pages: [], repos: [] }), cost: 0 };
     },
   });
   assert.equal(scanInput, null);
@@ -578,7 +582,7 @@ test('a message already seen under a symlink profile legacy fingerprint stays se
     name: 'cds', bank, nowMs: NOW, reader: () => [m],
     ask: async req => {
       scanInput = req.input;
-      return { text: JSON.stringify({ id: '1', result: 'skip', reason: '' }), cost: 0 };
+      return { text: JSON.stringify({ id: '1', result: 'skip', reason: '', pages: [], repos: [] }), cost: 0 };
     },
   });
   assert.equal(scanInput, null);
@@ -629,7 +633,7 @@ test('a real learn run prunes old unused message copies while keeping copies use
     ],
     ask: async req => {
       if (req.model === scanModel) {
-        return { text: '{"id":"1","result":"keep","reason":"first"}\n{"id":"2","result":"keep","reason":"second"}', cost: 0 };
+        return { text: '{"id":"1","result":"keep","reason":"first","pages":[],"repos":[]}\n{"id":"2","result":"keep","reason":"second","pages":[],"repos":[]}', cost: 0 };
       }
       return {
         text: JSON.stringify({
@@ -683,7 +687,7 @@ test('learnGroup records repeatChecked only for a correction checked against an 
     status: 'accepted',
   }], { bank, now: '2026-12-20T09:00:00.000Z' });
   const askPoint = (point: unknown) => async (req: AskInput) => {
-    if (req.model === scanModel) return { text: JSON.stringify({ id: '1', result: 'keep', reason: 'repeat smoke test' }), cost: 0 };
+    if (req.model === scanModel) return { text: JSON.stringify({ id: '1', result: 'keep', reason: 'repeat smoke test', pages: [], repos: [] }), cost: 0 };
     return {
       text: JSON.stringify({ events: [{ id: '1', pointIds: ['p1'] }], points: [point], requests: [] }),
       cost: 0,
@@ -769,7 +773,7 @@ test('repeat rule ids on me.md keep the file line numbers when me.md starts with
     name: 'cds', bank, nowMs: NOW, sinceMs: Date.parse('2026-12-21T00:00:00.000Z'),
     reader: () => [msg(repo, 'keep it short', { session: 's1', sourceEventId: 'e1', at: '2026-12-21T10:00:00.000Z' })],
     ask: async req => {
-      if (req.model === scanModel) return { text: JSON.stringify({ id: '1', result: 'keep', reason: 'kept repeating short replies' }), cost: 0 };
+      if (req.model === scanModel) return { text: JSON.stringify({ id: '1', result: 'keep', reason: 'kept repeating short replies', pages: [], repos: [] }), cost: 0 };
       sortInput = req.input;
       return {
         text: JSON.stringify({
@@ -810,7 +814,7 @@ test('two correction events linked to one repeat point record one incident per s
     name: 'cds', bank, nowMs: NOW, sinceMs: Date.parse('2026-12-21T00:00:00.000Z'),
     reader: () => msgs,
     ask: async req => {
-      if (req.model === scanModel) return { text: '{"id":"1","result":"keep","reason":"repeat smoke test"}\n{"id":"2","result":"keep","reason":"repeat smoke test"}', cost: 0 };
+      if (req.model === scanModel) return { text: '{"id":"1","result":"keep","reason":"repeat smoke test","pages":[],"repos":[]}\n{"id":"2","result":"keep","reason":"repeat smoke test","pages":[],"repos":[]}', cost: 0 };
       return {
         text: JSON.stringify({
           events: [{ id: '1', pointIds: ['r1'] }, { id: '2', pointIds: ['r1'] }],
@@ -849,13 +853,101 @@ test('mirrored event across two groups sharing a bot is scanned once', async () 
     ask: async req => {
       if (req.model === scanModel) {
         scanCalls++;
-        return { text: JSON.stringify({ id: '1', result: 'keep', reason: 'Shared.' }), cost: 0 };
+        return { text: JSON.stringify({ id: '1', result: 'keep', reason: 'Shared.', pages: [], repos: [] }), cost: 0 };
       }
       return { text: JSON.stringify({ events: [{ id: '1', pointIds: ['p1'] }], points: [mkProposal('p1', 'guide', 'Shared.')], requests: [] }), cost: 0 };
     },
   });
   assert.equal(code, 0);
   assert.equal(scanCalls, 1);
+});
+
+test('two groups sharing a bot offer both topic lists and repos to one scan and each sort reads only its own page', async () => {
+  const base = tmp('learn-shared-pages-');
+  const bank = join(base, 'bank');
+  const bot = join(base, 'bot');
+  const repoAlpha = join(base, 'repo-alpha');
+  const repoBeta = join(base, 'repo-beta');
+  for (const dir of [bot, repoAlpha, repoBeta]) mkdirSync(dir, { recursive: true });
+  for (const [name, repo, page, guideLine, rule] of [
+    ['alpha', repoAlpha, 'alpha.md', '- When running alpha tasks, read `alpha.md`.', 'Alpha page rule ALPHA_PAGE_11.'],
+    ['beta', repoBeta, 'beta.md', '- When running beta tasks, read `beta.md`.', 'Beta page rule BETA_PAGE_12.'],
+  ]) {
+    const dir = join(bank, 'groups', name);
+    mkdirSync(join(dir, 'howto'), { recursive: true });
+    writeFileSync(join(dir, 'group.json'), JSON.stringify({ repos: [repo], bots: [bot] }));
+    writeFileSync(join(dir, 'guide.md'), `# ${name}\n\n${guideLine}\n`);
+    writeFileSync(join(dir, 'howto', page), `# ${name} page\n\n- ${rule}\n`);
+    writeFileSync(join(dir, 'cases.jsonl'), '');
+    writeFileSync(join(dir, 'inbox.jsonl'), '');
+    seedCursor(bank, name, { runs: 1 });
+  }
+  const shared = msg(bot, 'check queue before deploy', { session: 'ss', sourceEventId: 'e5', sourceId: 'claude:ss:e5' });
+  const scanInputs: string[] = [];
+  const sortInputs: Record<string, string> = {};
+  const code = await runLearn(['--now', new Date(NOW).toISOString()], {
+    bank, out: () => {},
+    reader: ({ inGroup }) => (inGroup(bot) ? [shared] : []),
+    ask: async req => {
+      if (req.model === scanModel) {
+        scanInputs.push(req.input);
+        return { text: JSON.stringify({ id: '1', result: 'keep', reason: 'Shared.', pages: ['beta.md'], repos: ['repo-beta'] }), cost: 0 };
+      }
+      sortInputs[req.input.includes('# guide.md\n# alpha') ? 'alpha' : 'beta'] = req.input;
+      return { text: JSON.stringify({ events: [{ id: '1', pointIds: ['p1'] }], points: [mkProposal('p1', 'guide', 'Shared.')], requests: [] }), cost: 0 };
+    },
+  });
+  assert.equal(code, 0);
+  assert.equal(scanInputs.length, 1);
+  assert.ok(scanInputs[0].includes('- When running alpha tasks, read `alpha.md`.'), scanInputs[0]);
+  assert.ok(scanInputs[0].includes('- When running beta tasks, read `beta.md`.'), scanInputs[0]);
+  assert.ok(scanInputs[0].includes('repo-alpha') && scanInputs[0].includes('repo-beta'), scanInputs[0]);
+  assert.equal(sortInputs.alpha.includes('BETA_PAGE_12'), false);
+  assert.equal(sortInputs.beta.includes('BETA_PAGE_12'), true);
+});
+
+test('two groups sharing a bot with different guide lines for the same filename and a fallback bare name offer all entries to scan', async () => {
+  const base = tmp('learn-shared-same-page-');
+  const bank = join(base, 'bank');
+  const bot = join(base, 'bot');
+  const repoAlpha = join(base, 'repo-alpha');
+  const repoBeta = join(base, 'repo-beta');
+  for (const dir of [bot, repoAlpha, repoBeta]) mkdirSync(dir, { recursive: true });
+  for (const [name, repo, guideBody, pages] of [
+    ['alpha', repoAlpha, '# alpha\n\n- Alpha ops work, read `ops.md`.\n', { 'ops.md': '# alpha ops\n\n- ALPHA_OPS_1.\n', 'alpha-only.md': '# alpha only\n\n- ALPHA_ONLY_1.\n' }],
+    ['beta', repoBeta, '# beta\n\n- Beta ops work, read `ops.md`.\n', { 'ops.md': '# beta ops\n\n- BETA_OPS_2.\n' }],
+  ] as const) {
+    const dir = join(bank, 'groups', name);
+    mkdirSync(join(dir, 'howto'), { recursive: true });
+    writeFileSync(join(dir, 'group.json'), JSON.stringify({ repos: [repo], bots: [bot] }));
+    writeFileSync(join(dir, 'guide.md'), guideBody);
+    for (const [file, body] of Object.entries(pages)) writeFileSync(join(dir, 'howto', file), body);
+    writeFileSync(join(dir, 'cases.jsonl'), '');
+    writeFileSync(join(dir, 'inbox.jsonl'), '');
+    seedCursor(bank, name, { runs: 1 });
+  }
+  const shared = msg(bot, 'check ops and alpha only', { session: 'ss', sourceEventId: 'e6', sourceId: 'claude:ss:e6' });
+  const scanInputs: string[] = [];
+  const sortInputs: Record<string, string> = {};
+  const code = await runLearn(['--now', new Date(NOW).toISOString()], {
+    bank, out: () => {},
+    reader: ({ inGroup }) => (inGroup(bot) ? [shared] : []),
+    ask: async req => {
+      if (req.model === scanModel) {
+        scanInputs.push(req.input);
+        return { text: JSON.stringify({ id: '1', result: 'keep', reason: 'Shared.', pages: ['ops.md', 'alpha-only.md'], repos: [] }), cost: 0 };
+      }
+      sortInputs[req.input.includes('# guide.md\n# alpha') ? 'alpha' : 'beta'] = req.input;
+      return { text: JSON.stringify({ events: [{ id: '1', pointIds: ['p1'] }], points: [mkProposal('p1', 'guide', 'Shared.')], requests: [] }), cost: 0 };
+    },
+  });
+  assert.equal(code, 0);
+  assert.equal(scanInputs.length, 1);
+  assert.ok(scanInputs[0].includes('- Alpha ops work, read `ops.md`.'), scanInputs[0]);
+  assert.ok(scanInputs[0].includes('- Beta ops work, read `ops.md`.'), scanInputs[0]);
+  assert.ok(scanInputs[0].includes('- alpha-only.md'), scanInputs[0]);
+  assert.equal(sortInputs.alpha.includes('ALPHA_ONLY_1'), true);
+  assert.equal(sortInputs.beta.includes('ALPHA_ONLY_1'), false);
 });
 
 test('shared-bot message about another group yields no proposal for the wrong group and a global rule yields one me.md proposal', async () => {
@@ -878,7 +970,7 @@ test('shared-bot message about another group yields no proposal for the wrong gr
     out: () => {},
     reader: ({ inGroup }) => (inGroup(bot) ? [shared] : []),
     ask: async req => {
-      if (req.model === scanModel) return { text: JSON.stringify({ id: '1', result: 'keep', reason: 'Shared.' }), cost: 0 };
+      if (req.model === scanModel) return { text: JSON.stringify({ id: '1', result: 'keep', reason: 'Shared.', pages: [], repos: [] }), cost: 0 };
       if (req.input.includes('# guide.md\n# alpha')) {
         return {
           text: JSON.stringify({
@@ -927,7 +1019,7 @@ test('two groups sharing a bot that both propose the same global me.md rule unde
     out: () => {},
     reader: ({ inGroup }) => (inGroup(bot) ? [shared] : []),
     ask: async req => {
-      if (req.model === scanModel) return { text: JSON.stringify({ id: '1', result: 'keep', reason: 'Global.' }), cost: 0 };
+      if (req.model === scanModel) return { text: JSON.stringify({ id: '1', result: 'keep', reason: 'Global.', pages: [], repos: [] }), cost: 0 };
       const isAlpha = req.input.includes('# guide.md\n# alpha');
       const section = isAlpha ? 'Rules' : 'Delivery';
       return {
@@ -966,7 +1058,7 @@ test('rejecting a merged global me.md proposal records a dropped case for each g
   writeFileSync(join(bank, 'me.md'), '# Me\n');
   const shared = msg(bot, 'apply to every repo', { session: 'sg', sourceEventId: 'eg', sourceId: 'claude:sg:eg', ms: NOW - 2000 });
   const askGlobal = async (req: AskInput) => {
-    if (req.model === scanModel) return { text: JSON.stringify({ id: '1', result: 'keep', reason: 'Global.' }), cost: 0 };
+    if (req.model === scanModel) return { text: JSON.stringify({ id: '1', result: 'keep', reason: 'Global.', pages: [], repos: [] }), cost: 0 };
     const isAlpha = req.input.includes('# guide.md\n# alpha');
     const section = isAlpha ? 'Rules' : 'Delivery';
     return {
@@ -1020,7 +1112,7 @@ test('--since later than cursor does not advance lastRunAt; at or before advance
 
   const r1 = await learnGroup({
     name: 'cds', bank, nowMs: NOW, sinceMs: oneDayAgo,
-    ask: async () => ({ text: JSON.stringify({ id: '1', result: 'skip', reason: '' }), cost: 0 }),
+    ask: async () => ({ text: JSON.stringify({ id: '1', result: 'skip', reason: '', pages: [], repos: [] }), cost: 0 }),
     reader: () => [msg(repo, 'recent', { ms: oneDayAgo + 1000 })],
   });
   assert.equal(r1.error, undefined);
@@ -1028,7 +1120,7 @@ test('--since later than cursor does not advance lastRunAt; at or before advance
 
   const r2 = await learnGroup({
     name: 'cds', bank, nowMs: NOW, sinceMs: threeDaysAgo,
-    ask: async () => ({ text: JSON.stringify({ id: '1', result: 'skip', reason: '' }), cost: 0 }),
+    ask: async () => ({ text: JSON.stringify({ id: '1', result: 'skip', reason: '', pages: [], repos: [] }), cost: 0 }),
     reader: () => [msg(repo, 'older', { ms: twoDaysAgo + 1000 })],
   });
   assert.equal(r2.error, undefined);
@@ -1071,7 +1163,7 @@ test('broken transcript over three runs retries via pending[].since without repl
       ask: async req => {
         seenTexts.push(req.input);
         const ids = [...req.input.matchAll(/"id":"(\d+)"/g)].map(m => m[1]);
-        return { text: ids.map(id => JSON.stringify({ id, result: 'skip', reason: '' })).join('\n'), cost: 0 };
+        return { text: ids.map(id => JSON.stringify({ id, result: 'skip', reason: '', pages: [], repos: [] })).join('\n'), cost: 0 };
       },
       reader: opts => readOwnerMessages({ ...opts, ...readerOpts }),
     });
@@ -1108,7 +1200,7 @@ test('guide changed during run aborts without advancing cursor or clearing inbox
       name: 'cds', bank, nowMs: NOW, sinceMs: 0,
       reader: () => [msg(repo, 'run smoke test')],
       ask: async req => {
-        if (req.model === scanModel) return { text: JSON.stringify({ id: '1', result: 'keep', reason: 'rule' }), cost: 0 };
+        if (req.model === scanModel) return { text: scanIds(req.input).map(id => JSON.stringify({ id, result: 'keep', reason: 'rule', pages: [], repos: [] })).join('\n'), cost: 0 };
         dropLesson('cds', 'Run the smoke test before opening a PR.', { bank, now: NOW });
         return { text: JSON.stringify({ events: [{ id: '1', pointIds: ['p1'] }, { id: 'i1', pointIds: ['p2'] }], points: [mkProposal('p1', 'guide', 'New.'), { id: 'p2', kind: 'drop', evidenceIds: [], reason: 'dup' }], requests: [] }), cost: 0 };
       },
@@ -1128,12 +1220,125 @@ test('malformed inbox line stays with warning and does not hold cursor', async (
   const r1 = await learnGroup({
     name: 'cds', bank, nowMs: NOW,
     reader: () => [msg(repo, 'check once', { ms: NOW - 1000 })],
-    ask: async () => ({ text: JSON.stringify({ id: '1', result: 'skip', reason: '' }), cost: 0 }),
+    ask: async () => ({ text: JSON.stringify({ id: '1', result: 'skip', reason: '', pages: [], repos: [] }), cost: 0 }),
   });
   assert.equal(r1.error, undefined);
   assert.equal(readFileSync(join(dir, 'inbox.jsonl'), 'utf8'), '{not json\n');
   assert.match(r1.report, /malformed inbox line kept/);
   assert.equal(JSON.parse(readFileSync(join(bank, '.cache', 'group-learn', 'cds.json'), 'utf8')).lastRunAt, new Date(NOW).toISOString());
+});
+
+test('an unlinked inbox line is scanned and still sent to sort when scan skips it or fails', async () => {
+  const line = (text: string) => JSON.stringify({ at: '2026-12-23T19:00:00.000Z', text }) + '\n';
+  const first = setup();
+  writeFileSync(join(first.dir, 'inbox.jsonl'), line('unlinked inbox note'));
+  let scanInput = '';
+  let sortInput = '';
+  const res = await learnGroup({
+    name: 'cds', bank: first.bank, nowMs: NOW, sinceMs: 0, reader: () => [],
+    ask: async req => {
+      if (req.model === scanModel) {
+        scanInput = req.input;
+        return {
+          text: scanIds(req.input).map(id => JSON.stringify({ id, result: 'skip', reason: '', pages: [], repos: [] })).join('\n'),
+          cost: 0,
+        };
+      }
+      sortInput = req.input;
+      return { text: JSON.stringify({ events: [{ id: 'i1', pointIds: ['p1'] }], points: [mkProposal('p1', 'guide', 'Inbox rule.')], requests: [] }), cost: 0 };
+    },
+  });
+  assert.equal(res.error, undefined);
+  assert.deepEqual(scanIds(scanInput), ['i1']);
+  assert.ok(scanInput.includes('unlinked inbox note'), scanInput);
+  assert.ok(sortInput.includes('unlinked inbox note'), sortInput);
+  assert.equal(sortInput.includes('# topic pages'), false);
+
+  const second = setup();
+  writeFileSync(join(second.dir, 'inbox.jsonl'), line('inbox note on scan failure'));
+  const origErr = console.error;
+  console.error = () => {};
+  let sortAfterFail = '';
+  let resFail;
+  try {
+    resFail = await learnGroup({
+      name: 'cds', bank: second.bank, nowMs: NOW, sinceMs: 0, reader: () => [],
+      ask: async req => {
+        if (req.model === scanModel) return { text: 'not ndjson', cost: 0 };
+        sortAfterFail = req.input;
+        return { text: JSON.stringify({ events: [{ id: 'i1', pointIds: ['p1'] }], points: [mkProposal('p1', 'guide', 'Inbox rule.')], requests: [] }), cost: 0 };
+      },
+    });
+  } finally {
+    console.error = origErr;
+  }
+  assert.equal(resFail.error, undefined);
+  assert.ok(sortAfterFail.includes('inbox note on scan failure'), sortAfterFail);
+  assert.equal(sortAfterFail.includes('# topic pages'), false);
+});
+
+test('a scan model error with an inbox line aborts without committing proposals or clearing the inbox', async () => {
+  const { bank, dir } = setup();
+  const inboxLine = JSON.stringify({ at: '2026-12-23T19:00:00.000Z', text: 'inbox note on scan model error' }) + '\n';
+  writeFileSync(join(dir, 'inbox.jsonl'), inboxLine);
+  let sortCalled = false;
+  const origErr = console.error;
+  console.error = () => {};
+  let res;
+  try {
+    res = await learnGroup({
+      name: 'cds', bank, nowMs: NOW, sinceMs: 0, reader: () => [],
+      ask: async req => {
+        if (req.model === scanModel) throw new Error('scan model crashed');
+        sortCalled = true;
+        return { text: JSON.stringify({ events: [{ id: 'i1', pointIds: ['p1'] }], points: [mkProposal('p1', 'guide', 'Inbox rule.')], requests: [] }), cost: 0 };
+      },
+    });
+  } finally {
+    console.error = origErr;
+  }
+  assert.match(res.error ?? '', /scan model crashed/);
+  assert.equal(sortCalled, false);
+  assert.equal(readFileSync(join(dir, 'inbox.jsonl'), 'utf8'), inboxLine);
+  assert.equal(existsSync(join(bank, 'groups', 'learn', `${today(new Date(NOW))}.jsonl`)), false);
+});
+
+test('a scan model error in a chunk holding a message and an inbox line aborts without clearing the inbox or advancing cursor', async () => {
+  const { bank, dir, repo } = setup();
+  const inboxLine = JSON.stringify({ at: '2026-12-23T19:00:00.000Z', text: 'inbox note beside a message' }) + '\n';
+  writeFileSync(join(dir, 'inbox.jsonl'), inboxLine);
+  seedCursor(bank, 'cds', { lastRunAt: '2026-12-23T00:00:00.000Z', runs: 2 });
+  let scanInput = '';
+  let sortCalled = false;
+  const origErr = console.error;
+  console.error = () => {};
+  let res;
+  try {
+    res = await learnGroup({
+      name: 'cds', bank, nowMs: NOW, sinceMs: 0,
+      reader: () => [msg(repo, 'owner message in the failed chunk', { session: 's1', sourceEventId: 'e-mixed', at: '2026-12-23T10:00:00.000Z' })],
+      ask: async req => {
+        if (req.model === scanModel) {
+          scanInput = req.input;
+          throw new Error('scan model crashed on mixed chunk');
+        }
+        sortCalled = true;
+        return { text: JSON.stringify({ events: [{ id: 'i1', pointIds: ['p1'] }], points: [mkProposal('p1', 'guide', 'Inbox rule.')], requests: [] }), cost: 0 };
+      },
+    });
+  } finally {
+    console.error = origErr;
+  }
+  assert.match(res.error ?? '', /scan model crashed on mixed chunk/);
+  assert.equal(scanIds(scanInput).length, 2);
+  assert.ok(scanInput.includes('owner message in the failed chunk'), scanInput);
+  assert.ok(scanInput.includes('inbox note beside a message'), scanInput);
+  assert.equal(sortCalled, false);
+  assert.equal(readFileSync(join(dir, 'inbox.jsonl'), 'utf8'), inboxLine);
+  assert.equal(existsSync(join(bank, 'groups', 'learn', `${today(new Date(NOW))}.jsonl`)), false);
+  assert.equal(readEventsState(bank).events['claude:s1:e-mixed'].groups.cds.state, 'failed');
+  assert.equal(readEventsState(bank).events['claude:s1:e-mixed'].groups.cds.errorCode, 'run_failed');
+  assert.equal(JSON.parse(readFileSync(join(bank, '.cache', 'group-learn', 'cds.json'), 'utf8')).lastRunAt, '2026-12-23T00:00:00.000Z');
 });
 
 test('report write failure aborts without advancing cursor or clearing inbox', async () => {
@@ -1173,7 +1378,7 @@ test('a fork copy arriving in a later learn run is already seen', async () => {
   const original = msg(repo, 'copy rule words', { ms, session: 'ses-orig', sourceEventId: 'u1', sourceId: 'claude:ses-orig:u1', at: new Date(ms).toISOString() });
   await learnGroup({
     name: 'cds', bank, nowMs: NOW, reader: () => [original],
-    ask: async () => ({ text: JSON.stringify({ id: '1', result: 'skip', reason: '' }), cost: 0 }),
+    ask: async () => ({ text: JSON.stringify({ id: '1', result: 'skip', reason: '', pages: [], repos: [] }), cost: 0 }),
   });
   let scanInput = '';
   const copy = msg(repo, 'copy rule words', { ms, session: 'ses-fork', sourceEventId: 'u9', sourceId: 'claude:ses-fork:u9', at: new Date(ms).toISOString() });
@@ -1194,14 +1399,14 @@ test('messageFingerprint dedups already seen messages across runs', async () => 
   const m2 = msg(repo, 'second rule', { n: 2, ms: NOW - 1000, session: 's1', sourceEventId: 'e2' });
   await learnGroup({
     name: 'cds', bank, nowMs: NOW, reader: () => [m1],
-    ask: async () => ({ text: JSON.stringify({ id: '1', result: 'skip', reason: '' }), cost: 0 }),
+    ask: async () => ({ text: JSON.stringify({ id: '1', result: 'skip', reason: '', pages: [], repos: [] }), cost: 0 }),
   });
   let scanInput = '';
   await learnGroup({
     name: 'cds', bank, nowMs: NOW + 1000, reader: () => [m1, m2],
     ask: async req => {
       scanInput = req.input;
-      return { text: JSON.stringify({ id: '1', result: 'skip', reason: '' }), cost: 0 };
+      return { text: JSON.stringify({ id: '1', result: 'skip', reason: '', pages: [], repos: [] }), cost: 0 };
     },
   });
   assert.equal(scanInput.includes('first rule'), false);
@@ -1302,7 +1507,7 @@ test('learnGroup rejects cross-event evidence binding across retries and scopes 
   ], { bank, now: origAt });
   const priorFile = proposalDayPath('2026-12-20', bank);
   const priorRows = readDayProposals('2026-12-20', { bank });
-  for (const r of priorRows) r.decision = { status: 'accepted', at: origAt };
+  for (const r of priorRows) r.decision = { status: 'rejected', at: origAt };
   writeFileSync(priorFile, priorRows.map(r => JSON.stringify(r)).join('\n') + '\n');
 
   let capturedInput = '';
@@ -1314,6 +1519,10 @@ test('learnGroup rejects cross-event evidence binding across retries and scopes 
     res = await learnGroup({
       name: 'cds', bank, nowMs: NOW, sinceMs: 0, reader: () => [],
       ask: async req => {
+        if (req.model === scanModel) {
+          const ids = [...req.input.matchAll(/^\{"id":"([^"]+)"/gm)].map(m => m[1]);
+          return { text: ids.map(id => JSON.stringify({ id, result: 'skip', reason: '', pages: [], repos: [] })).join('\n'), cost: 0 };
+        }
         sortCalls++;
         capturedInput = req.input;
         const marker = '# events\n';
@@ -1362,7 +1571,7 @@ test('privacy canary stays out of raw day JSONL, cases.jsonl, and receipt while 
     out: s => out.push(s),
     reader: () => [m],
     ask: async req => req.model === scanModel
-      ? { text: JSON.stringify({ id: '1', result: 'keep', reason: 'Private lesson.' }), cost: 0 }
+      ? { text: JSON.stringify({ id: '1', result: 'keep', reason: 'Private lesson.', pages: [], repos: [] }), cost: 0 }
       : { text: JSON.stringify({ events: [{ id: '1', pointIds: ['p1'] }], points: [mkProposal('p1', 'guide', 'Sanitized rule.')], requests: [] }), cost: 0 },
   });
   assert.equal(code, 0);
@@ -1417,7 +1626,7 @@ test('learnGroup succeeds when cases.jsonl contains a legacy active row and leav
   const res = await learnGroup({
     name: 'cds', bank, nowMs: NOW, sinceMs: 0,
     ask: async req => {
-      if (req.model === scanModel) return { text: JSON.stringify({ id: '1', result: 'keep', reason: 'check rule' }), cost: 0 };
+      if (req.model === scanModel) return { text: JSON.stringify({ id: '1', result: 'keep', reason: 'check rule', pages: [], repos: [] }), cost: 0 };
       return {
         text: JSON.stringify({
           events: [{ id: '1', pointIds: ['p1'] }],
@@ -1435,7 +1644,7 @@ test('learnGroup succeeds when cases.jsonl contains a legacy active row and leav
 
 test('learnGroup excludes hand-written, late-accepted, and null repeat rule ids from repeatChecked', async () => {
   const askPoint = (point: unknown) => async (req: AskInput) => {
-    if (req.model === scanModel) return { text: JSON.stringify({ id: '1', result: 'keep', reason: 'correction' }), cost: 0 };
+    if (req.model === scanModel) return { text: JSON.stringify({ id: '1', result: 'keep', reason: 'correction', pages: [], repos: [] }), cost: 0 };
     return {
       text: JSON.stringify({
         events: [{ id: '1', pointIds: ['p1'] }],
@@ -1555,6 +1764,54 @@ test('learnGroup excludes hand-written, late-accepted, and null repeat rule ids 
   }
 });
 
+test('a repeat reported not checked is not counted as a checked correction', async () => {
+  const { bank, repo } = setup();
+  seedCursor(bank, 'cds', { runs: 1 });
+  recordProposalsWithRefs('2026-12-20', [{
+    op: 'add',
+    group: 'cds',
+    target: 'groups/cds/howto/ops.md',
+    before: '',
+    text: '- Check the queue before a deploy.',
+    ownerWords: '',
+    agentReply: '',
+    status: 'accepted',
+  }], { bank, now: '2026-12-20T09:00:00.000Z' });
+  const prevEvMax = process.env.BANK_GROUP_LEARN_EVIDENCE_MAX_BYTES;
+  process.env.BANK_GROUP_LEARN_EVIDENCE_MAX_BYTES = '10';
+  const origErr = console.error;
+  console.error = () => {};
+  let res;
+  try {
+    res = await learnGroup({
+      name: 'cds', bank, nowMs: NOW, sinceMs: 0,
+      reader: () => [msg(repo, 'you checked no queue again', { session: 's1', sourceEventId: 'e-unc', at: '2026-12-23T10:00:00.000Z' })],
+      ask: async req => {
+        if (req.model === scanModel) return { text: JSON.stringify({ id: '1', result: 'keep', reason: 'repeat ops queue rule', pages: [], repos: [] }), cost: 0 };
+        return {
+          text: JSON.stringify({
+            events: [{ id: '1', pointIds: ['r1'] }],
+            points: [{ id: 'r1', kind: 'repeat', signal: 'correction', cause: 'violation', existingRuleId: 'howto:ops.md#L3', evidenceIds: [], reason: 'Check the queue before a deploy.' }],
+            requests: [],
+          }),
+          cost: 0,
+        };
+      },
+    });
+  } finally {
+    console.error = origErr;
+    if (prevEvMax === undefined) delete process.env.BANK_GROUP_LEARN_EVIDENCE_MAX_BYTES;
+    else process.env.BANK_GROUP_LEARN_EVIDENCE_MAX_BYTES = prevEvMax;
+  }
+  assert.equal(res.error, undefined);
+  assert.equal(readEventsState(bank).events['claude:s1:e-unc'].groups.cds.repeatChecked, undefined);
+  const out: string[] = [];
+  assert.equal(runReport(['--group', 'cds', '--now', '2026-12-23T20:00:00.000Z', '--json'], { bank, out: s => out.push(s) }), 0);
+  const report = JSON.parse(out.join('\n'));
+  assert.equal(report.incidents.opportunities, 0);
+  assert.equal(report.incidents.measured, false);
+});
+
 test('learnGroup counts rules accepted strictly before eventAt for repeat violations and non-repeat measured zeros', async () => {
   const { bank, repo } = setup();
   seedCursor(bank, 'cds', { runs: 1 });
@@ -1569,7 +1826,7 @@ test('learnGroup counts rules accepted strictly before eventAt for repeat violat
     status: 'accepted',
   }], { bank, now: '2026-12-20T09:00:00.000Z' });
   const askPoint = (point: unknown) => async (req: AskInput) => {
-    if (req.model === scanModel) return { text: JSON.stringify({ id: '1', result: 'keep', reason: 'correction' }), cost: 0 };
+    if (req.model === scanModel) return { text: JSON.stringify({ id: '1', result: 'keep', reason: 'correction', pages: [], repos: [] }), cost: 0 };
     return {
       text: JSON.stringify({
         events: [{ id: '1', pointIds: ['p1'] }],

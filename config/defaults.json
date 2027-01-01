@@ -103,6 +103,8 @@
     "learn_evidence_max_bytes": { "default": 16000, "env": "BANK_GROUP_LEARN_EVIDENCE_MAX_BYTES" },
     "learn_validation_retries": { "default": 2, "env": "BANK_GROUP_LEARN_VALIDATION_RETRIES" },
     "learn_followup_max_rounds": { "default": 1, "env": "BANK_GROUP_LEARN_FOLLOWUP_MAX_ROUNDS" },
+    "learn_scan_pages_max": { "default": 3, "env": "BANK_GROUP_LEARN_SCAN_PAGES_MAX" },
+    "learn_history_max": { "default": 40, "env": "BANK_GROUP_LEARN_HISTORY_MAX" },
     "report_reply_max_chars": { "default": 600, "env": "BANK_GROUP_REPORT_REPLY_MAX_CHARS" },
     "message_copy_days": { "default": 30, "env": "BANK_GROUP_MESSAGE_COPY_DAYS" },
     "learn_schedule_timezone": { "default": "Europe/Berlin", "env": "BANK_GROUP_LEARN_SCHEDULE_TIMEZONE" },

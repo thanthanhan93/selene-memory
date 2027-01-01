@@ -7,6 +7,8 @@ import { fileURLToPath } from 'node:url';
 const root = fileURLToPath(new URL('../../', import.meta.url));
 const script = join(root, 'bin/bank.ts');
 const configPath = join(root, 'config/defaults.json');
+// Protocol with bin/feature/group/learn-model.ts askAgy: set only in Learning's agy child environment.
+const LEARN_AGY_SIGNAL_ENV = 'SELENE_LEARN_AGY';
 type JsonObject = Record<string, unknown>;
 const isRecord = (v: unknown): v is JsonObject => typeof v === 'object' && v !== null && !Array.isArray(v);
 const asRecord = (v: unknown): JsonObject => (isRecord(v) ? v : {});
@@ -260,6 +262,7 @@ interface HandlerCtx {
 // PreToolUse must print nothing to proceed: probed 2026-11-25 on agy cli-1.5.16, `{}` and `{"decision":""}` both deny the call.
 const HANDLERS: Record<string, (ctx: HandlerCtx) => Promise<unknown>> = {
   async SessionStart({ run, ev, input }) {
+    if (process.env[LEARN_AGY_SIGNAL_ENV] === '1') return null;
     if (await isSubagent(input, run)) {
       const info = readChildSummary(input.conversationId, input);
       ev.hook_event_name = 'SubagentStart';

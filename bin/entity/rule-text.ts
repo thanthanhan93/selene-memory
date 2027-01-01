@@ -10,7 +10,7 @@ const sameLine = (a: unknown, b: unknown) => {
   return x !== '' && x === y;
 };
 
-export const hasLine = (text: string, line: string) => String(text).split('\n').some(l => sameLine(l, line));
+const hasLine = (text: string, line: string) => String(text).split('\n').some(l => sameLine(l, line));
 
 export const appendLine = (text: string, line: string) => {
   const body = String(text).replace(/\n+$/, '');

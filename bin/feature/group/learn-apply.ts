@@ -1,9 +1,9 @@
 // Group learn apply: resolves proposal points against guide and howto files and applies them.
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
-import { guidePath, howtoDir, findDroppedCase, normDroppedLine, mePath, parseCaseRow } from '../../entity/group-memory.ts';
+import { guidePath, howtoDir, normDroppedLine, mePath, parseCaseRow } from '../../entity/group-memory.ts';
 import { INCIDENT_CAUSES, compareEventToRejection } from '../../entity/learn-incidents.ts';
-import { appendLine, findLineIndex, hasLine, normalizeSection, replaceLine, sectionRange, stripDash } from '../../entity/rule-text.ts';
+import { appendLine, findLineIndex, normalizeSection, replaceLine, sectionRange, stripDash } from '../../entity/rule-text.ts';
 import { clipText, stripRuleMarker, type LearnFile, type LearnMessage, type LearnInboxItem, type SortPoint } from './learn-model.ts';
 
 interface TargetInfo { target: string; isNew: boolean; targetPath: string; label: string; before: string }
@@ -129,15 +129,91 @@ function resolveSourcesForPoint(eventIds: unknown, byN: Map<number, LearnMessage
   return sources;
 }
 
-function findExactDroppedCase(cases: Array<Record<string, any>>, line: string) {
+function findMatchingDroppedCases(cases: Array<Record<string, any>>, line: string, { allowSubstring }: { allowSubstring: boolean }) {
   const want = normDroppedLine(line);
-  if (!want) return null;
+  const out: Array<{ rule: string; date: string }> = [];
+  if (!want) return out;
   for (const c of cases || []) {
     const row = parseCaseRow(c);
     if (!row) continue;
-    if (normDroppedLine(row.rule) === want) return row;
+    const have = normDroppedLine(row.rule);
+    if (!have) continue;
+    if (want === have || (allowSubstring && Math.min(want.length, have.length) >= 12 && (want.includes(have) || have.includes(want)))) {
+      out.push(row);
+    }
   }
-  return null;
+  return out;
+}
+
+interface CurrentRuleLine { targetPath: string; line: string; norm: string }
+
+function collectCurrentRules({ name, bank, files }: { name: string; bank: string; files: Map<string, LearnFile> }): CurrentRuleLine[] {
+  const out: CurrentRuleLine[] = [];
+  const add = (targetPath: string, content: string) => {
+    for (const raw of String(content ?? '').split('\n')) {
+      const trimmed = raw.trim();
+      if (!trimmed) continue;
+      const line = stripDash(trimmed);
+      const norm = normDroppedLine(line);
+      if (norm) out.push({ targetPath, line, norm });
+    }
+  };
+  const mp = mePath(bank);
+  add('me.md', existsSync(mp) ? readFileSync(mp, 'utf8') : '');
+  for (const entry of files.values()) add(`groups/${name}/${entry.label}`, entry.before);
+  return out;
+}
+
+function collectRejectionCandidates({ rawText, normText, allowSubstring, priorDecisions, cited, cases }: {
+  rawText: string;
+  normText: string;
+  allowSubstring: boolean;
+  priorDecisions: ApplyPriorDecision[];
+  cited: PriorDecisionInfo | null;
+  cases: Array<Record<string, any>>;
+}): Array<{ at: unknown; decision: PriorDecisionInfo }> {
+  const out: Array<{ at: unknown; decision: PriorDecisionInfo }> = [];
+  if (cited?.status === 'rejected') out.push({ at: cited.at, decision: cited });
+  for (const d of priorDecisions) {
+    if (!d || typeof d !== 'object') continue;
+    if (d.decision?.status !== 'rejected') continue;
+    if (cited && cited.status === 'rejected' && cited.day === d.day && cited.number === d.number) continue;
+    const targets: unknown[] = Array.isArray(d.targets) ? d.targets : [];
+    const hit = targets.some(t => {
+      if (!t || typeof t !== 'object') return false;
+      const text = (t as Record<string, unknown>).text;
+      return typeof text === 'string' && normDroppedLine(text) === normText;
+    });
+    if (!hit) continue;
+    const at = d.decision?.at ?? null;
+    out.push({
+      at,
+      decision: {
+        day: d.day,
+        number: d.number,
+        status: 'rejected',
+        at,
+        ...(typeof d.decision?.reason === 'string' && d.decision.reason ? { reason: d.decision.reason } : {}),
+      },
+    });
+  }
+  if (normText) {
+    for (const row of findMatchingDroppedCases(cases, rawText, { allowSubstring })) {
+      out.push({ at: row.date, decision: { status: 'rejected', at: row.date, source: 'cases.jsonl' } });
+    }
+  }
+  return out;
+}
+
+function pickLatestRejection(candidates: Array<{ at: unknown; decision: PriorDecisionInfo }>): { at: unknown; decision: PriorDecisionInfo } | null {
+  let best: { at: unknown; decision: PriorDecisionInfo } | null = null;
+  let bestMs = -Infinity;
+  for (const c of candidates) {
+    const ms = Date.parse(String(c.at ?? ''));
+    const value = Number.isFinite(ms) ? ms : -Infinity;
+    if (!best || value > bestMs) { best = c; bestMs = value; }
+  }
+  return best;
 }
 
 function findPriorDecision(evidenceIds: unknown, priorDecisionsById: Map<string, ApplyPriorDecision>): PriorDecisionInfo | null {
@@ -229,6 +305,7 @@ export function applyPoints({
 }): ApplyResult {
   const byN = new Map<number, LearnMessage>(messages.map(m => [m.n, m]));
   const byI = new Map<string, LearnInboxItem>(inboxItems.map(it => [it.id, it]));
+  const currentRules = collectCurrentRules({ name, bank, files });
   const priorDecisionsById = new Map<string, ApplyPriorDecision>();
   for (const d of priorDecisions) {
     if (d && typeof d.day === 'string' && typeof d.number === 'number' && Number.isInteger(d.number)) {
@@ -288,6 +365,13 @@ export function applyPoints({
       continue;
     }
     if (p.kind === 'repeat') {
+      const notCheckedNotes = Array.isArray(p.notChecked) ? p.notChecked.filter((x): x is string => typeof x === 'string' && x.trim() !== '') : [];
+      if (notCheckedNotes.length) {
+        const text = `repeat not checked: ${notCheckedNotes.join(', ')}`;
+        unsure.push({ text, words: primarySource.ownerWords, reply: primarySource.agentReply });
+        for (const s of sources) unsureBy.set(s.eventId, text);
+        continue;
+      }
       const ruleId = typeof p.existingRuleId === 'string' ? p.existingRuleId.trim() : '';
       const m = RULE_ID_RE.exec(ruleId);
       if (!m) continue;
@@ -335,24 +419,54 @@ export function applyPoints({
 
       if (p.op === 'add' || p.op === 'edit') {
         const rawText = modelLine(p.text);
-        const droppedCase = p.op === 'add' ? findDroppedCase(cases, rawText) : findExactDroppedCase(cases, rawText);
-        if (priorDecision?.status === 'rejected' || droppedCase) {
-          const rejectionAt = priorDecision?.status === 'rejected'
-            ? priorDecision.at
-            : (droppedCase?.date ?? null);
-          const afterSources = sources.filter(s => compareEventToRejection(s.at, rejectionAt) === 'after');
-          if (afterSources.length === 0) {
-            unsure.push({
-              text: 'skipped dropped line: event time is not after rejection',
-              words: primarySource.ownerWords,
-              reply: primarySource.agentReply,
-            });
+        const normText = normDroppedLine(rawText);
+        if (normText) {
+          const match = currentRules.find(r => r.norm === normText);
+          if (match) {
+            const notCheckedNotes = Array.isArray(p.notChecked) ? p.notChecked.filter((x): x is string => typeof x === 'string' && x.trim() !== '') : [];
+            if (notCheckedNotes.length) {
+              const text = `proposal not checked: ${notCheckedNotes.join(', ')}`;
+              unsure.push({ text, words: primarySource.ownerWords, reply: primarySource.agentReply });
+              for (const s of sources) unsureBy.set(s.eventId, text);
+              continue;
+            }
+            const dupKind = p.signal === 'correction' ? 'correction' : (p.signal === 'reminder' ? 'reminder' : 'ambiguous');
+            for (const s of sources.length ? sources : [EMPTY_SOURCE]) {
+              plannedIncidents.push({
+                lessonKey: `${match.targetPath}\0${match.line.toLowerCase()}`,
+                group: name,
+                target: match.targetPath,
+                text: match.line,
+                sourceId: s.sourceId ?? null,
+                evidenceRef: s.evidenceRef ?? null,
+                eventAt: s.at ?? null,
+                kind: dupKind,
+                cause: 'unknown',
+              });
+            }
             continue;
           }
-          effectiveSources = afterSources;
-          reconsideration = true;
-          if (!effectivePriorDecision) {
-            effectivePriorDecision = { status: 'rejected', at: rejectionAt, source: 'cases.jsonl' };
+          const rejection = pickLatestRejection(collectRejectionCandidates({
+            rawText,
+            normText,
+            allowSubstring: p.op === 'add',
+            priorDecisions,
+            cited: priorDecision,
+            cases,
+          }));
+          if (rejection) {
+            const afterSources = sources.filter(s => compareEventToRejection(s.at, rejection.at) === 'after');
+            if (afterSources.length === 0) {
+              unsure.push({
+                text: 'skipped dropped line: event time is not after rejection',
+                words: primarySource.ownerWords,
+                reply: primarySource.agentReply,
+              });
+              continue;
+            }
+            effectiveSources = afterSources;
+            reconsideration = true;
+            effectivePriorDecision = rejection.decision;
           }
         }
       }
@@ -361,22 +475,6 @@ export function applyPoints({
         const line = modelLine(p.text);
         if (!line) {
           failPoint(p, `empty add proposal for ${p.id}`, sources);
-          continue;
-        }
-        if (!info.isNew && hasLine(info.before, line)) {
-          const cleanLine = stripDash(line);
-          const dupKind = p.signal === 'correction' ? 'correction' : (p.signal === 'reminder' ? 'reminder' : 'ambiguous');
-          plannedIncidents.push({
-            lessonKey: `${info.targetPath}\0${cleanLine.toLowerCase()}`,
-            group: name,
-            target: info.targetPath,
-            text: cleanLine,
-            sourceId: primarySource.sourceId ?? null,
-            evidenceRef: primarySource.evidenceRef ?? null,
-            eventAt: primarySource.at ?? null,
-            kind: dupKind,
-            cause: 'unknown',
-          });
           continue;
         }
         beforeLine = '';
