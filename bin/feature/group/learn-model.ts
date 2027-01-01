@@ -525,7 +525,14 @@ export async function scanMessages({ messages, inboxItems = [], group, topics = 
         lastErrors = ['retry prompt exceeds request byte limit'];
         break;
       }
-      const res = await ask({ cli: scanSpec.cli, model: scanSpec.model, system, input });
+      let res: AskResult | undefined;
+      try {
+        res = await ask({ cli: scanSpec.cli, model: scanSpec.model, system, input });
+      } catch (e) {
+        if (chunk.some(item => !item.inbox)) throw e;
+        lastErrors = [`scan request failed: ${(e as Error).message}`];
+        break;
+      }
       const callCost = Number(res?.cost) || 0;
       cost += callCost;
       if (res?.tokens) tokens = addTokens(tokens, res.tokens);
@@ -817,6 +824,14 @@ function withRuleIds(prefix: string, content: string): string {
     .join('\n');
 }
 
+function evidenceTextWithRuleIds(cat: { id: string; text: string }, files: Map<string, LearnFile>): string {
+  const rulePrefix = cat.id === 'cat:me' || cat.id === 'cat:guide' || cat.id.startsWith('cat:howto:') ? cat.id.slice('cat:'.length) : '';
+  const marked = rulePrefix && (rulePrefix === 'me' || rulePrefix === 'guide' || files.has(rulePrefix))
+    ? withRuleIds(rulePrefix, cat.text)
+    : String(cat.text ?? '');
+  return marked.trim() || '(empty)';
+}
+
 function buildRuleIds(files: Map<string, LearnFile>, meText: string): { ruleIds: Set<string>; rulesList: Array<{ id: string; target: string; text: string }> } {
   const ruleIds = new Set<string>();
   const rulesList: Array<{ id: string; target: string; text: string }> = [];
@@ -876,7 +891,6 @@ const ALLOWED_REPO_DOCS = ['AGENTS.md', 'CLAUDE.md'];
 function readRepoDocFiles(group: GroupConfig): Array<{ repo: string; path: string; file: string; text: string }> {
   const out: Array<{ repo: string; path: string; file: string; text: string }> = [];
   const seenRepos = new Set<string>();
-  const seenHashes = new Set<string>();
   for (const rawRepo of group.repos ?? []) {
     if (typeof rawRepo !== 'string' || !rawRepo.trim()) continue;
     let repoReal;
@@ -900,9 +914,6 @@ function readRepoDocFiles(group: GroupConfig): Array<{ repo: string; path: strin
       }
       const trimmed = text.trim();
       if (!trimmed) continue;
-      const hash = createHash('sha256').update(trimmed).digest('hex');
-      if (seenHashes.has(hash)) continue;
-      seenHashes.add(hash);
       out.push({ repo: basename(repoReal) || 'repo', path: candidate, file, text: trimmed });
     }
   }
@@ -1054,7 +1065,7 @@ function buildHistory({ name, priorDecisions, cases, max }: {
   max: number;
 }): { section: string; decisionIds: Set<string> } {
   const groupPrefix = `groups/${name}/`;
-  const entries: Array<{ ms: number; line: string; decisionId?: string }> = [];
+  const entries: Array<{ ms: number; line: string; decisionId?: string; ruleKey?: string }> = [];
   for (const d of priorDecisions) {
     if (!d || typeof d.day !== 'string' || typeof d.number !== 'number' || !Number.isInteger(d.number)) continue;
     const targets: unknown[] = Array.isArray(d.targets) ? d.targets : [];
@@ -1076,17 +1087,25 @@ function buildHistory({ name, priorDecisions, cases, max }: {
       decisionId: id,
     });
   }
-  const seenRules = new Set<string>();
   for (const c of cases) {
     const row = parseCaseRow(c);
     if (!row) continue;
     const key = row.rule.trim();
-    if (!key || seenRules.has(key)) continue;
-    seenRules.add(key);
-    entries.push({ ms: historyTimeMs(row.date), line: `- ${key} (rejected at ${row.date})` });
+    if (!key) continue;
+    entries.push({ ms: historyTimeMs(row.date), line: `- ${key} (rejected at ${row.date})`, ruleKey: key });
   }
   entries.sort((a, b) => b.ms - a.ms || b.line.localeCompare(a.line));
-  const top = entries.slice(0, Math.max(0, max));
+  const limit = Math.max(0, max);
+  const seenRules = new Set<string>();
+  const top: typeof entries = [];
+  for (const e of entries) {
+    if (top.length >= limit) break;
+    if (e.ruleKey) {
+      if (seenRules.has(e.ruleKey)) continue;
+      seenRules.add(e.ruleKey);
+    }
+    top.push(e);
+  }
   const decisionIds = new Set<string>();
   for (const e of top) if (e.decisionId) decisionIds.add(e.decisionId);
   return { section: `# history\n${top.length ? top.map(e => e.line).join('\n') : '(none)'}`, decisionIds };
@@ -1151,7 +1170,7 @@ export async function sortDirectives({
     baseSections.push(`# bot file ${b.path} (read only)\n${b.text.trim() || '(empty)'}`);
   }
 
-  const chunkSections = (chunk: SortEventInput[]): { sections: string[]; sentPages: Set<string> } => {
+  const chunkSections = (chunk: SortEventInput[]): { sections: string[]; sentPages: Set<string>; sentRepos: Set<string> } => {
     const pages = new Set<string>();
     const repos = new Set<string>();
     for (const ev of chunk) {
@@ -1171,16 +1190,19 @@ export async function sortDirectives({
     }
     const maxEvidenceBytes = cfg('group_memory.learn_evidence_max_bytes');
     let includedRepoBytes = 0;
+    const seenDocHashes = new Set<string>();
     for (const rd of repoDocs) {
       if (!repos.has(rd.repo)) continue;
+      const hash = createHash('sha256').update(rd.text).digest('hex');
+      if (seenDocHashes.has(hash)) continue;
       const section = `# repo doc ${rd.repo}/${rd.file} (read only)\n${rd.text}`;
       const bytes = Buffer.byteLength(section, 'utf8');
-      if (includedRepoBytes + bytes <= maxEvidenceBytes) {
-        sections.push(section);
-        includedRepoBytes += bytes;
-      }
+      if (includedRepoBytes + bytes > maxEvidenceBytes) continue;
+      seenDocHashes.add(hash);
+      sections.push(section);
+      includedRepoBytes += bytes;
     }
-    return { sections, sentPages: pages };
+    return { sections, sentPages: pages, sentRepos: repos };
   };
 
   const unsentPageTarget = (p: SortPoint, sentPages: Set<string>): string => {
@@ -1259,7 +1281,7 @@ export async function sortDirectives({
 
   for (let cIdx = 0; cIdx < chunks.length; cIdx++) {
     const chunk = chunks[cIdx];
-    const { sections, sentPages } = chunkSections(chunk);
+    const { sections, sentPages, sentRepos } = chunkSections(chunk);
     const eventIds = chunk.map(ev => ev.id);
     const inboxEventIds = new Set<string>(chunk.filter(ev => ev.isInbox).map(ev => ev.id));
     const nonEventEvidenceIds = new Set<string>([...catalogIds, ...decisionIds]);
@@ -1329,9 +1351,11 @@ export async function sortDirectives({
         return { ...ev, unresolvedPointIds: onlyUnresolved };
       });
       const followupEventsMeta = makeFollowupEvents();
+      const unresolvedPoints = [...unresolvedPointIds].map(pid => pointsById.get(pid)).filter((pt): pt is SortPoint => Boolean(pt));
       const followupNote = [
         SORT_FOLLOWUP_PROMPT,
         `Unresolved points per event: ${JSON.stringify(followupEventsMeta.map(e => ({ id: e.id, pointIds: e.unresolvedPointIds })))}`,
+        `Unresolved points: ${JSON.stringify(unresolvedPoints)}`,
       ].join('\n');
 
       for (const evId of evidenceIdOrder) {
@@ -1344,7 +1368,12 @@ export async function sortDirectives({
           for (const pid of affected) addNotChecked(pid, `${evId} (not in evidence catalog)`);
           continue;
         }
-        const entryText = cat.text || '(empty)';
+        const repoDocIndex = /^cat:repo:(\d+):/.exec(cat.id);
+        if (repoDocIndex && !sentRepos.has(repoDocs[Number(repoDocIndex[1])]?.repo ?? '')) {
+          for (const pid of affected) addNotChecked(pid, `${evId} (repo not chosen for this batch)`);
+          continue;
+        }
+        const entryText = evidenceTextWithRuleIds(cat, files);
         const entryBytes = Buffer.byteLength(`## ${cat.id} (${cat.label})\n${entryText}`, 'utf8');
         const nextList: EvidenceEntry[] = [...selectedEvidence, { id: cat.id, label: cat.label, text: entryText }];
         const probeInput = buildSortInput({
@@ -1451,6 +1480,7 @@ export async function sortDirectives({
 
   for (const p of allChunkPoints) {
     if (p.kind === 'other_group' || p.signal !== 'correction') continue;
+    if (Array.isArray(p.notChecked) && p.notChecked.length > 0) continue;
     const eids = eventLinksByPoint.get(p.id);
     if (!eids) continue;
     for (const eid of eids) {

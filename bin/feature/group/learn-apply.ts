@@ -129,15 +129,16 @@ function resolveSourcesForPoint(eventIds: unknown, byN: Map<number, LearnMessage
   return sources;
 }
 
-function findExactDroppedCase(cases: Array<Record<string, any>>, line: string) {
+function findExactDroppedCases(cases: Array<Record<string, any>>, line: string) {
   const want = normDroppedLine(line);
-  if (!want) return null;
+  const out: Array<{ rule: string; date: string }> = [];
+  if (!want) return out;
   for (const c of cases || []) {
     const row = parseCaseRow(c);
     if (!row) continue;
-    if (normDroppedLine(row.rule) === want) return row;
+    if (normDroppedLine(row.rule) === want) out.push(row);
   }
-  return null;
+  return out;
 }
 
 interface CurrentRuleLine { targetPath: string; line: string; norm: string }
@@ -192,8 +193,9 @@ function collectRejectionCandidates({ rawText, normText, priorDecisions, cited, 
     });
   }
   if (normText) {
-    const row = findExactDroppedCase(cases, rawText);
-    if (row) out.push({ at: row.date, decision: { status: 'rejected', at: row.date, source: 'cases.jsonl' } });
+    for (const row of findExactDroppedCases(cases, rawText)) {
+      out.push({ at: row.date, decision: { status: 'rejected', at: row.date, source: 'cases.jsonl' } });
+    }
   }
   return out;
 }
@@ -417,17 +419,19 @@ export function applyPoints({
           const match = currentRules.find(r => r.norm === normText);
           if (match) {
             const dupKind = p.signal === 'correction' ? 'correction' : (p.signal === 'reminder' ? 'reminder' : 'ambiguous');
-            plannedIncidents.push({
-              lessonKey: `${match.targetPath}\0${match.line.toLowerCase()}`,
-              group: name,
-              target: match.targetPath,
-              text: match.line,
-              sourceId: primarySource.sourceId ?? null,
-              evidenceRef: primarySource.evidenceRef ?? null,
-              eventAt: primarySource.at ?? null,
-              kind: dupKind,
-              cause: 'unknown',
-            });
+            for (const s of sources.length ? sources : [EMPTY_SOURCE]) {
+              plannedIncidents.push({
+                lessonKey: `${match.targetPath}\0${match.line.toLowerCase()}`,
+                group: name,
+                target: match.targetPath,
+                text: match.line,
+                sourceId: s.sourceId ?? null,
+                evidenceRef: s.evidenceRef ?? null,
+                eventAt: s.at ?? null,
+                kind: dupKind,
+                cause: 'unknown',
+              });
+            }
             continue;
           }
           const rejection = pickLatestRejection(collectRejectionCandidates({

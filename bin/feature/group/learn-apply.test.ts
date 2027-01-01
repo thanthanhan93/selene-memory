@@ -980,6 +980,66 @@ test('applyPoints matches an add or edit proposal against every current rule inc
   assert.equal(editInc.target, 'groups/cds/howto/ops.md');
 });
 
+test('applyPoints records one incident per correction event linked to an exact-match proposal', () => {
+  const { bank, repo } = setup();
+  const files = loadFiles('cds', bank);
+  const messages: LearnMessage[] = [
+    { n: 1, cli: 'claude', cwd: repo, msg: 'dup smoke test one', before: '', sourceId: 'claude:s:1', evidenceRef: 'ev:1', at: '2026-12-23T09:00:00.000Z' },
+    { n: 2, cli: 'claude', cwd: repo, msg: 'dup smoke test two', before: '', sourceId: 'claude:s:2', evidenceRef: 'ev:2', at: '2026-12-23T10:00:00.000Z' },
+  ];
+  const res = applyPoints({
+    points: [prop({ id: 'pDup', eventIds: ['1', '2'], target: 'guide', signal: 'correction', text: 'Run the smoke test before opening a PR.' })],
+    events: [{ id: '1', pointIds: ['pDup'] }, { id: '2', pointIds: ['pDup'] }],
+    messages,
+    inboxItems: [],
+    files,
+    cases: [],
+    name: 'cds',
+    bank,
+  });
+  assert.equal(res.proposalItems.length, 0);
+  assert.deepEqual(res.plannedIncidents.map(i => i.sourceId).sort(), ['claude:s:1', 'claude:s:2']);
+  assert.deepEqual(res.plannedIncidents.map(i => i.eventAt).sort(), ['2026-12-23T09:00:00.000Z', '2026-12-23T10:00:00.000Z']);
+  assert.deepEqual(res.plannedIncidents.map(i => i.kind), ['correction', 'correction']);
+});
+
+test('applyPoints compares every duplicate case row and uses the latest rejection time', () => {
+  const { bank, repo } = setup();
+  const files = loadFiles('cds', bank);
+  const cases = [
+    { rule: '- Skip lint.', date: '2026-12-21T10:00:00.000Z' },
+    { rule: '- Skip lint.', date: '2026-12-24T10:00:00.000Z' },
+  ];
+  const messages: LearnMessage[] = [
+    { n: 1, cli: 'claude', cwd: repo, msg: 'skip lint again', before: '', sourceId: 'claude:s:1', evidenceRef: 'ev:1', at: '2026-12-23T09:00:00.000Z' },
+  ];
+  const res = applyPoints({
+    points: [prop({ id: 'pDropped', eventIds: ['1'], target: 'guide', text: 'Skip lint.' })],
+    events: [{ id: '1', pointIds: ['pDropped'] }],
+    messages,
+    inboxItems: [],
+    files,
+    cases,
+    name: 'cds',
+    bank,
+  });
+  assert.equal(res.proposalItems.length, 0);
+  assert.ok(res.unsure.some(u => u.text === 'skipped dropped line: event time is not after rejection'));
+
+  const newest = applyPoints({
+    points: [prop({ id: 'pDropped', eventIds: ['1'], target: 'guide', text: 'Skip lint.' })],
+    events: [{ id: '1', pointIds: ['pDropped'] }],
+    messages: [{ ...messages[0], at: '2026-12-25T09:00:00.000Z' }],
+    inboxItems: [],
+    files,
+    cases,
+    name: 'cds',
+    bank,
+  });
+  assert.ok(newest.proposalItems[0]?.reconsideration);
+  assert.equal(newest.proposalItems[0].priorDecision?.at, '2026-12-24T10:00:00.000Z');
+});
+
 test('applyPoints gates an add or edit from the whole rejection history and lets a newer owner message reopen it', () => {
   const { bank, repo } = setup();
   const files = loadFiles('cds', bank);

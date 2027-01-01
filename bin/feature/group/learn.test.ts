@@ -1232,6 +1232,31 @@ test('an unlinked inbox line is scanned and still sent to sort when scan skips i
   assert.equal(sortAfterFail.includes('# topic pages'), false);
 });
 
+test('a scan model error still sends an unlinked inbox line to sort with empty pages and repos', async () => {
+  const { bank, dir } = setup();
+  writeFileSync(join(dir, 'inbox.jsonl'), JSON.stringify({ at: '2026-12-23T19:00:00.000Z', text: 'inbox note on scan model error' }) + '\n');
+  let sortInput = '';
+  const origErr = console.error;
+  console.error = () => {};
+  let res;
+  try {
+    res = await learnGroup({
+      name: 'cds', bank, nowMs: NOW, sinceMs: 0, reader: () => [],
+      ask: async req => {
+        if (req.model === scanModel) throw new Error('scan model crashed');
+        sortInput = req.input;
+        return { text: JSON.stringify({ events: [{ id: 'i1', pointIds: ['p1'] }], points: [mkProposal('p1', 'guide', 'Inbox rule.')], requests: [] }), cost: 0 };
+      },
+    });
+  } finally {
+    console.error = origErr;
+  }
+  assert.equal(res.error, undefined);
+  assert.ok(sortInput.includes('inbox note on scan model error'), sortInput);
+  assert.equal(sortInput.includes('# topic pages'), false);
+  assert.equal(sortInput.includes('# repo doc'), false);
+});
+
 test('report write failure aborts without advancing cursor or clearing inbox', async () => {
   const { bank, dir } = setup();
   writeFileSync(join(dir, 'inbox.jsonl'), twoLineInbox());
@@ -1653,6 +1678,54 @@ test('learnGroup excludes hand-written, late-accepted, and null repeat rule ids 
     assert.equal(report.incidents.opportunities, 0);
     assert.equal(report.incidents.measured, false);
   }
+});
+
+test('a repeat reported not checked is not counted as a checked correction', async () => {
+  const { bank, repo } = setup();
+  seedCursor(bank, 'cds', { runs: 1 });
+  recordProposalsWithRefs('2026-12-20', [{
+    op: 'add',
+    group: 'cds',
+    target: 'groups/cds/howto/ops.md',
+    before: '',
+    text: '- Check the queue before a deploy.',
+    ownerWords: '',
+    agentReply: '',
+    status: 'accepted',
+  }], { bank, now: '2026-12-20T09:00:00.000Z' });
+  const prevEvMax = process.env.BANK_GROUP_LEARN_EVIDENCE_MAX_BYTES;
+  process.env.BANK_GROUP_LEARN_EVIDENCE_MAX_BYTES = '10';
+  const origErr = console.error;
+  console.error = () => {};
+  let res;
+  try {
+    res = await learnGroup({
+      name: 'cds', bank, nowMs: NOW, sinceMs: 0,
+      reader: () => [msg(repo, 'you checked no queue again', { session: 's1', sourceEventId: 'e-unc', at: '2026-12-23T10:00:00.000Z' })],
+      ask: async req => {
+        if (req.model === scanModel) return { text: JSON.stringify({ id: '1', result: 'keep', reason: 'repeat ops queue rule', pages: [], repos: [] }), cost: 0 };
+        return {
+          text: JSON.stringify({
+            events: [{ id: '1', pointIds: ['r1'] }],
+            points: [{ id: 'r1', kind: 'repeat', signal: 'correction', cause: 'violation', existingRuleId: 'howto:ops.md#L3', evidenceIds: [], reason: 'Check the queue before a deploy.' }],
+            requests: [],
+          }),
+          cost: 0,
+        };
+      },
+    });
+  } finally {
+    console.error = origErr;
+    if (prevEvMax === undefined) delete process.env.BANK_GROUP_LEARN_EVIDENCE_MAX_BYTES;
+    else process.env.BANK_GROUP_LEARN_EVIDENCE_MAX_BYTES = prevEvMax;
+  }
+  assert.equal(res.error, undefined);
+  assert.equal(readEventsState(bank).events['claude:s1:e-unc'].groups.cds.repeatChecked, undefined);
+  const out: string[] = [];
+  assert.equal(runReport(['--group', 'cds', '--now', '2026-12-23T20:00:00.000Z', '--json'], { bank, out: s => out.push(s) }), 0);
+  const report = JSON.parse(out.join('\n'));
+  assert.equal(report.incidents.opportunities, 0);
+  assert.equal(report.incidents.measured, false);
 });
 
 test('learnGroup counts rules accepted strictly before eventAt for repeat violations and non-repeat measured zeros', async () => {

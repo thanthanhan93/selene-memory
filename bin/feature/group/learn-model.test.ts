@@ -973,6 +973,75 @@ test('sort request carries only chosen topic pages and chosen repo docs; an unre
   assert.deepEqual(added.sort(), ['- cat:howto:extra.md: howto/extra.md', '- howto:extra.md']);
 });
 
+test('identical repo docs in two repos are deduplicated only inside the selected batch', async () => {
+  const { base, bank, repo } = setup();
+  const repo2 = join(base, 'repo2');
+  mkdirSync(repo2, { recursive: true });
+  const canary = 'SHARED_REPO_DOC_CANARY_451';
+  writeFileSync(join(repo, 'AGENTS.md'), `# Agents\n\n${canary}\n`);
+  writeFileSync(join(repo2, 'AGENTS.md'), `# Agents\n\n${canary}\n`);
+  const group: GroupConfig = { name: 'cds', repos: [repo, repo2], bots: [], autoApply: false };
+  const prompts = loadLearnPrompts(DEFAULT_PROMPTS_DIR);
+  const files = loadFiles('cds', bank);
+  const capture = async (repos: string[]) => {
+    let input = '';
+    await sortDirectives({
+      name: 'cds', bank, group, messages: [msg(1, repo2, 'repo two rule')],
+      flags: [{ n: 1, words: 'repo two rule', lesson: 'repo two', pages: [], repos }],
+      inboxItems: [], files, cases: [],
+      sortProse: prompts.sort, sortSpec: { cli: 'claude', model: 'm' },
+      ask: async req => {
+        input = req.input;
+        return { text: JSON.stringify({ events: [{ id: '1', pointIds: ['p1'] }], points: [{ id: 'p1', kind: 'drop', evidenceIds: [], reason: 'no change' }], requests: [] }), cost: 0 };
+      },
+    });
+    return input;
+  };
+  const secondOnly = await capture(['repo2']);
+  assert.ok(secondOnly.includes(canary), secondOnly);
+  assert.equal(secondOnly.includes('# repo doc repo/AGENTS.md'), false);
+  const both = await capture(['repo', 'repo2']);
+  assert.equal((both.match(new RegExp(canary, 'g')) || []).length, 1);
+});
+
+test('a follow-up request for an unchosen repo doc is not fetched and marks the point not checked', async () => {
+  const { base, bank, repo } = setup();
+  const repo2 = join(base, 'repo2');
+  mkdirSync(repo2, { recursive: true });
+  const repoCanary = 'CHOSEN_REPO_DOC_CANARY_733';
+  const repo2Canary = 'UNCHOSEN_REPO_DOC_CANARY_516';
+  writeFileSync(join(repo, 'AGENTS.md'), `# Agents\n\n${repoCanary}\n`);
+  writeFileSync(join(repo2, 'AGENTS.md'), `# Agents\n\n${repo2Canary}\n`);
+  const group: GroupConfig = { name: 'cds', repos: [repo, repo2], bots: [], autoApply: false };
+  const files = loadFiles('cds', bank);
+  const prompts = loadLearnPrompts(DEFAULT_PROMPTS_DIR);
+  const inputs: string[] = [];
+  const res = await sortDirectives({
+    name: 'cds', bank, group, messages: [msg(1, repo, 'chosen repo rule')],
+    flags: [{ n: 1, words: 'chosen repo rule', lesson: 'chosen repo', pages: [], repos: ['repo'] }],
+    inboxItems: [], files, cases: [],
+    sortProse: prompts.sort, sortSpec: { cli: 'claude', model: 'm' },
+    ask: async req => {
+      inputs.push(req.input);
+      if (inputs.length === 1) {
+        return {
+          text: JSON.stringify({
+            events: [{ id: '1', pointIds: ['p1'] }],
+            points: [{ id: 'p1', kind: 'unclear', evidenceIds: [], reason: 'Need the other repo doc.' }],
+            requests: [{ pointId: 'p1', evidenceId: 'cat:repo:1:AGENTS.md', question: 'Does repo2 require this?' }],
+          }),
+          cost: 0,
+        };
+      }
+      return { text: JSON.stringify({ events: [{ id: '1', pointIds: ['p1'] }], points: [], requests: [] }), cost: 0 };
+    },
+  });
+  assert.equal(inputs.length, 1);
+  assert.equal(inputs[0].includes(repo2Canary), false, inputs[0]);
+  assert.equal(inputs[0].includes(repoCanary), true, inputs[0]);
+  assert.ok(res.points[0].notChecked?.some(x => x.includes('cat:repo:1:AGENTS.md')), JSON.stringify(res.points));
+});
+
 test('a proposal or repeat on an unsent existing page fetches that page in follow-up and is not checked without follow-up', async () => {
   const { bank, repo } = setup();
   const group: GroupConfig = { name: 'cds', repos: [repo], bots: [], autoApply: false };
@@ -1057,6 +1126,63 @@ test('a proposal or repeat on an unsent existing page fetches that page in follo
   const stillPoint = resStill.points.find(p => p.id === 'p1');
   assert.ok(stillPoint?.notChecked?.some(x => x.includes('cat:howto:ops.md')));
   assert.equal(stillPoint?.recommendation, 'reject');
+});
+
+test('follow-up supplies the unresolved original points and rule ids on the fetched page', async () => {
+  const { bank, repo } = setup();
+  const group: GroupConfig = { name: 'cds', repos: [repo], bots: [], autoApply: false };
+  const files = loadFiles('cds', bank);
+  const prompts = loadLearnPrompts(DEFAULT_PROMPTS_DIR);
+  const messages = [msg(1, repo, 'you did not check the queue')];
+  const flags = [{ n: 1, words: 'you did not check the queue', lesson: 'repeat ops queue', pages: [], repos: [] }];
+  const response = JSON.stringify({
+    events: [{ id: '1', pointIds: ['r1'] }],
+    points: [{ id: 'r1', kind: 'repeat', signal: 'correction', cause: 'violation', existingRuleId: 'howto:ops.md#L3', evidenceIds: [], reason: 'Check the queue before a deploy.' }],
+    requests: [],
+  });
+  const inputs: string[] = [];
+  await sortDirectives({
+    name: 'cds', bank, group, messages, flags, inboxItems: [], files, cases: [],
+    sortProse: prompts.sort, sortSpec: { cli: 'claude', model: 'm' },
+    ask: async req => {
+      inputs.push(req.input);
+      return { text: response, cost: 0 };
+    },
+  });
+  assert.equal(inputs.length, 2);
+  assert.equal(inputs[0].includes('[howto:ops.md#L3]'), false, inputs[0]);
+  assert.ok(inputs[1].includes('[howto:ops.md#L3] - Check the queue before a deploy.'), inputs[1]);
+  const pointsLine = inputs[1].split('\n').find(l => l.startsWith('Unresolved points: '));
+  assert.ok(pointsLine, inputs[1]);
+  const points = JSON.parse(pointsLine.slice('Unresolved points: '.length));
+  assert.equal(points.length, 1);
+  assert.equal(points[0].id, 'r1');
+  assert.equal(points[0].kind, 'repeat');
+  assert.equal(points[0].existingRuleId, 'howto:ops.md#L3');
+});
+
+test('history keeps the newest copy of a repeated case row in the top entries', async () => {
+  const { bank, repo } = setup();
+  const group: GroupConfig = { name: 'cds', repos: [repo], bots: [], autoApply: false };
+  const files = loadFiles('cds', bank);
+  const prompts = loadLearnPrompts(DEFAULT_PROMPTS_DIR);
+  const cases = [
+    { rule: '- Skip lint.', date: '2026-12-20T10:00:00.000Z' },
+    { rule: '- Skip lint.', date: '2026-12-24T10:00:00.000Z' },
+  ];
+  let input = '';
+  await sortDirectives({
+    name: 'cds', bank, group, messages: [msg(1, repo, 'skip lint again')],
+    flags: [{ n: 1, words: 'skip lint again', lesson: 'dropped rule', pages: [], repos: [] }],
+    inboxItems: [], files, cases,
+    sortProse: prompts.sort, sortSpec: { cli: 'claude', model: 'm' },
+    ask: async req => {
+      input = req.input;
+      return { text: JSON.stringify({ events: [{ id: '1', pointIds: ['p1'] }], points: [{ id: 'p1', kind: 'drop', evidenceIds: [], reason: 'no change' }], requests: [] }), cost: 0 };
+    },
+  });
+  const historyLines = input.split('\n').filter(l => l.includes('(rejected at '));
+  assert.deepEqual(historyLines, ['- Skip lint. (rejected at 2026-12-24T10:00:00.000Z)']);
 });
 
 test('history lists the newest rejected and waiting decisions without accepted ones and keeps only sent decision ids citeable', async () => {
