@@ -45,9 +45,21 @@ function cutLines(text: string, maxChars: number) {
   return { text: out + SUBAGENT_TRUNC, kept: out.length };
 }
 
-function fitClaudeSubagent(blocks: string[], limit: number) {
+function fitClaudeSubagent(blocks: string[], limit: number, meFile: string) {
+  const wrapSize = (text: string) => SUBAGENT_WRAP(text).length;
   const full = blocks.join('\n\n');
-  if (SUBAGENT_WRAP(full).length <= limit) return { text: full, truncated: false, cut: [] };
+  if (wrapSize(full) <= limit) return { text: full, truncated: false, cut: [] };
+  const listIdx = blocks.findIndex(b => b.split('\n')[0] === '# Groups');
+  const others = blocks.filter((_, i) => i !== listIdx);
+  if (listIdx !== -1 && others.length <= 1 && (others.length === 0 || others[0].split('\n')[0] === '# How I work (me.md)')) {
+    const me = others[0] || '';
+    const list = blocks[listIdx];
+    const fit = fitMeWithGroupList(me, list, limit, meFile, wrapSize);
+    const cut: Array<{ block: string; chars: number }> = [];
+    if (fit.meCut > 0) cut.push({ block: me, chars: fit.meCut });
+    if (fit.listCut > 0) cut.push({ block: list, chars: fit.listCut });
+    return { text: fit.text, truncated: true, cut };
+  }
   const minKeep = blocks.map(b => Math.min(b.length, Math.min(b.split('\n')[0].length, 200) + SUBAGENT_TRUNC.length + 1));
   const render = (f: number) => {
     const cuts = blocks.map((b, i) => cutLines(b, Math.min(b.length, Math.max(minKeep[i], Math.floor(b.length * f)))));
@@ -55,11 +67,11 @@ function fitClaudeSubagent(blocks: string[], limit: number) {
   };
   const cutOf = (r: ReturnType<typeof render>) => blocks.map((b, i) => ({ block: b, chars: b.length - r.cuts[i].kept })).filter(c => c.chars > 0);
   let lo = 0, hi = 1, best = render(0);
-  if (SUBAGENT_WRAP(best.text).length > limit) return { text: best.text, truncated: true, cut: cutOf(best) };
+  if (wrapSize(best.text) > limit) return { text: best.text, truncated: true, cut: cutOf(best) };
   for (let i = 0; i < 50; i++) {
     const mid = (lo + hi) / 2;
     const candidate = render(mid);
-    if (SUBAGENT_WRAP(candidate.text).length <= limit) { best = candidate; lo = mid; } else hi = mid;
+    if (wrapSize(candidate.text) <= limit) { best = candidate; lo = mid; } else hi = mid;
   }
   return { text: best.text, truncated: true, cut: cutOf(best) };
 }
@@ -72,15 +84,54 @@ function capGroupHook(text: string, limit: number) {
   return { text: out, cut: Math.max(0, text.length - kept) };
 }
 
-function fitMeWithGroupList(me: string, list: string, limit: number, meFile: string): { text: string; cut: number } {
+const CUT_MARK = '[truncated to output cap]';
+
+function maxKeep(text: string, fits: (keep: number) => boolean) {
+  let lo = 0, hi = text.length, best = 0;
+  while (lo <= hi) {
+    const mid = (lo + hi) >> 1;
+    if (fits(mid)) { best = mid; lo = mid + 1; } else hi = mid - 1;
+  }
+  while (best > 0 && (/[\ud800-\udbff]/.test(text[best - 1]) || !fits(best))) best--;
+  return best;
+}
+
+function cutToFit(text: string, limit: number, size: (text: string) => number) {
+  if (size(text) <= limit) return { text, cut: 0 };
+  const render = (keep: number) => {
+    const head = text.slice(0, keep);
+    return head ? `${head}\n${CUT_MARK}` : CUT_MARK;
+  };
+  if (size(render(0)) <= limit) {
+    const keep = maxKeep(text, k => size(render(k)) <= limit);
+    return { text: render(keep), cut: text.length - keep };
+  }
+  const clipped = maxKeep(CUT_MARK, k => size(CUT_MARK.slice(0, k)) <= limit);
+  return { text: CUT_MARK.slice(0, clipped), cut: text.length };
+}
+
+function fitMeWithGroupList(me: string, list: string, limit: number, meFile: string, size: (text: string) => number = text => text.length + 1) {
   const joined = [me, list].filter(Boolean).join('\n\n');
-  if (joined.length < limit) return { text: joined, cut: 0 };
-  const note = `\n[truncated to output cap; read the rest at ${meFile}]`;
-  let keep = limit - 1 - note.length - 2 - (list ? list.length : 0);
-  if (!me || keep <= 0) return capGroupHook(joined, limit);
-  if (/[\ud800-\udbff]/.test(me[keep - 1])) keep--;
-  const kept = me.slice(0, keep);
-  return { text: [kept + note, list].filter(Boolean).join('\n\n'), cut: me.length - kept.length };
+  if (size(joined) <= limit) return { text: joined, cut: 0, meCut: 0, listCut: 0 };
+  if (me) {
+    const notes = [`\n[truncated to output cap; read the rest at ${meFile}]`, `\n${CUT_MARK}`];
+    for (const note of notes) {
+      const render = (keep: number) => {
+        const head = me.slice(0, keep);
+        return [head ? `${head}${note}` : note.slice(1), list].filter(Boolean).join('\n\n');
+      };
+      if (size(render(0)) > limit) continue;
+      const keep = maxKeep(me, k => size(render(k)) <= limit);
+      return { text: render(keep), cut: me.length - keep, meCut: me.length - keep, listCut: 0 };
+    }
+  }
+  if (list && size(list) <= limit) return { text: list, cut: joined.length - list.length, meCut: me.length, listCut: 0 };
+  if (list) {
+    const r = cutToFit(list, limit, size);
+    return { text: r.text, cut: me.length + r.cut, meCut: me.length, listCut: r.cut };
+  }
+  const r = cutToFit(me, limit, size);
+  return { text: r.text, cut: r.cut, meCut: r.cut, listCut: 0 };
 }
 
 function blockLabel(block: string) {
@@ -103,7 +154,7 @@ function subagentMain(args: string[]) {
     if (!text) return 0;
     if (claude) {
       const limit = Math.min(PROTOCOL_PART_LIMIT, sliceMax);
-      const fitted = fitClaudeSubagent(blocks, limit);
+      const fitted = fitClaudeSubagent(blocks, limit, mePath(bankDir()));
       text = fitted.text;
       if (fitted.truncated) {
         const what = fitted.cut.map(c => `${c.chars} chars from ${blockLabel(c.block)}`).join(', ');

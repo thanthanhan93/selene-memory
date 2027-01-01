@@ -236,7 +236,7 @@ test('a long me.md is cut before the group list and names the me.md path, so a s
 
 test('claude subagent in a multi-group folder keeps the group list whole and names the me.md path when me.md is cut', async () => {
   const { home, bank, repo } = fixture('ctx-sub-list-');
-  put(bank, 'me.md', '## Replies\n' + Array.from({ length: 140 }, (_, i) => `- SUB_ME_${i} ${'x'.repeat(70)}`).join('\n') + '\n');
+  put(bank, 'me.md', '## Before acting\n' + Array.from({ length: 140 }, (_, i) => `- SUB_ME_${i} ${'x'.repeat(70)}`).join('\n') + '\n');
   put(bank, 'groups/ops/group.json', JSON.stringify({ repos: [repo], bots: [] }));
   put(bank, 'groups/ops/guide.md', '## Guide\n- GUIDE_OPS\n');
   const r = spawnBank(['context', 'subagent', '--cli', 'claude'], { env: envOf(home, bank), cwd: repo });
