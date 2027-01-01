@@ -501,6 +501,33 @@ test('reader renders cases.jsonl as lesson cards with status, count, date, lesso
   assert.ok(inboxHtml.includes('raw inbox note'));
 });
 
+test('reader renders canonical cases rows as rule and date without owner quotes', async () => {
+  const docs: Record<string, object> = {
+    'groups/alpha/cases.jsonl': {
+      path: 'groups/alpha/cases.jsonl',
+      kind: 'gfile',
+      group: 'alpha',
+      repo: '',
+      name: 'cases',
+      date: '2026-01-05',
+      format: 'jsonl',
+      body: JSON.stringify({ rule: 'Check setting before asking.', date: '2026-01-06T00:00:00.000Z' }),
+      truncated: false,
+      raw: '',
+      rawTruncated: false,
+    },
+  };
+  const { B, el } = loadReader(docs);
+  await B.ready;
+  await B.openFile('groups/alpha/cases.jsonl');
+  const html = el('#rmain').innerHTML;
+  assert.ok(html.includes('class="case-card"'));
+  assert.ok(html.includes('Check setting before asking.'));
+  assert.equal(html.includes('Đã bỏ'), false);
+  assert.equal(html.includes('Đang dùng'), false);
+  assert.equal(html.includes('case-quote'), false);
+});
+
 test('reader renders TOC in the header for markdown with 3+ H2/H3 in doc mode and hides it otherwise', async () => {
   const docs: Record<string, object> = {
     ...DOCS,

@@ -18,8 +18,8 @@ import {
   mergeSeen, messageFingerprint, legacyMessageFingerprints,
 } from '../../entity/learn-cursor.ts';
 import { readOwnerMessages } from '../../entity/owner-messages.ts';
-import { buildOwnerEvent, evRefFor, storeEvidence, updateEventGroupState } from '../../entity/owner-events.ts';
-import { listAllProposals, recordProposalsWithRefs, orderDayProposals, resolveDecisionHistory } from '../../entity/learn-proposals.ts';
+import { buildOwnerEvent, evRefFor, storeEvidence, updateEventGroupState, pruneUnusedEvidence } from '../../entity/owner-events.ts';
+import { listAllProposals, recordProposalsWithRefs, orderDayProposals, resolveDecisionHistory, referencedEvidenceRefs, withProposalsLock } from '../../entity/learn-proposals.ts';
 import { classifyCorrectionIncident, recordCorrectionIncident } from '../../entity/learn-incidents.ts';
 import { LEARN_RECEIPT_VERSION, writeReceipt } from '../../entity/learn-receipt.ts';
 import {
@@ -227,6 +227,20 @@ function loadGroupInputs({ name, bank, group, reader, resolvedSince, untilMs, pr
   return { snapshotRaw, inboxItems, linkedInboxItems, malformed, files, rawMessages, messages, pendingIssues };
 }
 
+function pruneMessageCopies(bank: string, nowMs: number): void {
+  try {
+    const days = Number(cfg('group_memory.message_copy_days'));
+    if (!Number.isFinite(days) || days < 0) return;
+    withProposalsLock(bank, () => pruneUnusedEvidence(bank, {
+      keepRefs: referencedEvidenceRefs(bank),
+      maxAgeMs: days * 86400000,
+      nowMs,
+    }));
+  } catch (e) {
+    console.error(`bank: group learn: prune message copies: ${(e as Error).message}`);
+  }
+}
+
 function runNoInputOutcome({ name, bank, dry, untilMs, at, advanceLastRunAt, prevCursor, prevRuns, prevSeen, files, malformed, pendingIssues, previouslyCommitted, writeReport }: {
   name: string;
   bank: string;
@@ -254,6 +268,7 @@ function runNoInputOutcome({ name, bank, dry, untilMs, at, advanceLastRunAt, pre
     writeReport?.(result);
     const nextLastRunAt = advanceLastRunAt ? at : new Date(prevCursor ? prevCursor.lastRunAtMs : Date.now()).toISOString();
     writeCursor(name, bank, { lastRunAt: nextLastRunAt, cost: 0, runs: prevRuns, pending: pendingIssues, seen: prevSeen });
+    pruneMessageCopies(bank, untilMs);
   }
   return result;
 }
@@ -313,6 +328,7 @@ async function runModelPasses({ name, bank, group, messages, inboxItems, files, 
   let events: SortEvent[] = [];
   let points: SortPoint[] = [];
   let unprocessedSort: SortUnprocessed[] = [];
+  let checkedCorrectionIds: string[] = [];
   if (flags.length || inboxItems.length) {
     const sorted = await sortDirectives({
       name, bank, group, messages, flags, inboxItems, files, cases, ask,
@@ -324,8 +340,9 @@ async function runModelPasses({ name, bank, group, messages, inboxItems, files, 
     events = sorted.events;
     points = sorted.points;
     unprocessedSort = sorted.unprocessed ?? [];
+    checkedCorrectionIds = sorted.checkedCorrectionIds;
   }
-  return { flags, unprocessedScan, unprocessedSort, cases, events, points, cost, tokens, hasCost };
+  return { flags, unprocessedScan, unprocessedSort, cases, events, points, cost, tokens, hasCost, checkedCorrectionIds };
 }
 
 function summarizeRun({ name, untilMs, dry, proposeOnly, files, messages, flags, unprocessedScan = [], unprocessedSort = [], inboxItems, linkedInboxItems = [], malformed, snapshotRaw, applied, pendingIssues, prevSeen, cost, tokens, hasCost }: {
@@ -572,7 +589,7 @@ function isDecisionRelevantToGroup(p: PriorDecision | null | undefined, name: st
   });
 }
 
-function recordGroupEventStates({ bank, name, at, messages, evidenceRefs, flags, unprocessedScan, unprocessedSort = [], processedIds, linkedInboxItems }: {
+function recordGroupEventStates({ bank, name, at, messages, evidenceRefs, flags, unprocessedScan, unprocessedSort = [], processedIds, linkedInboxItems, checkedCorrectionIds = [] }: {
   bank: string;
   name: string;
   at: string;
@@ -583,10 +600,12 @@ function recordGroupEventStates({ bank, name, at, messages, evidenceRefs, flags,
   unprocessedSort?: SortUnprocessed[];
   processedIds: Set<string>;
   linkedInboxItems: LinkedInboxItem[];
+  checkedCorrectionIds?: string[];
 }): void {
   const flaggedNs = new Set(flags.map(f => f.n));
   const unprocessedScanNs = new Set(unprocessedScan.map(u => u.n));
   const unprocessedSortById = new Map<string, SortUnprocessed>(unprocessedSort.map(u => [String(u.id), u]));
+  const checkedIds = new Set(checkedCorrectionIds);
   for (const m of messages) {
     const sid = eventSourceId(m);
     const evidenceRef = evidenceRefs.get(sid) ?? evRefFor(sid);
@@ -599,7 +618,13 @@ function recordGroupEventStates({ bank, name, at, messages, evidenceRefs, flags,
       else if (flaggedNs.has(m.n) && !processedIds.has(String(m.n))) { state = 'failed'; errorCode = 'flag_unprocessed'; }
       else if (flaggedNs.has(m.n)) { state = 'applied'; }
     }
-    updateEventGroupState(bank, sid, { evidenceRef, group: name, state, at, ...(errorCode ? { errorCode } : {}) });
+    const repeatChecked = checkedIds.has(String(m.n));
+    const eventAt = typeof m.at === 'string' && m.at ? m.at : (typeof m.d === 'string' && m.d ? m.d : undefined);
+    updateEventGroupState(bank, sid, {
+      evidenceRef, group: name, state, at,
+      ...(repeatChecked ? { repeatChecked: true, ...(eventAt ? { eventAt } : {}) } : {}),
+      ...(errorCode ? { errorCode } : {}),
+    });
   }
   const messagesBySourceId = new Map<string, LearnMessage>(messages.map(m => [eventSourceId(m), m]));
   for (const it of linkedInboxItems) {
@@ -731,10 +756,12 @@ export async function learnGroup({ name, bank = bankDir(), dry = false, nowMs = 
       flags: model.flags, unprocessedScan: model.unprocessedScan,
       unprocessedSort: model.unprocessedSort,
       processedIds: applied.processedIds, linkedInboxItems: inputs.linkedInboxItems,
+      checkedCorrectionIds: model.checkedCorrectionIds,
     });
     summary.result.createdRefs = commit.created ?? [];
     summary.result.updatedRefs = commit.updated ?? [];
     if (proposals.length) summary.result.proposalDay = day;
+    pruneMessageCopies(bank, ctx.untilMs);
     return summary.result;
   } catch (e) {
     if (!dry) markGroupEventsFailed(bank, name, ctx.at, loadedMessages, evidenceRefs, 'run_failed');

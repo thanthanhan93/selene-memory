@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import { g, mkrepo, put, snapshotTree, tmp } from '../testkit.ts';
 import {
   appendInbox, readGroups, resolveGroup, readCases, readInbox, snapshotInboxItems, dropLesson, meDroppedSectionsText, findDroppedCase,
+  parseCaseRow, shareCasesFiles, withGroupWriteLock,
 } from './group-memory.ts';
 
 const withHome = (home: string, fn: () => void) => {
@@ -117,12 +118,13 @@ test('dropLesson removes guide and howto lines and records the dropped case', ()
   assert.deepEqual(res, { removed: 2, files: ['guide.md', 'howto/ops.md'] });
   assert.equal(readFileSync(join(dir, 'guide.md'), 'utf8'), '\ufeff# Guide é\n\n- keep lesson\n');
   assert.equal(readFileSync(join(dir, 'howto', 'ops.md'), 'utf8'), '# Ops\n\n- keep howto\n');
+  const date = new Date(1700000000000).toISOString();
   const cases = readCases('cds', bank);
-  const dropped = cases.find(c => c.status === 'dropped');
-  assert.ok(dropped);
-  assert.equal(findDroppedCase(cases, 'old lesson')?.status, 'dropped');
-  assert.equal(dropped.text, 'old lesson');
-  assert.equal(dropped.lesson, 'old lesson');
+  assert.deepEqual(cases, [{ rule: 'old lesson', date }]);
+  assert.deepEqual(findDroppedCase(cases, 'old lesson'), { rule: 'old lesson', date });
+  const rawCases = readFileSync(join(dir, 'cases.jsonl'), 'utf8');
+  assert.deepEqual(JSON.parse(rawCases.trim()), { rule: 'old lesson', date });
+  assert.deepEqual(Object.keys(JSON.parse(rawCases.trim())).sort(), ['date', 'rule']);
   const after = snapshotTree(dir);
   assert.deepEqual(dropLesson('cds', 'Old  Lesson', { bank, now: 1700000001000 }), { removed: 0, files: [] });
   assert.deepEqual(snapshotTree(dir), after);
@@ -134,7 +136,7 @@ test('dropLesson restores already replaced files when a later rename fails', t =
   mkdirSync(join(dir, 'howto'), { recursive: true });
   writeFileSync(join(dir, 'guide.md'), '\ufeff# Guide é\n\n- old lesson\n');
   writeFileSync(join(dir, 'howto', 'ops.md'), '# Ops\n\n- old lesson\n');
-  writeFileSync(join(dir, 'cases.jsonl'), JSON.stringify({ text: 'a', lesson: 'a', status: 'active' }) + '\n');
+  writeFileSync(join(dir, 'cases.jsonl'), JSON.stringify({ rule: 'a', date: '2026-01-01T00:00:00.000Z' }) + '\n');
   const modes = { 'guide.md': 0o600, 'howto/ops.md': 0o440, 'cases.jsonl': 0o640 };
   for (const [rel, mode] of Object.entries(modes)) chmodSync(join(dir, rel), mode);
   const before = snapshotTree(dir);
@@ -155,6 +157,120 @@ test('dropLesson restores already replaced files when a later rename fails', t =
     assert.deepEqual(snapshotTree(dir), before, failing);
     assert.deepEqual(readFileSync(join(dir, 'guide.md')), guideBytes, failing);
     for (const [rel, mode] of Object.entries(modes)) assert.equal(statSync(join(dir, rel)).mode & 0o7777, mode, `${failing}: mode of ${rel}`);
+  }
+});
+
+test('readCases normalizes canonical and legacy dropped rows and rejects rows carrying owner words', () => {
+  const bank = tmp('grp-cases-shape-');
+  const dir = join(bank, 'groups', 'cds');
+  mkdirSync(dir, { recursive: true });
+  const rows = [
+    JSON.stringify({ rule: 'Check setting.', date: '2026-12-20T10:00:00.000Z' }),
+    JSON.stringify({ at: '2026-12-21T10:00:00.000Z', droppedAt: '2026-12-21T10:00:00.000Z', text: '- Skip lint.', lesson: 'Skip lint.', count: 2, status: 'dropped', ownerWords: 'secret words' }),
+  ];
+  writeFileSync(join(dir, 'cases.jsonl'), rows.join('\n') + '\n');
+  const cases = readCases('cds', bank);
+  assert.deepEqual(cases, [
+    { rule: 'Check setting.', date: '2026-12-20T10:00:00.000Z' },
+    { rule: 'Skip lint.', date: '2026-12-21T10:00:00.000Z' },
+  ]);
+  assert.deepEqual(findDroppedCase(cases, 'Skip lint.'), { rule: 'Skip lint.', date: '2026-12-21T10:00:00.000Z' });
+  for (const bad of [
+    JSON.stringify({ rule: 'Check setting.' }),
+    JSON.stringify({ date: '2026-12-20T10:00:00.000Z' }),
+    JSON.stringify({ text: 'no date here' }),
+    JSON.stringify({ at: '2026-12-21T10:00:00.000Z', droppedAt: '2026-12-21T10:00:00.000Z', text: '- SECRET OWNER WORDS', lesson: '', count: 1, status: 'dropped' }),
+  ]) {
+    writeFileSync(join(dir, 'cases.jsonl'), bad + '\n');
+    assert.throws(() => readCases('cds', bank), /malformed line/, bad);
+  }
+});
+
+test('legacy active case rows are never read as rejected rules', () => {
+  const bank = tmp('grp-cases-active-');
+  const dir = join(bank, 'groups', 'cds');
+  mkdirSync(dir, { recursive: true });
+  const active = { at: '2026-12-22T10:00:00.000Z', text: 'Old active rule.', lesson: 'Old active rule.', count: 1, status: 'active' };
+  const activeWithRule = { rule: 'Also active.', date: '2026-12-22T10:00:00.000Z', status: 'active' };
+  assert.equal(parseCaseRow(active), null);
+  assert.equal(parseCaseRow(activeWithRule), null);
+  assert.equal(findDroppedCase([active, activeWithRule], 'Old active rule.'), null);
+  const dropped = { rule: 'Rejected rule.', date: '2026-12-21T10:00:00.000Z' };
+  writeFileSync(join(dir, 'cases.jsonl'), [JSON.stringify(active), JSON.stringify(dropped)].join('\n') + '\n');
+  assert.deepEqual(readCases('cds', bank), [dropped]);
+});
+
+test('dropLesson preserves verbatim legacy active case rows when rewriting cases.jsonl', () => {
+  const bank = tmp('grp-drop-legacy-active-');
+  const dir = join(bank, 'groups', 'cds');
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(join(dir, 'guide.md'), '# Guide\n\n- Target lesson.\n');
+  const legacyLine = JSON.stringify({ at: '2026-12-22T10:00:00.000Z', text: 'Old active.', lesson: 'Old active.', count: 1, status: 'active' });
+  const droppedLine = JSON.stringify({ rule: 'Prior rejected.', date: '2026-12-20T10:00:00.000Z' });
+  writeFileSync(join(dir, 'cases.jsonl'), `${legacyLine}\n${droppedLine}\n`);
+  const res = dropLesson('cds', 'Target lesson.', { bank, now: Date.parse('2026-12-23T12:00:00.000Z') });
+  assert.equal(res.removed, 1);
+  const lines = readFileSync(join(dir, 'cases.jsonl'), 'utf8').trim().split('\n');
+  assert.equal(lines.includes(legacyLine), true);
+  assert.equal(lines.includes(droppedLine), true);
+  assert.equal(lines.some(l => l.includes('"rule":"Target lesson."')), true);
+});
+
+test('shareCasesFiles refuses a group while its group write lock is held', () => {
+  const bank = tmp('grp-cases-share-lock-');
+  const date = '2026-12-21T10:00:00.000Z';
+  const dir = join(bank, 'groups', 'alpha');
+  mkdirSync(dir, { recursive: true });
+  const raw = JSON.stringify({ at: date, droppedAt: date, text: '- Skip lint.', lesson: 'Skip lint.', count: 1, status: 'dropped' }) + '\n';
+  writeFileSync(join(dir, 'cases.jsonl'), raw);
+  const prevWait = process.env.BANK_GROUP_INBOX_LOCK_WAIT_MS;
+  process.env.BANK_GROUP_INBOX_LOCK_WAIT_MS = '100';
+  try {
+    withGroupWriteLock('alpha', bank, () => {
+      const res = shareCasesFiles(bank);
+      assert.deepEqual(res.shared, []);
+      assert.equal(res.refused.length, 1);
+      assert.equal(res.refused[0].path, 'groups/alpha/cases.jsonl');
+      assert.match(res.refused[0].reason, /group write alpha|lock held/i);
+      assert.equal(readFileSync(join(dir, 'cases.jsonl'), 'utf8'), raw);
+    });
+  } finally {
+    if (prevWait === undefined) delete process.env.BANK_GROUP_INBOX_LOCK_WAIT_MS;
+    else process.env.BANK_GROUP_INBOX_LOCK_WAIT_MS = prevWait;
+  }
+});
+
+test('shareCasesFiles rewrites only verifiable rows and refuses files it cannot verify', () => {
+  const bank = tmp('grp-cases-share-');
+  const date = '2026-12-21T10:00:00.000Z';
+  const good = join(bank, 'groups', 'good');
+  mkdirSync(good, { recursive: true });
+  writeFileSync(join(good, 'cases.jsonl'), [
+    JSON.stringify({ at: date, droppedAt: date, text: '- Skip lint.', lesson: 'Skip lint.', count: 1, status: 'dropped', ownerWords: 'SECRET OWNER WORDS' }),
+    JSON.stringify({ rule: 'Check setting.', date }),
+  ].join('\n') + '\n');
+  const refusedRaw: Record<string, string> = {
+    malformed: 'not json\n',
+    undated: JSON.stringify({ rule: 'No date.' }) + '\n',
+    active: JSON.stringify({ at: date, text: 'Active rule.', lesson: 'Active rule.', count: 1, status: 'active' }) + '\n',
+    unverified: JSON.stringify({ at: date, droppedAt: date, text: '- SECRET OWNER WORDS', lesson: '', count: 1, status: 'dropped' }) + '\n',
+  };
+  for (const [name, raw] of Object.entries(refusedRaw)) {
+    mkdirSync(join(bank, 'groups', name), { recursive: true });
+    writeFileSync(join(bank, 'groups', name, 'cases.jsonl'), raw);
+  }
+  const res = shareCasesFiles(bank);
+  assert.deepEqual(res.shared, ['groups/good/cases.jsonl']);
+  const goodRaw = readFileSync(join(good, 'cases.jsonl'), 'utf8');
+  assert.deepEqual(goodRaw.trim().split('\n').map(l => JSON.parse(l)), [
+    { rule: 'Skip lint.', date },
+    { rule: 'Check setting.', date },
+  ]);
+  assert.equal(goodRaw.includes('SECRET OWNER WORDS'), false);
+  for (const [name, raw] of Object.entries(refusedRaw)) {
+    const rel = `groups/${name}/cases.jsonl`;
+    assert.equal(res.refused.some(r => r.path === rel), true, rel);
+    assert.equal(readFileSync(join(bank, 'groups', name, 'cases.jsonl'), 'utf8'), raw, rel);
   }
 });
 

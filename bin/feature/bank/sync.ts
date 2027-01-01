@@ -15,6 +15,7 @@ import { today } from '../../infra/time.ts';
 import { spawnDetached } from '../../infra/detach.ts';
 import { usageError } from '../../infra/help.ts';
 import { isRecord } from '../../infra/util.ts';
+import { shareCasesFiles } from '../../entity/group-memory.ts';
 
 const secretIn = (text: string) => secretHits(text)[0]?.name;
 export const secretOf = (rel: string) => { try { return secretIn(readFileSync(join(bankDir(), rel), 'utf8')); } catch {} };
@@ -102,9 +103,13 @@ export async function snapshotBank(msgFile = '') {
     }
   }
 
-  const held: string[] = [], keepLocal: string[] = [], unstage: string[] = [], scanMessages: Array<{ level: 'warn'; text: string }> = [];
+  const { shared: sharedCases, refused: refusedCases } = shareCasesFiles(bankDir());
+  messages.push(...refusedCases.map(r => ({ level: 'error' as const, text: `bank sync: ${r.path} not shared: ${r.reason}` })));
+  const refusedSet = new Set(refusedCases.map(r => r.path));
+  const held: string[] = [], keepLocal: string[] = refusedCases.map(r => r.path), unstage: string[] = [], scanMessages: Array<{ level: 'warn'; text: string }> = [];
   try {
     for (const { path, staged } of await changedPaths()) {
+      if (staged && refusedSet.has(path)) unstage.push(path);
       const localName = secretOf(path);
       const stagedName = staged ? await stagedSecretOf(path) : undefined;
       const name = localName ?? stagedName;
@@ -112,7 +117,7 @@ export async function snapshotBank(msgFile = '') {
       scanMessages.push({ level: 'warn', text: `bank sync: held back ${path} (possible secret ${name})` });
       held.push(path);
       if (localName) keepLocal.push(path);
-      if (localName && stagedName) unstage.push(path);
+      if (localName && stagedName && !unstage.includes(path)) unstage.push(path);
     }
   } catch (e) {
     const err = (e as Error);
@@ -122,6 +127,10 @@ export async function snapshotBank(msgFile = '') {
   messages.push(...scanMessages);
   let snap = unstage.length ? await runGit(['reset', '-q', '--', ...unstage.map(f => `:(literal)${f}`)]) : { status: 0, stdout: '', stderr: '' };
   if (snap.status === 0) snap = await runGit(['add', '-A', '--', '.', ...keepLocal.map(f => `:(exclude,literal)${f}`)]);
+  if (snap.status === 0) {
+    const addableCases = sharedCases.filter(f => !held.includes(f));
+    if (addableCases.length) snap = await runGit(['add', '-f', '--', ...addableCases.map(f => `:(literal)${f}`)]);
+  }
   let committed = false;
   if (snap.status === 0 && (await runGit(['diff', '--cached', '--quiet'])).status !== 0) {
     const day = today();

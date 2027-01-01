@@ -364,6 +364,66 @@ test('sortDirectives deduplicates identical proposals across chunks and keeps di
   }
 });
 
+test('sortDirectives captures checkedCorrectionIds per chunk before merging proposals with different signals', async () => {
+  const { bank, repo } = setup();
+  const group: GroupConfig = { name: 'cds', repos: [repo], bots: [], autoApply: false };
+  const files = loadFiles('cds', bank);
+  const prompts = loadLearnPrompts(DEFAULT_PROMPTS_DIR);
+  const priorDecisions = [{
+    day: '2026-12-20',
+    number: 1,
+    op: 'add',
+    targets: [{ group: 'cds', target: 'groups/cds/guide.md', before: '', text: '- Run the smoke test before opening a PR.' }],
+    decision: { status: 'accepted', at: '2026-12-20T09:00:00.000Z' },
+  }];
+  const messages = [
+    { ...msg(1, repo, 'check first'), at: '2026-12-23T10:00:00.000Z' },
+    { ...msg(2, repo, 'check first again'), at: '2026-12-23T11:00:00.000Z' },
+  ];
+  const flags = messages.map(m => ({ n: m.n, words: m.msg, lesson: m.msg }));
+  const prevMax = process.env.BANK_GROUP_LEARN_SORT_MAX_ITEMS;
+  process.env.BANK_GROUP_LEARN_SORT_MAX_ITEMS = '1';
+  try {
+    const runCase = async (signals: [string, string]) => {
+      let callNum = 0;
+      return sortDirectives({
+        name: 'cds',
+        bank,
+        group,
+        messages,
+        flags,
+        inboxItems: [],
+        files,
+        cases: [],
+        priorDecisions,
+        sortProse: prompts.sort,
+        sortSpec: { cli: 'claude', model: 'm' },
+        ask: async () => {
+          const idx = callNum++;
+          const evId = String(idx + 1);
+          const evRef = `ev:${evId.padStart(16, '0')}`;
+          return {
+            text: JSON.stringify({
+              events: [{ id: evId, pointIds: ['p1'] }],
+              points: [makeProposal({ id: 'p1', signal: signals[idx], evidenceIds: [evRef], text: 'Check setting first.' })],
+              requests: [],
+            }),
+            cost: 0,
+          };
+        },
+      });
+    };
+
+    const corrFirst = await runCase(['correction', 'reminder']);
+    assert.deepEqual(corrFirst.checkedCorrectionIds, ['1']);
+    const remFirst = await runCase(['reminder', 'correction']);
+    assert.deepEqual(remFirst.checkedCorrectionIds, ['2']);
+  } finally {
+    if (prevMax === undefined) delete process.env.BANK_GROUP_LEARN_SORT_MAX_ITEMS;
+    else process.env.BANK_GROUP_LEARN_SORT_MAX_ITEMS = prevMax;
+  }
+});
+
 test('measureRequestBytes accounts for agy JSON framing and requestByteLimit caps at 191580', () => {
   const prevMax = process.env.BANK_GROUP_LEARN_REQUEST_MAX_BYTES;
   process.env.BANK_GROUP_LEARN_REQUEST_MAX_BYTES = '300000';
@@ -592,6 +652,41 @@ test('repo docs catalog includes deduplicated AGENTS.md/CLAUDE.md and rejects sy
   assert.equal((sortInput.match(new RegExp(agentsCanary, 'g')) || []).length, 1);
   assert.ok(sortInput.includes(claude2Canary));
   assert.equal(sortInput.includes('OUTSIDE_SYMLINK_SECRET'), false);
+});
+
+test('sortDirectives sends each rule id with its target line text so the model can cite existing rules', async () => {
+  const { bank, repo } = setup();
+  const group: GroupConfig = { name: 'cds', repos: [repo], bots: [], autoApply: false };
+  const files = loadFiles('cds', bank);
+  const prompts = loadLearnPrompts(DEFAULT_PROMPTS_DIR);
+  const messages = [msg(1, repo, 'you forgot the smoke test again')];
+  const flags = [{ n: 1, words: 'you forgot the smoke test again', lesson: 'repeat smoke test' }];
+  let sortInput = '';
+  const res = await sortDirectives({
+    name: 'cds', bank, group, messages, flags, inboxItems: [], files,
+    cases: [
+      { rule: 'Skip lint once.', date: '2026-12-20T10:00:00.000Z' },
+      { at: '2026-12-21T10:00:00.000Z', droppedAt: '2026-12-21T10:00:00.000Z', text: '- Legacy skip.', lesson: 'Legacy skip.', count: 1, status: 'dropped' },
+    ],
+    sortProse: prompts.sort, sortSpec: { cli: 'claude', model: 'm' },
+    ask: async req => {
+      sortInput = req.input;
+      return {
+        text: JSON.stringify({
+          events: [{ id: '1', pointIds: ['r1'] }],
+          points: [{ id: 'r1', kind: 'repeat', signal: 'correction', existingRuleId: 'guide#L3', evidenceIds: [], reason: 'Đã có quy tắc.' }],
+          requests: [],
+        }),
+        cost: 0,
+      };
+    },
+  });
+  assert.equal(res.points.length, 1);
+  assert.ok(sortInput.includes('- guide#L3: - Run the smoke test before opening a PR.'), sortInput);
+  assert.ok(sortInput.includes('- me#L3: - Keep replies short.'), sortInput);
+  assert.ok(sortInput.includes('- howto:ops.md#L3: - Check the queue before a deploy.'), sortInput);
+  assert.ok(sortInput.includes('- Skip lint once.'), sortInput);
+  assert.ok(sortInput.includes('- Legacy skip.'), sortInput);
 });
 
 test('parseSortResponse validates optional repeat cause and preserves valid value', () => {

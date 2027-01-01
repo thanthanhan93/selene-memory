@@ -1,6 +1,6 @@
 // Owner events entity: the one owner of owner event records, evidence store and event state.
 import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, readFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, unlinkSync } from 'node:fs';
 import { join } from 'node:path';
 import { writeAtomic } from '../infra/fs.ts';
 import { cacheRoot, initCacheDir } from './cache.ts';
@@ -110,6 +110,27 @@ export function readEvidence(bank: string, evidenceRef: string): Record<string, 
   }
 }
 
+export function pruneUnusedEvidence(bank: string, { keepRefs, maxAgeMs, nowMs = Date.now() }: { keepRefs: Set<string>; maxAgeMs: number; nowMs?: number }): string[] {
+  const dir = evidenceDir(bank);
+  if (!existsSync(dir) || !Number.isFinite(maxAgeMs) || maxAgeMs < 0) return [];
+  const cutoff = nowMs - maxAgeMs;
+  const removed: string[] = [];
+  for (const name of readdirSync(dir)) {
+    const m = /^([0-9a-f]{16})\.json$/.exec(name);
+    if (!m) continue;
+    const ref = `ev:${m[1]}`;
+    if (keepRefs.has(ref)) continue;
+    const file = join(dir, name);
+    let st;
+    try { st = statSync(file); }
+    catch (e) { console.error(`bank: owner evidence: ${ref}: ${(e as Error).message}`); continue; }
+    if (!st.isFile() || st.mtimeMs >= cutoff) continue;
+    try { unlinkSync(file); removed.push(ref); }
+    catch (e) { console.error(`bank: owner evidence: ${ref}: ${(e as Error).message}`); }
+  }
+  return removed;
+}
+
 export function readEventsState(bank: string): { version: number; events: Record<string, any> } {
   const target = eventsStatePath(bank);
   if (!existsSync(target)) return { version: OWNER_EVENT_VERSION, events: {} };
@@ -131,12 +152,14 @@ export function writeEventsState(bank: string, state: { version: number; events:
   writeAtomic(eventsStatePath(bank), JSON.stringify(state, null, 1) + '\n');
 }
 
-export function updateEventGroupState(bank: string, sourceId: string, { evidenceRef, group, state, at, errorCode }: {
+export function updateEventGroupState(bank: string, sourceId: string, { evidenceRef, group, state, at, eventAt, errorCode, repeatChecked }: {
   evidenceRef?: string;
   group: string;
   state: 'pending' | 'scanned' | 'applied' | 'failed' | 'skipped';
   at?: string;
+  eventAt?: string;
   errorCode?: string;
+  repeatChecked?: boolean;
 }) {
   const current = readEventsState(bank);
   const existing = current.events[sourceId];
@@ -149,9 +172,16 @@ export function updateEventGroupState(bank: string, sourceId: string, { evidence
       evidenceRef: evidenceRef ?? evRefFor(sourceId),
       groups: {},
     };
+  const prev = entry.groups[group];
+  const checked = repeatChecked ?? (prev && typeof prev === 'object' && prev.repeatChecked === true);
+  const eventTime = typeof eventAt === 'string' && eventAt
+    ? eventAt
+    : (prev && typeof prev === 'object' && typeof prev.eventAt === 'string' ? prev.eventAt : undefined);
   entry.groups[group] = {
     state,
     at: typeof at === 'string' && at ? at : new Date().toISOString(),
+    ...(checked === true ? { repeatChecked: true } : {}),
+    ...(eventTime ? { eventAt: eventTime } : {}),
     ...(errorCode ? { errorCode: String(errorCode) } : {}),
   };
   current.events[sourceId] = entry;

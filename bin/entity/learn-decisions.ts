@@ -26,7 +26,7 @@ import {
   stagedOnlyContent,
   uncommittedPaths,
 } from './bank-git.ts';
-import { casesPath, readCases, withGroupWriteLock } from './group-memory.ts';
+import { casesPath, formatCasesContent, readCases, readLegacyActiveLines, withGroupWriteLock } from './group-memory.ts';
 import {
   PROPOSAL_STATUSES,
   isMeOnly,
@@ -611,13 +611,10 @@ function writeAndCommitDecision(day: string, proposal: Record<string, any>, bank
   }
 }
 
-function buildCasesContent(cases: Array<Record<string, any>>) {
-  return cases.map(c => JSON.stringify(c) + '\n').join('');
-}
-
 function planCasesWrites(proposal: Record<string, any>, action: 'add' | 'remove', at: string, bank: string) {
   if (proposal.op === 'delete') return [];
-  const casesByGroup = new Map<string, Array<Record<string, any>>>();
+  const casesByGroup = new Map<string, Array<{ rule: string; date: string }>>();
+  const legacyByGroup = new Map<string, string[]>();
   const dirtyGroups = new Set<string>();
 
   for (const entry of proposal.targets ?? []) {
@@ -629,20 +626,15 @@ function planCasesWrites(proposal: Record<string, any>, action: 'add' | 'remove'
     if (!cases) {
       cases = [...readCases(group, bank)];
       casesByGroup.set(group, cases);
+      legacyByGroup.set(group, readLegacyActiveLines(group, bank));
     }
     const text = String(entry.text || entry.before || '').trim();
     const lesson = stripDash(text);
-    const keyText = normText(text);
     const keyLesson = normText(lesson);
-    const matches = (c: Record<string, any>) => Boolean(
-      c && c.status === 'dropped' && (
-        (keyText !== '' && normText(c.text) === keyText) ||
-        (keyLesson !== '' && normText(c.lesson) === keyLesson)
-      )
-    );
+    const matches = (c: { rule: string; date: string }) => Boolean(c && keyLesson !== '' && normText(c.rule) === keyLesson);
     if (action === 'add') {
       if (!cases.some(matches)) {
-        cases.push({ at, text, lesson, count: 1, status: 'dropped', droppedAt: at });
+        cases.push({ rule: lesson, date: at });
         dirtyGroups.add(group);
       }
     } else {
@@ -656,7 +648,7 @@ function planCasesWrites(proposal: Record<string, any>, action: 'add' | 'remove'
 
   return [...dirtyGroups].map(group => ({
     path: casesPath(group, bank),
-    content: buildCasesContent(casesByGroup.get(group) ?? []),
+    content: formatCasesContent(casesByGroup.get(group) ?? [], legacyByGroup.get(group) ?? []),
   }));
 }
 

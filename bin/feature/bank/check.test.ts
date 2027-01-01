@@ -281,12 +281,13 @@ test('check: malformed inbox.jsonl and cases.jsonl lines error; valid files pass
   put(bank, 'groups/g/inbox.jsonl', '{"text":"ok"}\n');
   r = checkRun(bank);
   assert.equal(r.status, 0, r.stdout);
-  put(bank, 'groups/g/cases.jsonl', '{"text":"a"}\nnot json\n');
+  put(bank, 'groups/g/cases.jsonl', '{"text":"a"}\nnot json\n{"rule":"a","date":"2026-01-01T00:00:00.000Z","ownerWords":"secret"}\n');
   r = checkRun(bank);
   assert.equal(r.status, 1);
-  assert.match(r.stdout, /groups\/g\/cases\.jsonl:1: malformed line \(needs string text and lesson\)/);
+  assert.match(r.stdout, /groups\/g\/cases\.jsonl:1: malformed line \(needs string rule and date\)/);
   assert.match(r.stdout, /groups\/g\/cases\.jsonl:2: malformed line \(invalid JSON\)/);
-  put(bank, 'groups/g/cases.jsonl', '{"text":"a","lesson":"b"}\n');
+  assert.match(r.stdout, /groups\/g\/cases\.jsonl:3: malformed line \(needs string rule and date\)/);
+  put(bank, 'groups/g/cases.jsonl', '{"rule":"a","date":"2026-01-01T00:00:00.000Z"}\n');
   r = checkRun(bank);
   assert.equal(r.status, 0, r.stdout);
 });

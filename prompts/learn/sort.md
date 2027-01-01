@@ -46,7 +46,10 @@ Include each input event id once, linked to one or more points. Use unique point
 Every point has id, kind, evidenceIds and a short Vietnamese reason.
 Use supplied supporting evidence and decision ids in evidenceIds, including any prior rejection being reconsidered; use [] if none apply.
 For other_group add group, using the exact listed name.
-For repeat add signal (correction, reminder or unknown) and existingRuleId (supplied rule id or null).
+For repeat add signal (correction, reminder or unknown), existingRuleId (supplied rule id or null) and cause (violation, unknown or not_applicable).
+For non-repeat points (proposal, drop, fact or unclear), add signal as correction when the owner is correcting an agent action that was checked against the supplied rule ids.
+Existing rule ids are supplied in the input; cite an existing rule only by its supplied id.
+For repeat, set cause to violation when the observed action confirms the agent broke the accepted rule, unknown when it is unclear, and not_applicable when it does not apply to the action.
 For proposal add op (add, edit or delete), target, before, text, section, answers, title, situation, rule and recommendation.
 Use a supplied target id (me, guide or howto:<file>.md). For a new topic use howto:<kebab-name>.md and add guidePointer with the line “- When <situation>, read ~/bank/groups/{group}/howto/<file> first.”
 For add, set section to the destination heading shown in the target file, or a short new section name when none fits. For edit and delete, set section to the heading that holds the line.

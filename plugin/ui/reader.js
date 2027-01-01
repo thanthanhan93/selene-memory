@@ -150,9 +150,13 @@
       if (format === 'jsonl') {
         const rows = text.trim().split('\n').filter(Boolean).map(l => JSON.parse(l));
         if (!rows.length) return '<p>Trống.</p>';
-        const isCases = name === 'cases' || rows.some(o => o && (typeof o.lesson === 'string' || typeof o.status === 'string'));
+        const isCases = name === 'cases' || rows.some(o => o && (typeof o.rule === 'string' || typeof o.lesson === 'string' || typeof o.status === 'string'));
         if (isCases) {
           return rows.map(o => {
+            if (o && typeof o.rule === 'string') {
+              const date = `<span class="soft num">${esc(B.dm(String(o.date || '')))}</span>`;
+              return `<article class="case-card"><div class="case-h">${date}</div><div class="case-lesson">${esc(o.rule)}</div></article>`;
+            }
             const st = o.status === 'active'
               ? '<span class="tag ok">Đang dùng</span>'
               : o.status === 'dropped'

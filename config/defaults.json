@@ -104,6 +104,7 @@
     "learn_validation_retries": { "default": 2, "env": "BANK_GROUP_LEARN_VALIDATION_RETRIES" },
     "learn_followup_max_rounds": { "default": 1, "env": "BANK_GROUP_LEARN_FOLLOWUP_MAX_ROUNDS" },
     "report_reply_max_chars": { "default": 600, "env": "BANK_GROUP_REPORT_REPLY_MAX_CHARS" },
+    "message_copy_days": { "default": 30, "env": "BANK_GROUP_MESSAGE_COPY_DAYS" },
     "learn_schedule_timezone": { "default": "Europe/Berlin", "env": "BANK_GROUP_LEARN_SCHEDULE_TIMEZONE" },
     "learn_schedule_model": { "default": "", "env": "BANK_GROUP_LEARN_SCHEDULE_MODEL" },
     "learn_schedule_agent": { "default": "", "env": "BANK_GROUP_LEARN_SCHEDULE_AGENT" },

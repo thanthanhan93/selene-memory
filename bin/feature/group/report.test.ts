@@ -152,6 +152,112 @@ test('runReport reads bank stores, covers sources, and emits no raw owner words 
   assert.match(textOut.join('\n'), /Error status: no_opportunities/);
 });
 
+test('an unclear repeat cause is recorded as unknown and counted apart from confirmed violations', () => {
+  const base = {
+    lessonKey: 'groups/alpha/guide.md\0check setting',
+    group: 'alpha',
+    target: 'groups/alpha/guide.md',
+    sourceId: 'claude:s1:ev1',
+    eventAt: '2026-12-21T09:00:00.000Z',
+    kind: 'correction',
+    history: {
+      ruleRevision: '2026-12-20#1',
+      scope: 'group:alpha',
+      effectiveAt: '2026-12-20T10:00:00.000Z',
+      priorDecision: { status: 'accepted', at: '2026-12-20T10:00:00.000Z' },
+    },
+  };
+  const unclear = classifyCorrectionIncident({ ...base, cause: 'unclear' });
+  assert.equal(unclear.eligible, true);
+  assert.ok(unclear.eligible);
+  assert.equal(unclear.record.cause, 'unknown');
+  assert.equal(unclear.record.violationConfirmed, false);
+  const rUnclear = buildLearnReport({ incidents: [unclear.record], opportunities: 3, nowMs: NOW });
+  assert.equal(rUnclear.incidents.corrections, 1);
+  assert.equal(rUnclear.incidents.unresolvedCauses, 1);
+  assert.equal(rUnclear.incidents.confirmedViolations, 0);
+  assert.equal(rUnclear.errorStatus, 'errors_observed');
+
+  const violation = classifyCorrectionIncident({ ...base, cause: 'violation' });
+  assert.equal(violation.eligible, true);
+  assert.ok(violation.eligible);
+  assert.equal(violation.record.cause, 'violation');
+  assert.equal(violation.record.violationConfirmed, true);
+  const rViolation = buildLearnReport({ incidents: [violation.record], opportunities: 3, nowMs: NOW });
+  assert.equal(rViolation.incidents.corrections, 1);
+  assert.equal(rViolation.incidents.unresolvedCauses, 0);
+  assert.equal(rViolation.incidents.confirmedViolations, 1);
+});
+
+test('runReport counts repeat opportunities from events-state and shows not measured when nothing was checked', () => {
+  const bank = join(tmp('group-report-opps-'), 'bank');
+  mkdirSync(bank, { recursive: true });
+  updateEventGroupState(bank, 'claude:s1:ev1', { group: 'alpha', state: 'applied', at: '2026-12-24T09:00:00.000Z', eventAt: '2026-12-24T09:00:00.000Z', repeatChecked: true });
+  updateEventGroupState(bank, 'opencode:s2:ev2', { group: 'alpha', state: 'applied', at: '2026-12-24T10:00:00.000Z' });
+  updateEventGroupState(bank, 'claude:s3:ev3', { group: 'beta', state: 'applied', at: '2026-12-24T11:00:00.000Z', eventAt: '2026-12-24T11:00:00.000Z', repeatChecked: true });
+
+  const jsonOut: string[] = [];
+  assert.equal(runReport(['--group', 'alpha', '--now', '2026-12-25T12:00:00.000Z', '--json'], { bank, out: s => jsonOut.push(s) }), 0);
+  const parsed = JSON.parse(jsonOut.join('\n'));
+  assert.equal(parsed.incidents.opportunities, 1);
+  assert.equal(parsed.incidents.measured, true);
+  assert.equal(parsed.errorStatus, 'no_observed_errors');
+
+  const measuredText: string[] = [];
+  assert.equal(runReport(['--group', 'alpha', '--now', '2026-12-25T12:00:00.000Z'], { bank, out: s => measuredText.push(s) }), 0);
+  assert.equal(measuredText.join('\n').includes('not measured'), false);
+
+  const windowed: string[] = [];
+  assert.equal(runReport(['--group', 'alpha', '--since', '2026-12-25T00:00:00.000Z', '--now', '2026-12-25T12:00:00.000Z', '--json'], { bank, out: s => windowed.push(s) }), 0);
+  const outOfWindow = JSON.parse(windowed.join('\n'));
+  assert.equal(outOfWindow.incidents.opportunities, 0);
+  assert.equal(outOfWindow.incidents.measured, false);
+  assert.equal(outOfWindow.errorStatus, 'no_opportunities');
+
+  const unmeasuredText: string[] = [];
+  assert.equal(runReport(['--group', 'alpha', '--since', '2026-12-25T00:00:00.000Z', '--now', '2026-12-25T12:00:00.000Z'], { bank, out: s => unmeasuredText.push(s) }), 0);
+  assert.match(unmeasuredText.join('\n'), /not measured/);
+  assert.equal(unmeasuredText.join('\n').includes('corrections=0'), false);
+});
+
+test('runReport text output keeps existing incident counts visible when opportunities is 0', () => {
+  const bank = join(tmp('group-report-unmeasured-incidents-'), 'bank');
+  mkdirSync(bank, { recursive: true });
+  recordCorrectionIncident(bank, {
+    incidentKey: 'inc-1',
+    lessonKey: 'k1',
+    group: 'alpha',
+    target: 'groups/alpha/guide.md',
+    sourceId: 'claude:s1:ev1',
+    eventAt: '2026-12-24T09:00:00.000Z',
+    kind: 'correction',
+    cause: 'unknown',
+    eligible: true,
+    recordedAt: '2026-12-24T10:00:00.000Z',
+  });
+  const textOut: string[] = [];
+  assert.equal(runReport(['--group', 'alpha', '--now', '2026-12-25T12:00:00.000Z'], { bank, out: s => textOut.push(s) }), 0);
+  const text = textOut.join('\n');
+  assert.match(text, /corrections=1/);
+  assert.match(text, /unresolvedCauses=1/);
+  assert.match(text, /not measured/);
+});
+
+test('runReport windows repeat opportunities by event time, not processing time', () => {
+  const bank = join(tmp('group-report-opps-time-'), 'bank');
+  mkdirSync(bank, { recursive: true });
+  updateEventGroupState(bank, 'claude:s1:ev1', { group: 'alpha', state: 'applied', at: '2026-12-20T09:00:00.000Z', eventAt: '2026-12-25T09:00:00.000Z', repeatChecked: true });
+  updateEventGroupState(bank, 'claude:s2:ev2', { group: 'alpha', state: 'applied', at: '2026-12-26T09:00:00.000Z', eventAt: '2026-12-24T09:00:00.000Z', repeatChecked: true });
+
+  const windowed: string[] = [];
+  assert.equal(runReport(['--group', 'alpha', '--since', '2026-12-25T00:00:00.000Z', '--now', '2026-12-25T12:00:00.000Z', '--json'], { bank, out: s => windowed.push(s) }), 0);
+  assert.equal(JSON.parse(windowed.join('\n')).incidents.opportunities, 1);
+
+  const all: string[] = [];
+  assert.equal(runReport(['--group', 'alpha', '--now', '2026-12-25T12:00:00.000Z', '--json'], { bank, out: s => all.push(s) }), 0);
+  assert.equal(JSON.parse(all.join('\n')).incidents.opportunities, 2);
+});
+
 test('buildLearnReport does not mix confirmedViolations with corrections, filters global sourceCoverage, and separates created/decided windows', () => {
   const sinceMs = Date.parse('2026-12-23T00:00:00.000Z');
   const proposals = [

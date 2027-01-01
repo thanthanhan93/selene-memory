@@ -8,7 +8,9 @@ import { ROOT } from '../../infra/roots.ts';
 import { cfg } from '../../infra/config.ts';
 import { realOrSelf, underDir } from '../../infra/fs.ts';
 import { repoRoot } from '../../infra/git.ts';
-import { existingPath, mePath, type GroupConfig } from '../../entity/group-memory.ts';
+import { existingPath, mePath, parseCaseRow, type GroupConfig } from '../../entity/group-memory.ts';
+import { classifyCorrectionIncident } from '../../entity/learn-incidents.ts';
+import { resolveDecisionHistory } from '../../entity/learn-proposals.ts';
 import { normalizeSection } from '../../entity/rule-text.ts';
 
 export const DEFAULT_PROMPTS_DIR = join(ROOT, 'prompts', 'learn');
@@ -131,6 +133,7 @@ export interface SortResult {
   cost: number;
   tokens: Tokens | null;
   hasCost: boolean;
+  checkedCorrectionIds: string[];
 }
 export interface PriorDecision {
   day?: unknown;
@@ -631,11 +634,16 @@ export function parseSortResponse(text: unknown, ctx: SortCtx): SortParseResult 
       if (p.existingRuleId !== null && (typeof p.existingRuleId !== 'string' || !ctx.ruleIds.has(p.existingRuleId))) {
         errors.push(`point ${p.id}: repeat existingRuleId must be a supplied rule id or null`);
       }
-    } else if (p.kind === 'proposal') {
-      validateProposalPoint(p as SortPoint, { targetIds: ctx.targetIds, group: ctx.group, errors });
-      if (typeof p.section === 'string') {
-        const section = normalizeSection(p.section);
-        if (section) p.section = section;
+    } else {
+      if (p.signal !== undefined && p.signal !== null && (typeof p.signal !== 'string' || !REPEAT_SIGNALS.has(p.signal))) {
+        errors.push(`point ${p.id}: signal must be correction|reminder|unknown`);
+      }
+      if (p.kind === 'proposal') {
+        validateProposalPoint(p as SortPoint, { targetIds: ctx.targetIds, group: ctx.group, errors });
+        if (typeof p.section === 'string') {
+          const section = normalizeSection(p.section);
+          if (section) p.section = section;
+        }
       }
     }
     pointsById.set(p.id, p as SortPoint);
@@ -1007,14 +1015,15 @@ export async function sortDirectives({
   const byN = new Map<number, LearnMessage>(messages.map(m => [m.n, m]));
   const repoLabel = makeRepoLabel(group);
   const mp = mePath(bank);
-  const meText = existsSync(mp) ? readFileSync(mp, 'utf8').trim() : '';
+  const meRaw = existsSync(mp) ? readFileSync(mp, 'utf8') : '';
+  const meText = meRaw.trim();
   const botFiles = readBotFiles(group);
   const repoDocs = readRepoDocFiles(group);
   const frameworkFiles = readFrameworkFiles();
   const catalog = buildEvidenceCatalog({ meText, files, botFiles, repoDocs, frameworkFiles });
   const catalogEntries = [...catalog.values()].map(({ id, label }) => ({ id, label }));
   const catalogIds = new Set(catalog.keys());
-  const { ruleIds } = buildRuleIds(files, meText);
+  const { ruleIds, rulesList } = buildRuleIds(files, meRaw);
   const targetIds = new Set(['me', ...files.keys()]);
 
   const groupPrefix = `groups/${name}/`;
@@ -1039,14 +1048,12 @@ export async function sortDirectives({
   const droppedLines: string[] = [];
   const droppedSeen = new Set<string>();
   for (const c of cases) {
-    if (!c || c.status !== 'dropped') continue;
-    for (const field of [c.lesson, c.text]) {
-      if (typeof field !== 'string' || !field.trim()) continue;
-      const key = field.trim();
-      if (droppedSeen.has(key)) continue;
-      droppedSeen.add(key);
-      droppedLines.push(key);
-    }
+    const row = parseCaseRow(c);
+    if (!row) continue;
+    const key = row.rule.trim();
+    if (!key || droppedSeen.has(key)) continue;
+    droppedSeen.add(key);
+    droppedLines.push(key);
   }
 
   const fixedSections: string[] = [
@@ -1055,6 +1062,7 @@ export async function sortDirectives({
   ];
   const howtoBlocks = [...files.values()].filter(e => e.target !== 'guide').map(e => `# ${e.label}\n${e.text.trim() || '(empty)'}`);
   if (howtoBlocks.length) fixedSections.push(`# howto files\n${howtoBlocks.join('\n\n')}`);
+  fixedSections.push(`# rule ids\n${rulesList.length ? rulesList.map(r => `- ${r.id}: ${r.text}`).join('\n') : '(none)'}`);
   fixedSections.push(`# dropped lines\n${droppedLines.length ? droppedLines.map(l => `- ${l}`).join('\n') : '(none)'}`);
   if (decisionLines.length) fixedSections.push(`# prior decisions\n${decisionLines.join('\n')}`);
   for (const b of botFiles) {
@@ -1090,6 +1098,7 @@ export async function sortDirectives({
   const allChunkEvents: SortEvent[] = [];
   const allChunkPoints: SortPoint[] = [];
   const eventLinksByPoint = new Map<string, Set<string>>();
+  const checkedCorrectionIds = new Set<string>();
 
   const recordUsage = (res: AskResult) => {
     const callCost = Number(res?.cost) || 0;
@@ -1276,6 +1285,51 @@ export async function sortDirectives({
     }
   }
 
+  const eventById = new Map<string, SortEventInput>(allEvents.map(ev => [ev.id, ev]));
+  const ruleById = new Map(rulesList.map(r => [r.id, r]));
+  const isRuleAcceptedBefore = (rule: { id: string; target: string; text: string }, eventAt: string, sourceId: string): boolean => {
+    const entry = rule.target === 'me' ? undefined : files.get(rule.target);
+    const targetPath = rule.target === 'me' ? 'me.md' : (entry ? `groups/${name}/${entry.label}` : '');
+    if (!targetPath) return false;
+    const history = resolveDecisionHistory(priorDecisions as Array<Record<string, any>>, { target: targetPath, text: rule.text, incidentAt: eventAt });
+    return classifyCorrectionIncident({
+      lessonKey: `${targetPath}\0${rule.text.toLowerCase()}`,
+      group: name,
+      target: targetPath,
+      sourceId,
+      eventAt,
+      kind: 'correction',
+      history,
+    }).eligible;
+  };
+  const anyAcceptedByTime = new Map<string, boolean>();
+  const hasAcceptedRuleBefore = (eventAt: string, sourceId: string): boolean => {
+    const cached = anyAcceptedByTime.get(eventAt);
+    if (cached !== undefined) return cached;
+    const ok = rulesList.some(r => isRuleAcceptedBefore(r, eventAt, sourceId));
+    anyAcceptedByTime.set(eventAt, ok);
+    return ok;
+  };
+
+  for (const p of allChunkPoints) {
+    if (p.kind === 'other_group' || p.signal !== 'correction') continue;
+    const eids = eventLinksByPoint.get(p.id);
+    if (!eids) continue;
+    for (const eid of eids) {
+      const ev = eventById.get(eid);
+      if (!ev?.at) continue;
+      const sourceId = ev.sourceId || eid;
+      if (p.kind === 'repeat') {
+        const ruleId = typeof p.existingRuleId === 'string' ? p.existingRuleId.trim() : '';
+        const rule = ruleById.get(ruleId);
+        if (!rule || !isRuleAcceptedBefore(rule, ev.at, sourceId)) continue;
+      } else if (!hasAcceptedRuleBefore(ev.at, sourceId)) {
+        continue;
+      }
+      checkedCorrectionIds.add(eid);
+    }
+  }
+
   const mergedPoints = mergeProposalPointsAcrossChunks(allChunkPoints, eventLinksByPoint);
-  return { events: allChunkEvents, points: mergedPoints, unprocessed, cost, tokens, hasCost };
+  return { events: allChunkEvents, points: mergedPoints, unprocessed, cost, tokens, hasCost, checkedCorrectionIds: [...checkedCorrectionIds] };
 }

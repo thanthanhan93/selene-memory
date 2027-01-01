@@ -136,9 +136,10 @@ test('accept and reject are idempotent', () => {
   applyDecision(DAY, { numbers: [2], status: 'rejected', at: AT }, { bank });
   applyDecision(DAY, { numbers: [2], status: 'rejected', at: AT }, { bank });
   const cases = readCases('alpha', bank);
-  assert.equal(cases.length, 1);
-  assert.equal(cases[0].status, 'dropped');
-  assert.equal(cases[0].text, '- Skip this.');
+  assert.deepEqual(cases, [{ rule: 'Skip this.', date: AT }]);
+  const rawCases = readFileSync(join(bank, 'groups', 'alpha', 'cases.jsonl'), 'utf8');
+  assert.deepEqual(JSON.parse(rawCases.trim()), { rule: 'Skip this.', date: AT });
+  assert.deepEqual(Object.keys(JSON.parse(rawCases.trim())).sort(), ['date', 'rule']);
 });
 
 test('reject writes dropped case and waiting reverts rejected case', () => {
@@ -149,7 +150,7 @@ test('reject writes dropped case and waiting reverts rejected case', () => {
 
   applyDecision(DAY, { numbers: [1], status: 'rejected', reason: 'not needed', at: AT }, { bank });
   assert.equal(readCases('alpha', bank).length, 1);
-  assert.equal(readCases('alpha', bank)[0].lesson, 'Use short sentences.');
+  assert.equal(readCases('alpha', bank)[0].rule, 'Use short sentences.');
 
   applyDecision(DAY, { numbers: [1], status: 'waiting', at: AT }, { bank });
   assert.equal(readCases('alpha', bank).length, 0);
@@ -585,7 +586,7 @@ test('accepted<->rejected transitions undo prior side effects and onlyIfWaiting 
   applyDecision(DAY, { numbers: [1], status: 'rejected', at: AT }, { bank });
   assert.equal(readFileSync(guide, 'utf8'), '# Alpha\n');
   assert.equal(readCases('alpha', bank).length, 1);
-  assert.equal(readCases('alpha', bank)[0].status, 'dropped');
+  assert.equal(readCases('alpha', bank)[0].rule, 'Rule toggle.');
 
   applyDecision(DAY, { numbers: [1], status: 'accepted', at: AT }, { bank });
   assert.equal(readFileSync(guide, 'utf8'), '# Alpha\n- Rule toggle.\n');
@@ -1854,4 +1855,20 @@ test('taking back a new howto file deletes it and does not delete a pre-existing
   applyDecision(DAY, { numbers: [2], status: 'waiting', at: AT }, { bank });
   assert.equal(existsSync(existingHowto), true);
   assert.equal(readFileSync(existingHowto, 'utf8'), '');
+});
+
+test('rejecting a proposal preserves verbatim legacy active case rows in cases.jsonl', () => {
+  const { bank } = makeBank('learn-decisions-legacy-active-');
+  const casesFile = join(bank, 'groups', 'alpha', 'cases.jsonl');
+  const legacyLine = JSON.stringify({ at: '2026-12-20T00:00:00.000Z', text: 'Keep local.', lesson: 'Keep local.', count: 1, status: 'active' });
+  writeFileSync(casesFile, `${legacyLine}\n`);
+  recordProposalsWithRefs(DAY, [
+    { group: 'alpha', op: 'add', target: 'groups/alpha/guide.md', before: '', text: '- New rejected rule.' },
+  ], { bank, now: AT });
+
+  applyDecision(DAY, { numbers: [1], status: 'rejected', at: AT }, { bank });
+  const lines = readFileSync(casesFile, 'utf8').trim().split('\n');
+  assert.equal(lines.includes(legacyLine), true);
+  assert.equal(lines.some(l => l.includes('"rule":"New rejected rule."')), true);
+  assert.deepEqual(readCases('alpha', bank), [{ rule: 'New rejected rule.', date: AT }]);
 });
