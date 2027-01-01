@@ -42,6 +42,7 @@ export interface LearnMessage {
   before?: string;
   msg: string;
   sid?: string;
+  legacySids?: string[];
   sourceId?: string;
   sourceEventId?: string;
   session?: string | null;
