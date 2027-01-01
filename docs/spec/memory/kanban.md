@@ -114,9 +114,10 @@ These hold in every situation on one machine.
 
 ### A ticket closes only when its work is finished
 
+Memory checks tickets when a session starts in the project or when someone requests a ticket sync.
+
 | When | Then |
 | --- | --- |
-| A session starts in a project, or someone asks for it | Ticket sync checks that project's tickets. |
 | Its pull request merged into the default branch after the claim, with no other pull request into the default branch open for the same branch, no open Todo and no open child | The next ticket sync closes it and records the merge once. |
 | The pull request merged, but a Todo is open | It stays open and shows the merged pull request and the number of open Todo lines. Once they are done, the next ticket sync closes it. |
 | The pull request merged, but a child ticket is open | It stays open, and ticket sync names the open children. |

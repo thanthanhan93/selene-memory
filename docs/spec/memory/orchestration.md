@@ -4,8 +4,9 @@
 
 Orchestration takes a ticket the owner has approved to a result the owner can accept, without losing track of who is responsible.
 
-This page covers who does what, and what happens when work finishes, stops or changes hands.
-[Kanban](kanban.md) covers ticket states, and [Agents](agents.md) covers what each role may do.
+This page covers how the coordinator and lead work together on a ticket, including checking results and replacing a lead or worker.
+The coordinator can be a bot or the owner's own session.
+[Kanban](kanban.md) covers ticket states and closing conditions, [Agents](agents.md) defines the roles, and [Sessions](sessions.md) covers handoffs.
 Orca runs the workers; this page covers only what Memory records and expects about them.
 Agents follow this page through the [Kanban protocol](../../../prompts/protocol/kanban.md) and the [lead command](../../../prompts/commands/lead/SKILL.md).
 Memory itself refuses a second claim, tells a session about its context limit, and marks tickets in the list. It does not block an agent that breaks another rule here.
@@ -56,7 +57,6 @@ Agents must keep to these in every situation.
 
 | When | Then |
 | --- | --- |
-| An obstacle stops the work | The ticket moves to Blocked with a comment naming the obstacle. |
 | The work needs an owner decision before it can continue | The ticket moves to Todo and waits on the owner. |
 | A lead reaches its context limit | It writes a [ticket handoff](sessions.md#4-behavior), and the next lead starts from it. |
 | A dispatched worker reaches its context limit | It sends its handoff to the coordinator, then starts no new unit while it waits. |

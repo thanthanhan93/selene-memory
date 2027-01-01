@@ -17,7 +17,7 @@ An installation normally uses the framework's main checkout.
 | The `bank` command | Access to Memory from any folder |
 | Global instructions | The same general instructions in Claude and agy |
 | Skills, commands and helper roles | The same ones in each tool, in the form that tool reads |
-| Event connections | Let Memory give context, run guards and record events while an agent works |
+| Session hooks | Let each tool call Memory at key moments, such as when a session starts or before a command runs |
 | Pstack and its model list | The working methods, and which model each role uses |
 | Bot instructions | The shared part of each managed bot's `SOUL.md`, and its shared skills |
 
@@ -103,7 +103,7 @@ These hold in every situation.
 | --- | --- |
 | A rule in the bank changes | New sessions get it. Setup is not needed. |
 | Memory's own code or a prompt it reads directly changes in the linked checkout | It is in effect at once. |
-| A part that a tool keeps its own copy of changes, such as event connections, helper roles, model lists or bot instructions | It takes effect after the next setup. |
+| A part that a tool keeps its own copy of changes, such as session hooks, helper roles, model lists or bot instructions | It takes effect after the next setup. |
 
 ### Removing Memory leaves the data
 
