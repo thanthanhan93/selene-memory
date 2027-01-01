@@ -782,7 +782,7 @@ test('repeat rule ids on me.md keep the file line numbers when me.md starts with
     },
   });
   assert.equal(res.error, undefined);
-  assert.ok(sortInput.includes('- me#L4: - Keep replies short.'), sortInput);
+  assert.ok(sortInput.includes('[me#L4] - Keep replies short.'), sortInput);
   const incidents = readIncidents(bank);
   assert.equal(incidents.length, 1);
   assert.equal(incidents[0].target, 'me.md');
