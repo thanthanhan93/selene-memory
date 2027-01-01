@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { guidePath, howtoDir, normDroppedLine, mePath, parseCaseRow } from '../../entity/group-memory.ts';
 import { INCIDENT_CAUSES, compareEventToRejection } from '../../entity/learn-incidents.ts';
 import { appendLine, findLineIndex, normalizeSection, replaceLine, sectionRange, stripDash } from '../../entity/rule-text.ts';
-import { clipText, stripRuleMarker, type LearnFile, type LearnMessage, type LearnInboxItem, type SortPoint } from './learn-model.ts';
+import { clipText, oneLine, stripRuleMarker, type LearnFile, type LearnMessage, type LearnInboxItem, type SortPoint } from './learn-model.ts';
 
 interface TargetInfo { target: string; isNew: boolean; targetPath: string; label: string; before: string }
 interface ApplySource { eventId: string; sourceId: string | null; evidenceRef: string | null; ownerWords: string; agentReply: string; at: string | null; repo: string | null; session: string | null }
@@ -15,6 +15,8 @@ interface ProposalTarget { group: string; target: string; before: string; after?
 interface ChangeItem { id: string; file: string; before: string; after: string; words: string; reply: string; guidePointer?: string }
 interface MeProposal { line: string; words: string; reply: string }
 interface UnsureItem { text: string; words: string; reply: string }
+interface DroppedPoint { reason: string; words: string }
+interface RepeatEntry { rule: string | null; file: string; words: string; incidentIndexes: number[] }
 interface PlannedIncident { lessonKey: string; group: string; target: string; text: string; sourceId: string | null; evidenceRef: string | null; eventAt: string | null; kind: string; cause: string }
 interface ProposalItem {
   op: unknown;
@@ -40,6 +42,8 @@ export interface ApplyResult {
   facts: Array<{ text: unknown; words: string; reply: string }>;
   unsure: UnsureItem[];
   unsureBy: Map<string, string>;
+  dropped: DroppedPoint[];
+  repeats: RepeatEntry[];
   plannedIncidents: PlannedIncident[];
   processedIds: Set<string>;
   handoffs: Array<{ id: string; toGroup: unknown; reason: unknown; words: string; reply: string }>;
@@ -127,6 +131,21 @@ function resolveSourcesForPoint(eventIds: unknown, byN: Map<number, LearnMessage
     });
   }
   return sources;
+}
+
+function resolveRepeatRule(p: SortPoint, { files, name, bank }: { files: Map<string, LearnFile>; name: string; bank: string }): { rule: string; file: string } | null {
+  const ruleId = typeof p.existingRuleId === 'string' ? p.existingRuleId.trim() : '';
+  const m = RULE_ID_RE.exec(ruleId);
+  if (!m) return null;
+  const lineNumber = Number(m[2]);
+  if (!Number.isInteger(lineNumber) || lineNumber < 1) return null;
+  const info = loadTargetInfo(files, name, bank, m[1]);
+  if (!info || info.isNew) return null;
+  const lines = info.before.split('\n');
+  if (lineNumber > lines.length) return null;
+  const rule = stripDash(lines[lineNumber - 1]);
+  if (!rule) return null;
+  return { rule, file: info.targetPath };
 }
 
 function findMatchingDroppedCases(cases: Array<Record<string, any>>, line: string, { allowSubstring }: { allowSubstring: boolean }) {
@@ -319,6 +338,8 @@ export function applyPoints({
   const facts: Array<{ text: unknown; words: string; reply: string }> = [];
   const unsure: UnsureItem[] = [];
   const unsureBy = new Map<string, string>();
+  const dropped: DroppedPoint[] = [];
+  const repeats: RepeatEntry[] = [];
   const plannedIncidents: PlannedIncident[] = [];
   const processedIds = new Set<string>();
   const failedEventIds = new Set<string>();
@@ -337,6 +358,7 @@ export function applyPoints({
     const primarySource = sources[0] ?? EMPTY_SOURCE;
 
     if (p.kind === 'drop') {
+      dropped.push({ reason: oneLine(p.reason), words: oneLine(primarySource.ownerWords) });
       continue;
     }
     if (p.kind === 'other_group') {
@@ -366,39 +388,42 @@ export function applyPoints({
     }
     if (p.kind === 'repeat') {
       const notCheckedNotes = Array.isArray(p.notChecked) ? p.notChecked.filter((x): x is string => typeof x === 'string' && x.trim() !== '') : [];
+      const words = oneLine(primarySource.ownerWords);
+      const existing = resolveRepeatRule(p, { files, name, bank });
+      const repeatEntry = (incidentIndexes: number[]): RepeatEntry => ({
+        rule: existing ? existing.rule : null,
+        file: existing ? existing.file : '',
+        words,
+        incidentIndexes,
+      });
       if (notCheckedNotes.length) {
         const text = `repeat not checked: ${notCheckedNotes.join(', ')}`;
         unsure.push({ text, words: primarySource.ownerWords, reply: primarySource.agentReply });
         for (const s of sources) unsureBy.set(s.eventId, text);
+        repeats.push(repeatEntry([]));
         continue;
       }
-      const ruleId = typeof p.existingRuleId === 'string' ? p.existingRuleId.trim() : '';
-      const m = RULE_ID_RE.exec(ruleId);
-      if (!m) continue;
-      const prefix = m[1];
-      const lineNumber = Number(m[2]);
-      if (!Number.isInteger(lineNumber) || lineNumber < 1) continue;
-      const info = loadTargetInfo(files, name, bank, prefix);
-      if (!info || info.isNew) continue;
-      const lines = info.before.split('\n');
-      if (lineNumber > lines.length) continue;
-      const repeatText = stripDash(lines[lineNumber - 1]);
-      if (!repeatText) continue;
+      if (!existing) {
+        repeats.push(repeatEntry([]));
+        continue;
+      }
       const repeatKind = p.signal === 'correction' || p.signal === 'reminder' ? p.signal : 'other';
       const repeatCause = typeof p.cause === 'string' && INCIDENT_CAUSES.includes(p.cause) ? p.cause : 'unknown';
+      const incidentIndexes: number[] = [];
       for (const s of sources.length ? sources : [EMPTY_SOURCE]) {
-        plannedIncidents.push({
-          lessonKey: `${info.targetPath}\0${repeatText.toLowerCase()}`,
+        incidentIndexes.push(plannedIncidents.push({
+          lessonKey: `${existing.file}\0${existing.rule.toLowerCase()}`,
           group: name,
-          target: info.targetPath,
-          text: repeatText,
+          target: existing.file,
+          text: existing.rule,
           sourceId: s.sourceId ?? null,
           evidenceRef: s.evidenceRef ?? null,
           eventAt: s.at ?? null,
           kind: repeatKind,
           cause: repeatCause,
-        });
+        }) - 1);
       }
+      repeats.push(repeatEntry(incidentIndexes));
       continue;
     }
     if (p.kind === 'proposal') {
@@ -424,15 +449,18 @@ export function applyPoints({
           const match = currentRules.find(r => r.norm === normText);
           if (match) {
             const notCheckedNotes = Array.isArray(p.notChecked) ? p.notChecked.filter((x): x is string => typeof x === 'string' && x.trim() !== '') : [];
+            const words = oneLine(primarySource.ownerWords);
             if (notCheckedNotes.length) {
               const text = `proposal not checked: ${notCheckedNotes.join(', ')}`;
               unsure.push({ text, words: primarySource.ownerWords, reply: primarySource.agentReply });
               for (const s of sources) unsureBy.set(s.eventId, text);
+              repeats.push({ rule: match.line, file: match.targetPath, words, incidentIndexes: [] });
               continue;
             }
             const dupKind = p.signal === 'correction' ? 'correction' : (p.signal === 'reminder' ? 'reminder' : 'ambiguous');
+            const incidentIndexes: number[] = [];
             for (const s of sources.length ? sources : [EMPTY_SOURCE]) {
-              plannedIncidents.push({
+              incidentIndexes.push(plannedIncidents.push({
                 lessonKey: `${match.targetPath}\0${match.line.toLowerCase()}`,
                 group: name,
                 target: match.targetPath,
@@ -442,8 +470,9 @@ export function applyPoints({
                 eventAt: s.at ?? null,
                 kind: dupKind,
                 cause: 'unknown',
-              });
+              }) - 1);
             }
+            repeats.push({ rule: match.line, file: match.targetPath, words, incidentIndexes });
             continue;
           }
           const rejection = pickLatestRejection(collectRejectionCandidates({
@@ -598,5 +627,5 @@ export function applyPoints({
     if (!failedEventIds.has(ev.id)) processedIds.add(ev.id);
   }
 
-  return { changes, meProposals, proposalItems, facts, unsure, unsureBy, plannedIncidents, processedIds, handoffs };
+  return { changes, meProposals, proposalItems, facts, unsure, unsureBy, dropped, repeats, plannedIncidents, processedIds, handoffs };
 }

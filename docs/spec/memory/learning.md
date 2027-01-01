@@ -45,7 +45,7 @@ The [lesson rubric](../../../prompts/learn/lesson.md) holds the four questions a
 | --- | --- | --- |
 | Proposal | The owner, in Học | The exact change, the file and section it goes to, the owner's words, the preceding reply, and a recommendation with its reason |
 | Rule change | Agents | The text the owner approved, in the global rules, the group guide or a topic page |
-| Run report | The owner | What was proposed, what was noted without a proposal, what stayed uncertain, and what could not be read or processed |
+| Run report | The owner | Counts of messages read, skipped by scan and sent to sort, inbox lines read and inbox lines removed with a skipped message, facts and unclear points; each dropped point with its reason and the owner's words; each repeat with its existing rule, its file, the owner's words and whether a repeat record was written; what was proposed, noted without a proposal, uncertain, or unreadable or unprocessed |
 | Receipt | The scheduled check | Each group's result and the proposals it created or updated |
 | Repeat record | An audit, through the learning report; it is not sent to the owner | An accepted rule the owner had to state again, and whether the agent broke it or that is unclear |
 
@@ -91,6 +91,14 @@ These hold in every situation, including when a run fails.
 - Input that was not processed is never reported as done.
 
 ## 5. Behavior
+
+### The report opens with what the run read
+
+| When | Then |
+| --- | --- |
+| Any run, including a run with no input or one where scan skips every message | The report opens with the counts of messages read, skipped by scan and sent to sort, inbox lines read and inbox lines removed with a skipped message, and facts and unclear points. |
+| Scan skips a message | The message appears only in the skipped count and is never listed. |
+| The counts show a fact or an unclear point | The morning message adds one Vietnamese line with both numbers and the report path. |
 
 ### Each owner message counts exactly once
 

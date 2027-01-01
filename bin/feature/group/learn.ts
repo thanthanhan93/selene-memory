@@ -56,6 +56,9 @@ interface ReportChange { id: string; file: string; before: string; after: string
 interface ReportMeProposal { line: string; words: string; reply: string }
 interface ReportUnsure { text: string; words: string; reply: string }
 interface ReportFact { text: unknown; words: string; reply: string }
+interface ReportRepeat { rule: string | null; file: string; words: string; counted: boolean }
+interface ReportCounts { messagesRead: number; skippedByScan: number; sentToSort: number; inboxLines: number; linkedRemoved: number }
+type IncidentOutcome = ReturnType<typeof classifyCorrectionIncident>
 interface Handoff { id: string; toGroup: unknown; reason: unknown; words: string; reply: string }
 interface HandoffWithKey extends Handoff { msgKey: string }
 interface ProposalRef { day: unknown; number: unknown }
@@ -112,7 +115,13 @@ function replyLine(reply: unknown): string {
   return `agent reply: ${tail ? JSON.stringify(tail) : 'none'}`;
 }
 
-function buildReport({ name, untilMs, files, changes, meProposals, unsure, unsureBy, facts = [], issues = [], proposeOnly = false }: {
+function repeatLine(r: ReportRepeat): string {
+  const words = `(owner words: "${oneLine(r.words)}")`;
+  if (!r.rule) return `- no existing rule ${words} - not counted as a repeat record`;
+  return `- ${oneLine(r.rule)} in ${r.file} ${words} - ${r.counted ? 'counted as a repeat record' : 'not counted as a repeat record'}`;
+}
+
+function buildReport({ name, untilMs, files, changes, meProposals, unsure, unsureBy, facts = [], issues = [], dropped = [], repeats = [], counts, proposeOnly = false }: {
   name: string;
   untilMs: number;
   files: Map<string, LearnFile>;
@@ -122,10 +131,18 @@ function buildReport({ name, untilMs, files, changes, meProposals, unsure, unsur
   unsureBy: Map<string, string>;
   facts?: ReportFact[];
   issues?: PendingIssue[];
+  dropped?: ApplyResult['dropped'];
+  repeats?: ReportRepeat[];
+  counts: ReportCounts;
   proposeOnly?: boolean;
 }): string {
-  if (!changes.length && !meProposals.length && !unsure.length && !facts.length && !issues.length) return `${name}: Nothing changed.`;
-  const lines = [`# Learning report ${name} ${today(new Date(untilMs))}`];
+  const lines = [
+    `# Learning report ${name} ${today(new Date(untilMs))}`,
+    `Messages: ${counts.messagesRead} read, ${counts.skippedByScan} skipped by scan, ${counts.sentToSort} sent to sort.`,
+    `Inbox lines: ${counts.inboxLines} read, ${counts.linkedRemoved} removed with a skipped message.`,
+    `Facts: ${facts.length}; unclear: ${unsure.length}.`,
+  ];
+  const hasBody = changes.length + meProposals.length + unsure.length + facts.length + issues.length + dropped.length + repeats.length > 0;
   for (const ch of changes) {
     lines.push(proposeOnly ? `- ${ch.file} (proposed, not applied)` : `- ${ch.file}`);
     lines.push(`  - before: ${oneLine(ch.before || '(none)')}`);
@@ -133,6 +150,14 @@ function buildReport({ name, untilMs, files, changes, meProposals, unsure, unsur
     lines.push(`    ${replyLine(ch.reply)}`);
     lines.push(`    owner words: "${oneLine(ch.words)}"`);
     lines.push(`    unsure: ${unsureBy.has(ch.id) ? oneLine(unsureBy.get(ch.id)) : 'none'}`);
+  }
+  if (dropped.length) {
+    lines.push('## Dropped points');
+    for (const d of dropped) lines.push(`- ${oneLine(d.reason)} (owner words: "${oneLine(d.words)}")`);
+  }
+  if (repeats.length) {
+    lines.push('## Repeats');
+    for (const r of repeats) lines.push(repeatLine(r));
   }
   if (facts.length) {
     lines.push('## Facts the owner stated');
@@ -147,6 +172,7 @@ function buildReport({ name, untilMs, files, changes, meProposals, unsure, unsur
   const finalGuide = files.get('guide')?.text ?? '';
   const max = cfg('group_memory.guide_max_chars');
   if (finalGuide.length > max) lines.push(`- note: guide.md is ${finalGuide.length} characters (over ${max})`);
+  if (!hasBody) lines.push('Nothing changed.');
   return lines.join('\n');
 }
 
@@ -259,7 +285,10 @@ function runNoInputOutcome({ name, bank, dry, untilMs, at, advanceLastRunAt, pre
   writeReport?: WriteReportFn;
 }): LearnResult {
   const unsure: ReportUnsure[] = malformed.map(m => ({ text: 'malformed inbox line kept', words: clipText(m.line, 200), reply: '' }));
-  const report = buildReport({ name, untilMs, files, changes: [], meProposals: [], unsure, unsureBy: new Map(), issues: pendingIssues });
+  const report = buildReport({
+    name, untilMs, files, changes: [], meProposals: [], unsure, unsureBy: new Map(), issues: pendingIssues,
+    counts: { messagesRead: 0, skippedByScan: 0, sentToSort: 0, inboxLines: 0, linkedRemoved: 0 },
+  });
   const result: LearnResult = {
     group: name, report, diff: '', cost: 0, tokens: null, hasCost: true,
     changed: [], meProposals: [], unsure, issues: pendingIssues, handoffs: [], acceptedMsgKeys: [],
@@ -375,7 +404,7 @@ async function runModelPasses({ name, bank, group, messages, inboxItems, files, 
   return { flags, unprocessedScan, unprocessedSort, cases, events, points, cost, tokens, hasCost, checkedCorrectionIds };
 }
 
-function summarizeRun({ name, untilMs, dry, proposeOnly, files, messages, flags, unprocessedScan = [], unprocessedSort = [], inboxItems, linkedInboxItems = [], malformed, snapshotRaw, applied, pendingIssues, prevSeen, cost, tokens, hasCost }: {
+function summarizeRun({ name, untilMs, dry, proposeOnly, files, messages, flags, unprocessedScan = [], unprocessedSort = [], inboxItems, linkedInboxItems = [], malformed, snapshotRaw, applied, incidentOutcomes, pendingIssues, prevSeen, cost, tokens, hasCost }: {
   name: string;
   untilMs: number;
   dry: boolean;
@@ -390,6 +419,7 @@ function summarizeRun({ name, untilMs, dry, proposeOnly, files, messages, flags,
   malformed: MalformedInboxLine[];
   snapshotRaw: string[];
   applied: ApplyResult;
+  incidentOutcomes: IncidentOutcome[];
   pendingIssues: PendingIssue[];
   prevSeen: string[];
   cost: number;
@@ -438,10 +468,39 @@ function summarizeRun({ name, untilMs, dry, proposeOnly, files, messages, flags,
     })),
   ];
   const unsure = [...applied.unsure, ...warnings];
+  const messagesBySourceId = new Map<string, LearnMessage>(messages.map(m => [eventSourceId(m), m]));
+  const unprocessedSortById = new Map<string, SortUnprocessed>(unprocessedSort.map(u => [String(u.id), u]));
+  const resolvedLinkedIdx = new Set<number>();
+  const keptLinkedInbox: LinkedInboxItem[] = [];
+  let linkedRemoved = 0;
+  for (const it of linkedInboxItems) {
+    const outcome = linkedItemOutcome(it, messagesBySourceId, flaggedNs, unprocessedScanNs, unprocessedSortById, processedIds);
+    if (!outcome.resolved) {
+      keptLinkedInbox.push(it);
+      continue;
+    }
+    if (typeof it.idx === 'number') resolvedLinkedIdx.add(it.idx);
+    const linked = messagesBySourceId.get(it.linkedSourceId);
+    if (linked && !flaggedNs.has(linked.n) && !unprocessedScanNs.has(linked.n)) linkedRemoved++;
+  }
+  const repeats: ReportRepeat[] = applied.repeats.map(r => ({
+    rule: r.rule, file: r.file, words: r.words,
+    counted: r.incidentIndexes.some(i => incidentOutcomes[i]?.eligible === true),
+  }));
+  const counts: ReportCounts = {
+    messagesRead: messages.length,
+    skippedByScan: messages.length - flags.length - unprocessedScan.length,
+    sentToSort: flags.length,
+    inboxLines: inboxItems.length + linkedInboxItems.length,
+    linkedRemoved,
+  };
   const mutatedFiles = [...files.values()].filter(e => e.text !== e.before);
   const writtenFiles: LearnFile[] = proposeOnly ? [] : mutatedFiles;
   const diff = (dry ? mutatedFiles : writtenFiles).map(e => `--- ${e.label}\n${diffLines(e.before, e.text)}`).join('');
-  const report = buildReport({ name, untilMs, files, changes: applied.changes, meProposals: applied.meProposals, unsure, unsureBy: applied.unsureBy, facts: applied.facts, issues: pendingIssues, proposeOnly });
+  const report = buildReport({
+    name, untilMs, files, changes: applied.changes, meProposals: applied.meProposals, unsure, unsureBy: applied.unsureBy,
+    facts: applied.facts, issues: pendingIssues, dropped: applied.dropped, repeats, counts, proposeOnly,
+  });
   const result: LearnResult = {
     group: name, report, diff, cost, tokens, hasCost,
     changed: dry ? [] : writtenFiles.map(e => e.label),
@@ -454,15 +513,6 @@ function summarizeRun({ name, untilMs, dry, proposeOnly, files, messages, flags,
     updatedRefs: [],
     previouslyCommitted: [],
   };
-  const messagesBySourceId = new Map<string, LearnMessage>(messages.map(m => [eventSourceId(m), m]));
-  const unprocessedSortById = new Map<string, SortUnprocessed>(unprocessedSort.map(u => [String(u.id), u]));
-  const resolvedLinkedIdx = new Set<number>();
-  const keptLinkedInbox: LinkedInboxItem[] = [];
-  for (const it of linkedInboxItems) {
-    const outcome = linkedItemOutcome(it, messagesBySourceId, flaggedNs, unprocessedScanNs, unprocessedSortById, processedIds);
-    if (outcome.resolved) { if (typeof it.idx === 'number') resolvedLinkedIdx.add(it.idx); }
-    else keptLinkedInbox.push(it);
-  }
   const processedRaw = snapshotRaw.filter((_, idx) => {
     if (resolvedLinkedIdx.has(idx)) return true;
     const it = inboxItems.find(i => i.idx === idx);
@@ -481,14 +531,40 @@ function summarizeRun({ name, untilMs, dry, proposeOnly, files, messages, flags,
   return { result, writtenFiles, processedRaw, nextSeen, allInputProcessed };
 }
 
-function commitGroupRun({ name, bank, files, casesBefore, writtenFiles, plannedIncidents, allProposals, proposals, day, processedRaw, shouldAdvance, at, prevCursor, resolvedSince, cost, tokens, flags, inboxItems, runNumber, prevRuns, pendingIssues, nextSeen, result, writeReport }: {
+function classifyIncidents({ name, allProposals, at, plannedIncidents }: {
+  name: string;
+  allProposals: ReturnType<typeof listAllProposals>;
+  at: string;
+  plannedIncidents: ApplyResult['plannedIncidents'];
+}): IncidentOutcome[] {
+  return plannedIncidents.map(inc => {
+    const history = resolveDecisionHistory(allProposals, {
+      target: inc.target,
+      text: inc.text,
+      incidentAt: inc.eventAt,
+    });
+    return classifyCorrectionIncident({
+      lessonKey: inc.lessonKey,
+      group: name,
+      target: inc.target,
+      sourceId: inc.sourceId,
+      evidenceRef: inc.evidenceRef,
+      eventAt: inc.eventAt,
+      kind: inc.kind,
+      cause: inc.cause,
+      history,
+      recordedAt: at,
+    });
+  });
+}
+
+function commitGroupRun({ name, bank, files, casesBefore, writtenFiles, incidentOutcomes, proposals, day, processedRaw, shouldAdvance, at, prevCursor, resolvedSince, cost, tokens, flags, inboxItems, runNumber, prevRuns, pendingIssues, nextSeen, result, writeReport }: {
   name: string;
   bank: string;
   files: Map<string, LearnFile>;
   casesBefore: string;
   writtenFiles: LearnFile[];
-  plannedIncidents: ApplyResult['plannedIncidents'];
-  allProposals: ReturnType<typeof listAllProposals>;
+  incidentOutcomes: IncidentOutcome[];
   proposals: ApplyResult['proposalItems'];
   day: string;
   processedRaw: string[];
@@ -517,25 +593,8 @@ function commitGroupRun({ name, bank, files, casesBefore, writtenFiles, plannedI
     if (casesNow !== casesBefore) return { error: 'file changed during the run; retry' };
     writeReport?.(result);
     for (const e of writtenFiles) writeAtomic(e.path, e.text);
-    for (const inc of plannedIncidents) {
-      const history = resolveDecisionHistory(allProposals, {
-        target: inc.target,
-        text: inc.text,
-        incidentAt: inc.eventAt,
-      });
-      const classified = classifyCorrectionIncident({
-        lessonKey: inc.lessonKey,
-        group: name,
-        target: inc.target,
-        sourceId: inc.sourceId,
-        evidenceRef: inc.evidenceRef,
-        eventAt: inc.eventAt,
-        kind: inc.kind,
-        cause: inc.cause,
-        history,
-        recordedAt: at,
-      });
-      if (classified.eligible) recordCorrectionIncident(bank, classified.record);
+    for (const outcome of incidentOutcomes) {
+      if (outcome.eligible) recordCorrectionIncident(bank, outcome.record);
     }
     let created: Array<{ day: string; number: number }> = [];
     let updated: Array<{ day: string; number: number }> = [];
@@ -748,13 +807,16 @@ export async function learnGroup({ name, bank = bankDir(), dry = false, nowMs = 
       files: inputs.files, cases: model.cases,
       name, bank, otherGroups, priorDecisions, clipReply,
     });
+    const incidentOutcomes = classifyIncidents({
+      name, allProposals, at: ctx.at, plannedIncidents: applied.plannedIncidents,
+    });
     const summary = summarizeRun({
       name, untilMs: ctx.untilMs, dry, proposeOnly: ctx.proposeOnly,
       files: inputs.files, messages: messagesWithRefs, flags: model.flags,
       unprocessedScan: model.unprocessedScan,
       unprocessedSort: model.unprocessedSort,
       inboxItems: inboxWithRefs, linkedInboxItems: inputs.linkedInboxItems, malformed: inputs.malformed,
-      snapshotRaw: inputs.snapshotRaw, applied, pendingIssues,
+      snapshotRaw: inputs.snapshotRaw, applied, incidentOutcomes, pendingIssues,
       prevSeen: ctx.prevSeen, cost, tokens, hasCost,
     });
     summary.result.previouslyCommitted = previouslyCommitted;
@@ -764,7 +826,7 @@ export async function learnGroup({ name, bank = bankDir(), dry = false, nowMs = 
     const day = today(new Date(ctx.untilMs));
     const commit = commitGroupRun({
       name, bank, files: inputs.files, casesBefore,
-      writtenFiles: summary.writtenFiles, plannedIncidents: applied.plannedIncidents, allProposals,
+      writtenFiles: summary.writtenFiles, incidentOutcomes,
       proposals, day,
       processedRaw: summary.processedRaw, shouldAdvance, at: ctx.at,
       prevCursor: ctx.prevCursor, resolvedSince: ctx.resolvedSince, cost, tokens,

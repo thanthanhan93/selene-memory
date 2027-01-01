@@ -1884,3 +1884,197 @@ test('learnGroup counts rules accepted strictly before eventAt for repeat violat
   assert.equal(repReport.incidents.corrections, 1);
   assert.equal(repReport.incidents.measured, true);
 });
+
+const reportHead = (name: string, c: { read: number; skipped: number; sorted: number; inbox: number; removed: number; facts: number; unclear: number }) => [
+  `# Learning report ${name} ${today(new Date(NOW))}`,
+  `Messages: ${c.read} read, ${c.skipped} skipped by scan, ${c.sorted} sent to sort.`,
+  `Inbox lines: ${c.inbox} read, ${c.removed} removed with a skipped message.`,
+  `Facts: ${c.facts}; unclear: ${c.unclear}.`,
+].join('\n');
+
+const linkedInboxLine = (sourceId: string, eventId: string, text: string) => JSON.stringify({
+  at: '2026-12-23T19:00:00.000Z',
+  text,
+  source: 'inbox',
+  sourceEventId: eventId,
+  provenance: 'owner',
+  sourceLink: { sourceId },
+});
+
+const askKeepFirst = (points: unknown[]) => async (req: AskInput) => {
+  if (req.model === scanModel) {
+    const ids = scanIds(req.input);
+    return {
+      text: ids.map(id => JSON.stringify({ id, result: id === '1' ? 'keep' : 'skip', reason: id === '1' ? 'lesson' : '', pages: [], repos: [] })).join('\n'),
+      cost: 0,
+    };
+  }
+  return {
+    text: JSON.stringify({ events: [{ id: '1', pointIds: points.map(p => (p as { id: string }).id) }], points, requests: [] }),
+    cost: 0,
+  };
+};
+
+test('the report opens with counts of messages, inbox lines, facts and unclear points', async () => {
+  const { bank, repo, dir } = setup();
+  seedCursor(bank, 'cds', { runs: 1 });
+  writeFileSync(join(dir, 'inbox.jsonl'), linkedInboxLine('claude:s1:e1', 'inbox:count-1', 'linked inbox summary') + '\n');
+  const res = await learnGroup({
+    name: 'cds', bank, nowMs: NOW, sinceMs: 0,
+    reader: () => [
+      msg(repo, 'always run the smoke test', { n: 1, session: 's1', sourceEventId: 'e1', sourceId: 'claude:s1:e1' }),
+      msg(repo, 'just chatting about lunch', { n: 2, session: 's2', sourceEventId: 'e2', sourceId: 'claude:s2:e2' }),
+    ],
+    ask: askKeepFirst([
+      mkProposal('p1', 'guide', 'Run the smoke test first.'),
+      { id: 'p2', kind: 'fact', evidenceIds: [], reason: 'The queue holds 10 jobs.' },
+      { id: 'p3', kind: 'unclear', evidenceIds: [], reason: 'Not sure which repo.' },
+    ]),
+  });
+  assert.equal(res.error, undefined);
+  assert.ok(res.report.startsWith(reportHead('cds', { read: 2, skipped: 1, sorted: 1, inbox: 1, removed: 0, facts: 1, unclear: 1 })), res.report);
+  assert.match(res.report, /## Facts the owner stated\n- The queue holds 10 jobs\./);
+  assert.match(res.report, /- unsure: Not sure which repo\./);
+});
+
+test('a run where scan skips every message reports the skip count and Nothing changed', async () => {
+  const { bank, repo } = setup();
+  seedCursor(bank, 'cds', { runs: 1 });
+  const res = await learnGroup({
+    name: 'cds', bank, nowMs: NOW, sinceMs: 0,
+    reader: () => [msg(repo, 'just chatting about lunch', { n: 1, session: 's1', sourceEventId: 'e1', sourceId: 'claude:s1:e1' })],
+    ask: async req => {
+      assert.equal(req.model, scanModel);
+      return { text: JSON.stringify({ id: '1', result: 'skip', reason: '', pages: [], repos: [] }), cost: 0 };
+    },
+  });
+  assert.equal(res.error, undefined);
+  assert.equal(res.report, `${reportHead('cds', { read: 1, skipped: 1, sorted: 0, inbox: 0, removed: 0, facts: 0, unclear: 0 })}\nNothing changed.`);
+});
+
+test('a run with no input reports zero counts and Nothing changed', async () => {
+  const { bank } = setup();
+  seedCursor(bank, 'cds', { runs: 1 });
+  const res = await learnGroup({
+    name: 'cds', bank, nowMs: NOW, sinceMs: 0,
+    reader: () => [],
+    ask: async () => ({ text: '', cost: 0 }),
+  });
+  assert.equal(res.error, undefined);
+  assert.equal(res.report, `${reportHead('cds', { read: 0, skipped: 0, sorted: 0, inbox: 0, removed: 0, facts: 0, unclear: 0 })}\nNothing changed.`);
+});
+
+test('the report lists each dropped point with its reason and the owner words', async () => {
+  const { bank, repo } = setup();
+  seedCursor(bank, 'cds', { runs: 1 });
+  const res = await learnGroup({
+    name: 'cds', bank, nowMs: NOW, sinceMs: 0,
+    reader: () => [msg(repo, 'python is fine for scripts', { n: 1, session: 's1', sourceEventId: 'e1', sourceId: 'claude:s1:e1' })],
+    ask: askKeepFirst([{ id: 'p1', kind: 'drop', evidenceIds: [], reason: 'Not a lasting rule.' }]),
+  });
+  assert.equal(res.error, undefined);
+  assert.match(res.report, /## Dropped points\n- Not a lasting rule\. \(owner words: "python is fine for scripts"\)/);
+});
+
+test('a linked inbox line removed with a scan-skipped message is counted apart', async () => {
+  const { bank, repo, dir } = setup();
+  seedCursor(bank, 'cds', { runs: 1 });
+  writeFileSync(join(dir, 'inbox.jsonl'), linkedInboxLine('claude:s1:e1', 'inbox:removed-1', 'linked summary') + '\n');
+  const res = await learnGroup({
+    name: 'cds', bank, nowMs: NOW, sinceMs: 0,
+    reader: () => [msg(repo, 'chatting about lunch', { n: 1, session: 's1', sourceEventId: 'e1', sourceId: 'claude:s1:e1' })],
+    ask: async () => ({ text: JSON.stringify({ id: '1', result: 'skip', reason: '', pages: [], repos: [] }), cost: 0 }),
+  });
+  assert.equal(res.error, undefined);
+  assert.ok(res.report.startsWith(reportHead('cds', { read: 1, skipped: 1, sorted: 0, inbox: 1, removed: 1, facts: 0, unclear: 0 })), res.report);
+  assert.equal(readFileSync(join(dir, 'inbox.jsonl'), 'utf8').trim(), '');
+});
+
+const repeatAsk = (point: unknown) => async (req: AskInput) => {
+  if (req.model === scanModel) return { text: JSON.stringify({ id: '1', result: 'keep', reason: 'repeat', pages: [], repos: [] }), cost: 0 };
+  return {
+    text: JSON.stringify({ events: [{ id: '1', pointIds: ['p1'] }], points: [point], requests: [] }),
+    cost: 0,
+  };
+};
+
+const acceptGuideSmokeRule = (bank: string, now: string) => recordProposalsWithRefs('2026-12-20', [{
+  op: 'add',
+  group: 'cds',
+  target: 'groups/cds/guide.md',
+  before: '',
+  text: '- Run the smoke test before opening a PR.',
+  ownerWords: '',
+  agentReply: '',
+  status: 'accepted',
+}], { bank, now });
+
+test('the report lists each repeat with its rule, file, owner words and whether a record was written', async () => {
+  const counted = setup();
+  seedCursor(counted.bank, 'cds', { runs: 1 });
+  acceptGuideSmokeRule(counted.bank, '2026-12-20T09:00:00.000Z');
+  const res = await learnGroup({
+    name: 'cds', bank: counted.bank, nowMs: NOW, sinceMs: 0,
+    ask: repeatAsk({ id: 'p1', kind: 'repeat', signal: 'correction', cause: 'violation', existingRuleId: 'guide#L3', evidenceIds: [], reason: 'Run the smoke test before opening a PR.' }),
+    reader: () => [msg(counted.repo, 'you forgot the smoke test again', { session: 's1', sourceEventId: 'e1', at: '2026-12-23T10:00:00.000Z' })],
+  });
+  assert.equal(res.error, undefined);
+  assert.match(res.report, /## Repeats\n- Run the smoke test before opening a PR\. in groups\/cds\/guide\.md \(owner words: "you forgot the smoke test again"\) - counted as a repeat record/);
+  assert.equal(readIncidents(counted.bank, { group: 'cds' }).length, 1);
+
+  const late = setup();
+  seedCursor(late.bank, 'cds', { runs: 1 });
+  acceptGuideSmokeRule(late.bank, '2026-12-23T23:00:00.000Z');
+  const resLate = await learnGroup({
+    name: 'cds', bank: late.bank, nowMs: NOW, sinceMs: 0,
+    ask: repeatAsk({ id: 'p1', kind: 'repeat', signal: 'correction', cause: 'violation', existingRuleId: 'guide#L3', evidenceIds: [], reason: 'Run the smoke test before opening a PR.' }),
+    reader: () => [msg(late.repo, 'the smoke test was skipped', { session: 's1', sourceEventId: 'e1', at: '2026-12-23T10:00:00.000Z' })],
+  });
+  assert.equal(resLate.error, undefined);
+  assert.match(resLate.report, /- Run the smoke test before opening a PR\. in groups\/cds\/guide\.md \(owner words: "the smoke test was skipped"\) - not counted as a repeat record/);
+  assert.deepEqual(readIncidents(late.bank, { group: 'cds' }), []);
+
+  const noRule = setup();
+  seedCursor(noRule.bank, 'cds', { runs: 1 });
+  const resNoRule = await learnGroup({
+    name: 'cds', bank: noRule.bank, nowMs: NOW, sinceMs: 0,
+    ask: repeatAsk({ id: 'p1', kind: 'repeat', signal: 'correction', cause: 'unknown', existingRuleId: null, evidenceIds: [], reason: 'no matching rule' }),
+    reader: () => [msg(noRule.repo, 'you keep doing this', { session: 's1', sourceEventId: 'e1' })],
+  });
+  assert.equal(resNoRule.error, undefined);
+  assert.match(resNoRule.report, /## Repeats\n- no existing rule \(owner words: "you keep doing this"\) - not counted as a repeat record/);
+});
+
+test('a proposal whose exact text is already a rule is listed as a repeat and counted when a record is written', async () => {
+  const { bank, repo } = setup();
+  seedCursor(bank, 'cds', { runs: 1 });
+  recordProposalsWithRefs('2026-12-20', [{
+    op: 'add',
+    group: 'cds',
+    target: 'groups/cds/howto/ops.md',
+    before: '',
+    text: '- Check the queue before a deploy.',
+    ownerWords: '',
+    agentReply: '',
+    status: 'accepted',
+  }], { bank, now: '2026-12-20T09:00:00.000Z' });
+  const res = await learnGroup({
+    name: 'cds', bank, nowMs: NOW, sinceMs: 0,
+    ask: async req => {
+      if (req.model === scanModel) return { text: JSON.stringify({ id: '1', result: 'keep', reason: 'queue rule repeated', pages: ['ops.md'], repos: [] }), cost: 0 };
+      return {
+        text: JSON.stringify({
+          events: [{ id: '1', pointIds: ['p1'] }],
+          points: [mkProposal('p1', 'howto:ops.md', 'Check the queue before a deploy.', { signal: 'correction' })],
+          requests: [],
+        }),
+        cost: 0,
+      };
+    },
+    reader: () => [msg(repo, 'you did not check the queue', { session: 's1', sourceEventId: 'e1', at: '2026-12-23T10:00:00.000Z' })],
+  });
+  assert.equal(res.error, undefined);
+  assert.match(res.report, /## Repeats\n- Check the queue before a deploy\. in groups\/cds\/howto\/ops\.md \(owner words: "you did not check the queue"\) - counted as a repeat record/);
+  assert.equal(readIncidents(bank, { group: 'cds' }).length, 1);
+  assert.equal(existsSync(join(bank, 'groups', 'learn', `${today(new Date(NOW))}.jsonl`)), false);
+});
