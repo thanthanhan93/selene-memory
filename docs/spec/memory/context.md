@@ -53,9 +53,9 @@ These hold in every situation.
 | When | Then |
 | --- | --- |
 | The folder belongs to one group | The session receives that group's guide. |
-| The folder belongs to several groups, as a shared bot's home does | A main session or subagent receives the list of groups and their repos instead. It opens a group's guide before it answers about that group, and gets that group's inbox lines with it. |
+| The folder belongs to several groups, as a shared bot's home does | A main session or subagent receives the list of groups and their repos instead. It opens a group's guide before it answers about that group, and gets that group's inbox lines with it. The list is given whole even when `me.md` has to be cut. |
 | The folder belongs to no group | The session receives `me.md`, and a main session also receives the group protocol. |
-| A worker is started outside the repo it works on, or in a folder that several groups share | Its brief names the group, and the worker opens that guide itself. |
+| A worker is started outside the repo it works on | Its brief names the group, and the worker opens that guide itself. |
 
 ### Context is given again when the session loses it
 
@@ -72,4 +72,5 @@ These hold in every situation.
 | A file does not exist | That part is left out, and the rest is given. |
 | There is no bank | The session starts without Memory's context. |
 | A part is longer than the tool accepts | Its end is cut and marked. When several parts share one limit, each is shortened, so none disappears. |
+| `me.md` and a group's list of groups share one limit and do not fit | The list is given whole, `me.md` is cut and marked, and the mark names the `me.md` file so the agent reads the rest there. |
 | All of a group's start context together is large | The [bank check](knowledge.md#check-separates-errors-from-warnings) warns. Nothing is cut for that reason. |

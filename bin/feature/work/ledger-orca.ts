@@ -15,6 +15,16 @@ const CLI_MAP: Record<string, string> = { antigravity: 'agy', claude: 'claude', 
 type HookCtx = { bank: string; cwd: string; env: NodeJS.ProcessEnv; cli: string };
 type ShellSegment = { tokens: string[]; op?: string; heredocIdx: number };
 type LedgerRow = { action: string; role: string; item: string; cli: string; session: string; meta?: Record<string, unknown> };
+type LedgerEntryInput = { project?: string; action: string; cli: string; session: string; actor?: string; role: string; branch?: string; item?: string; detail: string; meta: Record<string, unknown> };
+
+function recordedDispatchIds(rows: Array<{ action: string; meta?: Record<string, unknown> }>): Set<string> {
+  const ids = new Set<string>();
+  for (const row of rows) {
+    const id = row.action === 'dispatch' ? row.meta?.dispatch_id : null;
+    if (typeof id === 'string' && id) ids.add(id);
+  }
+  return ids;
+}
 
 function asRecord(value: unknown): Record<string, unknown> | null {
   return value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : null;
@@ -246,17 +256,11 @@ export function handleOrcaWorkerStart(seg: ShellSegment, prevSeg: { heredocIdx: 
   const sessionId = typeof event.session_id === 'string' ? event.session_id : '';
   if (!dispatches.length && !failed) dispatches = recoverDispatches(wtPath, proj, bank, env);
   if (!dispatches.length) return;
-  const recordedIds = new Set<string>();
-  if (failed) {
-    for (const row of readActions({ project: proj, bank })) {
-      if (row.action === 'dispatch' && typeof row.meta?.dispatch_id === 'string' && row.meta.dispatch_id) recordedIds.add(row.meta.dispatch_id);
-    }
-  }
   const baseItem = dispatchItem(proj, bank, br || '', cwd, specText);
   const needItemSpec = !baseItem && Boolean((specFile && specFile !== '-' && !specText) || specText.includes('$'));
   const taskCache = new Map<string, { terminal: string | null; spec: string }>();
+  const pending: Array<{ dispatchId: string; row: LedgerEntryInput }> = [];
   for (const { dispatchId, terminal: parsedTerminal, failedStage, lastError } of dispatches) {
-    if (failed && recordedIds.has(dispatchId)) continue;
     let role = baseRole;
     let terminal = parsedTerminal || terminalFlag || null;
     let item = baseItem;
@@ -275,8 +279,9 @@ export function handleOrcaWorkerStart(seg: ShellSegment, prevSeg: { heredocIdx: 
       try { writeRoleEntry(terminal, role, { bank, ...(item ? { item } : {}) }); } catch {}
     }
     const detail = `via=orca role=${role} cli=${targetCli} model=${model || '-'} effort=${effort || '-'} dispatch=${dispatchId}${failed ? ` status=failed stage=${failedStage || '-'}` : ''}`;
-    appendAction(
-      {
+    pending.push({
+      dispatchId,
+      row: {
         action: 'dispatch',
         ...(proj ? { project: proj } : {}),
         cli: targetCli,
@@ -291,9 +296,16 @@ export function handleOrcaWorkerStart(seg: ShellSegment, prevSeg: { heredocIdx: 
           ...(failed ? { failed: true, failed_stage: failedStage || null, last_error: lastError || null } : {}),
         },
       },
-      { bank, cwd: targetDir, env },
-    );
+    });
   }
+  withLedgerLock(proj, () => {
+    const recorded = recordedDispatchIds(readActions({ project: proj, bank }));
+    for (const { dispatchId, row } of pending) {
+      if (recorded.has(dispatchId)) continue;
+      appendAction(row, { bank, cwd: targetDir, env });
+      recorded.add(dispatchId);
+    }
+  }, { bank });
 }
 
 export function handleOrcaWorkerDone(tokens: string[], event: Record<string, unknown>, { bank, cwd, env, cli }: HookCtx) {
