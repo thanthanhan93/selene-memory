@@ -9,6 +9,8 @@ import { cfg } from '../../infra/config.ts';
 import { realOrSelf, underDir } from '../../infra/fs.ts';
 import { repoRoot } from '../../infra/git.ts';
 import { existingPath, mePath, parseCaseRow, type GroupConfig } from '../../entity/group-memory.ts';
+import { classifyCorrectionIncident } from '../../entity/learn-incidents.ts';
+import { resolveDecisionHistory } from '../../entity/learn-proposals.ts';
 import { normalizeSection } from '../../entity/rule-text.ts';
 
 export const DEFAULT_PROMPTS_DIR = join(ROOT, 'prompts', 'learn');
@@ -1283,13 +1285,51 @@ export async function sortDirectives({
     }
   }
 
-  const mergedPoints = mergeProposalPointsAcrossChunks(allChunkPoints, eventLinksByPoint);
-  if (rulesList.length > 0) {
-    for (const p of mergedPoints) {
-      if (p.kind === 'other_group' || p.signal !== 'correction') continue;
-      if (p.kind === 'repeat' && (typeof p.existingRuleId !== 'string' || !ruleIds.has(p.existingRuleId.trim()))) continue;
-      for (const eid of p.eventIds ?? []) checkedCorrectionIds.add(eid);
+  const eventById = new Map<string, SortEventInput>(allEvents.map(ev => [ev.id, ev]));
+  const ruleById = new Map(rulesList.map(r => [r.id, r]));
+  const isRuleAcceptedBefore = (rule: { id: string; target: string; text: string }, eventAt: string, sourceId: string): boolean => {
+    const entry = rule.target === 'me' ? undefined : files.get(rule.target);
+    const targetPath = rule.target === 'me' ? 'me.md' : (entry ? `groups/${name}/${entry.label}` : '');
+    if (!targetPath) return false;
+    const history = resolveDecisionHistory(priorDecisions as Array<Record<string, any>>, { target: targetPath, text: rule.text, incidentAt: eventAt });
+    return classifyCorrectionIncident({
+      lessonKey: `${targetPath}\0${rule.text.toLowerCase()}`,
+      group: name,
+      target: targetPath,
+      sourceId,
+      eventAt,
+      kind: 'correction',
+      history,
+    }).eligible;
+  };
+  const anyAcceptedByTime = new Map<string, boolean>();
+  const hasAcceptedRuleBefore = (eventAt: string, sourceId: string): boolean => {
+    const cached = anyAcceptedByTime.get(eventAt);
+    if (cached !== undefined) return cached;
+    const ok = rulesList.some(r => isRuleAcceptedBefore(r, eventAt, sourceId));
+    anyAcceptedByTime.set(eventAt, ok);
+    return ok;
+  };
+
+  for (const p of allChunkPoints) {
+    if (p.kind === 'other_group' || p.signal !== 'correction') continue;
+    const eids = eventLinksByPoint.get(p.id);
+    if (!eids) continue;
+    for (const eid of eids) {
+      const ev = eventById.get(eid);
+      if (!ev?.at) continue;
+      const sourceId = ev.sourceId || eid;
+      if (p.kind === 'repeat') {
+        const ruleId = typeof p.existingRuleId === 'string' ? p.existingRuleId.trim() : '';
+        const rule = ruleById.get(ruleId);
+        if (!rule || !isRuleAcceptedBefore(rule, ev.at, sourceId)) continue;
+      } else if (!hasAcceptedRuleBefore(ev.at, sourceId)) {
+        continue;
+      }
+      checkedCorrectionIds.add(eid);
     }
   }
+
+  const mergedPoints = mergeProposalPointsAcrossChunks(allChunkPoints, eventLinksByPoint);
   return { events: allChunkEvents, points: mergedPoints, unprocessed, cost, tokens, hasCost, checkedCorrectionIds: [...checkedCorrectionIds] };
 }

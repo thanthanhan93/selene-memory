@@ -364,6 +364,66 @@ test('sortDirectives deduplicates identical proposals across chunks and keeps di
   }
 });
 
+test('sortDirectives captures checkedCorrectionIds per chunk before merging proposals with different signals', async () => {
+  const { bank, repo } = setup();
+  const group: GroupConfig = { name: 'cds', repos: [repo], bots: [], autoApply: false };
+  const files = loadFiles('cds', bank);
+  const prompts = loadLearnPrompts(DEFAULT_PROMPTS_DIR);
+  const priorDecisions = [{
+    day: '2026-12-20',
+    number: 1,
+    op: 'add',
+    targets: [{ group: 'cds', target: 'groups/cds/guide.md', before: '', text: '- Run the smoke test before opening a PR.' }],
+    decision: { status: 'accepted', at: '2026-12-20T09:00:00.000Z' },
+  }];
+  const messages = [
+    { ...msg(1, repo, 'check first'), at: '2026-12-23T10:00:00.000Z' },
+    { ...msg(2, repo, 'check first again'), at: '2026-12-23T11:00:00.000Z' },
+  ];
+  const flags = messages.map(m => ({ n: m.n, words: m.msg, lesson: m.msg }));
+  const prevMax = process.env.BANK_GROUP_LEARN_SORT_MAX_ITEMS;
+  process.env.BANK_GROUP_LEARN_SORT_MAX_ITEMS = '1';
+  try {
+    const runCase = async (signals: [string, string]) => {
+      let callNum = 0;
+      return sortDirectives({
+        name: 'cds',
+        bank,
+        group,
+        messages,
+        flags,
+        inboxItems: [],
+        files,
+        cases: [],
+        priorDecisions,
+        sortProse: prompts.sort,
+        sortSpec: { cli: 'claude', model: 'm' },
+        ask: async () => {
+          const idx = callNum++;
+          const evId = String(idx + 1);
+          const evRef = `ev:${evId.padStart(16, '0')}`;
+          return {
+            text: JSON.stringify({
+              events: [{ id: evId, pointIds: ['p1'] }],
+              points: [makeProposal({ id: 'p1', signal: signals[idx], evidenceIds: [evRef], text: 'Check setting first.' })],
+              requests: [],
+            }),
+            cost: 0,
+          };
+        },
+      });
+    };
+
+    const corrFirst = await runCase(['correction', 'reminder']);
+    assert.deepEqual(corrFirst.checkedCorrectionIds, ['1']);
+    const remFirst = await runCase(['reminder', 'correction']);
+    assert.deepEqual(remFirst.checkedCorrectionIds, ['2']);
+  } finally {
+    if (prevMax === undefined) delete process.env.BANK_GROUP_LEARN_SORT_MAX_ITEMS;
+    else process.env.BANK_GROUP_LEARN_SORT_MAX_ITEMS = prevMax;
+  }
+});
+
 test('measureRequestBytes accounts for agy JSON framing and requestByteLimit caps at 191580', () => {
   const prevMax = process.env.BANK_GROUP_LEARN_REQUEST_MAX_BYTES;
   process.env.BANK_GROUP_LEARN_REQUEST_MAX_BYTES = '300000';

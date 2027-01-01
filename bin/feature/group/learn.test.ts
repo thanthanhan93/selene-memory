@@ -672,6 +672,16 @@ test('a real learn run prunes old unused message copies while keeping copies use
 test('learnGroup records repeatChecked only for a correction checked against an accepted rule', async () => {
   const { bank, repo } = setup();
   seedCursor(bank, 'cds', { runs: 1 });
+  recordProposalsWithRefs('2026-12-20', [{
+    op: 'add',
+    group: 'cds',
+    target: 'groups/cds/guide.md',
+    before: '',
+    text: '- Run the smoke test before opening a PR.',
+    ownerWords: '',
+    agentReply: '',
+    status: 'accepted',
+  }], { bank, now: '2026-12-20T09:00:00.000Z' });
   const askPoint = (point: unknown) => async (req: AskInput) => {
     if (req.model === scanModel) return { text: JSON.stringify({ id: '1', result: 'keep', reason: 'repeat smoke test' }), cost: 0 };
     return {
@@ -1423,11 +1433,9 @@ test('learnGroup succeeds when cases.jsonl contains a legacy active row and leav
   assert.equal(readFileSync(casesFile, 'utf8'), `${legacyLine}\n`);
 });
 
-test('learnGroup excludes unaccepted repeat rule ids and counts checked non-repeat corrections as measured zero', async () => {
-  const { bank, repo } = setup();
-  seedCursor(bank, 'cds', { runs: 1 });
+test('learnGroup excludes hand-written, late-accepted, and null repeat rule ids from repeatChecked', async () => {
   const askPoint = (point: unknown) => async (req: AskInput) => {
-    if (req.model === scanModel) return { text: JSON.stringify({ id: '1', result: 'keep', reason: 'new preference' }), cost: 0 };
+    if (req.model === scanModel) return { text: JSON.stringify({ id: '1', result: 'keep', reason: 'correction' }), cost: 0 };
     return {
       text: JSON.stringify({
         events: [{ id: '1', pointIds: ['p1'] }],
@@ -1438,18 +1446,139 @@ test('learnGroup excludes unaccepted repeat rule ids and counts checked non-repe
     };
   };
 
-  const unaccepted = await learnGroup({
-    name: 'cds', bank, nowMs: NOW, sinceMs: 0,
-    ask: askPoint({ id: 'p1', kind: 'repeat', signal: 'correction', cause: 'unknown', existingRuleId: 'guide#L999', evidenceIds: [], reason: 'unknown rule' }),
-    reader: () => [msg(repo, 'bad rule ref', { session: 's1', sourceEventId: 'e1', at: '2026-12-23T10:00:00.000Z' })],
-  });
-  assert.equal(unaccepted.error, undefined);
-  assert.equal(readEventsState(bank).events['claude:s1:e1'].groups.cds.repeatChecked, undefined);
-  const unacceptedReportOut: string[] = [];
-  assert.equal(runReport(['--group', 'cds', '--now', '2026-12-23T20:00:00.000Z', '--json'], { bank, out: s => unacceptedReportOut.push(s) }), 0);
-  const unacceptedReport = JSON.parse(unacceptedReportOut.join('\n'));
-  assert.equal(unacceptedReport.incidents.opportunities, 0);
-  assert.equal(unacceptedReport.incidents.measured, false);
+  // Hand-written rule in guide.md with no accepted proposal
+  {
+    const { bank, repo } = setup();
+    seedCursor(bank, 'cds', { runs: 1 });
+    const res = await learnGroup({
+      name: 'cds', bank, nowMs: NOW, sinceMs: 0,
+      ask: askPoint({ id: 'p1', kind: 'repeat', signal: 'correction', cause: 'violation', existingRuleId: 'guide#L3', evidenceIds: [], reason: 'Run the smoke test before opening a PR.' }),
+      reader: () => [msg(repo, 'hand-written rule repeat', { session: 's1', sourceEventId: 'e-hand', at: '2026-12-23T10:00:00.000Z' })],
+    });
+    assert.equal(res.error, undefined);
+    assert.equal(readEventsState(bank).events['claude:s1:e-hand'].groups.cds.repeatChecked, undefined);
+    const out: string[] = [];
+    assert.equal(runReport(['--group', 'cds', '--now', '2026-12-23T20:00:00.000Z', '--json'], { bank, out: s => out.push(s) }), 0);
+    const report = JSON.parse(out.join('\n'));
+    assert.equal(report.incidents.opportunities, 0);
+    assert.equal(report.incidents.measured, false);
+  }
+
+  // Rule accepted strictly after eventAt
+  {
+    const { bank, repo } = setup();
+    seedCursor(bank, 'cds', { runs: 1 });
+    recordProposalsWithRefs('2026-12-23', [{
+      op: 'add',
+      group: 'cds',
+      target: 'groups/cds/guide.md',
+      before: '',
+      text: '- Run the smoke test before opening a PR.',
+      ownerWords: '',
+      agentReply: '',
+      status: 'accepted',
+    }], { bank, now: '2026-12-23T12:00:00.000Z' });
+    const res = await learnGroup({
+      name: 'cds', bank, nowMs: NOW, sinceMs: 0,
+      ask: askPoint({ id: 'p1', kind: 'repeat', signal: 'correction', cause: 'violation', existingRuleId: 'guide#L3', evidenceIds: [], reason: 'Run the smoke test before opening a PR.' }),
+      reader: () => [msg(repo, 'before acceptance repeat', { session: 's1', sourceEventId: 'e-late', at: '2026-12-23T10:00:00.000Z' })],
+    });
+    assert.equal(res.error, undefined);
+    assert.equal(readEventsState(bank).events['claude:s1:e-late'].groups.cds.repeatChecked, undefined);
+    const out: string[] = [];
+    assert.equal(runReport(['--group', 'cds', '--now', '2026-12-23T20:00:00.000Z', '--json'], { bank, out: s => out.push(s) }), 0);
+    const report = JSON.parse(out.join('\n'));
+    assert.equal(report.incidents.opportunities, 0);
+    assert.equal(report.incidents.measured, false);
+  }
+
+  // existingRuleId: null
+  {
+    const { bank, repo } = setup();
+    seedCursor(bank, 'cds', { runs: 1 });
+    recordProposalsWithRefs('2026-12-20', [{
+      op: 'add',
+      group: 'cds',
+      target: 'groups/cds/guide.md',
+      before: '',
+      text: '- Run the smoke test before opening a PR.',
+      ownerWords: '',
+      agentReply: '',
+      status: 'accepted',
+    }], { bank, now: '2026-12-20T09:00:00.000Z' });
+    const res = await learnGroup({
+      name: 'cds', bank, nowMs: NOW, sinceMs: 0,
+      ask: askPoint({ id: 'p1', kind: 'repeat', signal: 'correction', cause: 'unknown', existingRuleId: null, evidenceIds: [], reason: 'no matching rule' }),
+      reader: () => [msg(repo, 'null rule ref', { session: 's1', sourceEventId: 'e-null', at: '2026-12-23T10:00:00.000Z' })],
+    });
+    assert.equal(res.error, undefined);
+    assert.equal(readEventsState(bank).events['claude:s1:e-null'].groups.cds.repeatChecked, undefined);
+    const out: string[] = [];
+    assert.equal(runReport(['--group', 'cds', '--now', '2026-12-23T20:00:00.000Z', '--json'], { bank, out: s => out.push(s) }), 0);
+    const report = JSON.parse(out.join('\n'));
+    assert.equal(report.incidents.opportunities, 0);
+    assert.equal(report.incidents.measured, false);
+  }
+
+  // Non-repeat correction with no accepted rule before eventAt
+  {
+    const { bank, repo } = setup();
+    seedCursor(bank, 'cds', { runs: 1 });
+    const res = await learnGroup({
+      name: 'cds', bank, nowMs: NOW, sinceMs: 0,
+      ask: askPoint({
+        id: 'p1',
+        kind: 'proposal',
+        signal: 'correction',
+        op: 'add',
+        target: 'guide',
+        before: '',
+        text: 'Always run typecheck before commit.',
+        section: 'Checks',
+        answers: ['yes', 'yes', 'yes', 'yes'],
+        title: 'Chạy typecheck',
+        situation: 'Agent bỏ qua typecheck.',
+        rule: 'Chạy typecheck trước khi commit.',
+        recommendation: 'accept',
+        evidenceIds: [],
+        reason: 'Lần sau sẽ chạy typecheck.',
+      }),
+      reader: () => [msg(repo, 'run typecheck before committing', { session: 's1', sourceEventId: 'e-nonrep-unacc', at: '2026-12-23T10:00:00.000Z' })],
+    });
+    assert.equal(res.error, undefined);
+    assert.equal(readEventsState(bank).events['claude:s1:e-nonrep-unacc'].groups.cds.repeatChecked, undefined);
+    const out: string[] = [];
+    assert.equal(runReport(['--group', 'cds', '--now', '2026-12-23T20:00:00.000Z', '--json'], { bank, out: s => out.push(s) }), 0);
+    const report = JSON.parse(out.join('\n'));
+    assert.equal(report.incidents.opportunities, 0);
+    assert.equal(report.incidents.measured, false);
+  }
+});
+
+test('learnGroup counts rules accepted strictly before eventAt for repeat violations and non-repeat measured zeros', async () => {
+  const { bank, repo } = setup();
+  seedCursor(bank, 'cds', { runs: 1 });
+  recordProposalsWithRefs('2026-12-20', [{
+    op: 'add',
+    group: 'cds',
+    target: 'groups/cds/guide.md',
+    before: '',
+    text: '- Run the smoke test before opening a PR.',
+    ownerWords: '',
+    agentReply: '',
+    status: 'accepted',
+  }], { bank, now: '2026-12-20T09:00:00.000Z' });
+  const askPoint = (point: unknown) => async (req: AskInput) => {
+    if (req.model === scanModel) return { text: JSON.stringify({ id: '1', result: 'keep', reason: 'correction' }), cost: 0 };
+    return {
+      text: JSON.stringify({
+        events: [{ id: '1', pointIds: ['p1'] }],
+        points: [point],
+        requests: [],
+      }),
+      cost: 0,
+    };
+  };
 
   const nonRepeat = await learnGroup({
     name: 'cds', bank, nowMs: NOW, sinceMs: 0,
@@ -1470,16 +1599,31 @@ test('learnGroup excludes unaccepted repeat rule ids and counts checked non-repe
       evidenceIds: [],
       reason: 'Lần sau sẽ chạy typecheck.',
     }),
-    reader: () => [msg(repo, 'run typecheck before committing', { session: 's2', sourceEventId: 'e2', at: '2026-12-23T11:00:00.000Z' })],
+    reader: () => [msg(repo, 'run typecheck before committing', { session: 's1', sourceEventId: 'e-zero', at: '2026-12-23T10:00:00.000Z' })],
   });
   assert.equal(nonRepeat.error, undefined);
-  assert.equal(readEventsState(bank).events['claude:s2:e2'].groups.cds.repeatChecked, true);
-  assert.equal(readEventsState(bank).events['claude:s2:e2'].groups.cds.eventAt, '2026-12-23T11:00:00.000Z');
+  assert.equal(readEventsState(bank).events['claude:s1:e-zero'].groups.cds.repeatChecked, true);
+  assert.equal(readEventsState(bank).events['claude:s1:e-zero'].groups.cds.eventAt, '2026-12-23T10:00:00.000Z');
   assert.deepEqual(readIncidents(bank, { group: 'cds' }), []);
-  const reportOut: string[] = [];
-  assert.equal(runReport(['--group', 'cds', '--now', '2026-12-23T20:00:00.000Z', '--json'], { bank, out: s => reportOut.push(s) }), 0);
-  const report = JSON.parse(reportOut.join('\n'));
-  assert.equal(report.incidents.opportunities, 1);
-  assert.equal(report.incidents.corrections, 0);
-  assert.equal(report.incidents.measured, true);
+  const zeroOut: string[] = [];
+  assert.equal(runReport(['--group', 'cds', '--now', '2026-12-23T20:00:00.000Z', '--json'], { bank, out: s => zeroOut.push(s) }), 0);
+  const zeroReport = JSON.parse(zeroOut.join('\n'));
+  assert.equal(zeroReport.incidents.opportunities, 1);
+  assert.equal(zeroReport.incidents.corrections, 0);
+  assert.equal(zeroReport.incidents.measured, true);
+
+  const repeat = await learnGroup({
+    name: 'cds', bank, nowMs: NOW, sinceMs: 0,
+    ask: askPoint({ id: 'p1', kind: 'repeat', signal: 'correction', cause: 'violation', existingRuleId: 'guide#L3', evidenceIds: [], reason: 'Run the smoke test before opening a PR.' }),
+    reader: () => [msg(repo, 'forgot smoke test again', { session: 's2', sourceEventId: 'e-rep', at: '2026-12-23T11:00:00.000Z' })],
+  });
+  assert.equal(repeat.error, undefined);
+  assert.equal(readEventsState(bank).events['claude:s2:e-rep'].groups.cds.repeatChecked, true);
+  assert.equal(readIncidents(bank, { group: 'cds' }).length, 1);
+  const repOut: string[] = [];
+  assert.equal(runReport(['--group', 'cds', '--now', '2026-12-23T20:00:00.000Z', '--json'], { bank, out: s => repOut.push(s) }), 0);
+  const repReport = JSON.parse(repOut.join('\n'));
+  assert.equal(repReport.incidents.opportunities, 2);
+  assert.equal(repReport.incidents.corrections, 1);
+  assert.equal(repReport.incidents.measured, true);
 });
