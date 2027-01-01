@@ -54,6 +54,7 @@ function noteText({ source = 'src/a.ts', created = '2026-01-01', summary = 'ok',
 test('check: clean bank prints ok and SIZE table, exit 0', async () => {
   const bank = tmp('chk-clean-');
   put(bank, 'knowledge/p/x.md', note('ok'));
+  put(bank, 'knowledge/p/overview.md', note('ok'));
   const r = await runBank(['check'], { env: envOf(tmp('chk-home-'), bank) });
   assert.equal(r.status, 0, r.stdout + r.stderr);
   assert.equal(r.stderr, '');
@@ -96,6 +97,7 @@ test('check: note without frontmatter or with a missing required field errors; c
 
 test('check: nested knowledge notes get the same note checks; a valid nested note passes', () => {
   const bank = tmp('chk-nested-');
+  put(bank, 'knowledge/p/overview.md', noteText());
   put(bank, 'knowledge/p/sub/bad.md', 'no frontmatter here\n');
   let r = checkRun(bank);
   assert.equal(r.status, 1, r.stdout);
@@ -120,6 +122,7 @@ test('check: nested knowledge notes get the same note checks; a valid nested not
 test('check: unreadable markdown errors once with its path; the same file readable passes', () => {
   const bank = tmp('chk-unreadable-');
   put(bank, 'me.md', 'plain text\n');
+  put(bank, 'knowledge/p/overview.md', noteText());
   put(bank, 'knowledge/p/x.md', noteText());
   const files = ['me.md', 'knowledge/p/x.md'].map(rel => join(bank, rel));
   let r;
@@ -408,6 +411,7 @@ test('formatCheck groups warnings under headers and puts unmatched under Other; 
 
 test('check: summary over 80 chars warns; 80 chars passes', () => {
   const bank = tmp('chk-summary-');
+  put(bank, 'knowledge/p/overview.md', noteText());
   put(bank, 'knowledge/p/x.md', note('x'.repeat(81)));
   let r = checkRun(bank);
   assert.equal(r.status, 0, r.stdout);
@@ -452,6 +456,7 @@ test('check: a repo in the bank with notes but no overview.md warns and names th
 
 test('check: stale line ref warns; file-only ref passes', () => {
   const bank = tmp('chk-lineref-');
+  put(bank, 'knowledge/p/overview.md', noteText());
   put(bank, 'knowledge/p/x.md', noteText({ body: '- see src/a.ts:42 for the rule\n' }));
   let r = checkRun(bank);
   assert.equal(r.status, 0, r.stdout);
@@ -468,6 +473,7 @@ test('check: missing ~/ source path warns; existing path passes', () => {
   const home = join(base, 'home');
   mkdirSync(home, { recursive: true });
   const bank = join(base, 'bank');
+  put(bank, 'knowledge/p/overview.md', noteText());
   put(bank, 'knowledge/p/x.md', noteText({ source: '~/missing-ref.md' }));
   let r = checkRun(bank, { home });
   assert.equal(r.status, 0, r.stdout);
@@ -483,6 +489,7 @@ test('check: missing ~/ source path warns; existing path passes', () => {
 test('check: relative source path warns only in a matching project scope with a git root; existing file passes', () => {
   const bank = tmp('chk-relpath-');
   const repo = mkrepo('relproj');
+  put(bank, 'knowledge/relproj/overview.md', noteText({ source: 'harness' }));
   put(bank, 'knowledge/relproj/x.md', noteText({ source: 'src/missing.ts' }));
   let r = checkRun(bank, { cwd: tmp('chk-nogit-') });
   assert.equal(r.status, 0, r.stdout);
@@ -500,6 +507,7 @@ test('check: unknown commit ref warns; known commit and fenced code pass', () =>
   const bank = mkbank();
   const sha = g(bank, 'rev-parse', 'HEAD').trim();
   const unknown = 'cafebabecafebabecafebabecafebabecafebabe';
+  put(bank, 'knowledge/p/overview.md', noteText());
   put(bank, 'knowledge/p/x.md', noteText({ body: `- see commit ${unknown}\n` }));
   let r = checkRun(bank);
   assert.equal(r.status, 0, r.stdout);

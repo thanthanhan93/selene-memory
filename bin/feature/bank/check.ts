@@ -10,7 +10,7 @@ import { mds, mdsDeep, dirs, load2 } from '../../infra/fs.ts';
 import { parse } from '../../infra/frontmatter.ts';
 import { isRecord } from '../../infra/util.ts';
 import { secretHits } from '../../infra/secrets.ts';
-import { noteProblems, summaryWarns, isInvalid, isInvalidFactLine, extractFactSource, isOverview, notesRoot, noteRel } from '../../entity/note.ts';
+import { noteProblems, summaryWarns, isInvalid, isInvalidFactLine, extractFactSource, isOverview, notesRoot, noteRel, overviewPath } from '../../entity/note.ts';
 import { readGuards, guardFoldersWithoutDecl } from '../../entity/guard.ts';
 import { guardProblems, folderProblems } from '../../entity/guard-lint.ts';
 import { runFixtures } from '../guard/guard-check.ts';
@@ -27,6 +27,19 @@ function knowledgeNoteFiles(): Array<{ scope: string; file: string; rel: string 
   return mdsDeep(notesRoot(), { soft: true })
     .map(f => ({ scope: f.split('/')[0], file: basename(f), rel: noteRel('', f) }))
     .sort((a, b) => a.rel.localeCompare(b.rel));
+}
+
+function knowledgeScopes(): string[] {
+  const root = notesRoot();
+  if (!existsSync(root)) return [];
+  let entries;
+  try { entries = readdirSync(root, { withFileTypes: true }); } catch { return []; }
+  return entries.filter(e => e.isDirectory()).map(e => e.name).sort();
+}
+
+/** Repos in the bank that have no overview.md yet. */
+function overviewWarns(): string[] {
+  return knowledgeScopes().filter(scope => !existsSync(overviewPath(scope))).map(scope => `warn: knowledge/${scope}: no overview.md`);
 }
 
 export function protocolProblems(root: string = ROOT): string[] {
@@ -88,6 +101,7 @@ function knowledgeProblems(): { bad: string[]; warn: string[] } {
     }
   }
   warn.push(...staleRefWarns());
+  warn.push(...overviewWarns());
   return { bad, warn };
 }
 
@@ -270,6 +284,7 @@ export function checkData({ root = ROOT }: { root?: string } = {}): CheckResult 
 const WARN_GROUPS: Array<[string, RegExp]> = [
   ['Summaries', /^warn: .+: summary \d+ chars, over \d+/],
   ['Notes', /^warn: knowledge\/.+: \d+ chars, warn at \d+ \(split into sub-subjects if multi-topic\)$/],
+  ['Overviews', /^warn: knowledge\/[^:]+: no overview\.md$/],
   ['Refs', /^warn: knowledge\/.+:\d+: .+ \((?:line ref; ref the file only|missing path|unknown commit)\)$/],
   ['Groups', /^warn: groups\/[^:]+: (?!session load \d+ chars)/],
   ['Session size', /^warn: groups\/[^:]+: session load \d+ chars, warn at \d+$/],
