@@ -1,5 +1,5 @@
 // Action ledger entity: the one owner of per-project ledger files, entry append and read, role detection and since parsing.
-import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync } from 'node:fs';
+import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { bankDir } from '../infra/roots.ts';
 import { cfg, DAY_MS } from '../infra/config.ts';
@@ -150,6 +150,57 @@ export function parseSinceMs(since: string | number | Date | null | undefined, n
   if (dayMatch) return new Date(+dayMatch[1], +dayMatch[2] - 1, +dayMatch[3]).getTime();
   const parsed = Date.parse(raw);
   return Number.isNaN(parsed) ? NaN : parsed;
+}
+
+export function updateAction(
+  proj: string,
+  predicate: (row: LedgerEntry) => boolean,
+  updater: (row: LedgerEntry) => LedgerEntry | null,
+  { bank = bankDir() }: { bank?: string } = {},
+): boolean {
+  if (!proj || !isProjectName(proj) || !bank) return false;
+  const dir = actionLedgerDir(proj, bank);
+  if (!existsSync(dir)) return false;
+  const files = readdirSync(dir).filter(f => /^\d{4}-\d{2}\.jsonl$/.test(f)).sort();
+  let updated = false;
+  for (const f of files) {
+    const file = join(dir, f);
+    let text: string;
+    try { text = readFileSync(file, 'utf8'); } catch { continue; }
+    let fileChanged = false;
+    const outLines: string[] = [];
+    for (const line of text.split('\n')) {
+      if (!line) continue;
+      let row: unknown;
+      try { row = JSON.parse(line); } catch { outLines.push(line); continue; }
+      if (!row || typeof row !== 'object' || Array.isArray(row)) { outLines.push(line); continue; }
+      if (predicate(row as LedgerEntry)) {
+        const next = updater(row as LedgerEntry);
+        if (next) {
+          const clipped: LedgerEntry = {
+            ...next,
+            detail: clipUtf8(cleanLine(next.detail), cfg('ledger.detail_max_bytes')),
+          };
+          outLines.push(JSON.stringify(clipped));
+          fileChanged = true;
+          continue;
+        }
+      }
+      outLines.push(line);
+    }
+    if (fileChanged) {
+      const tmpFile = join(dir, `.${f}.${process.pid}.${Date.now()}.tmp`);
+      try {
+        writeFileSync(tmpFile, outLines.join('\n') + '\n', 'utf8');
+        renameSync(tmpFile, file);
+        updated = true;
+      } catch (e) {
+        try { rmSync(tmpFile, { force: true }); } catch {}
+        console.error(`bank: action-ledger: ${(e as Error).message}`);
+      }
+    }
+  }
+  return updated;
 }
 
 export function readActions({ project: proj, item = '', since = '', actor = '', session = '', action = '', role = '', bank = bankDir(), now = new Date() }: { project?: string; item?: string; since?: string | number | Date; actor?: string; session?: string; action?: string; role?: string; bank?: string; now?: Date } = {}): LedgerEntry[] {

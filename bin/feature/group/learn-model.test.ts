@@ -654,7 +654,7 @@ test('repo docs catalog includes deduplicated AGENTS.md/CLAUDE.md and rejects sy
   assert.equal(sortInput.includes('OUTSIDE_SYMLINK_SECRET'), false);
 });
 
-test('sortDirectives sends each rule id with its target line text so the model can cite existing rules', async () => {
+test('sortDirectives sends each rule once, marked with its id beside the line, so the model can cite existing rules', async () => {
   const { bank, repo } = setup();
   const group: GroupConfig = { name: 'cds', repos: [repo], bots: [], autoApply: false };
   const files = loadFiles('cds', bank);
@@ -682,9 +682,13 @@ test('sortDirectives sends each rule id with its target line text so the model c
     },
   });
   assert.equal(res.points.length, 1);
-  assert.ok(sortInput.includes('- guide#L3: - Run the smoke test before opening a PR.'), sortInput);
-  assert.ok(sortInput.includes('- me#L3: - Keep replies short.'), sortInput);
-  assert.ok(sortInput.includes('- howto:ops.md#L3: - Check the queue before a deploy.'), sortInput);
+  assert.ok(sortInput.includes('[guide#L3] - Run the smoke test before opening a PR.'), sortInput);
+  assert.ok(sortInput.includes('[me#L3] - Keep replies short.'), sortInput);
+  assert.ok(sortInput.includes('[howto:ops.md#L3] - Check the queue before a deploy.'), sortInput);
+  for (const rule of ['- Run the smoke test before opening a PR.', '- Keep replies short.', '- Check the queue before a deploy.']) {
+    assert.equal(sortInput.split(rule).length - 1, 1, sortInput);
+  }
+  assert.equal(sortInput.includes('# rule ids'), false, sortInput);
   assert.ok(sortInput.includes('- Skip lint once.'), sortInput);
   assert.ok(sortInput.includes('- Legacy skip.'), sortInput);
 });

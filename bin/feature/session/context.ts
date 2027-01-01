@@ -7,7 +7,7 @@ import { cfg } from '../../infra/config.ts';
 import { load2, clip, cap } from '../../infra/fs.ts';
 import { orcaTerminalHandle, isOrcaDispatched, isValidHandle, readSessionHandle, resolveSessionRole, writeRoleEntry, markWorkerSession, botRoleFromCwd } from '../../entity/role-map.ts';
 import { botContext } from '../../entity/bot.ts';
-import { groupContextBlocks, groupListText, guideText, groupNotebook, groupDir, inboxText, meDroppedSectionsText } from '../../entity/group-memory.ts';
+import { groupContextBlocks, groupListText, guideText, groupNotebook, groupDir, inboxText, meDroppedSectionsText, mePath } from '../../entity/group-memory.ts';
 import { DISPATCH_REL, PSTACK_MODELS_REL, parseModels, renderAgyExtraModelRows, renderRoleSheetRows } from '../../entity/pstack-models.ts';
 import { usageError } from '../../infra/help.ts';
 
@@ -45,9 +45,21 @@ function cutLines(text: string, maxChars: number) {
   return { text: out + SUBAGENT_TRUNC, kept: out.length };
 }
 
-function fitClaudeSubagent(blocks: string[], limit: number) {
+function fitClaudeSubagent(blocks: string[], limit: number, meFile: string) {
+  const wrapSize = (text: string) => SUBAGENT_WRAP(text).length;
   const full = blocks.join('\n\n');
-  if (SUBAGENT_WRAP(full).length <= limit) return { text: full, truncated: false, cut: [] };
+  if (wrapSize(full) <= limit) return { text: full, truncated: false, cut: [] };
+  const listIdx = blocks.findIndex(b => b.split('\n')[0] === '# Groups');
+  const others = blocks.filter((_, i) => i !== listIdx);
+  if (listIdx !== -1 && others.length <= 1 && (others.length === 0 || others[0].split('\n')[0] === '# How I work (me.md)')) {
+    const me = others[0] || '';
+    const list = blocks[listIdx];
+    const fit = fitMeWithGroupList(me, list, limit, meFile, wrapSize);
+    const cut: Array<{ block: string; chars: number }> = [];
+    if (fit.meCut > 0) cut.push({ block: me, chars: fit.meCut });
+    if (fit.listCut > 0) cut.push({ block: list, chars: fit.listCut });
+    return { text: fit.text, truncated: true, cut };
+  }
   const minKeep = blocks.map(b => Math.min(b.length, Math.min(b.split('\n')[0].length, 200) + SUBAGENT_TRUNC.length + 1));
   const render = (f: number) => {
     const cuts = blocks.map((b, i) => cutLines(b, Math.min(b.length, Math.max(minKeep[i], Math.floor(b.length * f)))));
@@ -55,11 +67,11 @@ function fitClaudeSubagent(blocks: string[], limit: number) {
   };
   const cutOf = (r: ReturnType<typeof render>) => blocks.map((b, i) => ({ block: b, chars: b.length - r.cuts[i].kept })).filter(c => c.chars > 0);
   let lo = 0, hi = 1, best = render(0);
-  if (SUBAGENT_WRAP(best.text).length > limit) return { text: best.text, truncated: true, cut: cutOf(best) };
+  if (wrapSize(best.text) > limit) return { text: best.text, truncated: true, cut: cutOf(best) };
   for (let i = 0; i < 50; i++) {
     const mid = (lo + hi) / 2;
     const candidate = render(mid);
-    if (SUBAGENT_WRAP(candidate.text).length <= limit) { best = candidate; lo = mid; } else hi = mid;
+    if (wrapSize(candidate.text) <= limit) { best = candidate; lo = mid; } else hi = mid;
   }
   return { text: best.text, truncated: true, cut: cutOf(best) };
 }
@@ -70,6 +82,73 @@ function capGroupHook(text: string, limit: number) {
   const out = cap(text, limit);
   const kept = out.endsWith(marker) ? out.length - marker.length : out.length;
   return { text: out, cut: Math.max(0, text.length - kept) };
+}
+
+const CUT_MARK = '[truncated to output cap]';
+
+function maxKeep(text: string, fits: (keep: number) => boolean) {
+  let lo = 0, hi = text.length, best = 0;
+  while (lo <= hi) {
+    const mid = (lo + hi) >> 1;
+    if (fits(mid)) { best = mid; lo = mid + 1; } else hi = mid - 1;
+  }
+  while (best > 0 && (/[\ud800-\udbff]/.test(text[best - 1]) || !fits(best))) best--;
+  return best;
+}
+
+function cutToFit(text: string, limit: number, size: (text: string) => number) {
+  if (size(text) <= limit) return { text, cut: 0 };
+  const render = (keep: number) => {
+    const head = text.slice(0, keep);
+    return head ? `${head}\n${CUT_MARK}` : CUT_MARK;
+  };
+  if (size(render(0)) <= limit) {
+    const keep = maxKeep(text, k => size(render(k)) <= limit);
+    return { text: render(keep), cut: text.length - keep };
+  }
+  const clipped = maxKeep(CUT_MARK, k => size(CUT_MARK.slice(0, k)) <= limit);
+  return { text: CUT_MARK.slice(0, clipped), cut: text.length };
+}
+
+function fitMeWithGroupList(me: string, list: string, limit: number, meFile: string, size: (text: string) => number = text => text.length + 1) {
+  const joined = [me, list].filter(Boolean).join('\n\n');
+  if (size(joined) <= limit) return { text: joined, cut: 0, meCut: 0, listCut: 0 };
+  if (me) {
+    const notes = [
+      `\n[truncated to output cap; read the rest at ${meFile}]`,
+      `\n[truncated; read ${meFile}]`,
+      `\n${CUT_MARK}`,
+    ];
+    for (const note of notes) {
+      const render = (keep: number) => {
+        const head = me.slice(0, keep);
+        return [head ? `${head}${note}` : note.slice(1), list].filter(Boolean).join('\n\n');
+      };
+      if (size(render(0)) > limit) continue;
+      const keep = maxKeep(me, k => size(render(k)) <= limit);
+      return { text: render(keep), cut: me.length - keep, meCut: me.length - keep, listCut: 0 };
+    }
+  }
+  if (list && me) {
+    const markers = [`[truncated; read ${meFile}]`, CUT_MARK];
+    const marker = markers.find(m => size(m) <= limit) ?? CUT_MARK;
+    if (size(marker) > limit) {
+      const clipped = maxKeep(marker, k => size(marker.slice(0, k)) <= limit);
+      return { text: marker.slice(0, clipped), cut: me.length + list.length, meCut: me.length, listCut: list.length };
+    }
+    const render = (keep: number) => {
+      const head = list.slice(0, keep);
+      return head ? `${marker}\n\n${head}` : marker;
+    };
+    const keep = maxKeep(list, k => size(render(k)) <= limit);
+    return { text: render(keep), cut: me.length + (list.length - keep), meCut: me.length, listCut: list.length - keep };
+  }
+  if (list) {
+    const r = cutToFit(list, limit, size);
+    return { text: r.text, cut: me.length + r.cut, meCut: me.length, listCut: r.cut };
+  }
+  const r = cutToFit(me, limit, size);
+  return { text: r.text, cut: r.cut, meCut: r.cut, listCut: 0 };
 }
 
 function blockLabel(block: string) {
@@ -92,7 +171,7 @@ function subagentMain(args: string[]) {
     if (!text) return 0;
     if (claude) {
       const limit = Math.min(PROTOCOL_PART_LIMIT, sliceMax);
-      const fitted = fitClaudeSubagent(blocks, limit);
+      const fitted = fitClaudeSubagent(blocks, limit, mePath(bankDir()));
       text = fitted.text;
       if (fitted.truncated) {
         const what = fitted.cut.map(c => `${c.chars} chars from ${blockLabel(c.block)}`).join(', ');
@@ -192,20 +271,22 @@ export async function contextMain([sub, ...rest]: string[]) {
   try {
     const limit = Math.min(PROTOCOL_PART_LIMIT, cfg('context.slice_max_chars'));
     const cmdName = sub === 'glossary' && rest.includes('--inbox') ? 'glossary --inbox' : sub;
-    const writeGroup = (text: string, label: string, newline = true) => {
-      const fitted = capGroupHook(text, limit);
+    const writeGroup = (fitted: { text: string; cut: number }, label: string, newline = true) => {
       if (fitted.cut > 0) console.error(`bank: context ${cmdName} over ${limit} chars; cut ${fitted.cut} chars from ${label}`);
       process.stdout.write(newline ? fitted.text + '\n' : fitted.text);
     };
     if (sub === 'glossary') {
       if (rest.includes('--inbox')) {
         const text = inboxText(process.cwd(), bankDir());
-        if (text) writeGroup(text, 'inbox');
+        if (text) writeGroup(capGroupHook(text, limit), 'inbox');
       } else {
         const me = groupContextBlocks({ cwd: process.cwd(), mode: 'main', bank: bankDir() }).find(b => b.startsWith('# How I work (me.md)'));
         const list = roleInfo.mode === 'worker' ? '' : groupListText(process.cwd(), bankDir());
         const parts = [me, list].filter(Boolean);
-        if (parts.length) writeGroup(parts.join('\n\n'), parts.length > 1 ? 'me.md and group list' : 'me.md');
+        if (parts.length) {
+          const listed = me && list ? fitMeWithGroupList(me, list, limit, mePath(bankDir())) : capGroupHook(parts.join('\n\n'), limit);
+          writeGroup(listed, parts.length > 1 ? 'me.md and group list' : 'me.md');
+        }
       }
     } else if (sub === 'protocol') {
       const guide = guideText(process.cwd(), bankDir());
@@ -216,11 +297,11 @@ export async function contextMain([sub, ...rest]: string[]) {
         : partArg === '1' ? 'group protocol'
           : partArg === '2' ? 'guide.md'
             : 'group protocol and guide';
-      if (out) writeGroup(out, label, false);
+      if (out) writeGroup(capGroupHook(out, limit), label, false);
     } else if (sub === 'rules') {
       if (roleInfo.mode === 'worker') {
         const me = groupContextBlocks({ cwd: process.cwd(), mode: 'worker', bank: bankDir() }).find(b => b.startsWith('# How I work (me.md)'));
-        if (me) writeGroup(me, 'me.md');
+        if (me) writeGroup(capGroupHook(me, limit), 'me.md');
       }
     }
   } catch (e) { console.log(`bank: context ${sub} failed: ${clip((e as Error).message)}`); }

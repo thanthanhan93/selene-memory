@@ -735,6 +735,18 @@ function readBotFiles(group: GroupConfig): Array<{ path: string; file: string; t
   return out;
 }
 
+const ruleIdOf = (prefix: string, index: number) => `${prefix}#L${index + 1}`;
+
+const RULE_MARKER_RE = /^\[(?:me|guide|howto:[a-z0-9-]+\.md)#L\d+\]\s*/;
+
+export const stripRuleMarker = (s: unknown) => String(s ?? '').replace(RULE_MARKER_RE, '');
+
+function withRuleIds(prefix: string, content: string): string {
+  return String(content ?? '').split('\n')
+    .map((line, i) => (line.trim().startsWith('- ') ? `[${ruleIdOf(prefix, i)}] ${line}` : line))
+    .join('\n');
+}
+
 function buildRuleIds(files: Map<string, LearnFile>, meText: string): { ruleIds: Set<string>; rulesList: Array<{ id: string; target: string; text: string }> } {
   const ruleIds = new Set<string>();
   const rulesList: Array<{ id: string; target: string; text: string }> = [];
@@ -743,7 +755,7 @@ function buildRuleIds(files: Map<string, LearnFile>, meText: string): { ruleIds:
     for (let i = 0; i < lines.length; i++) {
       const trimmed = lines[i].trim();
       if (!trimmed.startsWith('- ')) continue;
-      const id = `${prefix}#L${i + 1}`;
+      const id = ruleIdOf(prefix, i);
       ruleIds.add(id);
       rulesList.push({ id, target: prefix, text: trimmed });
     }
@@ -1057,12 +1069,11 @@ export async function sortDirectives({
   }
 
   const fixedSections: string[] = [
-    `# me.md\n${meText || '(empty)'}`,
-    `# guide.md\n${files.get('guide')?.text.trim() || '(empty)'}`,
+    `# me.md\n${withRuleIds('me', meRaw).trim() || '(empty)'}`,
+    `# guide.md\n${withRuleIds('guide', files.get('guide')?.text ?? '').trim() || '(empty)'}`,
   ];
-  const howtoBlocks = [...files.values()].filter(e => e.target !== 'guide').map(e => `# ${e.label}\n${e.text.trim() || '(empty)'}`);
+  const howtoBlocks = [...files.values()].filter(e => e.target !== 'guide').map(e => `# ${e.label}\n${withRuleIds(e.target, e.text).trim() || '(empty)'}`);
   if (howtoBlocks.length) fixedSections.push(`# howto files\n${howtoBlocks.join('\n\n')}`);
-  fixedSections.push(`# rule ids\n${rulesList.length ? rulesList.map(r => `- ${r.id}: ${r.text}`).join('\n') : '(none)'}`);
   fixedSections.push(`# dropped lines\n${droppedLines.length ? droppedLines.map(l => `- ${l}`).join('\n') : '(none)'}`);
   if (decisionLines.length) fixedSections.push(`# prior decisions\n${decisionLines.join('\n')}`);
   for (const b of botFiles) {

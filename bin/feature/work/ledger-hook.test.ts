@@ -5,7 +5,7 @@ import { spawnSync } from 'node:child_process';
 import { join } from 'node:path';
 import { SCRIPT, tmp, mkrepo, g } from '../../testkit.ts';
 import { spawnProc } from '../../testkit/proc.ts';
-import { readActions, withLedgerLock } from '../../entity/action-ledger.ts';
+import { appendAction, readActions, withLedgerLock } from '../../entity/action-ledger.ts';
 import { writeRoleEntry, readRoleEntry, readSessionRoles, sessionHandleDir, sessionHandlePath } from '../../entity/role-map.ts';
 import { linkText } from '../../entity/backlog.ts';
 
@@ -291,7 +291,8 @@ test('reviewer subagent with a dispatch row: a second, different verdict after u
   ]);
 });
 
-test('subagent reviewer verdict after a generic unit:done takes the reviewer role from a dispatch row for the same child', () => {
+// Delete once no bank ledger holds two dispatch rows for one subagent child (written before dispatch rows were deduped).
+test('subagent reviewer verdict after a generic unit:done takes the reviewer role from the latest dispatch row for the same child', () => {
   const { bank, wt, proj, env } = makeSandbox();
   assert.equal(runHook('claude', {
     hook_event_name: 'PostToolUse',
@@ -309,14 +310,15 @@ test('subagent reviewer verdict after a generic unit:done takes the reviewer rol
     agent_type: 'poteto-agent',
     last_assistant_message: 'Done.',
   }, { cwd: wt, env }).status, 0);
-  assert.equal(runHook('claude', {
-    hook_event_name: 'PostToolUse',
-    session_id: 'parent-late',
-    cwd: wt,
-    tool_name: 'Agent',
-    tool_input: { subagent_type: 'reviewer', prompt: 'review' },
-    tool_response: { agentId: 'child-late' },
-  }, { cwd: wt, env }).status, 0);
+  assert.ok(appendAction({
+    action: 'dispatch',
+    cli: 'claude',
+    session: 'parent-late',
+    role: 'reviewer',
+    item: 'feat-ledger',
+    detail: 'via=subagent role=reviewer model=inherit effort=- child=child-late',
+    meta: { via: 'subagent', model: 'inherit', effort: null, child_session: 'child-late', dispatch_id: null },
+  }, { bank, cwd: wt, env }));
   assert.equal(runHook('claude', {
     hook_event_name: 'SubagentStop',
     session_id: 'parent-late',
@@ -1018,6 +1020,14 @@ test('subagent model: absent model records inherit; a Claude subagent with a mod
     agent_type: 'Explore',
   }, { cwd: wt, env }).status, 0);
   assert.equal(runHook('claude', {
+    hook_event_name: 'SubagentStop',
+    session_id: 'model-start',
+    cwd: wt,
+    agent_id: 'child-model-start',
+    agent_type: 'Explore',
+    last_assistant_message: 'ok',
+  }, { cwd: wt, env }).status, 0);
+  assert.equal(runHook('claude', {
     hook_event_name: 'PostToolUse',
     session_id: 'model-claude',
     cwd: wt,
@@ -1073,4 +1083,171 @@ test('named subagent dispatches classify luna-bank:reviewer, agy type_name revie
     ['agy', 'reviewer'],
     ['opencode', 'reviewer'],
   ]);
+});
+
+test('one subagent hand-off is one dispatch row: SubagentStart and PostToolUse Agent for the same child record once in either order', () => {
+  const { bank, wt, proj, env } = makeSandbox();
+  const start = (child: string) => runHook('claude', {
+    hook_event_name: 'SubagentStart',
+    session_id: 'parent-dup-same',
+    cwd: wt,
+    agent_id: child,
+    agent_type: 'implementer',
+  }, { cwd: wt, env });
+  const post = (child: string) => runHook('claude', {
+    hook_event_name: 'PostToolUse',
+    session_id: 'parent-dup-same',
+    cwd: wt,
+    tool_name: 'Agent',
+    tool_input: { subagent_type: 'implementer', model: 'sonnet', effort: 'high', prompt: 'do work' },
+    tool_response: { agentId: child, status: 'async_launched' },
+  }, { cwd: wt, env });
+  assert.equal(start('child-dup-start-first').status, 0);
+  assert.equal(post('child-dup-start-first').status, 0);
+  assert.equal(post('child-dup-post-first').status, 0);
+  assert.equal(start('child-dup-post-first').status, 0);
+  assert.equal(post('child-dup-post-again').status, 0);
+  assert.equal(post('child-dup-post-again').status, 0);
+
+  assert.deepEqual(rowsOf(bank, proj).filter(r => r.action === 'dispatch').map(r => r.meta?.child_session), [
+    'child-dup-start-first',
+    'child-dup-post-first',
+    'child-dup-post-again',
+  ]);
+});
+
+test('one subagent hand-off keeps the later PostToolUse details in its single dispatch row and the reviewer stop records a review', () => {
+  const { bank, wt, proj, env } = makeSandbox();
+  const startFirstChild = 'child-rich-start-first';
+  const postFirstChild = 'child-rich-post-first';
+  const start = (child: string) => runHook('claude', {
+    hook_event_name: 'SubagentStart',
+    session_id: `parent-${child}`,
+    cwd: wt,
+    agent_id: child,
+    agent_type: 'poteto-agent',
+  }, { cwd: wt, env });
+  const post = (child: string) => runHook('claude', {
+    hook_event_name: 'PostToolUse',
+    session_id: `parent-${child}`,
+    cwd: wt,
+    tool_name: 'Agent',
+    tool_input: { subagent_type: 'reviewer', model: 'sonnet', effort: 'high', prompt: 'review the diff' },
+    tool_response: { agentId: child, resolvedModel: 'role-strong', status: 'async_launched' },
+  }, { cwd: wt, env });
+  const stop = (child: string) => runHook('claude', {
+    hook_event_name: 'SubagentStop',
+    session_id: `parent-${child}`,
+    cwd: wt,
+    agent_id: child,
+    agent_type: 'poteto-agent',
+    last_assistant_message: 'VERDICT: APPROVE\nREVIEWED: 1111111..2222222',
+  }, { cwd: wt, env });
+
+  assert.equal(start(startFirstChild).status, 0);
+  assert.equal(post(startFirstChild).status, 0);
+  assert.equal(post(postFirstChild).status, 0);
+  assert.equal(start(postFirstChild).status, 0);
+  assert.equal(stop(startFirstChild).status, 0);
+  assert.equal(stop(postFirstChild).status, 0);
+
+  const rows = rowsOf(bank, proj);
+  const richOf = (child: string) => {
+    const dispatches = rows.filter(r => r.action === 'dispatch' && r.meta?.child_session === child);
+    assert.equal(dispatches.length, 1, `one dispatch row for ${child}`);
+    return [dispatches[0].role, dispatches[0].meta?.model, dispatches[0].meta?.resolved_model, dispatches[0].meta?.effort];
+  };
+  assert.deepEqual(richOf(startFirstChild), ['reviewer', 'sonnet', 'role-strong', 'high']);
+  assert.deepEqual(richOf(postFirstChild), richOf(startFirstChild));
+  assert.deepEqual(rows.filter(r => r.action === 'unit:done').map(r => [r.meta?.child_session, r.role]), [
+    [startFirstChild, 'reviewer'],
+    [postFirstChild, 'reviewer'],
+  ]);
+  assert.deepEqual(rows.filter(r => r.action === 'review' && r.meta?.via === 'subagent').map(r => [r.meta?.child_session, r.role, r.meta?.verdict]), [
+    [startFirstChild, 'reviewer', 'APPROVE'],
+    [postFirstChild, 'reviewer', 'APPROVE'],
+  ]);
+});
+
+test('SubagentStart records the dispatch immediately before PostToolUse or SubagentStop arrives', () => {
+  const { bank, wt, proj, env } = makeSandbox();
+  const child = 'child-in-flight';
+  assert.equal(runHook('claude', {
+    hook_event_name: 'SubagentStart',
+    session_id: 'parent-in-flight',
+    cwd: wt,
+    agent_id: child,
+    agent_type: 'poteto-agent',
+  }, { cwd: wt, env }).status, 0);
+
+  const rows = rowsOf(bank, proj);
+  const dispatches = rows.filter(r => r.action === 'dispatch' && r.meta?.child_session === child);
+  assert.equal(dispatches.length, 1, 'running subagent is visible immediately after SubagentStart');
+  assert.equal(dispatches[0].role, 'poteto-agent');
+  assert.equal(dispatches[0].meta?.model, 'inherit');
+});
+
+test('SubagentStart -> SubagentStop -> PostToolUse enriches dispatch and unit:done and records the missing review once', () => {
+  const { bank, wt, proj, env } = makeSandbox();
+  const child = 'child-stop-before-post';
+  const session = 'parent-stop-before-post';
+  assert.equal(runHook('claude', {
+    hook_event_name: 'SubagentStart',
+    session_id: session,
+    cwd: wt,
+    agent_id: child,
+    agent_type: 'poteto-agent',
+  }, { cwd: wt, env }).status, 0);
+  assert.equal(runHook('claude', {
+    hook_event_name: 'SubagentStop',
+    session_id: session,
+    cwd: wt,
+    agent_id: child,
+    agent_type: 'poteto-agent',
+    last_assistant_message: 'VERDICT: APPROVE\nREVIEWED: 1111111..2222222',
+  }, { cwd: wt, env }).status, 0);
+  const postPayload = {
+    hook_event_name: 'PostToolUse',
+    session_id: session,
+    cwd: wt,
+    tool_name: 'Agent',
+    tool_input: { subagent_type: 'reviewer', model: 'sonnet', effort: 'high', prompt: 'review the diff' },
+    tool_response: { agentId: child, resolvedModel: 'role-strong', status: 'async_launched' },
+  };
+  assert.equal(runHook('claude', postPayload, { cwd: wt, env }).status, 0);
+  assert.equal(runHook('claude', postPayload, { cwd: wt, env }).status, 0);
+
+  const rows = rowsOf(bank, proj);
+  const dispatches = rows.filter(r => r.action === 'dispatch' && r.meta?.child_session === child);
+  assert.equal(dispatches.length, 1, 'one dispatch row');
+  assert.deepEqual(
+    [dispatches[0].role, dispatches[0].meta?.model, dispatches[0].meta?.resolved_model, dispatches[0].meta?.effort],
+    ['reviewer', 'sonnet', 'role-strong', 'high'],
+  );
+  const dones = rows.filter(r => r.action === 'unit:done' && r.meta?.child_session === child);
+  assert.equal(dones.length, 1, 'one unit:done row');
+  assert.equal(dones[0].role, 'reviewer');
+  const reviews = rows.filter(r => r.action === 'review' && r.meta?.via === 'subagent' && r.meta?.child_session === child);
+  assert.equal(reviews.length, 1, 'one review row');
+  assert.equal(reviews[0].role, 'reviewer');
+  assert.equal(reviews[0].meta?.verdict, 'APPROVE');
+});
+
+test('a worker-start reported more than once with the same dispatch id records one dispatch row', () => {
+  const { bank, repo, wt, proj, env } = makeSandbox();
+  const payload = {
+    hook_event_name: 'PostToolUse',
+    session_id: 'disp-dup-start',
+    cwd: repo,
+    tool_name: 'Bash',
+    tool_input: { command: `orca orchestration worker-start --agent claude --worktree path:${wt} --spec "Read prompts/agents/implementer.md and act as that role." --json` },
+    tool_response: { stdout: JSON.stringify({ result: { dispatchId: 'ctx_dup_1', terminal: 'term_dup_1' } }) },
+  };
+  for (const _ of [0, 1, 2]) {
+    const r = runHook('claude', payload, { cwd: repo, env });
+    assert.equal(r.status, 0, r.stderr);
+  }
+  const dispatches = rowsOf(bank, proj).filter(r => r.action === 'dispatch');
+  assert.equal(dispatches.length, 1);
+  assert.equal(dispatches[0].meta?.dispatch_id, 'ctx_dup_1');
 });

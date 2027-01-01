@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { guidePath, howtoDir, findDroppedCase, normDroppedLine, mePath, parseCaseRow } from '../../entity/group-memory.ts';
 import { INCIDENT_CAUSES, compareEventToRejection } from '../../entity/learn-incidents.ts';
 import { appendLine, findLineIndex, hasLine, normalizeSection, replaceLine, sectionRange, stripDash } from '../../entity/rule-text.ts';
-import { clipText, type LearnFile, type LearnMessage, type LearnInboxItem, type SortPoint } from './learn-model.ts';
+import { clipText, stripRuleMarker, type LearnFile, type LearnMessage, type LearnInboxItem, type SortPoint } from './learn-model.ts';
 
 interface TargetInfo { target: string; isNew: boolean; targetPath: string; label: string; before: string }
 interface ApplySource { eventId: string; sourceId: string | null; evidenceRef: string | null; ownerWords: string; agentReply: string; at: string | null; repo: string | null; session: string | null }
@@ -46,6 +46,8 @@ export interface ApplyResult {
 }
 
 const EMPTY_SOURCE: ApplySource = { eventId: '', sourceId: null, evidenceRef: null, ownerWords: '', agentReply: '', at: null, repo: null, session: null };
+
+const modelLine = (value: unknown) => stripRuleMarker(String(value ?? '').trim()).trim();
 
 const HOWTO_RE = /^[a-z0-9]+(-[a-z0-9]+)*\.md$/;
 const DEC_ID_RE = /^dec:(\d{4}-\d{2}-\d{2})#(\d+)$/;
@@ -332,7 +334,7 @@ export function applyPoints({
       const section = normalizeSection(p.section);
 
       if (p.op === 'add' || p.op === 'edit') {
-        const rawText = String(p.text ?? '').trim();
+        const rawText = modelLine(p.text);
         const droppedCase = p.op === 'add' ? findDroppedCase(cases, rawText) : findExactDroppedCase(cases, rawText);
         if (priorDecision?.status === 'rejected' || droppedCase) {
           const rejectionAt = priorDecision?.status === 'rejected'
@@ -356,7 +358,7 @@ export function applyPoints({
       }
 
       if (p.op === 'add') {
-        const line = String(p.text ?? '').trim();
+        const line = modelLine(p.text);
         if (!line) {
           failPoint(p, `empty add proposal for ${p.id}`, sources);
           continue;
@@ -380,8 +382,8 @@ export function applyPoints({
         beforeLine = '';
         afterLine = `- ${stripDash(line)}`;
       } else if (p.op === 'edit') {
-        const oldRaw = String(p.before ?? '').trim();
-        const newLine = stripDash(String(p.text ?? '')).trim();
+        const oldRaw = modelLine(p.before);
+        const newLine = stripDash(modelLine(p.text));
         if (!oldRaw || !newLine) {
           failPoint(p, `empty edit proposal for ${p.id}`, sources);
           continue;
@@ -395,7 +397,7 @@ export function applyPoints({
         beforeLine = lines[idx];
         afterLine = replaceLine(beforeLine, newLine);
       } else if (p.op === 'delete') {
-        const oldRaw = String(p.before ?? '').trim();
+        const oldRaw = modelLine(p.before);
         if (!oldRaw) {
           failPoint(p, `empty delete proposal for ${p.id}`, sources);
           continue;
