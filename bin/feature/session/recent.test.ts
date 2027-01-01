@@ -40,7 +40,7 @@ test('recent: window on last change, closed: frontmatter, archived log, current 
     'cur:',
     `  ${md(stampedOpen)} ${hm(stampedOpen)} -> ${hm(stampedChanged)}  stamped-log`,
     `  ${md(plainOpen)} ${hm(plainOpen)} -> ${hm(plainChanged)}  plain-log`,
-    `  ${dateIn(archOpen, archChanged)} ${hm(archOpen)} -> ${dateIn(archChanged, archOpen)} ${hm(archChanged)}  archived-log`,
+    `  ${dateIn(archOpen, archChanged)} ${hm(archOpen)} -> ${dateIn(archChanged, archOpen)} ${hm(archChanged)} archived  archived-log`,
     'aaa:',
     `  ${md(otherOpen)} ${hm(otherOpen)} -> ${hm(otherChanged)}  other-log`,
   ]);

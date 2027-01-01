@@ -8,7 +8,7 @@ import { today, day, clock } from '../infra/time.ts';
 import { logSlug, logOpenMs } from './log.ts';
 import { DAY_MS } from '../infra/config.ts';
 
-interface RecentEntry { f: string; openMs: number; changedMs: number }
+interface RecentEntry { f: string; openMs: number; changedMs: number; archived: boolean }
 export function recentData(days: number, projectFilter?: string) {
   const since = Date.now() - days * DAY_MS;
   const byProj: Record<string, RecentEntry[]> = {};
@@ -17,13 +17,13 @@ export function recentData(days: number, projectFilter?: string) {
   for (const p of projects) {
     const logBase = join(bankDir(), 'work', p, 'log');
     const logFiles = [
-      ...mds(logBase).map(f => ({ f, file: join(logBase, f) })),
-      ...mds(join(logBase, 'archive')).map(f => ({ f, file: join(logBase, 'archive', f) })),
+      ...mds(logBase).map(f => ({ f, file: join(logBase, f), archived: false })),
+      ...mds(join(logBase, 'archive')).map(f => ({ f, file: join(logBase, 'archive', f), archived: true })),
     ];
-    for (const { f, file } of logFiles) {
+    for (const { f, file, archived } of logFiles) {
       let changedMs = 0;
       try { changedMs = statSync(file).mtimeMs; } catch { continue; }
-      if (changedMs >= since) add(p, { f, openMs: logOpenMs(f) || changedMs, changedMs });
+      if (changedMs >= since) add(p, { f, openMs: logOpenMs(f) || changedMs, changedMs, archived });
     }
   }
   const me = project(), names = Object.keys(byProj).sort((a, b) => Number(b === me) - Number(a === me) || a.localeCompare(b));
@@ -33,9 +33,10 @@ const datedClock = (d: Date) => `${today(d)} ${clock(d)}`;
 const monthDayClock = (d: Date) => `${day(d)} ${clock(d)}`;
 function logLines(e: RecentEntry) {
   const o = new Date(e.openMs), c = new Date(e.changedMs);
-  if (o.getFullYear() !== c.getFullYear()) return [`  ${datedClock(o)} -> ${datedClock(c)}  ${logSlug(e.f)}`];
+  const arch = e.archived ? ' archived' : '';
+  if (o.getFullYear() !== c.getFullYear()) return [`  ${datedClock(o)} -> ${datedClock(c)}${arch}  ${logSlug(e.f)}`];
   const changed = today(o) === today(c) ? clock(c) : monthDayClock(c);
-  return [`  ${monthDayClock(o)} -> ${changed}  ${logSlug(e.f)}`];
+  return [`  ${monthDayClock(o)} -> ${changed}${arch}  ${logSlug(e.f)}`];
 }
 export function recentLines(days: number, projectFilter?: string) {
   const lines: string[] = [];

@@ -38,25 +38,30 @@ test('recentData and recentLines: sorts projects (current first) and entries, sh
   putAt(bank, `work/zeta/log/${tag(new Date(open4))}-delta-old.md`, '---\nsession: s4\n---\n', changed4);
   putAt(bank, `work/alpha/log/${tag(new Date(open5))}-echo-cross.md`, '---\nsession: s5\n---\n', changed5);
 
-  const { data, lines } = evalIn(bank, repo, `console.log(JSON.stringify({ data: recentData(7), lines: recentLines(7).lines }));`) as { data: Array<{ proj: string; entries: Array<{ f: string }> }>; lines: string[] };
+  const { data, lines } = evalIn(bank, repo, `console.log(JSON.stringify({ data: recentData(7), lines: recentLines(7).lines }));`) as { data: Array<{ proj: string; entries: Array<{ f: string; archived: boolean }> }>; lines: string[] };
   assert.deepEqual(data.map(d => d.proj), ['proj-me', 'alpha']);
   const meEntries = data[0].entries;
   assert.equal(meEntries.length, 3);
   assert.equal(meEntries[0].f.endsWith('-bravo-fm.md'), true);
+  assert.equal(meEntries[0].archived, false);
   assert.equal(meEntries[1].f.endsWith('-alpha-log.md'), true);
+  assert.equal(meEntries[1].archived, false);
   assert.equal(meEntries[2].f.endsWith('-charlie-arch.md'), true);
+  assert.equal(meEntries[2].archived, true);
 
   assert.deepEqual(lines, [
     'proj-me:',
     `  ${md(open1)} ${hm(open1)} -> ${hm(changed1)}  bravo-fm`,
     `  ${md(open2)} ${hm(open2)} -> ${hm(changed2)}  alpha-log`,
-    `  ${dateIn(open3, changed3)} ${hm(open3)} -> ${dateIn(changed3, open3)} ${hm(changed3)}  charlie-arch`,
+    `  ${dateIn(open3, changed3)} ${hm(open3)} -> ${dateIn(changed3, open3)} ${hm(changed3)} archived  charlie-arch`,
     'alpha:',
     `  ${dateIn(open5, changed5)} ${hm(open5)} -> ${dateIn(changed5, open5)} ${hm(changed5)}  echo-cross`,
   ]);
 
   const out = lines.join('\n');
   assert.equal(/\b(open|closed|curated)\b/.test(out), false, out);
+  assert.equal(lines.some(l => l.includes('charlie-arch') && l.includes(' archived ')), true, out);
+  assert.equal(lines.some(l => !l.includes('charlie-arch') && /\barchived\b/.test(l)), false, out);
   assert.equal(out.includes(hm(stamped)), false, out);
   assert.equal(out.includes('delta-old'), false, out);
 
