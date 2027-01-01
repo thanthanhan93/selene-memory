@@ -774,3 +774,43 @@ test('applyPoints keeps the normalized section on edit and delete proposal targe
   assert.equal(del.targets[0].section, 'Checks');
   assert.equal(del.targets[0].before, '- Run the smoke test before opening a PR.');
 });
+
+test('applyPoints sets guide pointer section to Index only when guide.md has an Index section', () => {
+  const { bank, repo, dir } = setup();
+  const messages: LearnMessage[] = [
+    { n: 1, cli: 'claude', cwd: repo, msg: 'page without index', before: '', sourceId: 'claude:s:1', evidenceRef: 'ev:1' },
+  ];
+  const point = prop({
+    id: 'pPtr',
+    eventIds: ['1'],
+    target: 'howto:new-page.md',
+    text: 'Page rule.',
+    section: 'Deploy',
+    guidePointer: '- When deploying, read ~/bank/groups/cds/howto/new-page.md first.',
+  });
+
+  const withoutIndex = applyPoints({
+    points: [point],
+    events: [{ id: '1', pointIds: ['pPtr'] }],
+    messages,
+    inboxItems: [],
+    files: loadFiles('cds', bank),
+    cases: [],
+    name: 'cds',
+    bank,
+  });
+  assert.equal(withoutIndex.proposalItems[0].targets[1].section, undefined);
+
+  writeFileSync(join(dir, 'guide.md'), '# Guide\n\n## Index\n- Existing pointer.\n\n## Rules\n- Rule one.\n');
+  const withIndex = applyPoints({
+    points: [point],
+    events: [{ id: '1', pointIds: ['pPtr'] }],
+    messages,
+    inboxItems: [],
+    files: loadFiles('cds', bank),
+    cases: [],
+    name: 'cds',
+    bank,
+  });
+  assert.equal(withIndex.proposalItems[0].targets[1].section, 'Index');
+});

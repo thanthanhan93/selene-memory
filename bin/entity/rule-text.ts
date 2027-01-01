@@ -2,7 +2,7 @@
 export const stripDash = (s: unknown) => String(s ?? '').trim().replace(/^-\s+/, '').trim();
 
 const tokenRe = /[\p{L}\p{N}]+/gu;
-export const ruleKey = (s: unknown) => (String(s ?? '').match(tokenRe) ?? []).map(t => t.toLowerCase()).join(' ');
+export const ruleKey = (s: unknown) => stripDash(s).replace(/\s+/g, ' ').replace(/[.,;:!?]+$/, '').trim().toLowerCase();
 
 const sameLine = (a: unknown, b: unknown) => {
   const x = stripDash(a);
@@ -89,7 +89,10 @@ export const sectionEnd = (lines: string[], headingIndex: number) => {
   return next < 0 ? lines.length : next;
 };
 
-const normalizeHeading = (s: unknown) => String(s ?? '').replace(/^#+\s*/, '').trim().replace(/\s+/g, ' ').toLowerCase();
+export const normalizeSection = (value: unknown): string =>
+  typeof value === 'string' ? value.trim().replace(/^#+\s*/, '').trim().replace(/\s+/g, ' ') : '';
+
+const normalizeHeading = (s: unknown) => normalizeSection(s).toLowerCase();
 
 const headingOf = (line: string): { level: number; text: string } | null => {
   const m = HEADING_LINE_RE.exec(line.trim());
@@ -164,7 +167,7 @@ function splitDoc(content: string) {
 
 const joinDoc = (lines: string[], eol: string, hasTrailing: boolean) => (lines.length === 0 ? '' : lines.join(eol) + (hasTrailing ? eol : ''));
 
-const sectionTitle = (section: string) => section.replace(/^#+\s*/, '').trim().replace(/\s+/g, ' ');
+const sectionTitle = (section: string) => normalizeSection(section);
 
 interface RuleAddResult {
   content: string;
@@ -246,21 +249,36 @@ function removeSectionIfEmpty(lines: string[], headingIndex: number, dropPrecedi
   lines.splice(start, end - start);
 }
 
-function anchorMatches(lines: string[], index: number, recorded: { prevLine?: string | null; nextLine?: string | null }) {
+function anchorHits(lines: string[], index: number, recorded: { prevLine?: string | null; nextLine?: string | null }) {
   const prev = recorded.prevLine;
   const next = recorded.nextLine;
   const prevHit = typeof prev === 'string' ? index > 0 && lines[index - 1] === prev : prev === null && index === 0;
   const nextHit = typeof next === 'string' ? index < lines.length - 1 && lines[index + 1] === next : next === null && index === lines.length - 1;
+  return { prevHit, nextHit };
+}
+
+function anchorMatches(lines: string[], index: number, recorded: { prevLine?: string | null; nextLine?: string | null }) {
+  const { prevHit, nextHit } = anchorHits(lines, index, recorded);
   return prevHit || nextHit;
 }
 
 function recordedLineIndex(lines: string[], line: string, recorded: { line?: string | null; index?: number; prevLine?: string | null; nextLine?: string | null }): number {
   const exact = typeof recorded.line === 'string' && recorded.line !== '' ? recorded.line : null;
   if (exact === null) return findLineIndex(lines, line);
+  const hasAnchors = recorded.prevLine !== undefined || recorded.nextLine !== undefined;
   const recordedIndex = typeof recorded.index === 'number' && Number.isFinite(recorded.index) ? Math.trunc(recorded.index) : null;
-  if (recordedIndex !== null && lines[recordedIndex] === exact) return recordedIndex;
-  const anchored = lines.flatMap((l, i) => (l === exact && anchorMatches(lines, i, recorded) ? [i] : []));
-  return anchored.length === 1 ? anchored[0] : -1;
+  if (recordedIndex !== null && lines[recordedIndex] === exact) {
+    if (!hasAnchors || anchorMatches(lines, recordedIndex, recorded)) return recordedIndex;
+  }
+  const exactIndices = lines.flatMap((l, i) => (l === exact ? [i] : []));
+  const both = exactIndices.filter(i => {
+    const { prevHit, nextHit } = anchorHits(lines, i, recorded);
+    return prevHit && nextHit;
+  });
+  if (both.length === 1) return both[0];
+  if (both.length > 1) return -1;
+  const either = exactIndices.filter(i => anchorMatches(lines, i, recorded));
+  return either.length === 1 ? either[0] : -1;
 }
 
 export function removeRuleLine(content: string, line: string, {
@@ -268,8 +286,8 @@ export function removeRuleLine(content: string, line: string, {
   createdSeparator,
   line: recordedLine = null,
   index: recordedIndex,
-  prevLine = null,
-  nextLine = null,
+  prevLine,
+  nextLine,
 }: {
   createdHeading?: string | null;
   createdSeparator?: boolean;

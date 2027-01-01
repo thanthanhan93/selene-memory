@@ -3,7 +3,7 @@ import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { guidePath, howtoDir, findDroppedCase, normDroppedLine, mePath } from '../../entity/group-memory.ts';
 import { INCIDENT_CAUSES, compareEventToRejection } from '../../entity/learn-incidents.ts';
-import { appendLine, findLineIndex, hasLine, replaceLine, stripDash } from '../../entity/rule-text.ts';
+import { appendLine, findLineIndex, hasLine, normalizeSection, replaceLine, sectionRange, stripDash } from '../../entity/rule-text.ts';
 import { clipText, type LearnFile, type LearnMessage, type LearnInboxItem, type SortPoint } from './learn-model.ts';
 
 interface TargetInfo { target: string; isNew: boolean; targetPath: string; label: string; before: string }
@@ -164,12 +164,7 @@ function enforceRecommendation(answers: unknown, notChecked: unknown, modelRec: 
   return 'reject';
 }
 
-const normalizeSection = (value: unknown): string => {
-  if (typeof value !== 'string') return '';
-  return value.trim().replace(/^#+\s*/, '').trim().replace(/\s+/g, ' ');
-};
-
-function buildProposalTargets({ name, op, info, beforeLine, afterLine, section, guidePointer }: {
+function buildProposalTargets({ name, op, info, beforeLine, afterLine, section, guidePointer, guideBefore }: {
   name: string;
   op: unknown;
   info: TargetInfo;
@@ -177,6 +172,7 @@ function buildProposalTargets({ name, op, info, beforeLine, afterLine, section, 
   afterLine: string;
   section: string;
   guidePointer: unknown;
+  guideBefore: string;
 }): ProposalTarget[] {
   const primary = {
     group: name,
@@ -188,6 +184,7 @@ function buildProposalTargets({ name, op, info, beforeLine, afterLine, section, 
     agentReply: '',
   };
   if (info.isNew && op === 'add' && typeof guidePointer === 'string' && guidePointer.trim()) {
+    const hasIndex = sectionRange(guideBefore.split(/\r?\n/), 'Index') !== null;
     return [
       primary,
       {
@@ -195,6 +192,7 @@ function buildProposalTargets({ name, op, info, beforeLine, afterLine, section, 
         target: `groups/${name}/guide.md`,
         before: '',
         text: guidePointer.trim(),
+        ...(hasIndex ? { section: 'Index' } : {}),
         ownerWords: '',
         agentReply: '',
       },
@@ -437,6 +435,7 @@ export function applyPoints({
       afterLine,
       section,
       guidePointer: p.guidePointer,
+      guideBefore: files.get('guide')?.before ?? '',
     });
 
     const formattedSources = survivingSources.map(s => ({

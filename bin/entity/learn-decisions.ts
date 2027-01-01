@@ -66,11 +66,12 @@ type EditRecord = {
   heading?: string | null;
   createdHeading?: string;
   createdSeparator?: boolean;
+  createdFile?: boolean;
   priorCount?: number;
   eol?: string;
   trailingNewline?: boolean;
 };
-type TargetWrite = { path: string; content: string };
+type TargetWrite = { path: string; content: string | null };
 type TargetPlan = { writes: TargetWrite[]; record: EditRecord[] | null };
 type ValidatedEdit = { entry: Record<string, any>; info: { target: string; fullPath: string; kind: string } };
 
@@ -451,8 +452,8 @@ function revertOp(op: string, entry: Record<string, any>, content: string, info:
       createdSeparator: record?.createdSeparator,
       line: typeof record?.line === 'string' ? record.line : null,
       index: record?.index,
-      prevLine: record?.prevLine ?? null,
-      nextLine: record?.nextLine ?? null,
+      prevLine: record?.prevLine,
+      nextLine: record?.nextLine,
     });
     if (!res.found) return { content, changed: false };
     return { content: res.content, changed: res.changed };
@@ -478,25 +479,30 @@ function revertOp(op: string, entry: Record<string, any>, content: string, info:
   throw new Error(`invalid proposal op: ${String(op)}`);
 }
 
-function replaceFilesTogether(writes: { path: string; content: string }[]) {
+function replaceFilesTogether(writes: TargetWrite[]) {
   if (writes.length === 0) return;
   const files = writes.map(w => {
     const st = lstatSync(w.path, { throwIfNoEntry: false });
     return {
       ...w,
-      tmp: `${w.path}.tmp-${process.pid}-${randomUUID()}`,
+      tmp: w.content === null ? null : `${w.path}.tmp-${process.pid}-${randomUUID()}`,
       original: st ? { bytes: readFileSync(w.path), mode: st.mode & 0o7777 } : null,
     };
   });
   const replaced: typeof files = [];
   try {
     for (const f of files) {
+      if (f.content === null || f.tmp === null) continue;
       mkdirSync(dirname(f.path), { recursive: true });
       writeFileSync(f.tmp, f.content, f.original ? { mode: f.original.mode } : undefined);
       if (f.original) chmodSync(f.tmp, f.original.mode);
     }
     for (const f of files) {
-      renameSync(f.tmp, f.path);
+      if (f.content === null || f.tmp === null) {
+        rmSync(f.path, { force: true });
+      } else {
+        renameSync(f.tmp, f.path);
+      }
       replaced.push(f);
     }
   } catch (e) {
@@ -504,7 +510,7 @@ function replaceFilesTogether(writes: { path: string; content: string }[]) {
     for (const f of replaced) {
       try {
         if (f.original === null) {
-          rmSync(f.path);
+          rmSync(f.path, { force: true });
         } else {
           chmodSync(f.path, f.original.mode | 0o200);
           writeFileSync(f.path, f.original.bytes);
@@ -515,7 +521,9 @@ function replaceFilesTogether(writes: { path: string; content: string }[]) {
       }
     }
     for (const f of files) {
-      try { rmSync(f.tmp, { force: true }); } catch {}
+      if (f.tmp !== null) {
+        try { rmSync(f.tmp, { force: true }); } catch {}
+      }
     }
     if (unrestored.length) {
       throw new Error(`${(e as Error).message}; could not restore ${unrestored.join(', ')}`, { cause: e });
@@ -577,7 +585,7 @@ function writeAndCommitDecision(day: string, proposal: Record<string, any>, bank
       return record;
     }
     const touched = bankRelativePaths(bank, writes.map(w => w.path));
-    writes.forEach((w, i) => assertNoSecrets(w.content, touched[i]));
+    writes.forEach((w, i) => { if (w.content !== null) assertNoSecrets(w.content, touched[i]); });
     if (!isBankGitRepo(bank)) {
       replaceFilesTogether(allWrites);
       return record;
@@ -673,16 +681,20 @@ function assertTargetList(proposal: Record<string, any>) {
 
 function openTargets(infos: TargetInfo[], bank: string) {
   const initial = new Map<string, string>();
+  const existed = new Map<string, boolean>();
   const repo = isBankGitRepo(bank);
   for (const { fullPath } of infos) {
     if (initial.has(fullPath)) continue;
     const staged = repo ? stagedOnlyContent(bank, bankRelativePaths(bank, [fullPath])[0]) : undefined;
-    initial.set(fullPath, staged !== undefined ? staged : existsSync(fullPath) ? readFileSync(fullPath, 'utf8') : '');
+    const exists = staged !== undefined || existsSync(fullPath);
+    existed.set(fullPath, exists);
+    initial.set(fullPath, staged !== undefined ? staged : exists ? readFileSync(fullPath, 'utf8') : '');
   }
-  const working = new Map(initial);
+  const working = new Map<string, string | null>(initial);
   return {
+    existed: (path: string) => existed.get(path) === true,
     read: (path: string) => working.get(path) ?? '',
-    write: (path: string, content: string) => { working.set(path, content); },
+    write: (path: string, content: string | null) => { working.set(path, content); },
     writes: () => [...working]
       .filter(([path, content]) => content !== initial.get(path))
       .map(([path, content]) => ({ path, content })),
@@ -779,7 +791,11 @@ function revertRecordedTargets(op: string, validated: ValidatedEdit[], record: E
     const { entry, info } = validated[i];
     const res = revertOp(op, entry, files.read(info.fullPath), info, rec);
     if (!res.changed) throw cannotRevert(info.target);
-    files.write(info.fullPath, res.content);
+    if (op === 'add' && rec.createdFile === true && info.kind === 'howto' && res.content === '') {
+      files.write(info.fullPath, null);
+    } else {
+      files.write(info.fullPath, res.content);
+    }
   }
 }
 
@@ -798,13 +814,14 @@ function writtenEntry(op: string, entry: Record<string, any>, line: string | und
   return op === 'delete' && stored.text ? { ...stored, text: line } : { ...stored, before: line };
 }
 
-function editRecord(op: string, res: OpResult): EditRecord {
+function editRecord(op: string, res: OpResult, createdFile = false): EditRecord {
   if (op === 'add' && res.changed) {
     return {
       written: true,
       ...(typeof res.line === 'string' ? { line: res.line } : {}),
       ...(typeof res.index === 'number' ? { index: res.index } : {}),
       ...(res.createdHeading ? { createdHeading: res.createdHeading, createdSeparator: res.createdSeparator === true } : {}),
+      ...(createdFile ? { createdFile: true } : {}),
       ...(res.prevLine !== undefined ? { prevLine: res.prevLine } : {}),
       ...(res.nextLine !== undefined ? { nextLine: res.nextLine } : {}),
     };
@@ -836,6 +853,22 @@ function planApply(proposal: Record<string, any>, bank: string): TargetPlan & { 
   const groups = op === 'edit'
     ? fileGroups.flatMap(({ variants, info }) => splitEditByMatchedLine(variants, splitLines(files.read(info.fullPath)).lines).map(part => ({ variants: part, info })))
     : fileGroups;
+  if (op === 'edit') {
+    const byMatchedLine = new Map<string, Set<string>>();
+    for (const { variants, info } of groups) {
+      const lines = splitLines(files.read(info.fullPath)).lines;
+      const chosen = pickVariant(op, variants, lines);
+      const idx = ruleLineIndex(lines, entryBefore(chosen), sectionOf(chosen));
+      if (idx === -1) continue;
+      const slot = `${info.fullPath}\0${idx}`;
+      let keys = byMatchedLine.get(slot);
+      if (!keys) { keys = new Set(); byMatchedLine.set(slot, keys); }
+      for (const v of variants) keys.add(ruleKey(entryText(v)));
+      if (keys.size > 1) {
+        throw new Error(`${info.target}: conflicting edits for the same rule`);
+      }
+    }
+  }
   const ordered: Array<{ entry: Record<string, any>; record: EditRecord; index: number }> = [];
   const editsByPath = new Map<string, Array<{ entry: Record<string, any>; record: EditRecord; index: number }>>();
   for (const { variants, info } of groups) {
@@ -848,10 +881,11 @@ function planApply(proposal: Record<string, any>, bank: string): TargetPlan & { 
     const results = entriesLike(op, chosen, variants, isMeOnly(proposal)).map(() => {
       const res = applyOp(op, written, files.read(info.fullPath), info, { pointer });
       if (res.changed) files.write(info.fullPath, res.content);
+      const createdFile = op === 'add' && res.changed && info.kind === 'howto' && !files.existed(info.fullPath);
       return {
         changed: res.changed,
         entry: writtenEntry(op, written, res.line),
-        record: editRecord(op, res),
+        record: editRecord(op, res, createdFile),
         index: res.index ?? 0,
       };
     });

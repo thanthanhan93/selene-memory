@@ -975,3 +975,36 @@ test('a proposal whose section contains a secret pattern is skipped and nothing 
   assert.equal(existsSync(proposalDayPath(DAY, bank)), false);
   assert.ok(errs.some(e => e.includes('secret pattern')));
 });
+
+test('distinct commands, flags, paths, and operators stay separate proposals and in decision history', () => {
+  const bank = makeBank();
+  const pairs: Array<[string, string]> = [
+    ['git push --force', 'git push force'],
+    ['rm -rf /a', 'rm rf a'],
+    ['npm run test:unit', 'npm run test unit'],
+    ['a != b', 'a == b'],
+    ['foo/bar', 'foo-bar'],
+  ];
+  for (const [a, b] of pairs) {
+    recordProposalsWithRefs(DAY, [
+      { group: 'alpha', op: 'add', target: 'groups/alpha/guide.md', before: '', text: `- ${a}.` },
+      { group: 'alpha', op: 'add', target: 'groups/alpha/guide.md', before: '', text: `- ${b}.` },
+    ], { bank, now: AT });
+  }
+  const stored = readDayProposals(DAY, { bank });
+  assert.equal(stored.length, pairs.length * 2);
+
+  for (const [a, b] of pairs) {
+    const proposals = [{
+      day: DAY,
+      number: 1,
+      op: 'add',
+      targets: [{ group: 'alpha', target: 'groups/alpha/guide.md', before: '', text: `- ${a}.` }],
+      decision: { status: 'accepted', at: AT },
+    }];
+    const hit = resolveDecisionHistory(proposals, { target: 'groups/alpha/guide.md', text: `- ${a}.`, incidentAt: AT2 });
+    const miss = resolveDecisionHistory(proposals, { target: 'groups/alpha/guide.md', text: `- ${b}.`, incidentAt: AT2 });
+    assert.equal(hit.ruleRevision, `${DAY}#1`, a);
+    assert.equal(miss.ruleRevision, 'unknown', `${a} vs ${b}`);
+  }
+});
