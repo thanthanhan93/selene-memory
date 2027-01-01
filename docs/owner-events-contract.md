@@ -35,7 +35,7 @@ Built by `buildOwnerEvent()` in `bin/entity/owner-events.ts`:
 All private event payloads and event-level state live under `<bank>/.cache/` (protected by `.cache/.gitignore` = `*\n`):
 
 - `<bank>/.cache/owner-evidence/<16-hex>.json`: local evidence payload written atomically with mode `0o600` (`version`, `sourceId`, `evidenceRef`, `msg`, `before`, `repo`, `session`, `at`, `sourceEventId`, `meta`).
-- `<bank>/.cache/group-learn/events-state.json`: per-group event processing state keyed by `sourceId`. Contains only `evidenceRef` and per-group `{ state, at, errorCode? }` — never raw message text or reply text.
+- `<bank>/.cache/group-learn/events-state.json`: per-group event processing state keyed by `sourceId`. Contains only `evidenceRef` and per-group `{ state, at, repeatChecked?, eventAt?, errorCode? }` — never raw message text or reply text. `at` is processing time; `eventAt` is the original event time used for report windows.
 
 ## Existing Text-Storage Boundary (SM-44, updated SM-102)
 

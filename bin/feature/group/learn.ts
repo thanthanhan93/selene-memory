@@ -619,9 +619,10 @@ function recordGroupEventStates({ bank, name, at, messages, evidenceRefs, flags,
       else if (flaggedNs.has(m.n)) { state = 'applied'; }
     }
     const repeatChecked = checkedIds.has(String(m.n));
+    const eventAt = typeof m.at === 'string' && m.at ? m.at : (typeof m.d === 'string' && m.d ? m.d : undefined);
     updateEventGroupState(bank, sid, {
       evidenceRef, group: name, state, at,
-      ...(repeatChecked ? { repeatChecked: true } : {}),
+      ...(repeatChecked ? { repeatChecked: true, ...(eventAt ? { eventAt } : {}) } : {}),
       ...(errorCode ? { errorCode } : {}),
     });
   }

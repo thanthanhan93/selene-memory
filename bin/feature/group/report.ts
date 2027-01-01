@@ -240,10 +240,10 @@ function formatLearnReport(report: ReturnType<typeof buildLearnReport>): string 
 }
 
 function countRepeatChecked(eventsState: { events?: Record<string, any> } | undefined, { group, sinceMs, nowMs }: { group: string; sinceMs?: number; nowMs: number }): number {
-  const inWindow = (at: unknown) => {
+  const inWindow = (eventAt: unknown) => {
     if (sinceMs === undefined) return true;
-    const ms = Date.parse(String(at ?? ''));
-    return !Number.isFinite(ms) || (ms >= sinceMs && ms <= nowMs);
+    const ms = Date.parse(String(eventAt ?? ''));
+    return Number.isFinite(ms) && ms >= sinceMs && ms <= nowMs;
   };
   const isChecked = (entry: any) => Boolean(entry) && typeof entry === 'object' && entry.repeatChecked === true;
   let count = 0;
@@ -252,12 +252,12 @@ function countRepeatChecked(eventsState: { events?: Record<string, any> } | unde
     const groups = entry.groups && typeof entry.groups === 'object' ? entry.groups : {};
     if (group) {
       const groupEntry = groups[group];
-      if (!isChecked(groupEntry) || !inWindow(groupEntry.at)) continue;
+      if (!isChecked(groupEntry) || !inWindow(groupEntry.eventAt)) continue;
       count++;
       continue;
     }
     for (const groupEntry of Object.values(groups)) {
-      if (!isChecked(groupEntry) || !inWindow((groupEntry as any).at)) continue;
+      if (!isChecked(groupEntry) || !inWindow((groupEntry as any).eventAt)) continue;
       count++;
     }
   }

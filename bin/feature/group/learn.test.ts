@@ -697,10 +697,11 @@ test('learnGroup records repeatChecked only for a correction checked against an 
   const res3 = await learnGroup({
     name: 'cds', bank, nowMs: NOW, sinceMs: 0,
     ask: askPoint({ id: 'p1', kind: 'repeat', signal: 'correction', cause: 'unknown', existingRuleId: 'guide#L3', evidenceIds: [], reason: 'Run the smoke test before opening a PR.' }),
-    reader: () => [msg(repo, 'you forgot the smoke test', { session: 's3', sourceEventId: 'e3' })],
+    reader: () => [msg(repo, 'you forgot the smoke test', { session: 's3', sourceEventId: 'e3', at: '2026-12-23T10:00:00.000Z' })],
   });
   assert.equal(res3.error, undefined);
   assert.equal(readEventsState(bank).events['claude:s3:e3'].groups.cds.repeatChecked, true);
+  assert.equal(readEventsState(bank).events['claude:s3:e3'].groups.cds.eventAt, '2026-12-23T10:00:00.000Z');
 });
 
 test('message copy pruning waits for the proposal lock before collecting references and deleting', async () => {

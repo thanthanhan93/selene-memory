@@ -152,11 +152,12 @@ export function writeEventsState(bank: string, state: { version: number; events:
   writeAtomic(eventsStatePath(bank), JSON.stringify(state, null, 1) + '\n');
 }
 
-export function updateEventGroupState(bank: string, sourceId: string, { evidenceRef, group, state, at, errorCode, repeatChecked }: {
+export function updateEventGroupState(bank: string, sourceId: string, { evidenceRef, group, state, at, eventAt, errorCode, repeatChecked }: {
   evidenceRef?: string;
   group: string;
   state: 'pending' | 'scanned' | 'applied' | 'failed' | 'skipped';
   at?: string;
+  eventAt?: string;
   errorCode?: string;
   repeatChecked?: boolean;
 }) {
@@ -173,10 +174,14 @@ export function updateEventGroupState(bank: string, sourceId: string, { evidence
     };
   const prev = entry.groups[group];
   const checked = repeatChecked ?? (prev && typeof prev === 'object' && prev.repeatChecked === true);
+  const eventTime = typeof eventAt === 'string' && eventAt
+    ? eventAt
+    : (prev && typeof prev === 'object' && typeof prev.eventAt === 'string' ? prev.eventAt : undefined);
   entry.groups[group] = {
     state,
     at: typeof at === 'string' && at ? at : new Date().toISOString(),
     ...(checked === true ? { repeatChecked: true } : {}),
+    ...(eventTime ? { eventAt: eventTime } : {}),
     ...(errorCode ? { errorCode: String(errorCode) } : {}),
   };
   current.events[sourceId] = entry;

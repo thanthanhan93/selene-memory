@@ -192,9 +192,9 @@ test('an unclear repeat cause is recorded as unknown and counted apart from conf
 test('runReport counts repeat opportunities from events-state and shows not measured when nothing was checked', () => {
   const bank = join(tmp('group-report-opps-'), 'bank');
   mkdirSync(bank, { recursive: true });
-  updateEventGroupState(bank, 'claude:s1:ev1', { group: 'alpha', state: 'applied', at: '2026-12-24T09:00:00.000Z', repeatChecked: true });
+  updateEventGroupState(bank, 'claude:s1:ev1', { group: 'alpha', state: 'applied', at: '2026-12-24T09:00:00.000Z', eventAt: '2026-12-24T09:00:00.000Z', repeatChecked: true });
   updateEventGroupState(bank, 'opencode:s2:ev2', { group: 'alpha', state: 'applied', at: '2026-12-24T10:00:00.000Z' });
-  updateEventGroupState(bank, 'claude:s3:ev3', { group: 'beta', state: 'applied', at: '2026-12-24T11:00:00.000Z', repeatChecked: true });
+  updateEventGroupState(bank, 'claude:s3:ev3', { group: 'beta', state: 'applied', at: '2026-12-24T11:00:00.000Z', eventAt: '2026-12-24T11:00:00.000Z', repeatChecked: true });
 
   const jsonOut: string[] = [];
   assert.equal(runReport(['--group', 'alpha', '--now', '2026-12-25T12:00:00.000Z', '--json'], { bank, out: s => jsonOut.push(s) }), 0);
@@ -218,6 +218,21 @@ test('runReport counts repeat opportunities from events-state and shows not meas
   assert.equal(runReport(['--group', 'alpha', '--since', '2026-12-25T00:00:00.000Z', '--now', '2026-12-25T12:00:00.000Z'], { bank, out: s => unmeasuredText.push(s) }), 0);
   assert.match(unmeasuredText.join('\n'), /not measured/);
   assert.equal(unmeasuredText.join('\n').includes('corrections=0'), false);
+});
+
+test('runReport windows repeat opportunities by event time, not processing time', () => {
+  const bank = join(tmp('group-report-opps-time-'), 'bank');
+  mkdirSync(bank, { recursive: true });
+  updateEventGroupState(bank, 'claude:s1:ev1', { group: 'alpha', state: 'applied', at: '2026-12-20T09:00:00.000Z', eventAt: '2026-12-25T09:00:00.000Z', repeatChecked: true });
+  updateEventGroupState(bank, 'claude:s2:ev2', { group: 'alpha', state: 'applied', at: '2026-12-26T09:00:00.000Z', eventAt: '2026-12-24T09:00:00.000Z', repeatChecked: true });
+
+  const windowed: string[] = [];
+  assert.equal(runReport(['--group', 'alpha', '--since', '2026-12-25T00:00:00.000Z', '--now', '2026-12-25T12:00:00.000Z', '--json'], { bank, out: s => windowed.push(s) }), 0);
+  assert.equal(JSON.parse(windowed.join('\n')).incidents.opportunities, 1);
+
+  const all: string[] = [];
+  assert.equal(runReport(['--group', 'alpha', '--now', '2026-12-25T12:00:00.000Z', '--json'], { bank, out: s => all.push(s) }), 0);
+  assert.equal(JSON.parse(all.join('\n')).incidents.opportunities, 2);
 });
 
 test('buildLearnReport does not mix confirmedViolations with corrections, filters global sourceCoverage, and separates created/decided windows', () => {

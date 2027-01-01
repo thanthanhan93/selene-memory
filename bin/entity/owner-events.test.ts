@@ -111,18 +111,20 @@ test('events-state.json tracks per-group state transitions without storing priva
   assert.deepEqual(readEventsState(bank), { version: OWNER_EVENT_VERSION, events: {} });
 });
 
-test('updateEventGroupState preserves or sets repeatChecked on the group entry', () => {
+test('updateEventGroupState preserves or sets repeatChecked and the event time on the group entry', () => {
   const bank = tmp('owner-events-checked-');
   const sourceId = 'claude:ses-1:evt-checked';
-  updateEventGroupState(bank, sourceId, { group: 'alpha', state: 'applied', at: '2026-12-23T10:00:00.000Z', repeatChecked: true });
+  updateEventGroupState(bank, sourceId, { group: 'alpha', state: 'applied', at: '2026-12-23T10:00:00.000Z', eventAt: '2026-12-22T08:00:00.000Z', repeatChecked: true });
   assert.equal(readEventsState(bank).events[sourceId].groups.alpha.repeatChecked, true);
   updateEventGroupState(bank, sourceId, { group: 'alpha', state: 'applied', at: '2026-12-23T10:00:05.000Z' });
   assert.equal(readEventsState(bank).events[sourceId].groups.alpha.repeatChecked, true);
+  assert.equal(readEventsState(bank).events[sourceId].groups.alpha.eventAt, '2026-12-22T08:00:00.000Z');
   assert.equal(readEventsState(bank).events[sourceId].groups.alpha.at, '2026-12-23T10:00:05.000Z');
 
   updateEventGroupState(bank, 'claude:ses-1:evt-plain', { group: 'alpha', state: 'applied', at: '2026-12-23T10:00:00.000Z' });
   const plain = readEventsState(bank).events['claude:ses-1:evt-plain'].groups.alpha;
   assert.equal('repeatChecked' in plain, false);
+  assert.equal('eventAt' in plain, false);
 });
 
 test('readEvidence and readEventsState log corrupt JSON errors without throwing', () => {
