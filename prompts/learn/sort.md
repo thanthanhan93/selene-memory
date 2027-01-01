@@ -24,10 +24,12 @@ Use the first matching kind for each distinct point:
 - other_group: a non-inbox point applies only outside {group}; emit one point per applicable listed group.
 - fact: worth reporting, but not a rule for the bank. Start the reason with one label:
   - "system fact": how a system works or is set up.
-  - "bot rule (<bot>)": a lasting rule for one bot's own job, or for an action only bots do. Being said in a bot's chat does not make a rule bot-only.
+  - "bot rule (<bot>)": a lasting rule for one bot's own job. Being said in a bot's chat does not make a rule bot-only.
   - "repo decision (<repo>)": a lasting choice about what a repo contains or how it behaves.
   - "framework request": a lasting change to Learning, setup, the protocol, or the instructions shared by all bots, leads or role agents.
-  How agents, leads or workers should work in a repo or in {group} is a guide rule: use proposal. When the label is uncertain, use proposal with question 2 unknown.
+  How agents, leads or workers should work in a repo or in {group}, including where they put code, tests or docs, is a guide rule: use proposal.
+  When a point concerns a supplied bank rule line, use repeat or proposal, not fact.
+  When it is unclear whether a point is a guide rule or one of these, use proposal with question 2 unknown.
 - drop: clearly fails question 1 or 2, or only replays rejected evidence without a newer owner event.
 - repeat: the intended agent is already covered and no change is proposed.
 - unclear: no faithful change can be stated without guessing, or a requested check is pending.
