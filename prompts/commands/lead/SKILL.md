@@ -63,7 +63,6 @@ Orca's "no subagents" note is overridden: hiring in-session subagents is this ta
 Coordinator-spawned: `orca orchestration ask`. Owner-invoked: ask owner.
 - The ticket, the spec and the code leave a requirement open, such as what the owner will see, what happens to stored data, or whether existing behavior may change: ask with a recommended option, even when the choice is reversible, and hold only the work that depends on the answer.
 - A new fact undermines a choice the owner settled: ask again.
-- On complex work, you can ask for the owner's opinion on the approach.
 - Any other reversible choice: pick default, `bank backlog comment <id> "DEFAULT: <choice> - owner to confirm"`, continue.
 - Any other non-reversible choice or unreachable finish line: ask and wait.
 - `agy` quota/account-changed error: report and wait; never switch the shared `agy` account.
