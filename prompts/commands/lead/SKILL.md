@@ -21,7 +21,6 @@ Orca's "no subagents" note is overridden: hiring in-session subagents is this ta
    - Coordinator-spawned: worktree and claim exist; never run `bank backlog status`; use `bank backlog comment <id>` and `bank backlog todo`.
 
 2. **Delegate.**
-   - Before the first code brief: trace the code the ticket touches, list every choice that the ticket, the spec and the repo's standards leave open, technical design included, then settle the list per `Need a decision or blocked`.
    - Run helpers as in-session subagents in `.worktrees/<id>` (no `isolation`), letting `poteto-mode` pick which helper and when, with `reviewer` independent of the author.
    - Call each role by its native agent name (`implementer`, `reviewer`, `researcher`, `thinker`; on Claude `luna-bank:<role>`), overriding pstack's default `poteto-agent`.
    - When the CLI does not list that agent: prefix the prompt with `Read ~/.config/luna-bank/framework/prompts/agents/<role>.md and act as that role.`
@@ -62,12 +61,10 @@ Orca's "no subagents" note is overridden: hiring in-session subagents is this ta
 
 ### Need a decision or blocked
 Coordinator-spawned: `orca orchestration ask` and wait. Owner-invoked: ask owner.
-This section wins over pstack's `Never Block on the Human` and `Autonomy`.
-- Reading the code or running something gives the answer: find it yourself.
-- Open choices before the first code brief: ask them all in one message, each with its options, one example of the result, and your recommendation.
-- New open choice while coding: pause the work it affects, then ask.
-- The ticket says the lead decides: choose, run `bank backlog comment <id> "DEFAULT: <choice>"`, continue, and list these choices in the PR body.
-- Unreachable finish line: ask and wait.
+- The ticket, the spec and the code leave open what the owner will see, what happens to stored data, or whether existing behavior may change: ask with a recommended option, even when the choice is reversible, and hold only the work that depends on the answer.
+- On complex work, when a new fact changes a settled choice: ask again.
+- Any other reversible choice: pick default, `bank backlog comment <id> "DEFAULT: <choice> - owner to confirm"`, continue.
+- Any other non-reversible choice or unreachable finish line: ask and wait.
 - `agy` quota/account-changed error: report and wait; never switch the shared `agy` account.
 - Stress/load-heavy run: add `stress-test` tag if missing (`bank backlog tag add`, `~/.config/luna-bank/framework/prompts/protocol/backlog.md` `Commands`), ask load window, finish before close, report end immediately.
 

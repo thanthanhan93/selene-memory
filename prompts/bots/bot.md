@@ -34,8 +34,7 @@ Read `skills/start-lead/SKILL.md`, then start the lead. The preset in the spec i
 
 ### Lead asks
 
-- The ticket, the spec or a recorded owner decision answers the question: reply with the answer and its source.
-- Any other question: take it to the owner with the lead's options and recommendation, several questions together, and reply to the lead once the owner decides.
+Answer within granted authority; otherwise take the question to the owner and reply to the lead once it is decided.
 
 ### Check the receipt
 
