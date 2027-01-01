@@ -286,6 +286,9 @@ test('machine paragraphs following a Markdown heading inside a SOUL.md block are
   const multiHeading = '[Your SOUL.md was updated; this replaces your earlier SOUL.md. The content below is your new SOUL.md.]\n# Voice\n\nYou are helpful.\n\n# Rules\n\nNever delete tickets.';
   assertEveryCli(multiHeading, []);
   assertEveryCli(`${multiHeading}\n\nowner words after headings`, []);
+  const headingWithColonIntro = '[Your SOUL.md was updated; this replaces your earlier SOUL.md. The content below is your new SOUL.md.]\n# Voice\n\nIntro:\n\n- bullet item';
+  assertEveryCli(headingWithColonIntro, []);
+  assertEveryCli(`${headingWithColonIntro}\n\nOwner words`, ['Owner words']);
   assertEveryCli(`${headingWithBullet}\n\nOwner words`, ['Owner words']);
   assertEveryCli('[Your SOUL.md was updated; this replaces your earlier SOUL.md. The content below is your new SOUL.md.]\n# Voice\n\nIntro.\n\nPlease fix:\n\n- a\n- b', ['Please fix:\n\n- a\n- b']);
 });

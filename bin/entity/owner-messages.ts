@@ -137,10 +137,12 @@ function ownerTailStart(lines: string[], start: number, end: number) {
   if (isHeadingOnlyParagraph(lines, starts[0], end)) {
     let i = 0;
     let sawMarkdownBody = false;
+    let sawProse = false;
     while (i < starts.length) {
       if (isHeadingOnlyParagraph(lines, starts[i], end)) {
         i += 1;
         sawMarkdownBody = false;
+        sawProse = false;
         continue;
       }
       if (MARKDOWN_BODY.test(lines[starts[i]])) {
@@ -148,10 +150,11 @@ function ownerTailStart(lines: string[], start: number, end: number) {
         sawMarkdownBody = true;
         continue;
       }
-      if (isProseListIntro(lines, starts[i], end) && i + 1 < starts.length && MARKDOWN_BODY.test(lines[starts[i + 1]]) && !isHeadingOnlyParagraph(lines, starts[i + 1], end)) {
+      if (sawProse && isProseListIntro(lines, starts[i], end) && i + 1 < starts.length && MARKDOWN_BODY.test(lines[starts[i + 1]]) && !isHeadingOnlyParagraph(lines, starts[i + 1], end)) {
         return starts[i];
       }
       if (sawMarkdownBody) return starts[i];
+      sawProse = true;
       i += 1;
     }
     return -1;
@@ -669,9 +672,8 @@ function agyTranscriptFile(agyPath: string, id: string) {
   return '';
 }
 
-function readAgyConversation({ agyPath, agyAliases, conv, cwd, timeCols, sinceMs, retry, onIssue }: {
+function readAgyConversation({ agyPath, conv, cwd, timeCols, sinceMs, retry, onIssue }: {
   agyPath: string;
-  agyAliases: string[];
   conv: any;
   cwd: string;
   timeCols: string[];
@@ -739,7 +741,7 @@ function readAgyRows(agyPath: string, agyAliases: string[], inGroup: (cwd: strin
       if (!cwd || !inGroup(cwd)) continue;
       const retry = retryFor(retryFloors, 'agy', [c.conversation_id, agyPath, ...agyAliases]);
       try {
-        out.push(...readAgyConversation({ agyPath, agyAliases, conv: c, cwd, timeCols, sinceMs, retry, onIssue }));
+        out.push(...readAgyConversation({ agyPath, conv: c, cwd, timeCols, sinceMs, retry, onIssue }));
       } catch (e) {
         onIssue(issueWithRetry({ cli: 'agy', sid: c.conversation_id, cwd, reason: errorText(e) }, retry));
       }
