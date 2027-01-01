@@ -742,3 +742,35 @@ test('applyPoints gates an edit only when its new text matches a rejected rule e
   assert.equal(gated[0].sources.length, 1);
   assert.equal(gated[0].sources[0].evidenceRef, 'ev:3');
 });
+
+test('applyPoints keeps the normalized section on edit and delete proposal targets', () => {
+  const { bank, repo } = setup();
+  const files = loadFiles('cds', bank);
+  const messages: LearnMessage[] = [
+    { n: 1, cli: 'claude', cwd: repo, msg: 'edit section', before: '', sourceId: 'claude:s:1', evidenceRef: 'ev:1' },
+    { n: 2, cli: 'claude', cwd: repo, msg: 'delete section', before: '', sourceId: 'claude:s:2', evidenceRef: 'ev:2' },
+  ];
+  const res = applyPoints({
+    points: [
+      prop({ id: 'pEdit', eventIds: ['1'], op: 'edit', target: 'guide', before: '- Run the smoke test before opening a PR.', text: 'Run the smoke test first.', section: '  ## Checks ' }),
+      prop({ id: 'pDelete', eventIds: ['2'], op: 'delete', target: 'guide', before: '- Run the smoke test before opening a PR.', text: '', section: 'Checks' }),
+    ],
+    events: [{ id: '1', pointIds: ['pEdit'] }, { id: '2', pointIds: ['pDelete'] }],
+    messages,
+    inboxItems: [],
+    files,
+    cases: [],
+    name: 'cds',
+    bank,
+  });
+  assert.equal(res.proposalItems.length, 2);
+  const edit = res.proposalItems.find(p => p.op === 'edit');
+  assert.ok(edit);
+  assert.equal(edit.targets[0].section, 'Checks');
+  assert.equal(edit.targets[0].before, '- Run the smoke test before opening a PR.');
+  assert.equal(edit.targets[0].text, '- Run the smoke test first.');
+  const del = res.proposalItems.find(p => p.op === 'delete');
+  assert.ok(del);
+  assert.equal(del.targets[0].section, 'Checks');
+  assert.equal(del.targets[0].before, '- Run the smoke test before opening a PR.');
+});

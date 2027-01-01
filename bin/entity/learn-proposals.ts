@@ -459,7 +459,7 @@ function itemDedupKey(item: Record<string, any>, primaryEntry: Record<string, an
 
 const sameTargetEntry = (a: Record<string, any>, b: Record<string, any>) => {
   if (a.target !== b.target || a.before !== b.before || a.text !== b.text) return false;
-  if (a.target === 'me.md') return true;
+  if (a.target === 'me.md') return a.group === b.group;
   return a.group === b.group && (a.section ?? '') === (b.section ?? '');
 };
 

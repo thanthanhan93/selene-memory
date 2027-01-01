@@ -3723,3 +3723,24 @@ test('learn-reader shows the target section escaped next to the target diff', as
   assert.ok(html.includes('Mục: Quy tắc &lt;b&gt;'));
   assert.equal(/Mục: Quy tắc <b>/.test(html), false);
 });
+
+test('learn-reader shows the section for an edit target on the Học card', async () => {
+  const { B } = loadReader();
+  await B.ready;
+  const base = makeDay().lines[0];
+  const editTarget = { ...base.targets[0], before: '- One.', text: '- Uno.', section: 'Rules' };
+  const html = B.learnDayHtml(makeDay({
+    count: 1,
+    waiting: 1,
+    recommendedCount: 0,
+    lines: [{
+      ...base,
+      op: 'edit',
+      targets: [editTarget],
+      edits: [editTarget],
+    }],
+  }), { expanded: new Set(), busy: false });
+  assert.ok(html.includes('Mục: Rules'));
+  assert.ok(html.includes('- One.'));
+  assert.ok(html.includes('- Uno.'));
+});

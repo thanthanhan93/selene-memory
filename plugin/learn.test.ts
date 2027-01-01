@@ -1745,3 +1745,18 @@ test('waiting and accepted section proposals expose their section on targets and
   assert.equal(accepted.lines[0].edits[0].section, 'Rules');
   assert.equal(readDayProposals('2026-05-31', { bank })[0].targets[0].section, 'Rules');
 });
+
+test('edit and delete proposals expose their section on targets and edits', async () => {
+  put('groups/alpha/guide.md', '# Alpha\n\n## Rules\n- One.\n');
+  recordProposalsWithRefs('2026-06-01', [
+    { op: 'edit', group: 'alpha', target: 'groups/alpha/guide.md', before: '- One.', text: '- Uno.', section: 'Rules' },
+    { op: 'delete', group: 'alpha', target: 'groups/alpha/guide.md', before: '- One.', text: '', section: 'Rules' },
+  ], { bank });
+  const f = start();
+  const day = await f.handlers.learnDay({ day: '2026-06-01' });
+  assert.equal(day.lines.length, 2);
+  assert.equal(day.lines[0].targets[0].section, 'Rules');
+  assert.equal(day.lines[0].edits[0].section, 'Rules');
+  assert.equal(day.lines[1].targets[0].section, 'Rules');
+  assert.equal(day.lines[1].edits[0].section, 'Rules');
+});

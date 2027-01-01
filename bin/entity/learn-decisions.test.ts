@@ -1489,3 +1489,112 @@ test('undo of interleaved add targets keeps existing rules and removes accepted 
   assert.equal(readFileSync(alphaPath, 'utf8'), alphaBefore);
   assert.equal(readFileSync(betaPath, 'utf8'), betaBefore);
 });
+
+test('a merged global me.md add with case variants and different sections writes once under the first section and take back removes it once', () => {
+  const { bank } = makeBank();
+  const me = join(bank, 'me.md');
+  const original = '# Me\n\n## Rules\n- Keep replies short.\n';
+  writeFileSync(me, original);
+  recordProposalsWithRefs(DAY, [
+    { group: 'alpha', op: 'add', target: 'me.md', before: '', text: '- Keep X.', section: 'Rules' },
+    { group: 'beta', op: 'add', target: 'me.md', before: '', text: '-  keep   x.', section: 'Delivery' },
+  ], { bank, now: AT });
+  const [p] = readDayProposals(DAY, { bank });
+  assert.equal(p.targets.length, 2);
+
+  applyDecision(DAY, { numbers: [1], status: 'accepted', at: AT }, { bank });
+  assert.equal(readFileSync(me, 'utf8'), '# Me\n\n## Rules\n- Keep replies short.\n- Keep X.\n');
+  assert.equal(readFileSync(me, 'utf8').includes('## Delivery'), false);
+
+  applyDecision(DAY, { numbers: [1], status: 'waiting', at: AT }, { bank });
+  assert.equal(readFileSync(me, 'utf8'), original);
+});
+
+test('add naming an existing Newly learned section lands there and an absent one is not created', () => {
+  const { bank } = makeBank();
+  const me = join(bank, 'me.md');
+  writeFileSync(me, '# Me\n\n## Newly learned\n- Old.\n');
+  recordProposalsWithRefs(DAY, [
+    { group: 'me', op: 'add', target: 'me.md', before: '', text: '- Fresh rule.', section: 'Newly learned' },
+  ], { bank, now: AT });
+  applyDecision(DAY, { numbers: [1], status: 'accepted', at: AT }, { bank });
+  assert.equal(readFileSync(me, 'utf8'), '# Me\n\n## Newly learned\n- Old.\n- Fresh rule.\n');
+
+  writeFileSync(me, '# Me\n\n## Rules\n- Keep.\n');
+  recordProposalsWithRefs(DAY2, [
+    { group: 'me', op: 'add', target: 'me.md', before: '', text: '- Another rule.', section: 'Newly learned' },
+  ], { bank, now: AT });
+  applyDecision(DAY2, { numbers: [1], status: 'accepted', at: AT }, { bank });
+  assert.equal(readFileSync(me, 'utf8'), '# Me\n- Another rule.\n\n## Rules\n- Keep.\n');
+  assert.equal(readFileSync(me, 'utf8').includes('Newly learned'), false);
+});
+
+test('take back removes only the recorded written line and leaves an undashed owner duplicate', () => {
+  const { bank } = makeBank();
+  const me = join(bank, 'me.md');
+  writeFileSync(me, '# Me\n');
+  recordProposalsWithRefs(DAY, [
+    { group: 'me', op: 'add', target: 'me.md', before: '', text: '- Rule.' },
+  ], { bank, now: AT });
+  applyDecision(DAY, { numbers: [1], status: 'accepted', at: AT }, { bank });
+  assert.equal(readFileSync(me, 'utf8'), '# Me\n- Rule.\n');
+
+  writeFileSync(me, '# Me\nRule.\n- Rule.\n');
+  applyDecision(DAY, { numbers: [1], status: 'waiting', at: AT }, { bank });
+  assert.equal(readFileSync(me, 'utf8'), '# Me\nRule.\n');
+});
+
+test('take back of two identical dashed lines removes the recorded one', () => {
+  const { bank } = makeBank();
+  const me = join(bank, 'me.md');
+  writeFileSync(me, '# Me\n- Existing\n');
+  recordProposalsWithRefs(DAY, [
+    { group: 'me', op: 'add', target: 'me.md', before: '', text: '- Rule.' },
+  ], { bank, now: AT });
+  applyDecision(DAY, { numbers: [1], status: 'accepted', at: AT }, { bank });
+  assert.equal(readFileSync(me, 'utf8'), '# Me\n- Existing\n- Rule.\n');
+
+  writeFileSync(me, '# Me\n- Rule.\n- Existing\n- Rule.\n');
+  applyDecision(DAY, { numbers: [1], status: 'waiting', at: AT }, { bank });
+  assert.equal(readFileSync(me, 'utf8'), '# Me\n- Rule.\n- Existing\n');
+});
+
+test('creating and taking back a section preserves eol, trailing newline and trailing blank lines exactly', () => {
+  const { bank } = makeBank();
+  const me = join(bank, 'me.md');
+  const originals = ['# Me\n', '# Me', '# Me\n\n', '# Me\r\n', '# Me\r\n\r\n'];
+  originals.forEach((original, i) => {
+    writeFileSync(me, original);
+    recordProposalsWithRefs(DAY, [
+      { group: 'me', op: 'add', target: 'me.md', before: '', text: `- Learned rule ${i}.`, section: 'Deploy' },
+    ], { bank, now: AT });
+    applyDecision(DAY, { numbers: [i + 1], status: 'accepted', at: AT }, { bank });
+    const written = readFileSync(me, 'utf8');
+    assert.ok(written.includes('## Deploy'), original);
+    assert.ok(written.includes(`- Learned rule ${i}.`), original);
+    applyDecision(DAY, { numbers: [i + 1], status: 'waiting', at: AT }, { bank });
+    assert.equal(readFileSync(me, 'utf8'), original);
+  });
+});
+
+test('appending to an existing section or the file end keeps an absent final newline on take back', () => {
+  const { bank } = makeBank();
+  const me = join(bank, 'me.md');
+  writeFileSync(me, '# Me\n\n## Rules\n- One.');
+  recordProposalsWithRefs(DAY, [
+    { group: 'me', op: 'add', target: 'me.md', before: '', text: '- Two.', section: 'Rules' },
+  ], { bank, now: AT });
+  applyDecision(DAY, { numbers: [1], status: 'accepted', at: AT }, { bank });
+  assert.equal(readFileSync(me, 'utf8'), '# Me\n\n## Rules\n- One.\n- Two.');
+  applyDecision(DAY, { numbers: [1], status: 'waiting', at: AT }, { bank });
+  assert.equal(readFileSync(me, 'utf8'), '# Me\n\n## Rules\n- One.');
+
+  writeFileSync(me, '# Me\n- One.');
+  recordProposalsWithRefs(DAY2, [
+    { group: 'me', op: 'add', target: 'me.md', before: '', text: '- Three.' },
+  ], { bank, now: AT });
+  applyDecision(DAY2, { numbers: [1], status: 'accepted', at: AT }, { bank });
+  assert.equal(readFileSync(me, 'utf8'), '# Me\n- One.\n- Three.');
+  applyDecision(DAY2, { numbers: [1], status: 'waiting', at: AT }, { bank });
+  assert.equal(readFileSync(me, 'utf8'), '# Me\n- One.');
+});

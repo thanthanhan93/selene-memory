@@ -63,6 +63,7 @@ type EditRecord = {
   nextLine?: string | null;
   heading?: string | null;
   createdHeading?: string;
+  createdSeparator?: boolean;
   priorCount?: number;
   eol?: string;
   trailingNewline?: boolean;
@@ -231,7 +232,8 @@ function editKey(op: unknown, entry: Record<string, any>, foldCase: boolean) {
   const section = matchNeedle(entry.section ?? '');
   if (op === 'add') {
     const line = stripDash(entryText(entry));
-    return `add\0${target}\0${section}\0${foldCase ? line.replace(/\s+/g, ' ').toLowerCase() : line}`;
+    const keySection = target === 'me.md' ? '' : section;
+    return `add\0${target}\0${keySection}\0${foldCase ? line.replace(/\s+/g, ' ').toLowerCase() : line}`;
   }
   if (op === 'edit') {
     const before = matchNeedle(entryBefore(entry));
@@ -352,6 +354,7 @@ type OpResult = {
   nextLine?: string | null;
   heading?: string | null;
   createdHeading?: string;
+  createdSeparator?: boolean;
   priorCount?: number;
   eol?: string;
   trailingNewline?: boolean;
@@ -414,7 +417,14 @@ function applyOp(op: string, entry: Record<string, any>, content: string, info: 
 function revertOp(op: string, entry: Record<string, any>, content: string, info: { target: string; kind: string }, record?: EditRecord): { content: string; changed: boolean } {
   if (op === 'add') {
     const lineText = entryText(entry);
-    const res = removeRuleLine(content, lineText, { createdHeading: record?.createdHeading ?? null });
+    const res = removeRuleLine(content, lineText, {
+      createdHeading: record?.createdHeading ?? null,
+      createdSeparator: record?.createdSeparator,
+      line: typeof record?.line === 'string' ? record.line : null,
+      index: record?.index,
+      prevLine: record?.prevLine ?? null,
+      nextLine: record?.nextLine ?? null,
+    });
     if (!res.found) return { content, changed: false };
     return { content: res.content, changed: res.changed };
   }
@@ -747,7 +757,16 @@ function writtenEntry(op: string, entry: Record<string, any>, line: string | und
 }
 
 function editRecord(op: string, res: OpResult): EditRecord {
-  if (op === 'add' && res.createdHeading) return { written: true, createdHeading: res.createdHeading };
+  if (op === 'add' && res.changed) {
+    return {
+      written: true,
+      ...(typeof res.line === 'string' ? { line: res.line } : {}),
+      ...(typeof res.index === 'number' ? { index: res.index } : {}),
+      ...(res.createdHeading ? { createdHeading: res.createdHeading, createdSeparator: res.createdSeparator === true } : {}),
+      ...(res.prevLine !== undefined ? { prevLine: res.prevLine } : {}),
+      ...(res.nextLine !== undefined ? { nextLine: res.nextLine } : {}),
+    };
+  }
   if (op === 'delete' && res.changed && typeof res.index === 'number' && typeof res.line === 'string') {
     return {
       written: true,

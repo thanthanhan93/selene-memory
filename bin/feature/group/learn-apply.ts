@@ -435,7 +435,7 @@ export function applyPoints({
       info,
       beforeLine,
       afterLine,
-      section: p.op === 'add' ? section : '',
+      section,
       guidePointer: p.guidePointer,
     });
 

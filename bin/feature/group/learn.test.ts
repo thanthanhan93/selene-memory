@@ -5,7 +5,8 @@ import { join } from 'node:path';
 import { tmp, SCRIPT, snapshotTree } from '../../testkit.ts';
 import { spawnProc } from '../../testkit/proc.ts';
 import { cfg } from '../../infra/config.ts';
-import { readGroups, dropLesson } from '../../entity/group-memory.ts';
+import { readCases, readGroups, dropLesson } from '../../entity/group-memory.ts';
+import { applyDecisionsBatch } from '../../entity/learn-decisions.ts';
 import { createHash } from 'node:crypto';
 import { attachPendingSince, legacyMessageFingerprints, messageFingerprint } from '../../entity/learn-cursor.ts';
 import { readOwnerMessages } from '../../entity/owner-messages.ts';
@@ -727,10 +728,72 @@ test('two groups sharing a bot that both propose the same global me.md rule unde
   assert.equal(code, 0);
   const stored = readDayProposals(today(new Date(NOW)), { bank });
   assert.equal(stored.length, 1);
-  assert.equal(stored[0].targets.length, 1);
-  assert.equal(stored[0].targets[0].target, 'me.md');
-  assert.equal(stored[0].targets[0].group, 'alpha');
-  assert.equal(stored[0].targets[0].section, 'Rules');
+  assert.equal(stored[0].targets.length, 2);
+  assert.deepEqual(
+    stored[0].targets.map((t: { group: string; target: string; section: string }) => [t.group, t.target, t.section]),
+    [['alpha', 'me.md', 'Rules'], ['beta', 'me.md', 'Delivery']],
+  );
+});
+
+test('rejecting a merged global me.md proposal records a dropped case for each group and gates the later beta run', async () => {
+  const base = tmp('learn-shared-global-reject-');
+  const bank = join(base, 'bank');
+  const bot = join(base, 'bot');
+  mkdirSync(bot, { recursive: true });
+  for (const name of ['alpha', 'beta']) {
+    const dir = join(bank, 'groups', name);
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, 'group.json'), JSON.stringify({ repos: [], bots: [bot] }));
+    writeFileSync(join(dir, 'guide.md'), `# ${name}\n`);
+    writeFileSync(join(dir, 'cases.jsonl'), '');
+    writeFileSync(join(dir, 'inbox.jsonl'), '');
+  }
+  writeFileSync(join(bank, 'me.md'), '# Me\n');
+  const shared = msg(bot, 'apply to every repo', { session: 'sg', sourceEventId: 'eg', sourceId: 'claude:sg:eg', ms: NOW - 2000 });
+  const askGlobal = async (req: AskInput) => {
+    if (req.model === scanModel) return { text: JSON.stringify({ id: '1', result: 'keep', reason: 'Global.' }), cost: 0 };
+    const isAlpha = req.input.includes('# guide.md\n# alpha');
+    const section = isAlpha ? 'Rules' : 'Delivery';
+    return {
+      text: JSON.stringify({
+        events: [{ id: '1', pointIds: ['p1'] }],
+        points: [mkProposal('p1', 'me', 'Apply to every repo.', { section })],
+        requests: [],
+      }),
+      cost: 0,
+    };
+  };
+  const code = await runLearn(['--now', new Date(NOW).toISOString(), '--since', '0'], {
+    bank,
+    out: () => {},
+    reader: ({ inGroup }) => (inGroup(bot) ? [shared] : []),
+    ask: askGlobal,
+  });
+  assert.equal(code, 0);
+  const day = today(new Date(NOW));
+  const before = readDayProposals(day, { bank });
+  assert.equal(before.length, 1);
+  assert.deepEqual(before[0].targets.map((t: { group: string; section: string }) => [t.group, t.section]), [['alpha', 'Rules'], ['beta', 'Delivery']]);
+
+  assert.equal(applyDecisionsBatch(day, { numbers: [1], status: 'rejected', at: new Date(NOW).toISOString() }, { bank }).ok, true);
+  assert.deepEqual(readCases('alpha', bank).map((c: { status: string; lesson: string }) => [c.status, c.lesson]), [['dropped', 'Apply to every repo.']]);
+  assert.deepEqual(readCases('beta', bank).map((c: { status: string; lesson: string }) => [c.status, c.lesson]), [['dropped', 'Apply to every repo.']]);
+
+  const older = msg(bot, 'apply to every repo again', {
+    session: 'sg2',
+    sourceEventId: 'eg2',
+    sourceId: 'claude:sg2:eg2',
+    ms: NOW - 1000,
+    at: new Date(NOW - 1000).toISOString(),
+  });
+  const res = await learnGroup({
+    name: 'beta', bank, nowMs: NOW + 60000, sinceMs: 0, ask: askGlobal,
+    reader: () => [older],
+  });
+  assert.equal(res.error, undefined);
+  assert.deepEqual(res.createdRefs, []);
+  assert.equal(readDayProposals(day, { bank }).length, 1);
+  assert.ok(res.unsure.some(u => u.text === 'skipped dropped line: event time is not after rejection'));
 });
 
 test('--since later than cursor does not advance lastRunAt; at or before advances', async () => {

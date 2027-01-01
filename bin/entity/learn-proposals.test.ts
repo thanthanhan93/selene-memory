@@ -934,8 +934,8 @@ test('two groups proposing the same global me.md add under different sections me
 
   const stored = readDayProposals(DAY, { bank });
   assert.equal(stored.length, 1);
-  assert.equal(stored[0].targets.length, 1);
-  assert.equal(stored[0].targets[0].section, 'Rules');
+  assert.equal(stored[0].targets.length, 2);
+  assert.deepEqual(stored[0].targets.map((t: { group: string; section: string }) => [t.group, t.section]), [['alpha', 'Rules'], ['beta', 'Delivery']]);
   assert.equal(stored[0].decision.status, 'waiting');
 });
 
