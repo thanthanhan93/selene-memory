@@ -6,7 +6,7 @@ import { SCRIPT, g, mkrepo, put, spawnBank, tmp } from '../../testkit.ts';
 import { runBank } from '../../testkit/cli.ts';
 import { spawnProc } from '../../testkit/proc.ts';
 import { writeRoleEntry } from '../../entity/role-map.ts';
-import { mePath } from '../../entity/group-memory.ts';
+import { groupListText, mePath } from '../../entity/group-memory.ts';
 
 const STUB_BIN = tmp('ctx-stub-');
 const STUB_LOG = join(STUB_BIN, 'stub.log');
@@ -284,6 +284,40 @@ test('glossary in a multi-group folder keeps or cuts the group list within a sma
   assert.match(tiny.stdout, /^# Groups/);
   assert.match(tiny.stdout, /\[truncated to output cap/);
   assert.match(tiny.stderr, /bank: context glossary over 120 chars; cut \d+ chars from me\.md and group list/);
+});
+
+test('glossary preserves the me.md path in a short note when the full note and group list do not fit', async () => {
+  const { home, bank, repo } = fixture('ctx-short-note-');
+  put(bank, 'me.md', '## Replies\n' + Array.from({ length: 140 }, (_, i) => `- SHORT_ME_${i} ${'x'.repeat(70)}`).join('\n') + '\n');
+  put(bank, 'groups/ops/group.json', JSON.stringify({ repos: [repo], bots: [] }));
+  put(bank, 'groups/ops/guide.md', '## Guide\n- GUIDE_OPS\n');
+  const meFile = mePath(bank);
+  const env = envOf(home, bank);
+  const fullNote = `[truncated to output cap; read the rest at ${meFile}]`;
+  const shortNote = `[truncated; read ${meFile}]`;
+  const listLen = groupListText(repo, bank).length;
+  const limit = listLen + 2 + shortNote.length + 1;
+  assert.ok(limit < listLen + 2 + fullNote.length, 'limit excludes the full note with the group list');
+  const r = await runBank(['context', 'glossary'], { env: { ...env, BANK_CTX_SLICE_MAX_CHARS: String(limit) }, cwd: repo });
+  assert.equal(r.status, 0, r.stderr);
+  assert.ok(r.stdout.length <= limit, `stdout ${r.stdout.length} > ${limit}`);
+  assert.match(r.stdout, /# Groups/);
+  assert.match(r.stdout, /- cds:/);
+  assert.match(r.stdout, /- ops:/);
+  assert.ok(r.stdout.includes(meFile), 'keeps me.md path via short note');
+});
+
+test('glossary never silently drops me.md without a marker when limit fits list alone', async () => {
+  const { home, bank, repo } = fixture('ctx-no-silent-drop-');
+  put(bank, 'me.md', '## Replies\n' + Array.from({ length: 140 }, (_, i) => `- DROP_ME_${i} ${'x'.repeat(70)}`).join('\n') + '\n');
+  put(bank, 'groups/ops/group.json', JSON.stringify({ repos: [repo], bots: [] }));
+  put(bank, 'groups/ops/guide.md', '## Guide\n- GUIDE_OPS\n');
+  const listLen = groupListText(repo, bank).length;
+  const limit = listLen + 10;
+  const r = await runBank(['context', 'glossary'], { env: envOf(home, bank, { BANK_CTX_SLICE_MAX_CHARS: String(limit) }), cwd: repo });
+  assert.equal(r.status, 0, r.stderr);
+  assert.ok(r.stdout.length <= limit, `stdout ${r.stdout.length} > ${limit}`);
+  assert.match(r.stdout, /\[truncated/, 'must include a truncation marker when me.md is dropped');
 });
 
 test('oversized pages cap at 10000 and name the cut source on stderr', async () => {
