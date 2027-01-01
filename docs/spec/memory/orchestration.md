@@ -43,6 +43,17 @@ Agents must keep to these in every situation.
 | A lead starts | It works in the ticket's worktree, and the ticket shows who is assigned. |
 | An Orca worker owns the ticket | The ticket records its dispatch. The list finds the worker by the ticket's worktree and branch. |
 
+### The owner settles what the ticket leaves open
+
+| When | Then |
+| --- | --- |
+| The ticket, the spec and the repo's standards leave a choice open, technical design included | The lead asks before any code is written, with the options and a recommendation. Open choices are asked together. |
+| Reading the code or running something gives the answer | The lead finds it and does not ask. |
+| A new open choice appears while coding | The work it affects pauses until the choice is settled. |
+| The ticket, the spec or a recorded owner decision already answers the lead's question | The coordinator replies with the answer and its source. |
+| Nothing recorded answers it | The coordinator brings it to the owner and passes the decision to the lead. |
+| The ticket says the lead decides | The lead chooses, records each choice on the ticket, and lists them in the pull request. |
+
 ### Finished work is checked before the owner is asked
 
 | When | Then |
