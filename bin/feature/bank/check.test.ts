@@ -436,6 +436,20 @@ test('check: note over note_warn_chars warns; short note and overview pass', () 
   assert.match(r.stdout, /bank check: ok/);
 });
 
+test('check: a repo in the bank with notes but no overview.md warns and names the repo; adding one passes', () => {
+  const bank = tmp('chk-overview-');
+  put(bank, 'knowledge/p/x.md', note('ok'));
+  let r = checkRun(bank);
+  assert.equal(r.status, 0, r.stdout);
+  assert.match(r.stdout, /^bank check: 0 error, 1 warn/m);
+  assert.match(r.stdout, /\[Overviews\] 1/);
+  assert.match(r.stdout, /warn: knowledge\/p: no overview\.md/);
+  put(bank, 'knowledge/p/overview.md', note('ok'));
+  r = checkRun(bank);
+  assert.equal(r.status, 0, r.stdout);
+  assert.match(r.stdout, /^bank check: ok/m);
+});
+
 test('check: stale line ref warns; file-only ref passes', () => {
   const bank = tmp('chk-lineref-');
   put(bank, 'knowledge/p/x.md', noteText({ body: '- see src/a.ts:42 for the rule\n' }));
