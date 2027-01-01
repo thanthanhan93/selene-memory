@@ -599,8 +599,18 @@ function validateProposalPoint(p: SortPoint, { targetIds, group, errors }: { tar
       errors.push(`point ${p.id}: unknown or invalid target ${p.target}`);
     } else {
       const file = m[1];
+      const prefix = '- When ';
       const expectedSuffix = `, read \`${file}\` first.`;
-      if (typeof p.guidePointer !== 'string' || !p.guidePointer.startsWith('- When ') || !p.guidePointer.endsWith(expectedSuffix)) {
+      const situation = typeof p.guidePointer === 'string' && p.guidePointer.length > prefix.length + expectedSuffix.length
+        ? p.guidePointer.slice(prefix.length, p.guidePointer.length - expectedSuffix.length)
+        : '';
+      if (
+        typeof p.guidePointer !== 'string'
+        || /[\r\n]/.test(p.guidePointer)
+        || !p.guidePointer.startsWith(prefix)
+        || !p.guidePointer.endsWith(expectedSuffix)
+        || !situation.trim()
+      ) {
         errors.push(`point ${p.id}: new howto target ${p.target} requires guidePointer matching "- When <situation>, read \`${file}\` first."`);
       }
     }

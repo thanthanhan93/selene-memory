@@ -41,12 +41,14 @@ import {
   addGuidePointer,
   addRuleLine,
   findLineIndex,
+  hasSectionHeading,
   headingAbove,
   isHeadingNamed,
   isRewordedLine,
   removeRuleLine,
   ruleKey,
   sectionEnd,
+  sectionHasLine,
   sectionRange,
   stripDash,
 } from './rule-text.ts';
@@ -66,6 +68,7 @@ type EditRecord = {
   heading?: string | null;
   createdHeading?: string;
   createdSeparator?: boolean;
+  createdTrailingSeparator?: boolean;
   createdFile?: boolean;
   priorCount?: number;
   eol?: string;
@@ -382,6 +385,7 @@ type OpResult = {
   heading?: string | null;
   createdHeading?: string;
   createdSeparator?: boolean;
+  createdTrailingSeparator?: boolean;
   priorCount?: number;
   eol?: string;
   trailingNewline?: boolean;
@@ -456,6 +460,7 @@ function revertOp(op: string, entry: Record<string, any>, content: string, info:
     const res = removeRuleLine(content, lineText, {
       createdHeading: record?.createdHeading ?? null,
       createdSeparator: record?.createdSeparator,
+      createdTrailingSeparator: record?.createdTrailingSeparator,
       line: typeof record?.line === 'string' ? record.line : null,
       index: record?.index,
       prevLine: record?.prevLine,
@@ -818,7 +823,11 @@ function editRecord(op: string, res: OpResult, createdFile = false): EditRecord 
       written: true,
       ...(typeof res.line === 'string' ? { line: res.line } : {}),
       ...(typeof res.index === 'number' ? { index: res.index } : {}),
-      ...(res.createdHeading ? { createdHeading: res.createdHeading, createdSeparator: res.createdSeparator === true } : {}),
+      ...(res.createdHeading ? {
+        createdHeading: res.createdHeading,
+        createdSeparator: res.createdSeparator === true,
+        ...(typeof res.createdTrailingSeparator === 'boolean' ? { createdTrailingSeparator: res.createdTrailingSeparator } : {}),
+      } : {}),
       ...(createdFile ? { createdFile: true } : {}),
       ...(res.prevLine !== undefined ? { prevLine: res.prevLine } : {}),
       ...(res.nextLine !== undefined ? { nextLine: res.nextLine } : {}),
@@ -931,7 +940,106 @@ function withSortedGroupLocks<T>(names: string[], bank: string, fn: () => T): T 
   return run();
 }
 
-function applySingleLocked(day: string, proposal: Record<string, any>, status: string, { reason, at, bank, onlyIfWaiting }: { reason?: string; at: string; bank: string; onlyIfWaiting: boolean }) {
+function findSurvivingPointerRecord(
+  candidates: Array<Record<string, any>>,
+  exclude: { day: string; number: number },
+  candDay: string,
+  target: string,
+  content: string,
+  heading: string
+): EditRecord | null {
+  for (const cand of candidates) {
+    if (candDay === exclude.day && cand.number === exclude.number) continue;
+    if (cand.decision?.status !== 'accepted' || cand.op !== 'add') continue;
+    const guidePointer = typeof cand.guidePointer === 'string' ? cand.guidePointer.trim() : '';
+    if (!guidePointer) continue;
+    const entries = acceptedEdits(cand);
+    const recs = recordedEdits(cand, entries.length);
+    if (!recs) continue;
+    for (let j = 0; j < entries.length; j++) {
+      const rec = recs[j];
+      const entry = entries[j];
+      if (!rec?.written || rec.createdHeading || entry?.target !== target) continue;
+      const line = typeof rec.line === 'string' && rec.line !== '' ? rec.line : entryText(entry);
+      if (sectionHasLine(content, heading, line)) return rec;
+    }
+  }
+  return null;
+}
+
+function transferCreatedHeadings(day: string, proposal: Record<string, any>, proposals: Array<Record<string, any>>, bank: string): boolean {
+  if (proposal.op !== 'add') return false;
+  const entries = acceptedEdits(proposal);
+  const recs = recordedEdits(proposal, entries.length);
+  if (!recs) return false;
+  let mutatedCurrent = false;
+
+  for (let i = 0; i < entries.length; i++) {
+    const rec = recs[i];
+    if (!rec?.written || typeof rec.createdHeading !== 'string' || !rec.createdHeading) continue;
+    const heading = rec.createdHeading;
+    const target = String(entries[i]?.target ?? '');
+    if (!target) continue;
+    let info: TargetInfo;
+    try {
+      info = validateWriteTarget(target, bank);
+    } catch {
+      continue;
+    }
+    if (!existsSync(info.fullPath)) continue;
+    const content = readFileSync(info.fullPath, 'utf8');
+    if (!hasSectionHeading(content, heading)) continue;
+
+    const exclude = { day, number: proposal.number };
+    let recipient = findSurvivingPointerRecord(proposals, exclude, day, target, content, heading);
+    let otherDay: string | null = null;
+    let otherFile: string | null = null;
+    let otherProposals: Array<Record<string, any>> | null = null;
+
+    if (!recipient) {
+      const refs = readLearnIndex({ bank }).byFile[target] ?? [];
+      const seenDays = new Set<string>([day]);
+      for (const ref of refs) {
+        if (!ref?.day || seenDays.has(ref.day)) continue;
+        seenDays.add(ref.day);
+        const file = proposalDayPath(ref.day, bank);
+        if (!existsSync(file)) continue;
+        const list = readDayFile(file, ref.day);
+        const found = findSurvivingPointerRecord(list, exclude, ref.day, target, content, heading);
+        if (found) {
+          recipient = found;
+          otherDay = ref.day;
+          otherFile = file;
+          otherProposals = list;
+          break;
+        }
+      }
+    }
+
+    if (!recipient) continue;
+    recipient.createdHeading = heading;
+    recipient.createdSeparator = rec.createdSeparator === true;
+    if (typeof rec.createdTrailingSeparator === 'boolean') {
+      recipient.createdTrailingSeparator = rec.createdTrailingSeparator;
+    }
+    delete rec.createdHeading;
+    delete rec.createdSeparator;
+    delete rec.createdTrailingSeparator;
+    mutatedCurrent = true;
+    if (otherDay && otherFile && otherProposals) {
+      writeDayFile(otherFile, otherProposals);
+      updateIndexForDay(otherDay, otherProposals, bank);
+    }
+  }
+  return mutatedCurrent;
+}
+
+function applySingleLocked(
+  day: string,
+  proposal: Record<string, any>,
+  status: string,
+  { reason, at, bank, onlyIfWaiting, proposals }: { reason?: string; at: string; bank: string; onlyIfWaiting: boolean; proposals: Array<Record<string, any>> }
+) {
   const prevStatus = proposal.decision?.status ?? 'waiting';
   if (onlyIfWaiting && prevStatus !== 'waiting') {
     return {
@@ -976,6 +1084,7 @@ function applySingleLocked(day: string, proposal: Record<string, any>, status: s
       const planWrites = prevStatus === 'accepted' ? () => planRevert(proposal, bank) : null;
       const caseWrites = planCasesWrites(proposal, 'add', at, bank);
       writeAndCommitDecision(day, proposal, bank, planWrites, caseWrites);
+      if (prevStatus === 'accepted') transferCreatedHeadings(day, proposal, proposals, bank);
       proposal.decision = nextDecision;
       return { number: proposal.number, ok: true, status };
     }
@@ -986,6 +1095,7 @@ function applySingleLocked(day: string, proposal: Record<string, any>, status: s
         ? planCasesWrites(proposal, 'remove', at, bank)
         : [];
       writeAndCommitDecision(day, proposal, bank, planWrites, caseWrites);
+      if (prevStatus === 'accepted') transferCreatedHeadings(day, proposal, proposals, bank);
       proposal.decision = nextDecision;
       return { number: proposal.number, ok: true, status };
     }
@@ -1063,7 +1173,7 @@ export function applyDecisionsBatch(
             continue;
           }
           const beforeDecision = JSON.stringify(proposal.decision ?? null);
-          const res = applySingleLocked(day, proposal, status, { reason, at, bank, onlyIfWaiting });
+          const res = applySingleLocked(day, proposal, status, { reason, at, bank, onlyIfWaiting, proposals });
           if (JSON.stringify(proposal.decision ?? null) !== beforeDecision) dirty = true;
           results.push(res);
         }

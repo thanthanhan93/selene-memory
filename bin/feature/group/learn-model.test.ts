@@ -179,6 +179,23 @@ test('parseSortResponse validates links, kinds, proposals, new howto guidePointe
   }), baseCtx);
   assert.equal(longPathHowto.ok, false);
 
+  for (const badPointer of [
+    '- When , read `deploy-check.md` first.',
+    '- When    , read `deploy-check.md` first.',
+    '- When deploying\nnow, read `deploy-check.md` first.',
+    '- When deploying\r\nnow, read `deploy-check.md` first.',
+  ]) {
+    const res = parseSortResponse(JSON.stringify({
+      events: [{ id: '1', pointIds: ['p1'] }],
+      points: [makeProposal({
+        target: 'howto:deploy-check.md',
+        guidePointer: badPointer,
+      })],
+      requests: [],
+    }), baseCtx);
+    assert.equal(res.ok, false, JSON.stringify(badPointer));
+  }
+
   assert.equal(parseSortResponse(JSON.stringify({
     events: [{ id: '1', pointIds: ['p1'] }],
     points: [makeProposal({ op: 'edit', before: '' })],

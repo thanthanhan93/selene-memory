@@ -1932,3 +1932,223 @@ test('rejecting a proposal preserves verbatim legacy active case rows in cases.j
   assert.equal(lines.some(l => l.includes('"rule":"New rejected rule."')), true);
   assert.deepEqual(readCases('alpha', bank), [{ rule: 'New rejected rule.', date: AT }]);
 });
+
+test('identical pointer already outside Topic pages still inserts under Topic pages and take back leaves outside copy intact', () => {
+  const { bank } = makeBank('learn-decisions-ptr-outside-');
+  const guide = join(bank, 'groups', 'alpha', 'guide.md');
+  const pointer = '- When deploying, read `deploy-check.md` first.';
+  const topicPages = '## Topic pages in `~/bank/groups/alpha/howto/`';
+  const before = `# Alpha\n\n${topicPages}\n- When reviewing, read \`review.md\` first.\n\n## Rules\n${pointer}\n`;
+  writeFileSync(guide, before);
+  recordProposalsWithRefs(DAY, [{
+    op: 'add',
+    targets: [
+      { group: 'alpha', target: 'groups/alpha/howto/deploy-check.md', before: '', text: '- Check health.' },
+      { group: 'alpha', target: 'groups/alpha/guide.md', before: '', text: pointer },
+    ],
+    guidePointer: pointer,
+  }], { bank, now: AT });
+
+  assert.equal(applyDecisionsBatch(DAY, { numbers: [1], status: 'accepted', at: AT }, { bank }).ok, true);
+  assert.equal(
+    readFileSync(guide, 'utf8'),
+    `# Alpha\n\n${topicPages}\n- When reviewing, read \`review.md\` first.\n${pointer}\n\n## Rules\n${pointer}\n`
+  );
+
+  assert.equal(applyDecisionsBatch(DAY, { numbers: [1], status: 'waiting', at: AT }, { bank }).ok, true);
+  assert.equal(readFileSync(guide, 'utf8'), before);
+});
+
+test('taking back a created Topic pages section preserves extra blank lines added after acceptance', () => {
+  const heading = '## Topic pages in `~/bank/groups/alpha/howto/`';
+  const pointer = '- When deploying, read `deploy-check.md` first.';
+
+  // Before a following heading (trailing separator created)
+  {
+    const { bank } = makeBank('learn-decisions-extra-blank-mid-');
+    const guide = join(bank, 'groups', 'alpha', 'guide.md');
+    writeFileSync(guide, '# Alpha\n\n## Rules\n- Rule one.\n');
+    recordProposalsWithRefs(DAY, [{
+      op: 'add',
+      targets: [
+        { group: 'alpha', target: 'groups/alpha/howto/deploy-check.md', before: '', text: '- Check health.' },
+        { group: 'alpha', target: 'groups/alpha/guide.md', before: '', text: pointer },
+      ],
+      guidePointer: pointer,
+    }], { bank, now: AT });
+
+    assert.equal(applyDecisionsBatch(DAY, { numbers: [1], status: 'accepted', at: AT }, { bank }).ok, true);
+    assert.equal(readFileSync(guide, 'utf8'), `# Alpha\n\n${heading}\n${pointer}\n\n## Rules\n- Rule one.\n`);
+    writeFileSync(guide, `# Alpha\n\n${heading}\n${pointer}\n\n\n## Rules\n- Rule one.\n`);
+
+    assert.equal(applyDecisionsBatch(DAY, { numbers: [1], status: 'waiting', at: AT }, { bank }).ok, true);
+    assert.equal(readFileSync(guide, 'utf8'), '# Alpha\n\n\n## Rules\n- Rule one.\n');
+  }
+
+  // At EOF (no trailing separator created)
+  {
+    const { bank } = makeBank('learn-decisions-extra-blank-eof-');
+    const guide = join(bank, 'groups', 'alpha', 'guide.md');
+    writeFileSync(guide, '# Alpha\n');
+    recordProposalsWithRefs(DAY, [{
+      op: 'add',
+      targets: [
+        { group: 'alpha', target: 'groups/alpha/howto/deploy-check.md', before: '', text: '- Check health.' },
+        { group: 'alpha', target: 'groups/alpha/guide.md', before: '', text: pointer },
+      ],
+      guidePointer: pointer,
+    }], { bank, now: AT });
+
+    assert.equal(applyDecisionsBatch(DAY, { numbers: [1], status: 'accepted', at: AT }, { bank }).ok, true);
+    assert.equal(readFileSync(guide, 'utf8'), `# Alpha\n\n${heading}\n${pointer}\n`);
+    writeFileSync(guide, `# Alpha\n\n${heading}\n${pointer}\n\n`);
+
+    assert.equal(applyDecisionsBatch(DAY, { numbers: [1], status: 'waiting', at: AT }, { bank }).ok, true);
+    assert.equal(readFileSync(guide, 'utf8'), '# Alpha\n\n');
+  }
+});
+
+test('two proposals sharing a created Topic pages section remove the empty heading when A is reverted before B', () => {
+  const { bank } = makeBank('learn-decisions-shared-heading-seq-');
+  const guide = join(bank, 'groups', 'alpha', 'guide.md');
+  const before = '# Alpha\n\n## Rules\n- Rule one.\n';
+  writeFileSync(guide, before);
+  const p1 = '- When deploying, read `deploy-check.md` first.';
+  const p2 = '- When releasing, read `release-check.md` first.';
+  recordProposalsWithRefs(DAY, [
+    {
+      op: 'add',
+      targets: [
+        { group: 'alpha', target: 'groups/alpha/howto/deploy-check.md', before: '', text: '- Check deploy.' },
+        { group: 'alpha', target: 'groups/alpha/guide.md', before: '', text: p1 },
+      ],
+      guidePointer: p1,
+    },
+    {
+      op: 'add',
+      targets: [
+        { group: 'alpha', target: 'groups/alpha/howto/release-check.md', before: '', text: '- Check release.' },
+        { group: 'alpha', target: 'groups/alpha/guide.md', before: '', text: p2 },
+      ],
+      guidePointer: p2,
+    },
+  ], { bank, now: AT });
+
+  assert.equal(applyDecisionsBatch(DAY, { numbers: [1, 2], status: 'accepted', at: AT }, { bank }).ok, true);
+  assert.equal(applyDecisionsBatch(DAY, { numbers: [1], status: 'waiting', at: AT }, { bank }).ok, true);
+  assert.equal(applyDecisionsBatch(DAY, { numbers: [2], status: 'waiting', at: AT }, { bank }).ok, true);
+  assert.equal(readFileSync(guide, 'utf8'), before);
+});
+
+test('two proposals sharing a created Topic pages section across different days remove the empty heading when A is reverted before B', () => {
+  const { bank } = makeBank('learn-decisions-shared-heading-days-');
+  const day2 = '2027-01-02';
+  const guide = join(bank, 'groups', 'alpha', 'guide.md');
+  const before = '# Alpha\n\n## Rules\n- Rule one.\n';
+  writeFileSync(guide, before);
+  const p1 = '- When deploying, read `deploy-check.md` first.';
+  const p2 = '- When releasing, read `release-check.md` first.';
+  recordProposalsWithRefs(DAY, [{
+    op: 'add',
+    targets: [
+      { group: 'alpha', target: 'groups/alpha/howto/deploy-check.md', before: '', text: '- Check deploy.' },
+      { group: 'alpha', target: 'groups/alpha/guide.md', before: '', text: p1 },
+    ],
+    guidePointer: p1,
+  }], { bank, now: AT });
+  recordProposalsWithRefs(day2, [{
+    op: 'add',
+    targets: [
+      { group: 'alpha', target: 'groups/alpha/howto/release-check.md', before: '', text: '- Check release.' },
+      { group: 'alpha', target: 'groups/alpha/guide.md', before: '', text: p2 },
+    ],
+    guidePointer: p2,
+  }], { bank, now: AT });
+
+  assert.equal(applyDecisionsBatch(DAY, { numbers: [1], status: 'accepted', at: AT }, { bank }).ok, true);
+  assert.equal(applyDecisionsBatch(day2, { numbers: [1], status: 'accepted', at: AT }, { bank }).ok, true);
+  assert.equal(applyDecisionsBatch(DAY, { numbers: [1], status: 'waiting', at: AT }, { bank }).ok, true);
+  assert.equal(applyDecisionsBatch(day2, { numbers: [1], status: 'waiting', at: AT }, { bank }).ok, true);
+  assert.equal(readFileSync(guide, 'utf8'), before);
+});
+
+test('two proposals sharing a created Topic pages section remove the empty heading when reverted in the same batch', () => {
+  const { bank } = makeBank('learn-decisions-shared-heading-batch-');
+  const guide = join(bank, 'groups', 'alpha', 'guide.md');
+  const before = '# Alpha\n\n## Rules\n- Rule one.\n';
+  writeFileSync(guide, before);
+  const p1 = '- When deploying, read `deploy-check.md` first.';
+  const p2 = '- When releasing, read `release-check.md` first.';
+  recordProposalsWithRefs(DAY, [
+    {
+      op: 'add',
+      targets: [
+        { group: 'alpha', target: 'groups/alpha/howto/deploy-check.md', before: '', text: '- Check deploy.' },
+        { group: 'alpha', target: 'groups/alpha/guide.md', before: '', text: p1 },
+      ],
+      guidePointer: p1,
+    },
+    {
+      op: 'add',
+      targets: [
+        { group: 'alpha', target: 'groups/alpha/howto/release-check.md', before: '', text: '- Check release.' },
+        { group: 'alpha', target: 'groups/alpha/guide.md', before: '', text: p2 },
+      ],
+      guidePointer: p2,
+    },
+  ], { bank, now: AT });
+
+  assert.equal(applyDecisionsBatch(DAY, { numbers: [1, 2], status: 'accepted', at: AT }, { bank }).ok, true);
+  assert.equal(applyDecisionsBatch(DAY, { numbers: [1, 2], status: 'waiting', at: AT }, { bank }).ok, true);
+  assert.equal(readFileSync(guide, 'utf8'), before);
+});
+
+test('pre-existing empty Topic pages heading is preserved when a pointer added to it is reverted', () => {
+  const { bank } = makeBank('learn-decisions-preexisting-empty-topic-');
+  const guide = join(bank, 'groups', 'alpha', 'guide.md');
+  const before = '# Alpha\n\n## Topic pages in `~/bank/groups/alpha/howto/`\n\n## Rules\n- Rule one.\n';
+  writeFileSync(guide, before);
+  const p1 = '- When deploying, read `deploy-check.md` first.';
+  recordProposalsWithRefs(DAY, [{
+    op: 'add',
+    targets: [
+      { group: 'alpha', target: 'groups/alpha/howto/deploy-check.md', before: '', text: '- Check deploy.' },
+      { group: 'alpha', target: 'groups/alpha/guide.md', before: '', text: p1 },
+    ],
+    guidePointer: p1,
+  }], { bank, now: AT });
+
+  assert.equal(applyDecisionsBatch(DAY, { numbers: [1], status: 'accepted', at: AT }, { bank }).ok, true);
+  assert.equal(applyDecisionsBatch(DAY, { numbers: [1], status: 'waiting', at: AT }, { bank }).ok, true);
+  assert.equal(readFileSync(guide, 'utf8'), before);
+});
+
+test('rolling back an already-accepted multiline guidePointer removes all its lines cleanly', () => {
+  const { bank } = makeBank('learn-decisions-multiline-ptr-');
+  const guide = join(bank, 'groups', 'alpha', 'guide.md');
+  const multiline = '- When deploying\nnow, read `deploy-check.md` first.';
+  const heading = '## Topic pages in `~/bank/groups/alpha/howto/`';
+  writeFileSync(guide, `# Alpha\n\n${heading}\n${multiline}\n\n## Rules\n- Rule one.\n`);
+  writeRawProposal(DAY, {
+    day: DAY,
+    number: 1,
+    op: 'add',
+    guidePointer: multiline,
+    targets: [{ group: 'alpha', target: 'groups/alpha/guide.md', before: '', text: multiline }],
+    writtenDeduped: true,
+    writtenCaseFold: true,
+    writtenEdits: [{
+      written: true,
+      line: multiline,
+      index: 3,
+      prevLine: heading,
+      nextLine: '',
+      createdHeading: 'Topic pages in `~/bank/groups/alpha/howto/`',
+      createdSeparator: false,
+    }],
+    decision: { status: 'accepted', at: AT },
+  }, bank);
+
+  assert.equal(applyDecisionsBatch(DAY, { numbers: [1], status: 'waiting', at: AT }, { bank }).ok, true);
+  assert.equal(readFileSync(guide, 'utf8'), '# Alpha\n\n## Rules\n- Rule one.\n');
+});
