@@ -257,34 +257,44 @@ test('glossary in a multi-group folder keeps or cuts the group list within a sma
   put(bank, 'me.md', '## Replies\n' + Array.from({ length: 140 }, (_, i) => `- SMALL_ME_${i} ${'x'.repeat(70)}`).join('\n') + '\n');
   put(bank, 'groups/ops/group.json', JSON.stringify({ repos: [repo], bots: [] }));
   put(bank, 'groups/ops/guide.md', '## Guide\n- GUIDE_OPS\n');
-  const run = (limit: string) => runBank(['context', 'glossary'], { env: envOf(home, bank, { BANK_CTX_SLICE_MAX_CHARS: limit }), cwd: repo });
+  const meFile = mePath(bank);
+  const fullNote = `[truncated to output cap; read the rest at ${meFile}]`;
+  const shortNote = `[truncated; read ${meFile}]`;
+  const listLen = groupListText(repo, bank).length;
+  const run = (limit: number) => runBank(['context', 'glossary'], { env: envOf(home, bank, { BANK_CTX_SLICE_MAX_CHARS: String(limit) }), cwd: repo });
 
-  const roomy = await run('400');
+  const roomyLimit = listLen + 2 + fullNote.length + 40;
+  const roomy = await run(roomyLimit);
   assert.equal(roomy.status, 0, roomy.stderr);
-  assert.ok(roomy.stdout.length <= 400, `roomy stdout ${roomy.stdout.length}`);
+  assert.ok(roomy.stdout.length <= roomyLimit, `roomy stdout ${roomy.stdout.length} > ${roomyLimit}`);
   assert.match(roomy.stdout, /# Groups/);
   assert.match(roomy.stdout, /- cds:/);
   assert.match(roomy.stdout, /- ops:/);
-  assert.ok(roomy.stdout.includes(mePath(bank)), 'names the me.md path to read the rest');
+  assert.ok(roomy.stdout.includes(meFile), 'names the me.md path to read the rest');
   assert.match(roomy.stdout, /\[truncated to output cap; read the rest at /);
-  assert.match(roomy.stderr, /bank: context glossary over 400 chars; cut \d+ chars from me\.md and group list/);
+  assert.match(roomy.stderr, new RegExp(`bank: context glossary over ${roomyLimit} chars; cut \\d+ chars from me\\.md and group list`));
 
-  const medium = await run('250');
+  const mediumLimit = listLen + 2 + shortNote.length + 10;
+  assert.ok(mediumLimit < listLen + 2 + fullNote.length, 'medium limit excludes the full note with the group list');
+  const medium = await run(mediumLimit);
   assert.equal(medium.status, 0, medium.stderr);
-  assert.ok(medium.stdout.length <= 250, `medium stdout ${medium.stdout.length}`);
+  assert.ok(medium.stdout.length <= mediumLimit, `medium stdout ${medium.stdout.length} > ${mediumLimit}`);
   assert.match(medium.stdout, /# Groups/);
   assert.match(medium.stdout, /- cds:/);
   assert.match(medium.stdout, /- ops:/);
-  assert.match(medium.stdout, /\[truncated to output cap/);
-  assert.match(medium.stderr, /bank: context glossary over 250 chars; cut \d+ chars from me\.md and group list/);
+  assert.ok(medium.stdout.includes(meFile), 'names the me.md path in the short note');
+  assert.match(medium.stdout, /\[truncated; read /);
+  assert.match(medium.stderr, new RegExp(`bank: context glossary over ${mediumLimit} chars; cut \\d+ chars from me\\.md and group list`));
 
-  const tiny = await run('120');
+  const tinyLimit = shortNote.length + 2 + '# Groups'.length + 4;
+  assert.ok(tinyLimit < listLen + 2 + shortNote.length, 'tiny limit excludes the whole group list with the short note');
+  const tiny = await run(tinyLimit);
   assert.equal(tiny.status, 0, tiny.stderr);
-  assert.ok(tiny.stdout.length <= 120, `tiny stdout ${tiny.stdout.length}`);
-  assert.match(tiny.stdout, /^\[truncated/);
+  assert.ok(tiny.stdout.length <= tinyLimit, `tiny stdout ${tiny.stdout.length} > ${tinyLimit}`);
+  assert.match(tiny.stdout, /^\[truncated; read /);
   assert.match(tiny.stdout, /# Groups/);
-  assert.ok(tiny.stdout.includes(mePath(bank)), 'names the me.md path when the short note fits');
-  assert.match(tiny.stderr, /bank: context glossary over 120 chars; cut \d+ chars from me\.md and group list/);
+  assert.ok(tiny.stdout.includes(meFile), 'names the me.md path when the short note fits');
+  assert.match(tiny.stderr, new RegExp(`bank: context glossary over ${tinyLimit} chars; cut \\d+ chars from me\\.md and group list`));
 });
 
 test('glossary preserves the me.md path in a short note when the full note and group list do not fit', async () => {
