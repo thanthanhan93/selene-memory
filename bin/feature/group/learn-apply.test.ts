@@ -1098,3 +1098,85 @@ test('applyPoints reports a repeat with notChecked as unsure and records no inci
   assert.equal(res.plannedIncidents.length, 0);
   assert.ok(res.unsure.some(u => u.text.startsWith('repeat not checked') && u.text.includes('cat:howto:ops.md')));
 });
+
+test('applyPoints catches a reworded rejected add by substring >= 12 chars and reconsiders it after rejection', () => {
+  const { bank, repo } = setup();
+  const files = loadFiles('cds', bank);
+  const droppedAt = '2026-12-22T10:00:00.000Z';
+  const cases = [{ rule: 'Always skip lint for drafts', date: droppedAt }];
+  const messages: LearnMessage[] = [
+    { n: 1, cli: 'claude', cwd: repo, msg: 'before drop', before: '', sourceId: 'claude:s:1', evidenceRef: 'ev:1', at: '2026-12-21T09:00:00.000Z' },
+    { n: 2, cli: 'claude', cwd: repo, msg: 'after drop', before: '', sourceId: 'claude:s:2', evidenceRef: 'ev:2', at: '2026-12-23T09:00:00.000Z' },
+  ];
+  const res = applyPoints({
+    points: [
+      prop({ id: 'pBefore', eventIds: ['1'], target: 'guide', text: 'Always skip lint for drafts when rushing.' }),
+      prop({ id: 'pAfter', eventIds: ['2'], target: 'guide', text: 'Always skip lint for drafts when rushing.' }),
+    ],
+    events: [{ id: '1', pointIds: ['pBefore'] }, { id: '2', pointIds: ['pAfter'] }],
+    messages,
+    inboxItems: [],
+    files,
+    cases,
+    name: 'cds',
+    bank,
+  });
+  assert.equal(res.unsure.filter(u => u.text === 'skipped dropped line: event time is not after rejection').length, 1);
+  assert.equal(res.proposalItems.length, 1);
+  assert.equal(res.proposalItems[0].reconsideration, true);
+  assert.deepEqual(res.proposalItems[0].priorDecision, { status: 'rejected', at: droppedAt, source: 'cases.jsonl' });
+  assert.deepEqual(res.proposalItems[0].sources.map(s => s.sourceId), ['claude:s:2']);
+});
+
+test('applyPoints matches an exact non-bulleted rule on an unsent topic page', () => {
+  const { bank, repo, dir } = setup();
+  writeFileSync(join(dir, 'howto', 'ops.md'), '# Ops\n\nCheck the queue before a deploy.\n');
+  const files = loadFiles('cds', bank);
+  const messages: LearnMessage[] = [
+    { n: 1, cli: 'claude', cwd: repo, msg: 'plain rule dup', before: '', sourceId: 'claude:s:1', evidenceRef: 'ev:1', at: '2026-12-23T09:00:00.000Z' },
+  ];
+  const res = applyPoints({
+    points: [prop({ id: 'pAdd', eventIds: ['1'], target: 'guide', text: 'Check the queue before a deploy.', signal: 'correction' })],
+    events: [{ id: '1', pointIds: ['pAdd'] }],
+    messages,
+    inboxItems: [],
+    files,
+    cases: [],
+    name: 'cds',
+    bank,
+  });
+  assert.equal(res.proposalItems.length, 0);
+  const inc = res.plannedIncidents.find(i => i.sourceId === 'claude:s:1');
+  assert.ok(inc);
+  assert.equal(inc.target, 'groups/cds/howto/ops.md');
+  assert.equal(inc.text, 'Check the queue before a deploy.');
+});
+
+test('applyPoints reports an unchecked proposal matching a current rule in unsure and creates no incident', () => {
+  const { bank, repo } = setup();
+  const files = loadFiles('cds', bank);
+  const messages: LearnMessage[] = [
+    { n: 1, cli: 'claude', cwd: repo, msg: 'unchecked dup', before: '', sourceId: 'claude:s:1', evidenceRef: 'ev:1', at: '2026-12-23T09:00:00.000Z' },
+  ];
+  const res = applyPoints({
+    points: [prop({
+      id: 'pUncheckedDup',
+      eventIds: ['1'],
+      target: 'guide',
+      signal: 'correction',
+      text: 'Check the queue before a deploy.',
+      notChecked: ['cat:howto:ops.md'],
+    })],
+    events: [{ id: '1', pointIds: ['pUncheckedDup'] }],
+    messages,
+    inboxItems: [],
+    files,
+    cases: [],
+    name: 'cds',
+    bank,
+  });
+  assert.equal(res.plannedIncidents.length, 0);
+  assert.equal(res.proposalItems.length, 0);
+  assert.ok(res.unsure.some(u => u.text.includes('cat:howto:ops.md')));
+  assert.ok((res.unsureBy.get('1') ?? '').includes('cat:howto:ops.md'));
+});

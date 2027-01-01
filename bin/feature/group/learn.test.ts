@@ -1232,10 +1232,11 @@ test('an unlinked inbox line is scanned and still sent to sort when scan skips i
   assert.equal(sortAfterFail.includes('# topic pages'), false);
 });
 
-test('a scan model error still sends an unlinked inbox line to sort with empty pages and repos', async () => {
+test('a scan model error with an inbox line aborts without committing proposals or clearing the inbox', async () => {
   const { bank, dir } = setup();
-  writeFileSync(join(dir, 'inbox.jsonl'), JSON.stringify({ at: '2026-12-23T19:00:00.000Z', text: 'inbox note on scan model error' }) + '\n');
-  let sortInput = '';
+  const inboxLine = JSON.stringify({ at: '2026-12-23T19:00:00.000Z', text: 'inbox note on scan model error' }) + '\n';
+  writeFileSync(join(dir, 'inbox.jsonl'), inboxLine);
+  let sortCalled = false;
   const origErr = console.error;
   console.error = () => {};
   let res;
@@ -1244,24 +1245,26 @@ test('a scan model error still sends an unlinked inbox line to sort with empty p
       name: 'cds', bank, nowMs: NOW, sinceMs: 0, reader: () => [],
       ask: async req => {
         if (req.model === scanModel) throw new Error('scan model crashed');
-        sortInput = req.input;
+        sortCalled = true;
         return { text: JSON.stringify({ events: [{ id: 'i1', pointIds: ['p1'] }], points: [mkProposal('p1', 'guide', 'Inbox rule.')], requests: [] }), cost: 0 };
       },
     });
   } finally {
     console.error = origErr;
   }
-  assert.equal(res.error, undefined);
-  assert.ok(sortInput.includes('inbox note on scan model error'), sortInput);
-  assert.equal(sortInput.includes('# topic pages'), false);
-  assert.equal(sortInput.includes('# repo doc'), false);
+  assert.match(res.error ?? '', /scan model crashed/);
+  assert.equal(sortCalled, false);
+  assert.equal(readFileSync(join(dir, 'inbox.jsonl'), 'utf8'), inboxLine);
+  assert.equal(existsSync(join(bank, 'groups', 'learn', `${today(new Date(NOW))}.jsonl`)), false);
 });
 
-test('a scan model error in a chunk holding a message and an inbox line keeps the message unprocessed and sends the inbox line to sort', async () => {
+test('a scan model error in a chunk holding a message and an inbox line aborts without clearing the inbox or advancing cursor', async () => {
   const { bank, dir, repo } = setup();
-  writeFileSync(join(dir, 'inbox.jsonl'), JSON.stringify({ at: '2026-12-23T19:00:00.000Z', text: 'inbox note beside a message' }) + '\n');
+  const inboxLine = JSON.stringify({ at: '2026-12-23T19:00:00.000Z', text: 'inbox note beside a message' }) + '\n';
+  writeFileSync(join(dir, 'inbox.jsonl'), inboxLine);
+  seedCursor(bank, 'cds', { lastRunAt: '2026-12-23T00:00:00.000Z', runs: 2 });
   let scanInput = '';
-  let sortInput = '';
+  let sortCalled = false;
   const origErr = console.error;
   console.error = () => {};
   let res;
@@ -1274,22 +1277,23 @@ test('a scan model error in a chunk holding a message and an inbox line keeps th
           scanInput = req.input;
           throw new Error('scan model crashed on mixed chunk');
         }
-        sortInput = req.input;
+        sortCalled = true;
         return { text: JSON.stringify({ events: [{ id: 'i1', pointIds: ['p1'] }], points: [mkProposal('p1', 'guide', 'Inbox rule.')], requests: [] }), cost: 0 };
       },
     });
   } finally {
     console.error = origErr;
   }
-  assert.equal(res.error, undefined);
+  assert.match(res.error ?? '', /scan model crashed on mixed chunk/);
   assert.equal(scanIds(scanInput).length, 2);
   assert.ok(scanInput.includes('owner message in the failed chunk'), scanInput);
   assert.ok(scanInput.includes('inbox note beside a message'), scanInput);
-  assert.match(res.report, /unprocessed scan line; cursor not advanced/);
-  assert.equal(readEventsState(bank).events['claude:s1:e-mixed'].groups.cds.errorCode, 'scan_unprocessed');
-  assert.ok(sortInput.includes('inbox note beside a message'), sortInput);
-  assert.equal(sortInput.includes('# topic pages'), false);
-  assert.equal(sortInput.includes('# repo doc'), false);
+  assert.equal(sortCalled, false);
+  assert.equal(readFileSync(join(dir, 'inbox.jsonl'), 'utf8'), inboxLine);
+  assert.equal(existsSync(join(bank, 'groups', 'learn', `${today(new Date(NOW))}.jsonl`)), false);
+  assert.equal(readEventsState(bank).events['claude:s1:e-mixed'].groups.cds.state, 'failed');
+  assert.equal(readEventsState(bank).events['claude:s1:e-mixed'].groups.cds.errorCode, 'run_failed');
+  assert.equal(JSON.parse(readFileSync(join(bank, '.cache', 'group-learn', 'cds.json'), 'utf8')).lastRunAt, '2026-12-23T00:00:00.000Z');
 });
 
 test('report write failure aborts without advancing cursor or clearing inbox', async () => {

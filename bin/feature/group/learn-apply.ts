@@ -129,14 +129,18 @@ function resolveSourcesForPoint(eventIds: unknown, byN: Map<number, LearnMessage
   return sources;
 }
 
-function findExactDroppedCases(cases: Array<Record<string, any>>, line: string) {
+function findMatchingDroppedCases(cases: Array<Record<string, any>>, line: string, { allowSubstring }: { allowSubstring: boolean }) {
   const want = normDroppedLine(line);
   const out: Array<{ rule: string; date: string }> = [];
   if (!want) return out;
   for (const c of cases || []) {
     const row = parseCaseRow(c);
     if (!row) continue;
-    if (normDroppedLine(row.rule) === want) out.push(row);
+    const have = normDroppedLine(row.rule);
+    if (!have) continue;
+    if (want === have || (allowSubstring && Math.min(want.length, have.length) >= 12 && (want.includes(have) || have.includes(want)))) {
+      out.push(row);
+    }
   }
   return out;
 }
@@ -148,7 +152,7 @@ function collectCurrentRules({ name, bank, files }: { name: string; bank: string
   const add = (targetPath: string, content: string) => {
     for (const raw of String(content ?? '').split('\n')) {
       const trimmed = raw.trim();
-      if (!trimmed.startsWith('- ')) continue;
+      if (!trimmed) continue;
       const line = stripDash(trimmed);
       const norm = normDroppedLine(line);
       if (norm) out.push({ targetPath, line, norm });
@@ -160,9 +164,10 @@ function collectCurrentRules({ name, bank, files }: { name: string; bank: string
   return out;
 }
 
-function collectRejectionCandidates({ rawText, normText, priorDecisions, cited, cases }: {
+function collectRejectionCandidates({ rawText, normText, allowSubstring, priorDecisions, cited, cases }: {
   rawText: string;
   normText: string;
+  allowSubstring: boolean;
   priorDecisions: ApplyPriorDecision[];
   cited: PriorDecisionInfo | null;
   cases: Array<Record<string, any>>;
@@ -193,7 +198,7 @@ function collectRejectionCandidates({ rawText, normText, priorDecisions, cited, 
     });
   }
   if (normText) {
-    for (const row of findExactDroppedCases(cases, rawText)) {
+    for (const row of findMatchingDroppedCases(cases, rawText, { allowSubstring })) {
       out.push({ at: row.date, decision: { status: 'rejected', at: row.date, source: 'cases.jsonl' } });
     }
   }
@@ -418,6 +423,13 @@ export function applyPoints({
         if (normText) {
           const match = currentRules.find(r => r.norm === normText);
           if (match) {
+            const notCheckedNotes = Array.isArray(p.notChecked) ? p.notChecked.filter((x): x is string => typeof x === 'string' && x.trim() !== '') : [];
+            if (notCheckedNotes.length) {
+              const text = `proposal not checked: ${notCheckedNotes.join(', ')}`;
+              unsure.push({ text, words: primarySource.ownerWords, reply: primarySource.agentReply });
+              for (const s of sources) unsureBy.set(s.eventId, text);
+              continue;
+            }
             const dupKind = p.signal === 'correction' ? 'correction' : (p.signal === 'reminder' ? 'reminder' : 'ambiguous');
             for (const s of sources.length ? sources : [EMPTY_SOURCE]) {
               plannedIncidents.push({
@@ -437,6 +449,7 @@ export function applyPoints({
           const rejection = pickLatestRejection(collectRejectionCandidates({
             rawText,
             normText,
+            allowSubstring: p.op === 'add',
             priorDecisions,
             cited: priorDecision,
             cases,

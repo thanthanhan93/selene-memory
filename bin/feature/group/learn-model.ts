@@ -498,7 +498,6 @@ export async function scanMessages({ messages, inboxItems = [], group, topics = 
     ...messages.map(m => ({ id: String(m.n), inbox: false, message: m, line: messageLine(m) })),
     ...inboxItems.map(it => ({ id: it.id, inbox: true, line: inboxLine(it) })),
   ];
-  const hasInboxItem = inboxItems.length > 0;
   const topicsHeader = topics.length ? topics.map(t => `- ${t}`).join('\n') : '(none)';
   const reposHeader = repos.length ? repos.map(r => `- ${r}`).join('\n') : '(none)';
   const buildInput = (chunk: ScanItem[]) => `# Topics\n${topicsHeader}\n# Repos\n${reposHeader}\n\n${chunk.map(i => i.line).join('\n')}`;
@@ -526,14 +525,7 @@ export async function scanMessages({ messages, inboxItems = [], group, topics = 
         lastErrors = ['retry prompt exceeds request byte limit'];
         break;
       }
-      let res: AskResult | undefined;
-      try {
-        res = await ask({ cli: scanSpec.cli, model: scanSpec.model, system, input });
-      } catch (e) {
-        if (!hasInboxItem) throw e;
-        lastErrors = [`scan request failed: ${(e as Error).message}`];
-        break;
-      }
+      const res = await ask({ cli: scanSpec.cli, model: scanSpec.model, system, input });
       const callCost = Number(res?.cost) || 0;
       cost += callCost;
       if (res?.tokens) tokens = addTokens(tokens, res.tokens);
