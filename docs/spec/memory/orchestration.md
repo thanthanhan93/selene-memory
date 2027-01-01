@@ -47,8 +47,9 @@ Agents must keep to these in every situation.
 
 | When | Then |
 | --- | --- |
-| The ticket, the spec and the code leave open what the owner will see, what happens to stored data, or whether existing behavior may change | The lead asks and recommends an option. Only the work that depends on the answer waits. |
-| A new fact changes a settled choice on complex work | The lead asks again. |
+| The ticket, the spec and the code leave a requirement open, such as what the owner will see, what happens to stored data, or whether existing behavior may change | The lead asks and recommends an option. Only the work that depends on the answer waits. |
+| A new fact undermines a choice the owner settled | The lead asks again. |
+| The work is complex | The lead can ask for the owner's opinion on the approach. |
 | Another choice can be reversed | The lead chooses, records it on the ticket for the owner to confirm, and continues. |
 | Another choice cannot be reversed | The lead asks and waits. |
 
