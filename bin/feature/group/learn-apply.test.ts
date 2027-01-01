@@ -512,6 +512,7 @@ test('learnGroup stops emitting raw active cases and records only eligible corre
   assert.equal(incidents[0].target, 'groups/cds/guide.md');
   assert.equal(incidents[0].ruleRevision, '2026-12-20#1');
   assert.equal(incidents[0].kind, 'correction');
+  assert.equal(incidents[0].cause, 'unknown');
   assert.equal(incidents[0].violationConfirmed, false);
 });
 

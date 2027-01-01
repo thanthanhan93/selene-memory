@@ -152,6 +152,43 @@ test('runReport reads bank stores, covers sources, and emits no raw owner words 
   assert.match(textOut.join('\n'), /Error status: no_opportunities/);
 });
 
+test('an unclear repeat cause is recorded as unknown and counted apart from confirmed violations', () => {
+  const base = {
+    lessonKey: 'groups/alpha/guide.md\0check setting',
+    group: 'alpha',
+    target: 'groups/alpha/guide.md',
+    sourceId: 'claude:s1:ev1',
+    eventAt: '2026-12-21T09:00:00.000Z',
+    kind: 'correction',
+    history: {
+      ruleRevision: '2026-12-20#1',
+      scope: 'group:alpha',
+      effectiveAt: '2026-12-20T10:00:00.000Z',
+      priorDecision: { status: 'accepted', at: '2026-12-20T10:00:00.000Z' },
+    },
+  };
+  const unclear = classifyCorrectionIncident({ ...base, cause: 'unclear' });
+  assert.equal(unclear.eligible, true);
+  assert.ok(unclear.eligible);
+  assert.equal(unclear.record.cause, 'unknown');
+  assert.equal(unclear.record.violationConfirmed, false);
+  const rUnclear = buildLearnReport({ incidents: [unclear.record], opportunities: 3, nowMs: NOW });
+  assert.equal(rUnclear.incidents.corrections, 1);
+  assert.equal(rUnclear.incidents.unresolvedCauses, 1);
+  assert.equal(rUnclear.incidents.confirmedViolations, 0);
+  assert.equal(rUnclear.errorStatus, 'errors_observed');
+
+  const violation = classifyCorrectionIncident({ ...base, cause: 'violation' });
+  assert.equal(violation.eligible, true);
+  assert.ok(violation.eligible);
+  assert.equal(violation.record.cause, 'violation');
+  assert.equal(violation.record.violationConfirmed, true);
+  const rViolation = buildLearnReport({ incidents: [violation.record], opportunities: 3, nowMs: NOW });
+  assert.equal(rViolation.incidents.corrections, 1);
+  assert.equal(rViolation.incidents.unresolvedCauses, 0);
+  assert.equal(rViolation.incidents.confirmedViolations, 1);
+});
+
 test('buildLearnReport does not mix confirmedViolations with corrections, filters global sourceCoverage, and separates created/decided windows', () => {
   const sinceMs = Date.parse('2026-12-23T00:00:00.000Z');
   const proposals = [
