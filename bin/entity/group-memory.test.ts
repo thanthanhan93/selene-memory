@@ -59,12 +59,13 @@ test('dropLesson removes guide and howto lines and records the dropped case', ()
   assert.deepEqual(res, { removed: 2, files: ['guide.md', 'howto/ops.md'] });
   assert.equal(readFileSync(join(dir, 'guide.md'), 'utf8'), '\ufeff# Guide é\n\n- keep lesson\n');
   assert.equal(readFileSync(join(dir, 'howto', 'ops.md'), 'utf8'), '# Ops\n\n- keep howto\n');
+  const date = new Date(1700000000000).toISOString();
   const cases = readCases('cds', bank);
-  const dropped = cases.find(c => c.status === 'dropped');
-  assert.ok(dropped);
-  assert.equal(findDroppedCase(cases, 'old lesson')?.status, 'dropped');
-  assert.equal(dropped.text, 'old lesson');
-  assert.equal(dropped.lesson, 'old lesson');
+  assert.deepEqual(cases, [{ rule: 'old lesson', date }]);
+  assert.deepEqual(findDroppedCase(cases, 'old lesson'), { rule: 'old lesson', date });
+  const rawCases = readFileSync(join(dir, 'cases.jsonl'), 'utf8');
+  assert.deepEqual(JSON.parse(rawCases.trim()), { rule: 'old lesson', date });
+  assert.deepEqual(Object.keys(JSON.parse(rawCases.trim())).sort(), ['date', 'rule']);
   const after = snapshotTree(dir);
   assert.deepEqual(dropLesson('cds', 'Old  Lesson', { bank, now: 1700000001000 }), { removed: 0, files: [] });
   assert.deepEqual(snapshotTree(dir), after);
@@ -76,7 +77,7 @@ test('dropLesson restores already replaced files when a later rename fails', t =
   mkdirSync(join(dir, 'howto'), { recursive: true });
   writeFileSync(join(dir, 'guide.md'), '\ufeff# Guide é\n\n- old lesson\n');
   writeFileSync(join(dir, 'howto', 'ops.md'), '# Ops\n\n- old lesson\n');
-  writeFileSync(join(dir, 'cases.jsonl'), JSON.stringify({ text: 'a', lesson: 'a', status: 'active' }) + '\n');
+  writeFileSync(join(dir, 'cases.jsonl'), JSON.stringify({ rule: 'a', date: '2026-01-01T00:00:00.000Z' }) + '\n');
   const modes = { 'guide.md': 0o600, 'howto/ops.md': 0o440, 'cases.jsonl': 0o640 };
   for (const [rel, mode] of Object.entries(modes)) chmodSync(join(dir, rel), mode);
   const before = snapshotTree(dir);
@@ -97,6 +98,33 @@ test('dropLesson restores already replaced files when a later rename fails', t =
     assert.deepEqual(snapshotTree(dir), before, failing);
     assert.deepEqual(readFileSync(join(dir, 'guide.md')), guideBytes, failing);
     for (const [rel, mode] of Object.entries(modes)) assert.equal(statSync(join(dir, rel)).mode & 0o7777, mode, `${failing}: mode of ${rel}`);
+  }
+});
+
+test('readCases normalizes canonical and legacy rows and rejects rows carrying owner words', () => {
+  const bank = tmp('grp-cases-shape-');
+  const dir = join(bank, 'groups', 'cds');
+  mkdirSync(dir, { recursive: true });
+  const rows = [
+    JSON.stringify({ rule: 'Check setting.', date: '2026-12-20T10:00:00.000Z' }),
+    JSON.stringify({ at: '2026-12-21T10:00:00.000Z', droppedAt: '2026-12-21T10:00:00.000Z', text: '- Skip lint.', lesson: 'Skip lint.', count: 2, status: 'dropped', ownerWords: 'secret words' }),
+    JSON.stringify({ at: '2026-12-22T10:00:00.000Z', text: 'Old active rule.', lesson: 'Old active rule.', count: 1, status: 'active' }),
+  ];
+  writeFileSync(join(dir, 'cases.jsonl'), rows.join('\n') + '\n');
+  const cases = readCases('cds', bank);
+  assert.deepEqual(cases, [
+    { rule: 'Check setting.', date: '2026-12-20T10:00:00.000Z' },
+    { rule: 'Skip lint.', date: '2026-12-21T10:00:00.000Z' },
+    { rule: 'Old active rule.', date: '2026-12-22T10:00:00.000Z' },
+  ]);
+  assert.deepEqual(findDroppedCase(cases, 'Skip lint.'), { rule: 'Skip lint.', date: '2026-12-21T10:00:00.000Z' });
+  for (const bad of [
+    JSON.stringify({ rule: 'Check setting.' }),
+    JSON.stringify({ date: '2026-12-20T10:00:00.000Z' }),
+    JSON.stringify({ text: 'no date here' }),
+  ]) {
+    writeFileSync(join(dir, 'cases.jsonl'), bad + '\n');
+    assert.throws(() => readCases('cds', bank), /malformed line/, bad);
   }
 });
 

@@ -602,7 +602,11 @@ test('sortDirectives sends each rule id with its target line text so the model c
   const flags = [{ n: 1, words: 'you forgot the smoke test again', lesson: 'repeat smoke test' }];
   let sortInput = '';
   const res = await sortDirectives({
-    name: 'cds', bank, group, messages, flags, inboxItems: [], files, cases: [],
+    name: 'cds', bank, group, messages, flags, inboxItems: [], files,
+    cases: [
+      { rule: 'Skip lint once.', date: '2026-12-20T10:00:00.000Z' },
+      { at: '2026-12-21T10:00:00.000Z', droppedAt: '2026-12-21T10:00:00.000Z', text: '- Legacy skip.', lesson: 'Legacy skip.', count: 1, status: 'dropped' },
+    ],
     sortProse: prompts.sort, sortSpec: { cli: 'claude', model: 'm' },
     ask: async req => {
       sortInput = req.input;
@@ -620,6 +624,8 @@ test('sortDirectives sends each rule id with its target line text so the model c
   assert.ok(sortInput.includes('- guide#L3: - Run the smoke test before opening a PR.'), sortInput);
   assert.ok(sortInput.includes('- me#L3: - Keep replies short.'), sortInput);
   assert.ok(sortInput.includes('- howto:ops.md#L3: - Check the queue before a deploy.'), sortInput);
+  assert.ok(sortInput.includes('- Skip lint once.'), sortInput);
+  assert.ok(sortInput.includes('- Legacy skip.'), sortInput);
 });
 
 test('parseSortResponse validates optional repeat cause and preserves valid value', () => {

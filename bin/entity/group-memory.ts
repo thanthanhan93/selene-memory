@@ -10,6 +10,7 @@ import { repoRoot } from '../infra/git.ts';
 import { readJson } from '../infra/util.ts';
 import { initCacheDir, cacheRoot } from './cache.ts';
 import { isRecord } from '../infra/util.ts';
+import { stripDash } from './rule-text.ts';
 
 export const groupsRoot = (bank: string = bankDir()) => join(bank, 'groups');
 export const mePath = (bank: string = bankDir()) => join(bank, 'me.md');
@@ -17,6 +18,7 @@ export const groupDir = (name: string, bank: string = bankDir()) => join(groupsR
 export const guidePath = (name: string, bank: string = bankDir()) => join(groupDir(name, bank), 'guide.md');
 export const inboxPath = (name: string, bank: string = bankDir()) => join(groupDir(name, bank), 'inbox.jsonl');
 export const casesPath = (name: string, bank: string = bankDir()) => join(groupDir(name, bank), 'cases.jsonl');
+const casesRelPath = (name: string) => `groups/${name}/cases.jsonl`;
 export const howtoDir = (name: string, bank: string = bankDir()) => join(groupDir(name, bank), 'howto');
 
 const canon = (p: string) => {
@@ -188,20 +190,84 @@ function readTextStrict(f: string, label = '') {
   catch (e) { throw new Error(`${label ? `bank: ${label} ` : ''}${f}: ${(e as Error).message}`); }
 }
 
-export function readCases(name: string, bank: string = bankDir()) {
+const CASE_KEYS = ['rule', 'date'];
+
+type CaseRow = { rule: string; date: string };
+
+export function parseCaseRow(value: unknown): CaseRow | null {
+  if (!isRecord(value) || Array.isArray(value)) return null;
+  if (typeof value.rule === 'string' && typeof value.date === 'string') {
+    const rule = stripDash(value.rule);
+    const date = value.date.trim();
+    if (rule && date) return { rule, date };
+  }
+  if (typeof value.text === 'string' && typeof value.lesson === 'string') {
+    const rule = stripDash(value.lesson || value.text);
+    const date = typeof value.droppedAt === 'string' && value.droppedAt.trim()
+      ? value.droppedAt.trim()
+      : (typeof value.at === 'string' ? value.at.trim() : '');
+    if (rule && date) return { rule, date };
+  }
+  return null;
+}
+
+export function isCanonicalCaseRow(value: unknown): boolean {
+  if (!isRecord(value) || Array.isArray(value)) return false;
+  const keys = Object.keys(value);
+  if (keys.length !== CASE_KEYS.length || !keys.every(k => CASE_KEYS.includes(k))) return false;
+  return typeof value.rule === 'string' && stripDash(value.rule) !== '' && typeof value.date === 'string' && value.date.trim() !== '';
+}
+
+export function readCases(name: string, bank: string = bankDir()): CaseRow[] {
   const f = casesPath(name, bank);
   if (!existsSync(f)) return [];
-  const out = [];
+  const out: CaseRow[] = [];
   for (const line of readTextStrict(f, 'group cases').split('\n')) {
     const s = line.trim();
     if (!s) continue;
-    let o;
+    let o: unknown;
     try { o = JSON.parse(s); }
     catch (e) { throw new Error(`bank: group cases ${f}: ${(e as Error).message}`); }
-    if (!o || typeof o !== 'object' || Array.isArray(o) || typeof o.text !== 'string' || typeof o.lesson !== 'string') {
-      throw new Error(`bank: group cases ${f}: malformed line, needs string text and lesson`);
+    const row = parseCaseRow(o);
+    if (!row) throw new Error(`bank: group cases ${f}: malformed line, needs string rule and date`);
+    out.push(row);
+  }
+  return out;
+}
+
+function normalizeCasesContent(raw: string): { content: string; changed: boolean } {
+  const rows: CaseRow[] = [];
+  for (const line of raw.split('\n')) {
+    const s = line.trim();
+    if (!s) continue;
+    let o: unknown;
+    try { o = JSON.parse(s); } catch { continue; }
+    const row = parseCaseRow(o);
+    if (row) rows.push(row);
+  }
+  const content = rows.map(r => JSON.stringify({ rule: r.rule, date: r.date }) + '\n').join('');
+  return { content, changed: content !== raw };
+}
+
+export function shareCasesFiles(bank: string = bankDir()): string[] {
+  const out: string[] = [];
+  const root = groupsRoot(bank);
+  let entries;
+  try { entries = readdirSync(root, { withFileTypes: true }); }
+  catch { return out; }
+  for (const entry of entries.sort((a, b) => a.name.localeCompare(b.name))) {
+    if (!entry.isDirectory()) continue;
+    const file = casesPath(entry.name, bank);
+    if (!existsSync(file)) continue;
+    let raw: string;
+    try { raw = readFileSync(file, 'utf8'); }
+    catch (e) { console.error(`bank: group cases ${file}: ${(e as Error).message}`); continue; }
+    const { content, changed } = normalizeCasesContent(raw);
+    if (changed) {
+      try { writeAtomic(file, content); }
+      catch (e) { console.error(`bank: group cases ${file}: ${(e as Error).message}`); continue; }
     }
-    out.push(o);
+    out.push(casesRelPath(entry.name));
   }
   return out;
 }
@@ -269,17 +335,16 @@ function replaceFilesTogether(writes: { path: string; content: string }[]) {
 const normText = (s: unknown) => String(s ?? '').trim().toLowerCase().replace(/\s+/g, ' ');
 
 export const normDroppedLine = (s: unknown) => normText(String(s).replace(/^-\s+/, ''));
-export function findDroppedCase(cases: Array<Record<string, any>>, line: string) {
+export function findDroppedCase(cases: Array<Record<string, any>>, line: string): CaseRow | null {
   const n = normDroppedLine(line);
   if (!n) return null;
   for (const c of cases || []) {
-    if (!c || c.status !== 'dropped') continue;
-    for (const field of [c.lesson, c.text]) {
-      const t = normText(field);
-      if (!t) continue;
-      if (n === t) return c;
-      if (Math.min(n.length, t.length) >= 12 && (n.includes(t) || t.includes(n))) return c;
-    }
+    const row = parseCaseRow(c);
+    if (!row) continue;
+    const t = normText(row.rule);
+    if (!t) continue;
+    if (n === t) return row;
+    if (Math.min(n.length, t.length) >= 12 && (n.includes(t) || t.includes(n))) return row;
   }
   return null;
 }
@@ -337,12 +402,12 @@ export function dropLesson(name: string, text: string, { bank = bankDir(), now =
         changed.push(rel);
       }
     }
-    const key = normText(target);
-    if (!cases.some(c => c.status === 'dropped' && normText(c.text) === key && normText(c.lesson) === key)) {
+    const key = normDroppedLine(target);
+    if (!cases.some(c => normText(c.rule) === key)) {
       const at = new Date(now).toISOString();
-      cases.push({ at, text: target, lesson: target, count: 1, status: 'dropped', droppedAt: at });
+      cases.push({ rule: stripDash(target), date: at });
       mkdirSync(groupDir(name, bank), { recursive: true });
-      writes.push({ path: casesPath(name, bank), content: cases.map(c => JSON.stringify(c) + '\n').join('') });
+      writes.push({ path: casesPath(name, bank), content: cases.map(c => JSON.stringify({ rule: c.rule, date: c.date }) + '\n').join('') });
     }
     replaceFilesTogether(writes);
     return { removed, files: changed };

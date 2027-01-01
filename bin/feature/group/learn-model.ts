@@ -8,7 +8,7 @@ import { ROOT } from '../../infra/roots.ts';
 import { cfg } from '../../infra/config.ts';
 import { realOrSelf, underDir } from '../../infra/fs.ts';
 import { repoRoot } from '../../infra/git.ts';
-import { mePath, type GroupConfig } from '../../entity/group-memory.ts';
+import { mePath, parseCaseRow, type GroupConfig } from '../../entity/group-memory.ts';
 import { normalizeSection } from '../../entity/rule-text.ts';
 
 export const DEFAULT_PROMPTS_DIR = join(ROOT, 'prompts', 'learn');
@@ -1041,14 +1041,12 @@ export async function sortDirectives({
   const droppedLines: string[] = [];
   const droppedSeen = new Set<string>();
   for (const c of cases) {
-    if (!c || c.status !== 'dropped') continue;
-    for (const field of [c.lesson, c.text]) {
-      if (typeof field !== 'string' || !field.trim()) continue;
-      const key = field.trim();
-      if (droppedSeen.has(key)) continue;
-      droppedSeen.add(key);
-      droppedLines.push(key);
-    }
+    const row = parseCaseRow(c);
+    if (!row) continue;
+    const key = row.rule.trim();
+    if (!key || droppedSeen.has(key)) continue;
+    droppedSeen.add(key);
+    droppedLines.push(key);
   }
 
   const fixedSections: string[] = [

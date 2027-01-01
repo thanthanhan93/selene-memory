@@ -856,8 +856,8 @@ test('rejecting a merged global me.md proposal records a dropped case for each g
   assert.deepEqual(before[0].targets.map((t: { group: string; section: string }) => [t.group, t.section]), [['alpha', 'Rules'], ['beta', 'Delivery']]);
 
   assert.equal(applyDecisionsBatch(day, { numbers: [1], status: 'rejected', at: new Date(NOW).toISOString() }, { bank }).ok, true);
-  assert.deepEqual(readCases('alpha', bank).map((c: { status: string; lesson: string }) => [c.status, c.lesson]), [['dropped', 'Apply to every repo.']]);
-  assert.deepEqual(readCases('beta', bank).map((c: { status: string; lesson: string }) => [c.status, c.lesson]), [['dropped', 'Apply to every repo.']]);
+  assert.deepEqual(readCases('alpha', bank).map((c: { rule: string }) => c.rule), ['Apply to every repo.']);
+  assert.deepEqual(readCases('beta', bank).map((c: { rule: string }) => c.rule), ['Apply to every repo.']);
 
   const older = msg(bot, 'apply to every repo again', {
     session: 'sg2',

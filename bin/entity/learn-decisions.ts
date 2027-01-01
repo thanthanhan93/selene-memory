@@ -612,7 +612,7 @@ function writeAndCommitDecision(day: string, proposal: Record<string, any>, bank
 }
 
 function buildCasesContent(cases: Array<Record<string, any>>) {
-  return cases.map(c => JSON.stringify(c) + '\n').join('');
+  return cases.map(c => JSON.stringify({ rule: c.rule, date: c.date }) + '\n').join('');
 }
 
 function planCasesWrites(proposal: Record<string, any>, action: 'add' | 'remove', at: string, bank: string) {
@@ -632,17 +632,11 @@ function planCasesWrites(proposal: Record<string, any>, action: 'add' | 'remove'
     }
     const text = String(entry.text || entry.before || '').trim();
     const lesson = stripDash(text);
-    const keyText = normText(text);
     const keyLesson = normText(lesson);
-    const matches = (c: Record<string, any>) => Boolean(
-      c && c.status === 'dropped' && (
-        (keyText !== '' && normText(c.text) === keyText) ||
-        (keyLesson !== '' && normText(c.lesson) === keyLesson)
-      )
-    );
+    const matches = (c: Record<string, any>) => Boolean(c && keyLesson !== '' && normText(c.rule) === keyLesson);
     if (action === 'add') {
       if (!cases.some(matches)) {
-        cases.push({ at, text, lesson, count: 1, status: 'dropped', droppedAt: at });
+        cases.push({ rule: lesson, date: at });
         dirtyGroups.add(group);
       }
     } else {

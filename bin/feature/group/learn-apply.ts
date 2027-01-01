@@ -1,7 +1,7 @@
 // Group learn apply: resolves proposal points against guide and howto files and applies them.
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
-import { guidePath, howtoDir, findDroppedCase, normDroppedLine, mePath } from '../../entity/group-memory.ts';
+import { guidePath, howtoDir, findDroppedCase, normDroppedLine, mePath, parseCaseRow } from '../../entity/group-memory.ts';
 import { INCIDENT_CAUSES, compareEventToRejection } from '../../entity/learn-incidents.ts';
 import { appendLine, findLineIndex, hasLine, normalizeSection, replaceLine, sectionRange, stripDash } from '../../entity/rule-text.ts';
 import { clipText, type LearnFile, type LearnMessage, type LearnInboxItem, type SortPoint } from './learn-model.ts';
@@ -131,10 +131,9 @@ function findExactDroppedCase(cases: Array<Record<string, any>>, line: string) {
   const want = normDroppedLine(line);
   if (!want) return null;
   for (const c of cases || []) {
-    if (!c || c.status !== 'dropped') continue;
-    for (const field of [c.lesson, c.text]) {
-      if (normDroppedLine(field) === want) return c;
-    }
+    const row = parseCaseRow(c);
+    if (!row) continue;
+    if (normDroppedLine(row.rule) === want) return row;
   }
   return null;
 }
@@ -336,7 +335,7 @@ export function applyPoints({
         if (priorDecision?.status === 'rejected' || droppedCase) {
           const rejectionAt = priorDecision?.status === 'rejected'
             ? priorDecision.at
-            : (droppedCase?.droppedAt || droppedCase?.at || null);
+            : (droppedCase?.date ?? null);
           const afterSources = sources.filter(s => compareEventToRejection(s.at, rejectionAt) === 'after');
           if (afterSources.length === 0) {
             unsure.push({

@@ -14,7 +14,7 @@ import { noteProblems, summaryWarns, isInvalid, isInvalidFactLine, extractFactSo
 import { readGuards, guardFoldersWithoutDecl } from '../../entity/guard.ts';
 import { guardProblems, folderProblems } from '../../entity/guard-lint.ts';
 import { runFixtures } from '../guard/guard-check.ts';
-import { isStrictGroupJson, groupsRoot, groupDir, guidePath, inboxPath, casesPath, howtoDir, mePath, groupNotebook } from '../../entity/group-memory.ts';
+import { isStrictGroupJson, groupsRoot, groupDir, guidePath, inboxPath, casesPath, howtoDir, mePath, groupNotebook, isCanonicalCaseRow } from '../../entity/group-memory.ts';
 import { LEARN_DIR_NAME } from '../../entity/learn-proposals.ts';
 import { LOG_HEADINGS } from '../../entity/log.ts';
 import { registryProblems, versionProblems, PSTACK_MODELS_REL } from '../../entity/pstack-models.ts';
@@ -183,7 +183,7 @@ function howtoNamesInGuide(text: string, existing: Set<string>): Set<string> {
 
 const hasStringText = (o: unknown): boolean => isRecord(o) && typeof o.text === 'string';
 
-const hasCaseFields = (o: unknown): boolean => isRecord(o) && typeof o.text === 'string' && typeof o.lesson === 'string';
+const hasCaseFields = (o: unknown): boolean => isCanonicalCaseRow(o);
 
 function jsonLinesProblems(rel: string, file: string, okLine: (o: unknown) => boolean, needs: string): string[] {
   if (!existsSync(file)) return [];
@@ -220,7 +220,7 @@ function groupProblems(): string[] {
       for (const f of existing) if (!named.has(f)) bad.push(`groups/${g}/howto/${f}: not named in groups/${g}/guide.md`);
     }
     bad.push(...jsonLinesProblems(`groups/${g}/inbox.jsonl`, inboxPath(g), hasStringText, 'needs string text'));
-    bad.push(...jsonLinesProblems(`groups/${g}/cases.jsonl`, casesPath(g), hasCaseFields, 'needs string text and lesson'));
+    bad.push(...jsonLinesProblems(`groups/${g}/cases.jsonl`, casesPath(g), hasCaseFields, 'needs string rule and date'));
   }
   return bad;
 }

@@ -3496,7 +3496,7 @@ test('card shows Quyết định cũ for a rule rejected earlier in cases.jsonl'
     messages,
     inboxItems: [],
     files: loadFiles('alpha', bankDir),
-    cases: [{ at: droppedAt, droppedAt, text: 'Skip lint.', lesson: 'Skip lint.', count: 1, status: 'dropped' }],
+    cases: [{ rule: 'Skip lint.', date: droppedAt }],
     name: 'alpha',
     bank: bankDir,
   });
