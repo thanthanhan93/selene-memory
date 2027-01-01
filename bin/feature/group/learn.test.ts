@@ -665,32 +665,39 @@ test('a real learn run prunes old unused message copies while keeping copies use
   assert.equal(existsSync(evFile(freshRef)), true);
 });
 
-test('learnGroup records repeatChecked only when sort checked the event and rules existed', async () => {
-  const { bank, repo, dir } = setup();
+test('learnGroup records repeatChecked only for a correction checked against an accepted rule', async () => {
+  const { bank, repo } = setup();
   seedCursor(bank, 'cds', { runs: 1 });
-  const askDrop = async (req: AskInput) => {
-    if (req.model === scanModel) return { text: JSON.stringify({ id: '1', result: 'keep', reason: 'rule' }), cost: 0 };
+  const askPoint = (point: unknown) => async (req: AskInput) => {
+    if (req.model === scanModel) return { text: JSON.stringify({ id: '1', result: 'keep', reason: 'repeat smoke test' }), cost: 0 };
     return {
-      text: JSON.stringify({ events: [{ id: '1', pointIds: ['p1'] }], points: [{ id: 'p1', kind: 'drop', evidenceIds: [], reason: 'not a lesson' }], requests: [] }),
+      text: JSON.stringify({ events: [{ id: '1', pointIds: ['p1'] }], points: [point], requests: [] }),
       cost: 0,
     };
   };
   const res = await learnGroup({
-    name: 'cds', bank, nowMs: NOW, sinceMs: 0, ask: askDrop,
+    name: 'cds', bank, nowMs: NOW, sinceMs: 0,
+    ask: askPoint({ id: 'p1', kind: 'drop', evidenceIds: [], reason: 'not a lesson' }),
     reader: () => [msg(repo, 'drop this line', { session: 's1', sourceEventId: 'e1' })],
   });
   assert.equal(res.error, undefined);
-  assert.equal(readEventsState(bank).events['claude:s1:e1'].groups.cds.repeatChecked, true);
+  assert.equal(readEventsState(bank).events['claude:s1:e1'].groups.cds.repeatChecked, undefined);
 
-  writeFileSync(join(bank, 'me.md'), '# How I work (me.md)\n');
-  writeFileSync(join(dir, 'guide.md'), '# Guide\n');
-  writeFileSync(join(dir, 'howto', 'ops.md'), '# Ops\n');
   const res2 = await learnGroup({
-    name: 'cds', bank, nowMs: NOW, sinceMs: 0, ask: askDrop,
-    reader: () => [msg(repo, 'another line', { session: 's2', sourceEventId: 'e2' })],
+    name: 'cds', bank, nowMs: NOW, sinceMs: 0,
+    ask: askPoint({ id: 'p1', kind: 'repeat', signal: 'correction', cause: 'unknown', existingRuleId: null, evidenceIds: [], reason: 'repeat smoke test' }),
+    reader: () => [msg(repo, 'another repeat', { session: 's2', sourceEventId: 'e2' })],
   });
   assert.equal(res2.error, undefined);
   assert.equal(readEventsState(bank).events['claude:s2:e2'].groups.cds.repeatChecked, undefined);
+
+  const res3 = await learnGroup({
+    name: 'cds', bank, nowMs: NOW, sinceMs: 0,
+    ask: askPoint({ id: 'p1', kind: 'repeat', signal: 'correction', cause: 'unknown', existingRuleId: 'guide#L3', evidenceIds: [], reason: 'Run the smoke test before opening a PR.' }),
+    reader: () => [msg(repo, 'you forgot the smoke test', { session: 's3', sourceEventId: 'e3' })],
+  });
+  assert.equal(res3.error, undefined);
+  assert.equal(readEventsState(bank).events['claude:s3:e3'].groups.cds.repeatChecked, true);
 });
 
 test('mirrored event across two groups sharing a bot is scanned once', async () => {
