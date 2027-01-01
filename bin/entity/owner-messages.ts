@@ -55,18 +55,23 @@ function* retryKeys(cli: string, ids: string[]) {
   }
 }
 
+function recordRetryFloor(out: RetryFloors, key: string, floor: number | null) {
+  if (!out.has(key)) out.set(key, floor);
+  else {
+    const prev = out.get(key);
+    out.set(key, prev === null || prev === undefined || floor === null ? null : Math.min(prev, floor));
+  }
+}
+
 function retryFloorMap(retry: unknown): RetryFloors {
   const out: RetryFloors = new Map();
   for (const r of Array.isArray(retry) ? retry : []) {
     if (!r || typeof r.cli !== 'string' || typeof r.sid !== 'string') continue;
-    const key = `${r.cli}\0${canonicalPath(r.sid)}`;
     const parsed = typeof r.since === 'number' ? r.since : (typeof r.since === 'string' ? Date.parse(r.since) : NaN);
     const floor = Number.isFinite(parsed) ? parsed : null;
-    if (!out.has(key)) out.set(key, floor);
-    else {
-      const prev = out.get(key);
-      out.set(key, prev === null || prev === undefined || floor === null ? null : Math.min(prev, floor));
-    }
+    const canonical = canonicalPath(r.sid);
+    recordRetryFloor(out, `${r.cli}\0${canonical}`, floor);
+    if (r.sid !== canonical) recordRetryFloor(out, `${r.cli}\0${r.sid}`, floor);
   }
   return out;
 }
@@ -97,12 +102,49 @@ function paragraphStarts(lines: string[], start: number, end: number) {
   return starts;
 }
 
+const HEADING_ONLY = /^\s*#{1,6}\s/;
+
+function paragraphEnd(lines: string[], start: number, end: number) {
+  let i = start;
+  while (i < end && lines[i].trim()) i++;
+  return i;
+}
+
+function isHeadingOnlyParagraph(lines: string[], start: number, end: number) {
+  const pEnd = paragraphEnd(lines, start, end);
+  if (pEnd <= start) return false;
+  for (let i = start; i < pEnd; i++) {
+    if (!HEADING_ONLY.test(lines[i])) return false;
+  }
+  return true;
+}
+
 function ownerTailStart(lines: string[], start: number, end: number) {
   const starts = paragraphStarts(lines, start, end);
+  if (starts.length < 2) return -1;
+  if (HEADING_ONLY.test(lines[starts[0]])) {
+    let i = 0;
+    while (i < starts.length) {
+      if (isHeadingOnlyParagraph(lines, starts[i], end)) {
+        i += 2;
+        continue;
+      }
+      if (i === 0) {
+        i += 1;
+        continue;
+      }
+      return starts[i];
+    }
+    return -1;
+  }
   const markdownParagraphs = starts.filter(s => MARKDOWN_BODY.test(lines[s]));
-  if (!markdownParagraphs.length) return -1;
-  const lastMarkdown = markdownParagraphs[markdownParagraphs.length - 1];
-  return starts.find(s => s > lastMarkdown) ?? -1;
+  if (markdownParagraphs.length) {
+    const lastMarkdown = markdownParagraphs[markdownParagraphs.length - 1];
+    let idx = starts.indexOf(lastMarkdown);
+    idx += isHeadingOnlyParagraph(lines, lastMarkdown, end) ? 2 : 1;
+    return idx < starts.length ? starts[idx] : -1;
+  }
+  return starts[starts.length - 1];
 }
 
 function fenceEnd(lines: string[], start: number) {
@@ -278,6 +320,7 @@ function filterOwnerMessages(rows: unknown) {
     before: String(r.before || '').slice(-2500),
     msg: r.msg,
     sid: r.sid,
+    ...(Array.isArray(r.legacySids) && r.legacySids.length ? { legacySids: r.legacySids } : {}),
     sourceId: r.sourceId,
     sourceEventId: r.sourceEventId,
     session: r.session,
@@ -380,7 +423,7 @@ function claudeMeta(r: any, originKind?: string) {
   };
 }
 
-function readClaudeFile(file: string, inGroup: (cwd: string) => boolean, sinceMs: number, retry: RetryState, onIssue: (issue: ReadIssue) => void) {
+function readClaudeFile(file: string, inGroup: (cwd: string) => boolean, sinceMs: number, retry: RetryState, onIssue: (issue: ReadIssue) => void, legacySids: string[] = []) {
   let st;
   try { st = statSync(file); }
   catch (e) {
@@ -418,26 +461,36 @@ function readClaudeFile(file: string, inGroup: (cwd: string) => boolean, sinceMs
       if (a?.type !== 'queued_command' || a.origin?.kind !== 'human') continue;
       const text = textOf(a.prompt);
       if (!text || userOwned.has(ownWords(text))) continue;
-      out.push({ ms: Date.parse(r.timestamp), cli: 'claude', sid: file, session, sourceEventId, cwd, before, msg: text, ...claudeMeta(r, a.origin?.kind), retried: retry.retried, retryFloor: retry.floor });
+      out.push({ ms: Date.parse(r.timestamp), cli: 'claude', sid: file, legacySids, session, sourceEventId, cwd, before, msg: text, ...claudeMeta(r, a.origin?.kind), retried: retry.retried, retryFloor: retry.floor });
       continue;
     }
     const text = textOf(r.message?.content);
     if (!text) continue;
     if (r.type === 'assistant') { if (text.trim() !== 'NO_REPLY') before = text; continue; }
     if (r.type !== 'user') continue;
-    out.push({ ms: Date.parse(r.timestamp), cli: 'claude', sid: file, session, sourceEventId, cwd, before, msg: text, ...claudeMeta(r), retried: retry.retried, retryFloor: retry.floor });
+    out.push({ ms: Date.parse(r.timestamp), cli: 'claude', sid: file, legacySids, session, sourceEventId, cwd, before, msg: text, ...claudeMeta(r), retried: retry.retried, retryFloor: retry.floor });
   }
   return out;
 }
 
+function addAlias(map: Map<string, Set<string>>, canonical: string, alias: string) {
+  let set = map.get(canonical);
+  if (!set) { set = new Set(); map.set(canonical, set); }
+  set.add(alias);
+}
+
 function readClaudeRows(roots: string[], inGroup: (cwd: string) => boolean, sinceMs: number, retryFloors: RetryFloors, onIssue: (issue: ReadIssue) => void) {
   const out: any[] = [];
-  const seenRoots = new Set<string>();
-  const seenFiles = new Set<string>();
+  const rootAliases = new Map<string, Set<string>>();
   for (const root of roots || []) {
     const rootPath = canonicalPath(root);
-    if (!rootPath || seenRoots.has(rootPath)) continue;
-    seenRoots.add(rootPath);
+    if (!rootPath) continue;
+    addAlias(rootAliases, rootPath, root);
+    addAlias(rootAliases, rootPath, rootPath);
+  }
+  const dirAliases = new Map<string, Set<string>>();
+  const dirParents = new Map<string, Set<string>>();
+  for (const [rootPath, rawRoots] of rootAliases) {
     let entries;
     try { entries = readdirSync(rootPath); }
     catch (e) {
@@ -447,20 +500,39 @@ function readClaudeRows(roots: string[], inGroup: (cwd: string) => boolean, sinc
     }
     for (const d of entries) {
       const dir = canonicalPath(join(rootPath, d));
-      let files;
-      try { files = readdirSync(dir).filter(f => f.endsWith('.jsonl')).sort(); }
-      catch (e) {
-        if (missing(e)) continue;
-        onIssue({ cli: 'claude', sid: dir, cwd: '', reason: errorText(e) });
-        continue;
+      for (const rawRoot of rawRoots) {
+        addAlias(dirAliases, dir, join(rawRoot, d));
+        addAlias(dirParents, dir, rawRoot);
       }
-      for (const f of files) {
-        const file = canonicalPath(join(dir, f));
-        if (seenFiles.has(file)) continue;
-        seenFiles.add(file);
-        out.push(...readClaudeFile(file, inGroup, sinceMs, retryFor(retryFloors, 'claude', [file, dir, rootPath]), onIssue));
-      }
+      addAlias(dirAliases, dir, dir);
     }
+  }
+  const fileAliases = new Map<string, Set<string>>();
+  const fileRetryIds = new Map<string, Set<string>>();
+  for (const [dir, rawDirs] of dirAliases) {
+    let files;
+    try { files = readdirSync(dir).filter(f => f.endsWith('.jsonl')).sort(); }
+    catch (e) {
+      if (missing(e)) continue;
+      onIssue({ cli: 'claude', sid: dir, cwd: '', reason: errorText(e) });
+      continue;
+    }
+    const parents = dirParents.get(dir) ?? new Set<string>();
+    for (const f of files) {
+      const file = canonicalPath(join(dir, f));
+      addAlias(fileRetryIds, file, file);
+      for (const rawDir of rawDirs) {
+        const aliasFile = join(rawDir, f);
+        addAlias(fileAliases, file, aliasFile);
+        addAlias(fileRetryIds, file, aliasFile);
+        addAlias(fileRetryIds, file, rawDir);
+      }
+      for (const p of parents) addAlias(fileRetryIds, file, p);
+    }
+  }
+  for (const [file, retryIds] of fileRetryIds) {
+    const legacySids = [...(fileAliases.get(file) ?? [])].filter(s => s !== file);
+    out.push(...readClaudeFile(file, inGroup, sinceMs, retryFor(retryFloors, 'claude', [...retryIds]), onIssue, legacySids));
   }
   return out;
 }

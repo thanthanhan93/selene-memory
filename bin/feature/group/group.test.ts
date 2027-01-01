@@ -135,7 +135,7 @@ test('group inbox links the owner message when the session is known and learn co
   put(bank, 'groups/cds/cases.jsonl', '');
   put(bank, 'me.md', '# How I work (me.md)\n\n- Keep replies short.\n');
   const env = envOf(home, bank, { CLAUDE_SESSION_ID: 'ses-link' });
-  const r = await runBank(['group', 'inbox', 'keep commit messages short'], { env, cwd: repo });
+  const r = await runBank(['group', 'inbox', 'keep commits small and focused'], { env, cwd: repo });
   assert.equal(r.status, 0, r.stderr);
   const row = JSON.parse(readFileSync(join(bank, 'groups/cds/inbox.jsonl'), 'utf8').trim());
   assert.deepEqual(row.sourceLink, { sourceId: 'claude:ses-link:u1', session: 'ses-link', sourceEventId: 'u1' });
@@ -178,14 +178,59 @@ test('group inbox links the owner message when the session is known and learn co
   });
   assert.equal(res.error, undefined);
   assert.ok(scanInput.includes('prefer small focused commits'), scanInput);
-  assert.equal(scanInput.includes('keep commit messages short'), false);
-  assert.equal(sortInput.includes('keep commit messages short'), false);
+  assert.equal(scanInput.includes('keep commits small and focused'), false);
+  assert.equal(sortInput.includes('keep commits small and focused'), false);
   assert.equal(readFileSync(join(bank, 'groups/cds/inbox.jsonl'), 'utf8').trim(), '');
   const state = readEventsState(bank);
   assert.equal(state.events['claude:ses-link:u1'].groups.cds.state, 'applied');
   const inboxKey = Object.keys(state.events).find(k => k.startsWith('inbox:ses-link:inbox:'));
   assert.ok(inboxKey);
   assert.equal(state.events[inboxKey].groups.cds.state, 'skipped');
+});
+
+test('group inbox writes no sourceLink when unrelated text shares a single long word and learn keeps the inbox line', async () => {
+  const { home, bank, repo } = fixture('grp-inbox-one-word-');
+  const now = Date.now();
+  const projects = join(home, '.claude', 'projects', 'p');
+  mkdirSync(projects, { recursive: true });
+  writeFileSync(join(projects, 's.jsonl'), JSON.stringify({
+    type: 'user',
+    uuid: 'u1',
+    sessionId: 'ses-commit',
+    timestamp: new Date(now - 5000).toISOString(),
+    cwd: repo,
+    message: { content: 'prefer small focused commits' },
+  }) + '\n');
+  put(bank, 'groups/cds/guide.md', '# Guide\n');
+  put(bank, 'groups/cds/cases.jsonl', '');
+  put(bank, 'me.md', '# How I work (me.md)\n');
+  const env = envOf(home, bank, { CLAUDE_SESSION_ID: 'ses-commit' });
+  const r = await runBank(['group', 'inbox', 'keep commit messages short'], { env, cwd: repo });
+  assert.equal(r.status, 0, r.stderr);
+  const row = JSON.parse(readFileSync(join(bank, 'groups/cds/inbox.jsonl'), 'utf8').trim());
+  assert.equal(row.sourceLink, undefined);
+
+  const scanModel = parseModelSpec(cfg('group_memory.learn_scan_model'), 'group_memory.learn_scan_model').model;
+  let sortInput = '';
+  const res = await learnGroup({
+    name: 'cds',
+    bank,
+    nowMs: now + 1000,
+    sinceMs: 0,
+    reader: opts => readOwnerMessages({
+      ...opts,
+      claudeRoots: [join(home, '.claude', 'projects')],
+      opencodeDb: join(home, 'none.db'),
+      agyDirPath: join(home, 'none-agy'),
+    }),
+    ask: async req => {
+      if (req.model === scanModel) return { text: JSON.stringify({ id: '1', result: 'skip', reason: '' }), cost: 0 };
+      sortInput = req.input;
+      return { text: JSON.stringify({ events: [], points: [], requests: [] }), cost: 0 };
+    },
+  });
+  assert.equal(res.error, undefined);
+  assert.ok(sortInput.includes('keep commit messages short'), sortInput);
 });
 
 test('group inbox writes no sourceLink when the latest session message is unrelated to the inbox text', async () => {

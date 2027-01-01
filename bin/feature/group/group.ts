@@ -50,8 +50,14 @@ function linkTokens(text: string) {
 
 function messageMatchesInbox(ownerText: string, inboxText: string) {
   const owner = linkTokens(ownerText);
-  const shared = [...linkTokens(inboxText)].filter(t => owner.has(t));
-  return shared.length >= 2 || shared.some(t => t.length >= 5);
+  const inbox = linkTokens(inboxText);
+  if (!owner.size || !inbox.size) return false;
+  let shared = 0;
+  for (const t of inbox) if (owner.has(t)) shared++;
+  if (shared === 0) return false;
+  const shorter = Math.min(owner.size, inbox.size);
+  if (shorter === 1) return owner.size === inbox.size && shared === 1;
+  return shared >= 2 && shared / shorter >= 0.5;
 }
 
 function sourceLinkFor(session: string, text: string, group: GroupConfig, now: number) {

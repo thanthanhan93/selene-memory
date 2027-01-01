@@ -266,9 +266,22 @@ test('a multi-paragraph owner message after a SOUL.md block is kept whole on eve
   ]);
 });
 
-test('a machine-only SOUL.md block written as plain prose paragraphs yields no message on every CLI', () => {
-  const plain = '[Your SOUL.md was updated; this replaces your earlier SOUL.md. The content below is your new SOUL.md.]\nYou are a synthetic bot for my owner.\n\nNever delete tickets from the board.';
-  assertEveryCli(plain, []);
+test('a plain-prose owner message after a plain-prose SOUL.md block is kept for the model', () => {
+  const plain = '[Your SOUL.md was updated; this replaces your earlier SOUL.md. The content below is your new SOUL.md.]\nYou are a synthetic bot for my owner.\n\nPlease fix the login bug.';
+  assertEveryCli(plain, ['Please fix the login bug.']);
+});
+
+test('an owner message ending in a Markdown list after a SOUL.md block is kept whole on every CLI', () => {
+  assertEveryCli(`${SOUL_BLOCK}\n\nPlease fix these:\n\n- first item\n- second item`, ['Please fix these:\n\n- first item\n- second item']);
+  assertEveryCli(`${SOUL_BLOCK}\n\n- only list item one\n- only list item two`, ['- only list item one\n- only list item two']);
+});
+
+test('machine paragraphs following a Markdown heading inside a SOUL.md block are not admitted as owner words', () => {
+  const singleHeading = '[Your SOUL.md was updated; this replaces your earlier SOUL.md. The content below is your new SOUL.md.]\n# Voice\n\nYou are a helpful synthetic bot.';
+  assertEveryCli(singleHeading, []);
+  const multiHeading = '[Your SOUL.md was updated; this replaces your earlier SOUL.md. The content below is your new SOUL.md.]\n# Voice\n\nYou are helpful.\n\n# Rules\n\nNever delete tickets.';
+  assertEveryCli(multiHeading, []);
+  assertEveryCli(`${multiHeading}\n\nowner words after headings`, ['owner words after headings']);
 });
 
 test('stacked Orca blocks before owner words keep only the owner words on every CLI', () => {
@@ -662,10 +675,41 @@ test('two Orca profiles linking their projects folder to the same folder read ea
     });
     assert.deepEqual(msgs.map(m => m.msg), ['owner linked words']);
     assert.equal(msgs[0].sid, join(realpathSync(realProjects), 'p', 's.jsonl'));
+    assert.ok(msgs[0].legacySids?.includes(join(data, 'claude-profiles', 'work1', 'home', 'projects', 'p', 's.jsonl')));
+    assert.ok(msgs[0].legacySids?.includes(join(data, 'claude-profiles', 'work2', 'home', 'projects', 'p', 's.jsonl')));
   } finally {
     if (saved === undefined) delete process.env.ORCA_USER_DATA_PATH;
     else process.env.ORCA_USER_DATA_PATH = saved;
   }
+});
+
+test('retry recorded under a symlinked Claude profile path applies even when the canonical root is visited first', (t) => {
+  const base = tmp('owner-msg-symlink-retry-');
+  const realProjects = join(base, 'real-projects');
+  const dir = join(realProjects, 'p');
+  mkdirSync(dir, { recursive: true });
+  const tooOldMs = T0 - 60_000;
+  const retryableMs = T0 - 20_000;
+  const floorMs = T0 - 30_000;
+  writeFileSync(join(dir, 's.jsonl'), [
+    JSON.stringify({ type: 'user', uuid: 'u-old', sessionId: 'ses-sr', timestamp: new Date(tooOldMs).toISOString(), cwd: repo, message: { content: 'before retry floor' } }),
+    JSON.stringify({ type: 'user', uuid: 'u-mid', sessionId: 'ses-sr', timestamp: new Date(retryableMs).toISOString(), cwd: repo, message: { content: 'recovered symlink retry words' } }),
+  ].join('\n') + '\n');
+  const symlinkProjects = join(base, 'symlink-projects');
+  try { symlinkSync(realProjects, symlinkProjects, 'dir'); }
+  catch (e) { t.skip(`cannot create a symlink: ${(e as Error).message}`); return; }
+  const msgs = readOwnerMessages({
+    inGroup: cwd => cwd === repo,
+    sinceMs: T0,
+    untilMs,
+    claudeRoots: [realProjects, symlinkProjects],
+    opencodeDb: join(base, 'none.db'),
+    agyDirPath: join(base, 'none-agy'),
+    retry: [{ cli: 'claude', sid: symlinkProjects, cwd: '', since: new Date(floorMs).toISOString() }],
+  });
+  assert.deepEqual(msgs.map(m => m.msg), ['recovered symlink retry words']);
+  assert.equal(msgs[0].sid, join(realpathSync(realProjects), 'p', 's.jsonl'));
+  assert.ok(msgs[0].legacySids?.includes(join(symlinkProjects, 'p', 's.jsonl')));
 });
 
 test('a long owner message copied by forked sessions counts once while machine templates stay out by rule, not frequency', () => {

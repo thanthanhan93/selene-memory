@@ -7,7 +7,7 @@ import { spawnProc } from '../../testkit/proc.ts';
 import { cfg } from '../../infra/config.ts';
 import { readGroups, dropLesson } from '../../entity/group-memory.ts';
 import { createHash } from 'node:crypto';
-import { legacyMessageFingerprint, messageFingerprint } from '../../entity/learn-cursor.ts';
+import { attachPendingSince, legacyMessageFingerprints, messageFingerprint } from '../../entity/learn-cursor.ts';
 import { readOwnerMessages } from '../../entity/owner-messages.ts';
 import { hydrateProposal, proposalDayPath, readDayProposals, recordProposalsWithRefs } from '../../entity/learn-proposals.ts';
 import { learnDay } from '../../../plugin/lib/learn.ts';
@@ -535,14 +535,14 @@ test('a message already seen under the earlier fingerprint formula stays seen af
   const legacyHash = (...parts: string[]) => createHash('sha256').update(parts.join('\0')).digest('hex').slice(0, 16);
   const m = msg(repo, 'legacy seen rule', { n: 1, ms: NOW - 2000, cli: 'claude', sid: 's-file', session: 's1', sourceEventId: 'e1', sourceId: 'claude:s1:e1' });
   const legacy = legacyHash('claude', 's-file', 'e1', String(m.ms), m.msg);
-  assert.equal(legacyMessageFingerprint(m), legacy);
-  assert.equal(
-    legacyMessageFingerprint({ cli: 'claude', sid: 's1', ms: 1, msg: 'x', sourceId: 'claude:s1:e9' }),
-    legacyHash('claude', 's1', 'claude:s1:e9', '1', 'x'),
+  assert.deepEqual(legacyMessageFingerprints(m), [legacy]);
+  assert.deepEqual(
+    legacyMessageFingerprints({ cli: 'claude', sid: 's1', ms: 1, msg: 'x', sourceId: 'claude:s1:e9' }),
+    [legacyHash('claude', 's1', 'claude:s1:e9', '1', 'x')],
   );
-  assert.equal(
-    legacyMessageFingerprint({ cli: 'claude', sid: 's1', ms: 1, msg: 'x' }),
-    legacyHash('claude', 's1', '1', 'x'),
+  assert.deepEqual(
+    legacyMessageFingerprints({ cli: 'claude', sid: 's1', ms: 1, msg: 'x' }),
+    [legacyHash('claude', 's1', '1', 'x')],
   );
   assert.notEqual(messageFingerprint(m), legacy);
   seedCursor(bank, 'cds', { lastRunAt: '2026-12-23T00:00:00.000Z', runs: 1, seen: [legacy] });
@@ -555,6 +555,42 @@ test('a message already seen under the earlier fingerprint formula stays seen af
     },
   });
   assert.equal(scanInput, null);
+});
+
+test('a message already seen under a symlink profile legacy fingerprint stays seen via the canonical path', async () => {
+  const { bank, repo } = setup();
+  const legacyHash = (...parts: string[]) => createHash('sha256').update(parts.join('\0')).digest('hex').slice(0, 16);
+  const aliasSid = '/orca/claude-profiles/work1/home/projects/p/s.jsonl';
+  const m = msg(repo, 'legacy symlink rule', {
+    n: 1, ms: NOW - 2000, cli: 'claude', sid: '/real/projects/p/s.jsonl', legacySids: [aliasSid],
+    session: 's1', sourceEventId: 'e1', sourceId: 'claude:s1:e1',
+  });
+  const legacyFromAlias = legacyHash('claude', aliasSid, 'e1', String(m.ms), m.msg);
+  seedCursor(bank, 'cds', { lastRunAt: '2026-12-23T00:00:00.000Z', runs: 1, seen: [legacyFromAlias] });
+  let scanInput: string | null = null;
+  await learnGroup({
+    name: 'cds', bank, nowMs: NOW, reader: () => [m],
+    ask: async req => {
+      scanInput = req.input;
+      return { text: JSON.stringify({ id: '1', result: 'skip', reason: '' }), cost: 0 };
+    },
+  });
+  assert.equal(scanInput, null);
+});
+
+test('attachPendingSince preserves parent retry floor when recovered parent exposes a failing child', () => {
+  const T0 = '2026-12-23T08:00:00.000Z';
+  const T1 = '2026-12-23T10:00:00.000Z';
+  const prevPending = [
+    { cli: 'claude', sid: '/data/claude-profiles', cwd: '', reason: 'EACCES', since: T0 },
+  ];
+  const issues = [
+    { cli: 'claude', sid: '/data/claude-profiles/work/home/projects/p/s.jsonl', cwd: '', reason: 'EACCES' },
+    { cli: 'claude', sid: '/data/claude-profiles-other/p/s.jsonl', cwd: '', reason: 'EACCES' },
+  ];
+  const attached = attachPendingSince(issues, prevPending, T1);
+  assert.equal(attached[0].since, T0);
+  assert.equal(attached[1].since, T1);
 });
 
 test('mirrored event across two groups sharing a bot is scanned once', async () => {
