@@ -24,9 +24,9 @@ import { classifyCorrectionIncident, recordCorrectionIncident } from '../../enti
 import { LEARN_RECEIPT_VERSION, writeReceipt } from '../../entity/learn-receipt.ts';
 import {
   DEFAULT_PROMPTS_DIR, loadLearnPrompts, askModel, parseModelSpec, addTokens,
-  buildInGroup, scanMessages, sortDirectives, clipText, oneLine, groupTopicPages, groupRepoLabels,
+  buildInGroup, scanMessages, sortDirectives, clipText, oneLine, groupTopicOptions, groupRepoLabels,
   type AskFn, type LearnMessage, type LearnInboxItem, type LearnFile, type ScanFlag, type ScanPick, type ScanUnprocessed,
-  type SortEvent, type SortPoint, type SortUnprocessed, type Tokens, type PriorDecision, type ModelSpec,
+  type SortEvent, type SortPoint, type SortUnprocessed, type Tokens, type PriorDecision, type ModelSpec, type TopicOption,
 } from './learn-model.ts';
 import { loadFiles, applyPoints, type ApplyResult } from './learn-apply.ts';
 
@@ -294,9 +294,10 @@ async function runModelPasses({ name, bank, group, messages, inboxItems, files, 
   let hasCost = false;
   const flags: ScanFlag[] = [];
   const unprocessedScan: ScanUnprocessed[] = [];
-  const ownTopics = new Set(groupTopicPages(files));
+  const ownOptions = groupTopicOptions(files);
+  const ownTopics = new Set(ownOptions.map(t => t.name));
   const ownRepos = new Set(groupRepoLabels(group));
-  const offeredTopics = new Set(ownTopics);
+  const offeredTopicMap = new Map<string, TopicOption>(ownOptions.map(t => [`${t.name}\0${t.line}`, t]));
   const offeredRepos = new Set(ownRepos);
   let groups: GroupConfig[] = [];
   try { groups = readGroups(bank); }
@@ -304,9 +305,10 @@ async function runModelPasses({ name, bank, group, messages, inboxItems, files, 
   for (const peerName of otherGroups) {
     const peer = groups.find(g => g.name === peerName);
     if (!peer) continue;
-    for (const t of groupTopicPages(loadFiles(peerName, bank))) offeredTopics.add(t);
+    for (const t of groupTopicOptions(loadFiles(peerName, bank))) offeredTopicMap.set(`${t.name}\0${t.line}`, t);
     for (const r of groupRepoLabels(peer)) offeredRepos.add(r);
   }
+  const offeredTopics = [...offeredTopicMap.values()].sort((a, b) => a.name.localeCompare(b.name) || a.line.localeCompare(b.line));
   const filterPages = (pages: string[]) => pages.filter(p => ownTopics.has(p));
   const filterRepos = (repos: string[]) => repos.filter(r => ownRepos.has(r));
   let inboxPicks = new Map<string, ScanPick>();
@@ -326,7 +328,7 @@ async function runModelPasses({ name, bank, group, messages, inboxItems, files, 
     if (uncached.length || inboxItems.length) {
       const scan = await scanMessages({
         messages: uncached, inboxItems, group,
-        topics: [...offeredTopics].sort(), repos: [...offeredRepos].sort(),
+        topics: offeredTopics, repos: [...offeredRepos].sort(),
         ask, scanProse: prompts.scan, scanSpec,
       });
       cost += scan.cost;

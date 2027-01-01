@@ -869,14 +869,14 @@ test('two groups sharing a bot offer both topic lists and repos to one scan and 
   const repoAlpha = join(base, 'repo-alpha');
   const repoBeta = join(base, 'repo-beta');
   for (const dir of [bot, repoAlpha, repoBeta]) mkdirSync(dir, { recursive: true });
-  for (const [name, repo, page, rule] of [
-    ['alpha', repoAlpha, 'alpha.md', 'Alpha page rule ALPHA_PAGE_11.'],
-    ['beta', repoBeta, 'beta.md', 'Beta page rule BETA_PAGE_12.'],
+  for (const [name, repo, page, guideLine, rule] of [
+    ['alpha', repoAlpha, 'alpha.md', '- When running alpha tasks, read `alpha.md`.', 'Alpha page rule ALPHA_PAGE_11.'],
+    ['beta', repoBeta, 'beta.md', '- When running beta tasks, read `beta.md`.', 'Beta page rule BETA_PAGE_12.'],
   ]) {
     const dir = join(bank, 'groups', name);
     mkdirSync(join(dir, 'howto'), { recursive: true });
     writeFileSync(join(dir, 'group.json'), JSON.stringify({ repos: [repo], bots: [bot] }));
-    writeFileSync(join(dir, 'guide.md'), `# ${name}\n`);
+    writeFileSync(join(dir, 'guide.md'), `# ${name}\n\n${guideLine}\n`);
     writeFileSync(join(dir, 'howto', page), `# ${name} page\n\n- ${rule}\n`);
     writeFileSync(join(dir, 'cases.jsonl'), '');
     writeFileSync(join(dir, 'inbox.jsonl'), '');
@@ -899,10 +899,55 @@ test('two groups sharing a bot offer both topic lists and repos to one scan and 
   });
   assert.equal(code, 0);
   assert.equal(scanInputs.length, 1);
-  assert.ok(scanInputs[0].includes('alpha.md') && scanInputs[0].includes('beta.md'), scanInputs[0]);
+  assert.ok(scanInputs[0].includes('- When running alpha tasks, read `alpha.md`.'), scanInputs[0]);
+  assert.ok(scanInputs[0].includes('- When running beta tasks, read `beta.md`.'), scanInputs[0]);
   assert.ok(scanInputs[0].includes('repo-alpha') && scanInputs[0].includes('repo-beta'), scanInputs[0]);
   assert.equal(sortInputs.alpha.includes('BETA_PAGE_12'), false);
   assert.equal(sortInputs.beta.includes('BETA_PAGE_12'), true);
+});
+
+test('two groups sharing a bot with different guide lines for the same filename and a fallback bare name offer all entries to scan', async () => {
+  const base = tmp('learn-shared-same-page-');
+  const bank = join(base, 'bank');
+  const bot = join(base, 'bot');
+  const repoAlpha = join(base, 'repo-alpha');
+  const repoBeta = join(base, 'repo-beta');
+  for (const dir of [bot, repoAlpha, repoBeta]) mkdirSync(dir, { recursive: true });
+  for (const [name, repo, guideBody, pages] of [
+    ['alpha', repoAlpha, '# alpha\n\n- Alpha ops work, read `ops.md`.\n', { 'ops.md': '# alpha ops\n\n- ALPHA_OPS_1.\n', 'alpha-only.md': '# alpha only\n\n- ALPHA_ONLY_1.\n' }],
+    ['beta', repoBeta, '# beta\n\n- Beta ops work, read `ops.md`.\n', { 'ops.md': '# beta ops\n\n- BETA_OPS_2.\n' }],
+  ] as const) {
+    const dir = join(bank, 'groups', name);
+    mkdirSync(join(dir, 'howto'), { recursive: true });
+    writeFileSync(join(dir, 'group.json'), JSON.stringify({ repos: [repo], bots: [bot] }));
+    writeFileSync(join(dir, 'guide.md'), guideBody);
+    for (const [file, body] of Object.entries(pages)) writeFileSync(join(dir, 'howto', file), body);
+    writeFileSync(join(dir, 'cases.jsonl'), '');
+    writeFileSync(join(dir, 'inbox.jsonl'), '');
+    seedCursor(bank, name, { runs: 1 });
+  }
+  const shared = msg(bot, 'check ops and alpha only', { session: 'ss', sourceEventId: 'e6', sourceId: 'claude:ss:e6' });
+  const scanInputs: string[] = [];
+  const sortInputs: Record<string, string> = {};
+  const code = await runLearn(['--now', new Date(NOW).toISOString()], {
+    bank, out: () => {},
+    reader: ({ inGroup }) => (inGroup(bot) ? [shared] : []),
+    ask: async req => {
+      if (req.model === scanModel) {
+        scanInputs.push(req.input);
+        return { text: JSON.stringify({ id: '1', result: 'keep', reason: 'Shared.', pages: ['ops.md', 'alpha-only.md'], repos: [] }), cost: 0 };
+      }
+      sortInputs[req.input.includes('# guide.md\n# alpha') ? 'alpha' : 'beta'] = req.input;
+      return { text: JSON.stringify({ events: [{ id: '1', pointIds: ['p1'] }], points: [mkProposal('p1', 'guide', 'Shared.')], requests: [] }), cost: 0 };
+    },
+  });
+  assert.equal(code, 0);
+  assert.equal(scanInputs.length, 1);
+  assert.ok(scanInputs[0].includes('- Alpha ops work, read `ops.md`.'), scanInputs[0]);
+  assert.ok(scanInputs[0].includes('- Beta ops work, read `ops.md`.'), scanInputs[0]);
+  assert.ok(scanInputs[0].includes('- alpha-only.md'), scanInputs[0]);
+  assert.equal(sortInputs.alpha.includes('ALPHA_ONLY_1'), true);
+  assert.equal(sortInputs.beta.includes('ALPHA_ONLY_1'), false);
 });
 
 test('shared-bot message about another group yields no proposal for the wrong group and a global rule yields one me.md proposal', async () => {

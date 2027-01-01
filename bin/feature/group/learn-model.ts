@@ -343,8 +343,35 @@ function makeRepoLabel(group: GroupConfig): (cwd?: string | null) => string {
   };
 }
 
+export interface TopicOption { name: string; line: string }
+
 export function groupTopicPages(files: Map<string, LearnFile>): string[] {
   return [...files.keys()].filter(k => k.startsWith('howto:')).map(k => k.slice('howto:'.length)).sort();
+}
+
+export function groupTopicOptions(files: Map<string, LearnFile>): TopicOption[] {
+  const guideLines = (files.get('guide')?.before ?? '').split(/\r?\n/);
+  return groupTopicPages(files).map(name => {
+    const escaped = name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const backtick = `\`${name}\``;
+    const boundary = new RegExp(`(?<![\\w/.-])${escaped}(?![\\w.-])`);
+    const matched = guideLines.find(l => l.includes(backtick)) ?? guideLines.find(l => boundary.test(l));
+    const line = matched?.trim().replace(/^- /, '').trim();
+    return { name, line: line || name };
+  });
+}
+
+function dedupeTopicOptions(topics: Array<string | TopicOption>): TopicOption[] {
+  const seen = new Set<string>();
+  const out: TopicOption[] = [];
+  for (const t of topics) {
+    const opt: TopicOption = typeof t === 'string' ? { name: t, line: t } : { name: t.name, line: t.line };
+    const key = `${opt.name}\0${opt.line}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push(opt);
+  }
+  return out.sort((a, b) => a.name.localeCompare(b.name) || a.line.localeCompare(b.line));
 }
 
 export function groupRepoLabels(group: GroupConfig): string[] {
@@ -463,7 +490,7 @@ export async function scanMessages({ messages, inboxItems = [], group, topics = 
   messages: LearnMessage[];
   inboxItems?: LearnInboxItem[];
   group: GroupConfig;
-  topics?: string[];
+  topics?: Array<string | TopicOption>;
   repos?: string[];
   ask: AskFn;
   scanProse: string;
@@ -498,7 +525,9 @@ export async function scanMessages({ messages, inboxItems = [], group, topics = 
     ...messages.map(m => ({ id: String(m.n), inbox: false, message: m, line: messageLine(m) })),
     ...inboxItems.map(it => ({ id: it.id, inbox: true, line: inboxLine(it) })),
   ];
-  const topicsHeader = topics.length ? topics.map(t => `- ${t}`).join('\n') : '(none)';
+  const topicOptions = dedupeTopicOptions(topics);
+  const topicNames = [...new Set(topicOptions.map(t => t.name))];
+  const topicsHeader = topicOptions.length ? topicOptions.map(t => `- ${t.line}`).join('\n') : '(none)';
   const reposHeader = repos.length ? repos.map(r => `- ${r}`).join('\n') : '(none)';
   const buildInput = (chunk: ScanItem[]) => `# Topics\n${topicsHeader}\n# Repos\n${reposHeader}\n\n${chunk.map(i => i.line).join('\n')}`;
 
@@ -530,7 +559,7 @@ export async function scanMessages({ messages, inboxItems = [], group, topics = 
       cost += callCost;
       if (res?.tokens) tokens = addTokens(tokens, res.tokens);
       if (!res?.tokens || callCost > 0) hasCost = true;
-      const attemptParsed = parseScanNdjson(res?.text, expectedIds, { pages: topics, repos });
+      const attemptParsed = parseScanNdjson(res?.text, expectedIds, { pages: topicNames, repos });
       if ('errors' in attemptParsed) {
         lastErrors = attemptParsed.errors;
         continue;
@@ -1274,7 +1303,7 @@ export async function sortDirectives({
 
   for (let cIdx = 0; cIdx < chunks.length; cIdx++) {
     const chunk = chunks[cIdx];
-    const { sections, sentPages, sentRepos } = chunkSections(chunk);
+    const { sections, sentPages } = chunkSections(chunk);
     const eventIds = chunk.map(ev => ev.id);
     const inboxEventIds = new Set<string>(chunk.filter(ev => ev.isInbox).map(ev => ev.id));
     const nonEventEvidenceIds = new Set<string>([...catalogIds, ...decisionIds]);
@@ -1359,11 +1388,6 @@ export async function sortDirectives({
         const cat = catalog.get(evId);
         if (!cat) {
           for (const pid of affected) addNotChecked(pid, `${evId} (not in evidence catalog)`);
-          continue;
-        }
-        const repoDocIndex = /^cat:repo:(\d+):/.exec(cat.id);
-        if (repoDocIndex && !sentRepos.has(repoDocs[Number(repoDocIndex[1])]?.repo ?? '')) {
-          for (const pid of affected) addNotChecked(pid, `${evId} (repo not chosen for this batch)`);
           continue;
         }
         const entryText = evidenceTextWithRuleIds(cat, files);

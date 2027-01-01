@@ -9,6 +9,7 @@ import {
   askAgy,
   addTokens,
   buildInGroup,
+  groupTopicOptions,
   loadLearnPrompts,
   measureRequestBytes,
   parseModelSpec,
@@ -1004,7 +1005,7 @@ test('identical repo docs in two repos are deduplicated only inside the selected
   assert.equal((both.match(new RegExp(canary, 'g')) || []).length, 1);
 });
 
-test('a follow-up request for an unchosen repo doc is not fetched and marks the point not checked', async () => {
+test('a follow-up request for an unchosen repo doc is served in follow-up within the evidence limit', async () => {
   const { base, bank, repo } = setup();
   const repo2 = join(base, 'repo2');
   mkdirSync(repo2, { recursive: true });
@@ -1033,13 +1034,79 @@ test('a follow-up request for an unchosen repo doc is not fetched and marks the 
           cost: 0,
         };
       }
-      return { text: JSON.stringify({ events: [{ id: '1', pointIds: ['p1'] }], points: [], requests: [] }), cost: 0 };
+      return {
+        text: JSON.stringify({
+          events: [{ id: '1', pointIds: ['p1'] }],
+          points: [{ id: 'p1', kind: 'unclear', evidenceIds: ['cat:repo:1:AGENTS.md'], reason: 'Checked repo2 doc.' }],
+          requests: [],
+        }),
+        cost: 0,
+      };
     },
   });
-  assert.equal(inputs.length, 1);
+  assert.equal(inputs.length, 2);
   assert.equal(inputs[0].includes(repo2Canary), false, inputs[0]);
   assert.equal(inputs[0].includes(repoCanary), true, inputs[0]);
-  assert.ok(res.points[0].notChecked?.some(x => x.includes('cat:repo:1:AGENTS.md')), JSON.stringify(res.points));
+  assert.equal(inputs[1].includes(repo2Canary), true, inputs[1]);
+  assert.equal(res.points[0].notChecked, undefined);
+});
+
+test('groupTopicOptions extracts howto guide lines, falls back to bare names, and avoids partial or non-howto matches', () => {
+  const { bank, dir } = setup();
+  writeFileSync(join(dir, 'howto', 'dbt.md'), '# dbt\n');
+  writeFileSync(join(dir, 'howto', 'dbt-catalogue.md'), '# dbt catalogue\n');
+  writeFileSync(join(dir, 'howto', 'unlisted.md'), '# unlisted\n');
+  writeFileSync(join(dir, 'howto', 'plain.md'), '# plain\n');
+  writeFileSync(join(dir, 'guide.md'), [
+    '# Guide',
+    '',
+    '- When working on repo relations, read `groups/cds/repo-relations.md`.',
+    '- For dbt/AGENTS.md conventions, check foo/dbt.md.',
+    '- When querying models, read `dbt-catalogue.md`.',
+    '- For queue checks, read `ops.md`.',
+    '- When using plain.md helpers, keep queries bounded.',
+    '',
+  ].join('\n'));
+  const files = loadFiles('cds', bank);
+  const options = groupTopicOptions(files);
+  assert.deepEqual(options, [
+    { name: 'dbt-catalogue.md', line: 'When querying models, read `dbt-catalogue.md`.' },
+    { name: 'dbt.md', line: 'dbt.md' },
+    { name: 'ops.md', line: 'For queue checks, read `ops.md`.' },
+    { name: 'plain.md', line: 'When using plain.md helpers, keep queries bounded.' },
+    { name: 'unlisted.md', line: 'unlisted.md' },
+  ]);
+});
+
+test('scanMessages renders topic guide lines under # Topics and validates returned bare filenames', async () => {
+  const { repo } = setup();
+  const group: GroupConfig = { name: 'cds', repos: [repo], bots: [], autoApply: false };
+  const prompts = loadLearnPrompts(DEFAULT_PROMPTS_DIR);
+  const captured: string[] = [];
+  const res = await scanMessages({
+    messages: [msg(1, repo, 'check queue before deploy')],
+    group,
+    topics: [
+      { name: 'ops.md', line: 'When deploying, read `ops.md`.' },
+      { name: 'ops.md', line: 'When deploying, read `ops.md`.' },
+      { name: 'ops.md', line: 'Peer ops guide, read `ops.md`.' },
+      { name: 'unlisted.md', line: 'unlisted.md' },
+    ],
+    repos: ['repo'],
+    scanProse: prompts.scan,
+    scanSpec: { cli: 'claude', model: 'm' },
+    ask: async req => {
+      captured.push(req.input);
+      return { text: scanLine('1', 'keep', 'deploy check', ['ops.md'], ['repo']), cost: 0 };
+    },
+  });
+  assert.equal(captured.length, 1);
+  assert.ok(captured[0].includes('- When deploying, read `ops.md`.'), captured[0]);
+  assert.ok(captured[0].includes('- Peer ops guide, read `ops.md`.'), captured[0]);
+  assert.ok(captured[0].includes('- unlisted.md'), captured[0]);
+  assert.equal((captured[0].match(/- When deploying, read `ops\.md`\./g) || []).length, 1);
+  assert.equal(captured[0].includes('- - '), false, captured[0]);
+  assert.deepEqual(res.flags[0].pages, ['ops.md']);
 });
 
 test('a proposal or repeat on an unsent existing page fetches that page in follow-up and is not checked without follow-up', async () => {

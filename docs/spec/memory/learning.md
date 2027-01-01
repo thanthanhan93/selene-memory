@@ -26,7 +26,7 @@ Each run works for one group: a set of repos and bots that share rules.
 | Preceding agent reply | The same session as the message | Understanding what the owner refers to | The message is kept and marked as having no preceding reply. |
 | Inbox lines | The group inbox, where an agent submits a preference the owner stated | Finding lessons | The run uses the sessions alone. |
 | Current rules | The global rules, the group guide and the topic pages scan chose for the batch | Telling a new lesson from an existing rule | A proposal can create a new topic page. A page that was not sent is fetched in follow-up or reported as not checked. |
-| Topic page names | The file names in the group's `howto` folder, and those of the groups that share a bot | Scan choosing the pages a message needs | With no topic pages, scan chooses none. |
+| Topic page names | The guide line that names each file in the group's `howto` folder (or the bare file name when no guide line names it), and those of the groups that share a bot | Scan choosing the pages a message needs | With no topic pages, scan chooses none. |
 | Repo names | The group's repo names, and those of the groups that share a bot | Scan naming the repos an event is about | An event with no repo name sends no repo instructions. |
 | Other instructions agents read | Each bot's `SOUL.md` and `MEMORY.md`; `AGENTS.md` and `CLAUDE.md` at the root of each repo scan chose; the protocol, policy and bot prompt files that agents in the group read | Checking whether an agent already has the rule | The run continues without the missing file. |
 | Earlier decisions | The 40 newest proposals the owner rejected or that still wait, and the group's rejected-rule rows | Not asking again and citing earlier decisions | When the owner has decided nothing yet, every lesson is new. |
@@ -127,7 +127,7 @@ These hold in every situation, including when a run fails.
 | An event in the batch chose a repo | That repo's `AGENTS.md` and `CLAUDE.md` are sent, within the evidence limit. |
 | The batch is split into more than one request | Each request holds only the pages and repos its own events chose. |
 | The history list is built | It holds the 40 newest rejected or waiting earlier decisions and rejected-rule rows, newest first. Accepted decisions and older entries are not sent. |
-| Two groups share a bot and one scan serves both | The scan is offered the topic pages and repo names of both groups. Each group uses only its own pages and repos. |
+| Two groups share a bot and one scan serves both | The scan is offered each topic page's guide line (or its bare file name when unnamed) and repo names of both groups. Each group uses only its own pages and repos. |
 
 ### A page that was not sent is checked before a proposal stands
 
