@@ -28,7 +28,7 @@ const canon = (p: string) => {
     return resolve(p);
   }
 };
-const matchCanon = (p: string) => {
+export const existingPath = (p: string) => {
   try { return realpathSync(p); }
   catch (e) {
     if (absentCode((e as NodeJS.ErrnoException)?.code)) return '';
@@ -90,12 +90,12 @@ function matchedGroups(cwd: string, bank: string): GroupConfig[] {
   const cwdC = canon(cwd), main = repoRoot(cwd), mainC = main ? canon(main) : '';
   const groups = readGroups(bank);
   const byRepo = groups.filter(g => g.repos.some(r => {
-    const rc = matchCanon(r);
+    const rc = existingPath(r);
     return rc !== '' && (under(cwdC, rc) || (mainC !== '' && mainC === rc));
   }));
   if (byRepo.length) return byRepo;
   return groups.filter(g => g.bots.some(b => {
-    const bc = matchCanon(b);
+    const bc = existingPath(b);
     return bc !== '' && under(cwdC, bc);
   }));
 }
