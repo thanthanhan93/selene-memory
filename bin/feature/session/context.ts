@@ -7,7 +7,7 @@ import { cfg } from '../../infra/config.ts';
 import { load2, clip, cap } from '../../infra/fs.ts';
 import { orcaTerminalHandle, isOrcaDispatched, isValidHandle, readSessionHandle, resolveSessionRole, writeRoleEntry, markWorkerSession, botRoleFromCwd } from '../../entity/role-map.ts';
 import { botContext } from '../../entity/bot.ts';
-import { groupContextBlocks, groupListText, guideText, groupNotebook, groupDir, inboxText, meDroppedSectionsText } from '../../entity/group-memory.ts';
+import { groupContextBlocks, groupListText, guideText, groupNotebook, groupDir, inboxText, meDroppedSectionsText, mePath } from '../../entity/group-memory.ts';
 import { DISPATCH_REL, PSTACK_MODELS_REL, parseModels, renderAgyExtraModelRows, renderRoleSheetRows } from '../../entity/pstack-models.ts';
 import { usageError } from '../../infra/help.ts';
 
@@ -70,6 +70,17 @@ function capGroupHook(text: string, limit: number) {
   const out = cap(text, limit);
   const kept = out.endsWith(marker) ? out.length - marker.length : out.length;
   return { text: out, cut: Math.max(0, text.length - kept) };
+}
+
+function fitMeWithGroupList(me: string, list: string, limit: number, meFile: string): { text: string; cut: number } {
+  const joined = [me, list].filter(Boolean).join('\n\n');
+  if (joined.length < limit) return { text: joined, cut: 0 };
+  const note = `\n[truncated to output cap; read the rest at ${meFile}]`;
+  let keep = limit - 1 - note.length - 2 - (list ? list.length : 0);
+  if (!me || keep <= 0) return capGroupHook(joined, limit);
+  if (/[\ud800-\udbff]/.test(me[keep - 1])) keep--;
+  const kept = me.slice(0, keep);
+  return { text: [kept + note, list].filter(Boolean).join('\n\n'), cut: me.length - kept.length };
 }
 
 function blockLabel(block: string) {
@@ -192,20 +203,22 @@ export async function contextMain([sub, ...rest]: string[]) {
   try {
     const limit = Math.min(PROTOCOL_PART_LIMIT, cfg('context.slice_max_chars'));
     const cmdName = sub === 'glossary' && rest.includes('--inbox') ? 'glossary --inbox' : sub;
-    const writeGroup = (text: string, label: string, newline = true) => {
-      const fitted = capGroupHook(text, limit);
+    const writeGroup = (fitted: { text: string; cut: number }, label: string, newline = true) => {
       if (fitted.cut > 0) console.error(`bank: context ${cmdName} over ${limit} chars; cut ${fitted.cut} chars from ${label}`);
       process.stdout.write(newline ? fitted.text + '\n' : fitted.text);
     };
     if (sub === 'glossary') {
       if (rest.includes('--inbox')) {
         const text = inboxText(process.cwd(), bankDir());
-        if (text) writeGroup(text, 'inbox');
+        if (text) writeGroup(capGroupHook(text, limit), 'inbox');
       } else {
         const me = groupContextBlocks({ cwd: process.cwd(), mode: 'main', bank: bankDir() }).find(b => b.startsWith('# How I work (me.md)'));
         const list = roleInfo.mode === 'worker' ? '' : groupListText(process.cwd(), bankDir());
         const parts = [me, list].filter(Boolean);
-        if (parts.length) writeGroup(parts.join('\n\n'), parts.length > 1 ? 'me.md and group list' : 'me.md');
+        if (parts.length) {
+          const listed = me && list ? fitMeWithGroupList(me, list, limit, mePath(bankDir())) : capGroupHook(parts.join('\n\n'), limit);
+          writeGroup(listed, parts.length > 1 ? 'me.md and group list' : 'me.md');
+        }
       }
     } else if (sub === 'protocol') {
       const guide = guideText(process.cwd(), bankDir());
@@ -216,11 +229,11 @@ export async function contextMain([sub, ...rest]: string[]) {
         : partArg === '1' ? 'group protocol'
           : partArg === '2' ? 'guide.md'
             : 'group protocol and guide';
-      if (out) writeGroup(out, label, false);
+      if (out) writeGroup(capGroupHook(out, limit), label, false);
     } else if (sub === 'rules') {
       if (roleInfo.mode === 'worker') {
         const me = groupContextBlocks({ cwd: process.cwd(), mode: 'worker', bank: bankDir() }).find(b => b.startsWith('# How I work (me.md)'));
-        if (me) writeGroup(me, 'me.md');
+        if (me) writeGroup(capGroupHook(me, limit), 'me.md');
       }
     }
   } catch (e) { console.log(`bank: context ${sub} failed: ${clip((e as Error).message)}`); }
