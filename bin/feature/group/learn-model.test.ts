@@ -8,6 +8,7 @@ import {
   DEFAULT_PROMPTS_DIR,
   askAgy,
   addTokens,
+  buildInGroup,
   loadLearnPrompts,
   measureRequestBytes,
   parseModelSpec,
@@ -797,4 +798,25 @@ test('framework prompt files are catalogued on demand, absent from the base requ
     if (prevMax === undefined) delete process.env.BANK_GROUP_LEARN_REQUEST_MAX_BYTES;
     else process.env.BANK_GROUP_LEARN_REQUEST_MAX_BYTES = prevMax;
   }
+});
+
+test('buildInGroup matches present repo, its subdir and bot paths and skips paths missing on this machine', () => {
+  const base = tmp('group-in-group-');
+  const repo = join(base, 'repo');
+  const sub = join(repo, 'sub');
+  const bot = join(base, 'bot');
+  mkdirSync(sub, { recursive: true });
+  mkdirSync(bot, { recursive: true });
+  const missingRepo = join(base, 'absent-machine', 'repo');
+  const missingBot = join(base, 'absent-machine', 'bot');
+
+  const mixed = buildInGroup({ name: 'demo', repos: [missingRepo, repo], bots: [missingBot, bot], autoApply: false } as GroupConfig);
+  assert.equal(mixed(repo), true);
+  assert.equal(mixed(sub), true);
+  assert.equal(mixed(bot), true);
+
+  const absent = buildInGroup({ name: 'other', repos: [missingRepo], bots: [missingBot], autoApply: false } as GroupConfig);
+  assert.equal(absent(missingRepo), false);
+  assert.equal(absent(join(missingRepo, 'nested')), false);
+  assert.equal(absent(missingBot), false);
 });

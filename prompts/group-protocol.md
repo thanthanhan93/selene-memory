@@ -1,11 +1,11 @@
 # Group memory protocol
 
-Bank: `~/bank`. Commands: `bank <args>`.
+Bank: `${MEMORY_BANK:-$HOME/bank}`. Commands: `bank <args>`.
 A repo's `AGENTS.md` wins over this file and the group guide.
 
 ## Knowledge
-Facts about repos, systems and tables, in `~/bank/knowledge/`.
-- Before reviewing or changing a repo: read `overview.md` and `decisions.md` in `~/bank/knowledge/<repo>/` if they exist.
+Facts about repos, systems and tables, in `${MEMORY_BANK:-$HOME/bank}/knowledge/`.
+- Before reviewing or changing a repo: read `overview.md` and `decisions.md` in `${MEMORY_BANK:-$HOME/bank}/knowledge/<repo>/` if they exist.
 - When a line in `decisions.md` applies: name it and do not recommend against it; it stands until the owner changes it.
 - When delegating work in that repo: put the lines that apply in the brief.
 - When the owner settles what a repo keeps, adds, changes, drops or leaves out, directly or quoted in a report you receive: read `${BANK_REF}/repo.md`.

@@ -5,9 +5,19 @@ import { syncBuiltinESMExports } from 'node:module';
 import { join } from 'node:path';
 import { g, mkrepo, put, snapshotTree, tmp } from '../testkit.ts';
 import {
-  appendInbox, resolveGroup, readCases, readInbox, snapshotInboxItems, dropLesson, meDroppedSectionsText, findDroppedCase,
+  appendInbox, readGroups, resolveGroup, readCases, readInbox, snapshotInboxItems, dropLesson, meDroppedSectionsText, findDroppedCase,
   parseCaseRow, shareCasesFiles,
 } from './group-memory.ts';
+
+const withHome = (home: string, fn: () => void) => {
+  const saved = process.env.HOME;
+  process.env.HOME = home;
+  try { fn(); }
+  finally {
+    if (saved === undefined) delete process.env.HOME;
+    else process.env.HOME = saved;
+  }
+};
 
 test('resolveGroup: repo, git worktree, multi-group, none, bot dir, and repo outside every group', () => {
   const bank = tmp('grp-resolve-');
@@ -30,6 +40,54 @@ test('resolveGroup: repo, git worktree, multi-group, none, bot dir, and repo out
   put(botBank, 'groups/cds/group.json', JSON.stringify({ repos: [], bots: [botDir] }));
   assert.deepEqual(resolveGroup(botDir, botBank), { kind: 'group', group: { name: 'cds', repos: [], bots: [botDir], autoApply: false } });
   assert.deepEqual(resolveGroup(join(botDir, 'sub'), botBank), { kind: 'group', group: { name: 'cds', repos: [], bots: [botDir], autoApply: false } });
+});
+
+test('readGroups expands a leading ~/ in repos and bots against HOME and leaves other paths alone', () => {
+  const bank = tmp('grp-tilde-');
+  const home = tmp('grp-tilde-home-');
+  withHome(home, () => {
+    put(bank, 'groups/cds/group.json', JSON.stringify({
+      repos: ['~/workspace/app', '/abs/repo', 'rel/repo', '~', '~user/repo'],
+      bots: ['~/.orca/bots/Demo'],
+    }));
+    assert.deepEqual(readGroups(bank), [{
+      name: 'cds',
+      repos: [join(home, 'workspace/app'), '/abs/repo', 'rel/repo', '~', '~user/repo'],
+      bots: [join(home, '.orca/bots/Demo')],
+      autoApply: false,
+    }]);
+  });
+});
+
+test('resolveGroup matches a group whose repo and bot are written with ~/', () => {
+  const bank = tmp('grp-tilde-match-');
+  const home = tmp('grp-tilde-match-home-');
+  const repo = join(home, 'workspace/proj');
+  const bot = join(home, '.orca/bots/Demo');
+  mkdirSync(repo, { recursive: true });
+  mkdirSync(bot, { recursive: true });
+  withHome(home, () => {
+    put(bank, 'groups/cds/group.json', JSON.stringify({ repos: ['~/workspace/proj'], bots: ['~/.orca/bots/Demo'] }));
+    assert.deepEqual(resolveGroup(repo, bank), { kind: 'group', group: { name: 'cds', repos: [repo], bots: [bot], autoApply: false } });
+    assert.deepEqual(resolveGroup(bot, bank), { kind: 'group', group: { name: 'cds', repos: [repo], bots: [bot], autoApply: false } });
+  });
+});
+
+test('resolveGroup skips a repo or bot path missing on this machine without reporting it', () => {
+  const bank = tmp('grp-absent-');
+  const repo = mkrepo('present');
+  const bot = join(tmp('grp-absent-bot-'), 'Bot');
+  mkdirSync(bot, { recursive: true });
+  put(bank, 'groups/cds/group.json', JSON.stringify({ repos: [repo, '/nonexistent/other-machine/repo'], bots: [] }));
+  put(bank, 'groups/ops/group.json', JSON.stringify({ repos: [], bots: ['/nonexistent/other-machine/bot', bot] }));
+  const errors: string[] = [];
+  const realError = console.error;
+  console.error = (...args: unknown[]) => { errors.push(args.map(String).join(' ')); };
+  try {
+    assert.deepEqual(resolveGroup(repo, bank), { kind: 'group', group: { name: 'cds', repos: [repo, '/nonexistent/other-machine/repo'], bots: [], autoApply: false } });
+    assert.deepEqual(resolveGroup(bot, bank), { kind: 'group', group: { name: 'ops', repos: [], bots: ['/nonexistent/other-machine/bot', bot], autoApply: false } });
+    assert.deepEqual(errors, []);
+  } finally { console.error = realError; }
 });
 
 test('resolveGroup keeps a group whose arrays mix strings and non-strings, using only the strings', () => {

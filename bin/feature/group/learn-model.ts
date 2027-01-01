@@ -8,7 +8,7 @@ import { ROOT } from '../../infra/roots.ts';
 import { cfg } from '../../infra/config.ts';
 import { realOrSelf, underDir } from '../../infra/fs.ts';
 import { repoRoot } from '../../infra/git.ts';
-import { mePath, parseCaseRow, type GroupConfig } from '../../entity/group-memory.ts';
+import { existingPath, mePath, parseCaseRow, type GroupConfig } from '../../entity/group-memory.ts';
 import { normalizeSection } from '../../entity/rule-text.ts';
 
 export const DEFAULT_PROMPTS_DIR = join(ROOT, 'prompts', 'learn');
@@ -316,8 +316,8 @@ export function askModel({ cli, model, system, input }: AskInput): AskResult {
 }
 
 export function buildInGroup(group: GroupConfig): (cwd?: string) => boolean {
-  const repos = group.repos.map(r => realOrSelf(resolve(r)));
-  const bots = group.bots.map(b => realOrSelf(resolve(b)));
+  const repos = group.repos.map(r => existingPath(resolve(r))).filter(r => r !== '');
+  const bots = group.bots.map(b => existingPath(resolve(b))).filter(b => b !== '');
   return cwd => {
     if (!cwd) return false;
     const c = realOrSelf(String(cwd));
