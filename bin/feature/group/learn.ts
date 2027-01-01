@@ -1,13 +1,14 @@
 // Group learn: reads owner messages and inbox items, asks the model and writes proposals and reports.
 import { createHash, randomUUID } from 'node:crypto';
-import { existsSync, readFileSync, writeFileSync } from 'node:fs';
-import { resolve } from 'node:path';
+import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { join, resolve } from 'node:path';
 import { bankDir } from '../../infra/roots.ts';
 import { cfg } from '../../infra/config.ts';
 import { realOrSelf, writeAtomic } from '../../infra/fs.ts';
 import { today } from '../../infra/time.ts';
 import { usageError } from '../../infra/help.ts';
 import { isRecord } from '../../infra/util.ts';
+import { cacheRoot, initCacheDir } from '../../entity/cache.ts';
 import {
   readGroups, readCases, casesPath,
   snapshotInboxRaw, snapshotInboxItems, clearProcessedInbox,
@@ -43,19 +44,22 @@ type ReaderFn = (opts: { inGroup: (cwd: string) => boolean; sinceMs: number; unt
 type SharedScanEntry = { result: 'keep' | 'skip'; words: string; lesson: string; pages: string[]; repos: string[] };
 type SharedScanCache = Map<string, SharedScanEntry>;
 type WriteReportFn = (result: LearnResult) => void;
-type CommitResult = { error: string } | { created: Array<{ day: string; number: number }>; updated: Array<{ day: string; number: number }> };
+type CommitResult = { error: string } | { created: Array<{ day: string; number: number }>; updated: Array<{ day: string; number: number }>; incidentRecorded: boolean[] };
 type LearnRunResolution =
   | { errorCode: number }
   | { dry: boolean; nowMs: number; sinceMs: number | undefined; names: string[]; peersByGroup: Map<string, string[]> };
 type RunOneGroupStep =
-  | { fatal: true }
   | { errorCode: number; error: string; previouslyCommitted?: ProposalRef[]; result?: LearnResult }
   | { result: LearnResult };
+type OutputPart = string | (() => string);
 interface LearnPrompts { scan: string; sort: string }
 interface ReportChange { id: string; file: string; before: string; after: string; words: string; reply: string }
 interface ReportMeProposal { line: string; words: string; reply: string }
 interface ReportUnsure { text: string; words: string; reply: string }
 interface ReportFact { text: unknown; words: string; reply: string }
+interface ReportRepeat { rule: string | null; file: string; words: string; counted: boolean }
+interface ReportCounts { messagesRead: number; skippedByScan: number; sentToSort: number; inboxLines: number; linkedRemoved: number }
+type IncidentOutcome = ReturnType<typeof classifyCorrectionIncident>
 interface Handoff { id: string; toGroup: unknown; reason: unknown; words: string; reply: string }
 interface HandoffWithKey extends Handoff { msgKey: string }
 interface ProposalRef { day: unknown; number: unknown }
@@ -63,6 +67,8 @@ type ProposalRefEntry = { day: string; number: number };
 export interface LearnResult {
   group: string;
   report: string;
+  renderReport?: (unsure: ReportUnsure[], incidentRecorded?: boolean[]) => string;
+  incidentRecorded?: boolean[];
   diff: string;
   cost: number;
   tokens: Tokens | null;
@@ -112,7 +118,13 @@ function replyLine(reply: unknown): string {
   return `agent reply: ${tail ? JSON.stringify(tail) : 'none'}`;
 }
 
-function buildReport({ name, untilMs, files, changes, meProposals, unsure, unsureBy, facts = [], issues = [], proposeOnly = false }: {
+function repeatLine(r: ReportRepeat): string {
+  const words = `(owner words: "${oneLine(r.words)}")`;
+  if (!r.rule) return `- no existing rule ${words} - not counted as a repeat record`;
+  return `- ${oneLine(r.rule)} in ${r.file} ${words} - ${r.counted ? 'counted as a repeat record' : 'not counted as a repeat record'}`;
+}
+
+function buildReport({ name, untilMs, files, changes, meProposals, unsure, unsureBy, facts = [], issues = [], dropped = [], repeats = [], counts, proposeOnly = false }: {
   name: string;
   untilMs: number;
   files: Map<string, LearnFile>;
@@ -122,10 +134,18 @@ function buildReport({ name, untilMs, files, changes, meProposals, unsure, unsur
   unsureBy: Map<string, string>;
   facts?: ReportFact[];
   issues?: PendingIssue[];
+  dropped?: ApplyResult['dropped'];
+  repeats?: ReportRepeat[];
+  counts: ReportCounts;
   proposeOnly?: boolean;
 }): string {
-  if (!changes.length && !meProposals.length && !unsure.length && !facts.length && !issues.length) return `${name}: Nothing changed.`;
-  const lines = [`# Learning report ${name} ${today(new Date(untilMs))}`];
+  const lines = [
+    `# Learning report ${name} ${today(new Date(untilMs))}`,
+    `Messages: ${counts.messagesRead} read, ${counts.skippedByScan} skipped by scan, ${counts.sentToSort} sent to sort.`,
+    `Inbox lines: ${counts.inboxLines} read, ${counts.linkedRemoved} removed with a skipped message.`,
+    `Facts: ${facts.length}; unclear: ${unsure.length}.`,
+  ];
+  const hasBody = changes.length + meProposals.length + unsure.length + facts.length + issues.length + dropped.length + repeats.length > 0;
   for (const ch of changes) {
     lines.push(proposeOnly ? `- ${ch.file} (proposed, not applied)` : `- ${ch.file}`);
     lines.push(`  - before: ${oneLine(ch.before || '(none)')}`);
@@ -133,6 +153,14 @@ function buildReport({ name, untilMs, files, changes, meProposals, unsure, unsur
     lines.push(`    ${replyLine(ch.reply)}`);
     lines.push(`    owner words: "${oneLine(ch.words)}"`);
     lines.push(`    unsure: ${unsureBy.has(ch.id) ? oneLine(unsureBy.get(ch.id)) : 'none'}`);
+  }
+  if (dropped.length) {
+    lines.push('## Dropped points');
+    for (const d of dropped) lines.push(`- ${oneLine(d.reason)} (owner words: "${oneLine(d.words)}")`);
+  }
+  if (repeats.length) {
+    lines.push('## Repeats');
+    for (const r of repeats) lines.push(repeatLine(r));
   }
   if (facts.length) {
     lines.push('## Facts the owner stated');
@@ -147,6 +175,7 @@ function buildReport({ name, untilMs, files, changes, meProposals, unsure, unsur
   const finalGuide = files.get('guide')?.text ?? '';
   const max = cfg('group_memory.guide_max_chars');
   if (finalGuide.length > max) lines.push(`- note: guide.md is ${finalGuide.length} characters (over ${max})`);
+  if (!hasBody) lines.push(`${name}: Nothing changed.`);
   return lines.join('\n');
 }
 
@@ -259,7 +288,10 @@ function runNoInputOutcome({ name, bank, dry, untilMs, at, advanceLastRunAt, pre
   writeReport?: WriteReportFn;
 }): LearnResult {
   const unsure: ReportUnsure[] = malformed.map(m => ({ text: 'malformed inbox line kept', words: clipText(m.line, 200), reply: '' }));
-  const report = buildReport({ name, untilMs, files, changes: [], meProposals: [], unsure, unsureBy: new Map(), issues: pendingIssues });
+  const report = buildReport({
+    name, untilMs, files, changes: [], meProposals: [], unsure, unsureBy: new Map(), issues: pendingIssues,
+    counts: { messagesRead: 0, skippedByScan: 0, sentToSort: 0, inboxLines: malformed.length, linkedRemoved: 0 },
+  });
   const result: LearnResult = {
     group: name, report, diff: '', cost: 0, tokens: null, hasCost: true,
     changed: [], meProposals: [], unsure, issues: pendingIssues, handoffs: [], acceptedMsgKeys: [],
@@ -438,12 +470,44 @@ function summarizeRun({ name, untilMs, dry, proposeOnly, files, messages, flags,
     })),
   ];
   const unsure = [...applied.unsure, ...warnings];
+  const messagesBySourceId = new Map<string, LearnMessage>(messages.map(m => [eventSourceId(m), m]));
+  const unprocessedSortById = new Map<string, SortUnprocessed>(unprocessedSort.map(u => [String(u.id), u]));
+  const resolvedLinkedIdx = new Set<number>();
+  const keptLinkedInbox: LinkedInboxItem[] = [];
+  let linkedRemoved = 0;
+  for (const it of linkedInboxItems) {
+    const outcome = linkedItemOutcome(it, messagesBySourceId, flaggedNs, unprocessedScanNs, unprocessedSortById, processedIds);
+    if (!outcome.resolved) {
+      keptLinkedInbox.push(it);
+      continue;
+    }
+    if (typeof it.idx === 'number') resolvedLinkedIdx.add(it.idx);
+    const linked = messagesBySourceId.get(it.linkedSourceId);
+    if (linked && !flaggedNs.has(linked.n) && !unprocessedScanNs.has(linked.n)) linkedRemoved++;
+  }
+  const buildRepeats = (incidentRecorded?: boolean[]): ReportRepeat[] => applied.repeats.map(r => ({
+    rule: r.rule, file: r.file, words: r.words,
+    counted: Boolean(incidentRecorded && r.incidentIndex !== null && incidentRecorded[r.incidentIndex] === true),
+  }));
+  const counts: ReportCounts = {
+    messagesRead: messages.length,
+    skippedByScan: messages.length - flags.length - unprocessedScan.length,
+    sentToSort: flags.length,
+    inboxLines: inboxItems.length + linkedInboxItems.length + malformed.length,
+    linkedRemoved,
+  };
   const mutatedFiles = [...files.values()].filter(e => e.text !== e.before);
   const writtenFiles: LearnFile[] = proposeOnly ? [] : mutatedFiles;
   const diff = (dry ? mutatedFiles : writtenFiles).map(e => `--- ${e.label}\n${diffLines(e.before, e.text)}`).join('');
-  const report = buildReport({ name, untilMs, files, changes: applied.changes, meProposals: applied.meProposals, unsure, unsureBy: applied.unsureBy, facts: applied.facts, issues: pendingIssues, proposeOnly });
+  const reportInputs = {
+    name, untilMs, files, changes: applied.changes, meProposals: applied.meProposals, unsureBy: applied.unsureBy,
+    facts: applied.facts, issues: pendingIssues, dropped: applied.dropped, counts, proposeOnly,
+  };
+  const report = buildReport({ ...reportInputs, unsure, repeats: buildRepeats() });
   const result: LearnResult = {
-    group: name, report, diff, cost, tokens, hasCost,
+    group: name, report,
+    renderReport: (u: ReportUnsure[], incidentRecorded?: boolean[]) => buildReport({ ...reportInputs, unsure: u, repeats: buildRepeats(incidentRecorded) }),
+    diff, cost, tokens, hasCost,
     changed: dry ? [] : writtenFiles.map(e => e.label),
     meProposals: applied.meProposals,
     unsure,
@@ -454,15 +518,6 @@ function summarizeRun({ name, untilMs, dry, proposeOnly, files, messages, flags,
     updatedRefs: [],
     previouslyCommitted: [],
   };
-  const messagesBySourceId = new Map<string, LearnMessage>(messages.map(m => [eventSourceId(m), m]));
-  const unprocessedSortById = new Map<string, SortUnprocessed>(unprocessedSort.map(u => [String(u.id), u]));
-  const resolvedLinkedIdx = new Set<number>();
-  const keptLinkedInbox: LinkedInboxItem[] = [];
-  for (const it of linkedInboxItems) {
-    const outcome = linkedItemOutcome(it, messagesBySourceId, flaggedNs, unprocessedScanNs, unprocessedSortById, processedIds);
-    if (outcome.resolved) { if (typeof it.idx === 'number') resolvedLinkedIdx.add(it.idx); }
-    else keptLinkedInbox.push(it);
-  }
   const processedRaw = snapshotRaw.filter((_, idx) => {
     if (resolvedLinkedIdx.has(idx)) return true;
     const it = inboxItems.find(i => i.idx === idx);
@@ -481,14 +536,40 @@ function summarizeRun({ name, untilMs, dry, proposeOnly, files, messages, flags,
   return { result, writtenFiles, processedRaw, nextSeen, allInputProcessed };
 }
 
-function commitGroupRun({ name, bank, files, casesBefore, writtenFiles, plannedIncidents, allProposals, proposals, day, processedRaw, shouldAdvance, at, prevCursor, resolvedSince, cost, tokens, flags, inboxItems, runNumber, prevRuns, pendingIssues, nextSeen, result, writeReport }: {
+function classifyIncidents({ name, allProposals, at, plannedIncidents }: {
+  name: string;
+  allProposals: ReturnType<typeof listAllProposals>;
+  at: string;
+  plannedIncidents: ApplyResult['plannedIncidents'];
+}): IncidentOutcome[] {
+  return plannedIncidents.map(inc => {
+    const history = resolveDecisionHistory(allProposals, {
+      target: inc.target,
+      text: inc.text,
+      incidentAt: inc.eventAt,
+    });
+    return classifyCorrectionIncident({
+      lessonKey: inc.lessonKey,
+      group: name,
+      target: inc.target,
+      sourceId: inc.sourceId,
+      evidenceRef: inc.evidenceRef,
+      eventAt: inc.eventAt,
+      kind: inc.kind,
+      cause: inc.cause,
+      history,
+      recordedAt: at,
+    });
+  });
+}
+
+function commitGroupRun({ name, bank, files, casesBefore, writtenFiles, incidentOutcomes, proposals, day, processedRaw, shouldAdvance, at, prevCursor, resolvedSince, cost, tokens, flags, inboxItems, runNumber, prevRuns, pendingIssues, nextSeen, result, writeReport }: {
   name: string;
   bank: string;
   files: Map<string, LearnFile>;
   casesBefore: string;
   writtenFiles: LearnFile[];
-  plannedIncidents: ApplyResult['plannedIncidents'];
-  allProposals: ReturnType<typeof listAllProposals>;
+  incidentOutcomes: IncidentOutcome[];
   proposals: ApplyResult['proposalItems'];
   day: string;
   processedRaw: string[];
@@ -517,25 +598,13 @@ function commitGroupRun({ name, bank, files, casesBefore, writtenFiles, plannedI
     if (casesNow !== casesBefore) return { error: 'file changed during the run; retry' };
     writeReport?.(result);
     for (const e of writtenFiles) writeAtomic(e.path, e.text);
-    for (const inc of plannedIncidents) {
-      const history = resolveDecisionHistory(allProposals, {
-        target: inc.target,
-        text: inc.text,
-        incidentAt: inc.eventAt,
-      });
-      const classified = classifyCorrectionIncident({
-        lessonKey: inc.lessonKey,
-        group: name,
-        target: inc.target,
-        sourceId: inc.sourceId,
-        evidenceRef: inc.evidenceRef,
-        eventAt: inc.eventAt,
-        kind: inc.kind,
-        cause: inc.cause,
-        history,
-        recordedAt: at,
-      });
-      if (classified.eligible) recordCorrectionIncident(bank, classified.record);
+    const incidentRecorded = incidentOutcomes.map(() => false);
+    for (let i = 0; i < incidentOutcomes.length; i++) {
+      const outcome = incidentOutcomes[i];
+      if (outcome.eligible) {
+        const rec = recordCorrectionIncident(bank, outcome.record);
+        incidentRecorded[i] = rec.recorded === true;
+      }
     }
     let created: Array<{ day: string; number: number }> = [];
     let updated: Array<{ day: string; number: number }> = [];
@@ -548,7 +617,7 @@ function commitGroupRun({ name, bank, files, casesBefore, writtenFiles, plannedI
     const nextRuns = shouldAdvance && (flags.length || inboxItems.length) ? runNumber : prevRuns;
     const nextLastRunAt = shouldAdvance ? at : new Date(prevCursor ? prevCursor.lastRunAtMs : resolvedSince).toISOString();
     writeCursor(name, bank, { lastRunAt: nextLastRunAt, cost, ...(tokens ? { tokens } : {}), runs: nextRuns, pending: pendingIssues, seen: nextSeen });
-    return { created, updated };
+    return { created, updated, incidentRecorded };
   });
 }
 
@@ -748,6 +817,9 @@ export async function learnGroup({ name, bank = bankDir(), dry = false, nowMs = 
       files: inputs.files, cases: model.cases,
       name, bank, otherGroups, priorDecisions, clipReply,
     });
+    const incidentOutcomes = classifyIncidents({
+      name, allProposals, at: ctx.at, plannedIncidents: applied.plannedIncidents,
+    });
     const summary = summarizeRun({
       name, untilMs: ctx.untilMs, dry, proposeOnly: ctx.proposeOnly,
       files: inputs.files, messages: messagesWithRefs, flags: model.flags,
@@ -764,7 +836,7 @@ export async function learnGroup({ name, bank = bankDir(), dry = false, nowMs = 
     const day = today(new Date(ctx.untilMs));
     const commit = commitGroupRun({
       name, bank, files: inputs.files, casesBefore,
-      writtenFiles: summary.writtenFiles, plannedIncidents: applied.plannedIncidents, allProposals,
+      writtenFiles: summary.writtenFiles, incidentOutcomes,
       proposals, day,
       processedRaw: summary.processedRaw, shouldAdvance, at: ctx.at,
       prevCursor: ctx.prevCursor, resolvedSince: ctx.resolvedSince, cost, tokens,
@@ -788,6 +860,10 @@ export async function learnGroup({ name, bank = bankDir(), dry = false, nowMs = 
       processedIds: applied.processedIds, linkedInboxItems: inputs.linkedInboxItems,
       checkedCorrectionIds: model.checkedCorrectionIds,
     });
+    summary.result.incidentRecorded = commit.incidentRecorded;
+    if (summary.result.renderReport) {
+      summary.result.report = summary.result.renderReport(summary.result.unsure, commit.incidentRecorded);
+    }
     summary.result.createdRefs = commit.created ?? [];
     summary.result.updatedRefs = commit.updated ?? [];
     if (proposals.length) summary.result.proposalDay = day;
@@ -901,7 +977,26 @@ function formatUsage(res: LearnResult): string {
   return lines.join('');
 }
 
-async function runOneGroup({ name, bank, dry, nowMs, sinceMs, ask, reader, otherGroups, promptsDir, sharedScanCache, out, tryOut }: {
+function reportSnapshotPath(bank: string, date: string, runId: string, group: string): string {
+  const safeGroup = group.replace(/[^a-zA-Z0-9._-]/g, '_');
+  return join(cacheRoot(bank), 'group-learn', 'reports', `${date}-${runId}-${safeGroup}.md`);
+}
+
+function saveReportSnapshot(bank: string, date: string, runId: string, group: string, content: string): string {
+  initCacheDir(bank);
+  const target = reportSnapshotPath(bank, date, runId, group);
+  const dir = join(cacheRoot(bank), 'group-learn', 'reports');
+  mkdirSync(dir, { recursive: true, mode: 0o700 });
+  chmodSync(dir, 0o700);
+  writeAtomic(target, content, { mode: 0o600 });
+  return target;
+}
+
+function formatReportOutput(res: LearnResult): string {
+  return `${res.report.endsWith('\n') ? res.report : `${res.report}\n`}${formatUsage(res)}`;
+}
+
+async function runOneGroup({ name, bank, dry, nowMs, sinceMs, ask, reader, otherGroups, promptsDir, sharedScanCache, reportDate, runId }: {
   name: string;
   bank: string;
   dry: boolean;
@@ -912,13 +1007,14 @@ async function runOneGroup({ name, bank, dry, nowMs, sinceMs, ask, reader, other
   otherGroups: string[];
   promptsDir?: string;
   sharedScanCache: SharedScanCache | null;
-  out: (s: string) => void;
-  tryOut: (s: string) => boolean;
-}): Promise<RunOneGroupStep> {
-  if (!tryOut(`# Group ${name}\n`)) return { fatal: true };
+  reportDate: string;
+  runId: string;
+}): Promise<{ step: RunOneGroupStep; output: OutputPart[]; snapshotPath?: string }> {
+  const output: OutputPart[] = [`# Group ${name}\n`];
+  let snapshotPath: string | undefined;
   const writeReport = dry ? undefined : (res: LearnResult) => {
-    out(res.report.endsWith('\n') ? res.report : `${res.report}\n`);
-    out(formatUsage(res));
+    snapshotPath = saveReportSnapshot(bank, reportDate, runId, name, `# Group ${name}\n${formatReportOutput(res)}`);
+    output.push(() => formatReportOutput(res));
   };
   let res: LearnResult;
   try {
@@ -926,25 +1022,28 @@ async function runOneGroup({ name, bank, dry, nowMs, sinceMs, ask, reader, other
   } catch (e) {
     const msg = (e as Error).message;
     console.error(`bank: group learn: ${name}: ${msg}`);
-    tryOut(`${name}: error: ${msg}\n`);
-    return { errorCode: 1, error: msg };
+    return { step: { errorCode: 1, error: msg }, output: [...output, `${name}: error: ${msg}\n`] };
   }
   if (res.error) {
-    tryOut(`${name}: error: ${res.error}\n`);
-    return { errorCode: 1, error: res.error, previouslyCommitted: res.previouslyCommitted ?? [] };
+    return { step: { errorCode: 1, error: res.error, previouslyCommitted: res.previouslyCommitted ?? [] }, output: [...output, `${name}: error: ${res.error}\n`] };
+  }
+  if (snapshotPath) {
+    snapshotPath = saveReportSnapshot(bank, reportDate, runId, name, `# Group ${name}\n${formatReportOutput(res)}`);
   }
   if (dry) {
-    const diff = !res.diff || res.diff.endsWith('\n') ? res.diff : `${res.diff}\n`;
-    const report = res.report.endsWith('\n') ? res.report : `${res.report}\n`;
-    if (!tryOut(`${diff}${report}${formatUsage(res)}`)) return { fatal: true };
+    output.push(() => {
+      const diff = !res.diff || res.diff.endsWith('\n') ? res.diff : `${res.diff}\n`;
+      return `${diff}${formatReportOutput(res)}`;
+    });
   }
   if (res.incomplete) {
-    return { errorCode: 1, error: (res.incompleteReasons ?? []).join('; ') || 'incomplete run', result: res };
+    return { step: { errorCode: 1, error: (res.incompleteReasons ?? []).join('; ') || 'incomplete run', result: res }, output, snapshotPath };
   }
-  return { result: res };
+  return { step: { result: res }, output, snapshotPath };
 }
 
-function reportUnacceptedHandoffs(results: LearnResult[], tryOut: (s: string) => boolean): boolean {
+function addHandoffWarnings(results: LearnResult[]): Set<string> {
+  const affected = new Set<string>();
   const byKey = new Map<string, { words: string; reply: string; handoffs: Set<string>; accepted: Set<string> }>();
   for (const res of results) {
     for (const h of res.handoffs ?? []) {
@@ -965,32 +1064,45 @@ function reportUnacceptedHandoffs(results: LearnResult[], tryOut: (s: string) =>
     if (entry.handoffs.size === 0 || entry.accepted.size > 0) continue;
     const text = `handed off by ${[...entry.handoffs].sort().join(', ')} and accepted by no group`;
     for (const res of results) {
-      if (entry.handoffs.has(res.group)) res.unsure.push({ text, words: entry.words, reply: entry.reply });
+      if (!entry.handoffs.has(res.group)) continue;
+      res.unsure.push({ text, words: entry.words, reply: entry.reply });
+      if (res.renderReport) res.report = res.renderReport(res.unsure, res.incidentRecorded);
+      affected.add(res.group);
     }
-    if (!tryOut(`- unsure: ${text} (owner words: "${oneLine(entry.words)}")\n  - ${replyLine(entry.reply)}\n`)) return false;
   }
-  return true;
+  return affected;
 }
 
 export async function runLearn(args: string[] = [], { bank = bankDir(), ask, reader, out = s => writeFileSync(1, s), promptsDir }: { bank?: string; ask?: AskFn; reader?: ReaderFn; out?: (s: string) => void; promptsDir?: string } = {}) {
   const resolved = resolveLearnRun(args, bank);
   if ('errorCode' in resolved) return resolved.errorCode;
   const startedAt = new Date(resolved.nowMs).toISOString();
+  const reportDate = today(new Date(resolved.nowMs));
   const runId = randomUUID().replaceAll('-', '').slice(0, 12);
   const tryOut = (s: string) => {
     try { out(s); return true; }
     catch (e) { console.error(`bank: group learn: output failed: ${(e as Error).message}`); return false; }
   };
+  const flush = (parts: OutputPart[]): boolean => {
+    for (const part of parts) {
+      if (!tryOut(typeof part === 'string' ? part : part())) return false;
+    }
+    return true;
+  };
   let code = 0;
   const results: LearnResult[] = [];
   const receiptGroups: Array<Record<string, unknown>> = [];
   const sharedScanCache: SharedScanCache = new Map();
+  const outputParts: OutputPart[] = [];
+  const savedSnapshots = new Map<string, string>();
   for (const name of resolved.names) {
-    const step = await runOneGroup({
+    const { step, output, snapshotPath } = await runOneGroup({
       name, bank, dry: resolved.dry, nowMs: resolved.nowMs, sinceMs: resolved.sinceMs,
-      ask, reader, otherGroups: resolved.peersByGroup.get(name) ?? [], promptsDir, sharedScanCache, out, tryOut,
+      ask, reader, otherGroups: resolved.peersByGroup.get(name) ?? [], promptsDir, sharedScanCache,
+      reportDate, runId,
     });
-    if ('fatal' in step) return 1;
+    if (snapshotPath) savedSnapshots.set(name, snapshotPath);
+    outputParts.push(...output);
     if ('errorCode' in step) {
       code = step.errorCode;
       if (step.result) {
@@ -1030,12 +1142,26 @@ export async function runLearn(args: string[] = [], { bank = bankDir(), ask, rea
       errors: [],
     });
   }
+  const handoffAffected = addHandoffWarnings(results);
+  if (!resolved.dry) {
+    for (const r of results) {
+      if (handoffAffected.has(r.group) && savedSnapshots.has(r.group)) {
+        saveReportSnapshot(bank, reportDate, runId, r.group, `# Group ${r.group}\n${formatReportOutput(r)}`);
+      }
+    }
+  }
+  if (!flush(outputParts)) {
+    if (savedSnapshots.size) {
+      console.error(`bank: group learn: saved report snapshots: ${[...savedSnapshots.values()].join(', ')}`);
+    }
+    return 1;
+  }
   if (!resolved.dry) {
     const proposalDays = new Set<string>(results.map(r => r.proposalDay).filter((d): d is string => typeof d === 'string' && d !== ''));
     for (const day of proposalDays) orderDayProposals(day, { bank });
     const receiptFile = writeReceipt({
       version: LEARN_RECEIPT_VERSION,
-      date: today(new Date(resolved.nowMs)),
+      date: reportDate,
       runId,
       startedAt,
       finishedAt: new Date().toISOString(),
@@ -1044,6 +1170,5 @@ export async function runLearn(args: string[] = [], { bank = bankDir(), ask, rea
     }, bank);
     if (!tryOut(`Receipt: ${receiptFile}\n`)) return 1;
   }
-  if (!reportUnacceptedHandoffs(results, tryOut)) return 1;
   return code;
 }
