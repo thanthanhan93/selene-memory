@@ -1074,3 +1074,53 @@ test('named subagent dispatches classify luna-bank:reviewer, agy type_name revie
     ['opencode', 'reviewer'],
   ]);
 });
+
+test('one subagent hand-off is one dispatch row: SubagentStart and PostToolUse Agent for the same child record once in either order', () => {
+  const { bank, wt, proj, env } = makeSandbox();
+  const start = (child: string) => runHook('claude', {
+    hook_event_name: 'SubagentStart',
+    session_id: 'parent-dup-same',
+    cwd: wt,
+    agent_id: child,
+    agent_type: 'implementer',
+  }, { cwd: wt, env });
+  const post = (child: string) => runHook('claude', {
+    hook_event_name: 'PostToolUse',
+    session_id: 'parent-dup-same',
+    cwd: wt,
+    tool_name: 'Agent',
+    tool_input: { subagent_type: 'implementer', model: 'sonnet', effort: 'high', prompt: 'do work' },
+    tool_response: { agentId: child, status: 'async_launched' },
+  }, { cwd: wt, env });
+  assert.equal(start('child-dup-start-first').status, 0);
+  assert.equal(post('child-dup-start-first').status, 0);
+  assert.equal(post('child-dup-post-first').status, 0);
+  assert.equal(start('child-dup-post-first').status, 0);
+  assert.equal(post('child-dup-post-again').status, 0);
+  assert.equal(post('child-dup-post-again').status, 0);
+
+  assert.deepEqual(rowsOf(bank, proj).filter(r => r.action === 'dispatch').map(r => r.meta?.child_session), [
+    'child-dup-start-first',
+    'child-dup-post-first',
+    'child-dup-post-again',
+  ]);
+});
+
+test('a worker-start reported more than once with the same dispatch id records one dispatch row', () => {
+  const { bank, repo, wt, proj, env } = makeSandbox();
+  const payload = {
+    hook_event_name: 'PostToolUse',
+    session_id: 'disp-dup-start',
+    cwd: repo,
+    tool_name: 'Bash',
+    tool_input: { command: `orca orchestration worker-start --agent claude --worktree path:${wt} --spec "Read prompts/agents/implementer.md and act as that role." --json` },
+    tool_response: { stdout: JSON.stringify({ result: { dispatchId: 'ctx_dup_1', terminal: 'term_dup_1' } }) },
+  };
+  for (const _ of [0, 1, 2]) {
+    const r = runHook('claude', payload, { cwd: repo, env });
+    assert.equal(r.status, 0, r.stderr);
+  }
+  const dispatches = rowsOf(bank, proj).filter(r => r.action === 'dispatch');
+  assert.equal(dispatches.length, 1);
+  assert.equal(dispatches[0].meta?.dispatch_id, 'ctx_dup_1');
+});
