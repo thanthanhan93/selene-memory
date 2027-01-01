@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { chmodSync, mkdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, readFileSync, readdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { tmp } from '../testkit.ts';
@@ -258,6 +258,17 @@ test('Orca SOUL.md block is cut with its body and only the owner sentence is kep
 
 test('a SOUL.md block with no owner sentence yields no message on every CLI', () => {
   assertEveryCli(SOUL_BLOCK, []);
+});
+
+test('a multi-paragraph owner message after a SOUL.md block is kept whole on every CLI', () => {
+  assertEveryCli(`${SOUL_BLOCK}\n\nowner first paragraph line one\nowner first paragraph line two\n\nowner second paragraph`, [
+    'owner first paragraph line one\nowner first paragraph line two\n\nowner second paragraph',
+  ]);
+});
+
+test('a machine-only SOUL.md block written as plain prose paragraphs yields no message on every CLI', () => {
+  const plain = '[Your SOUL.md was updated; this replaces your earlier SOUL.md. The content below is your new SOUL.md.]\nYou are a synthetic bot for my owner.\n\nNever delete tickets from the board.';
+  assertEveryCli(plain, []);
 });
 
 test('stacked Orca blocks before owner words keep only the owner words on every CLI', () => {
@@ -893,4 +904,145 @@ test('an unreadable OpenCode store is reported as an issue and a retry entry rea
     retry: [{ cli: 'opencode', sid: issues[0].sid, cwd: '', since: new Date(oldMs - 1000).toISOString() }],
   });
   assert.deepEqual(retried.map(m => m.msg), ['ancient opencode after fix']);
+});
+
+test('an unreadable agy transcript is reported for its conversation while other conversations still load', (t) => {
+  const base = tmp('owner-msg-agy-broken-');
+  const agy = join(base, 'agy');
+  mkdirSync(agy, { recursive: true });
+  const db = new DatabaseSync(join(agy, 'conversation_summaries.db'));
+  db.exec('create table conversation_summaries (conversation_id text primary key, workspace_uris text, parent_conversation_id text)');
+  const ins = db.prepare('insert into conversation_summaries values (?,?,?)');
+  ins.run('c_good', JSON.stringify([repo]), '');
+  ins.run('c_bad', JSON.stringify([repo]), '');
+  db.close();
+  const goodLogs = join(agy, 'brain', 'c_good', '.system_generated', 'logs');
+  mkdirSync(goodLogs, { recursive: true });
+  writeFileSync(join(goodLogs, 'transcript.jsonl'), JSON.stringify({
+    type: 'USER_INPUT', created_at: new Date(T0 - 1000).toISOString(), content: '<USER_REQUEST>owner good agy words</USER_REQUEST>',
+  }) + '\n');
+  const badLogs = join(agy, 'brain', 'c_bad', '.system_generated', 'logs');
+  mkdirSync(badLogs, { recursive: true });
+  const loop = join(badLogs, 'transcript.jsonl');
+  try { symlinkSync(loop, loop); }
+  catch (e) { t.skip(`cannot create a symlink loop: ${(e as Error).message}`); return; }
+  const issues: Array<{ cli: string; sid: string; cwd: string; reason: string }> = [];
+  const msgs = readOwnerMessages({
+    inGroup: cwd => cwd === repo,
+    sinceMs: 0,
+    untilMs,
+    claudeRoots: [],
+    opencodeDb: join(base, 'none.db'),
+    agyDirPath: agy,
+    onIssue: i => issues.push(i),
+  });
+  assert.deepEqual(msgs.map(m => m.msg), ['owner good agy words']);
+  assert.equal(issues.length, 1);
+  assert.equal(issues[0].cli, 'agy');
+  assert.equal(issues[0].sid, 'c_bad');
+  assert.equal(issues[0].cwd, repo);
+  assert.equal(typeof issues[0].reason, 'string');
+});
+
+test('a failed Orca profiles discovery is reported and a retry entry reads older sessions under the recovered parent', (t) => {
+  const base = tmp('owner-msg-orca-discovery-');
+  const data = join(base, 'orca-data');
+  const profiles = join(data, 'claude-profiles');
+  const projects = join(profiles, 'work1', 'home', 'projects', 'p');
+  mkdirSync(projects, { recursive: true });
+  const oldMs = T0 - 50_000;
+  writeFileSync(join(projects, 's.jsonl'), JSON.stringify({
+    type: 'user', uuid: 'u_old', sessionId: 'ses-old', timestamp: new Date(oldMs).toISOString(), cwd: repo, message: { content: 'older claude under failed discovery' },
+  }) + '\n');
+  const saved = process.env.ORCA_USER_DATA_PATH;
+  process.env.ORCA_USER_DATA_PATH = data;
+  try {
+    chmodSync(profiles, 0o000);
+    let readable = true;
+    try { readdirSync(profiles); } catch { readable = false; }
+    if (readable) { chmodSync(profiles, 0o755); t.skip('directory mode does not deny read'); return; }
+    const issues: Array<{ cli: string; sid: string; cwd: string; reason: string }> = [];
+    const first = readOwnerMessages({
+      inGroup: cwd => cwd === repo,
+      sinceMs: 0,
+      untilMs,
+      opencodeDb: join(base, 'none.db'),
+      agyDirPath: join(base, 'none-agy'),
+      home: join(base, 'unused-home'),
+      onIssue: i => issues.push(i),
+    });
+    assert.deepEqual(first, []);
+    assert.equal(issues.length, 1);
+    assert.equal(issues[0].cli, 'claude');
+    assert.equal(issues[0].sid, join(realpathSync(data), 'claude-profiles'));
+    chmodSync(profiles, 0o755);
+    const retried = readOwnerMessages({
+      inGroup: cwd => cwd === repo,
+      sinceMs: T0,
+      untilMs,
+      opencodeDb: join(base, 'none.db'),
+      agyDirPath: join(base, 'none-agy'),
+      home: join(base, 'unused-home'),
+      retry: [{ cli: 'claude', sid: issues[0].sid, cwd: '', since: new Date(oldMs - 1000).toISOString() }],
+    });
+    assert.deepEqual(retried.map(m => m.msg), ['older claude under failed discovery']);
+  } finally {
+    chmodSync(profiles, 0o755);
+    if (saved === undefined) delete process.env.ORCA_USER_DATA_PATH;
+    else process.env.ORCA_USER_DATA_PATH = saved;
+  }
+});
+
+test('a failed Orca agy-sessions discovery is reported and a retry entry reads older conversations under the recovered parent', (t) => {
+  const base = tmp('owner-msg-orca-agy-discovery-');
+  const data = join(base, 'orca-data');
+  const sessionsBase = join(data, 'agy-sessions');
+  const home = join(sessionsBase, 'synthetic-session');
+  mkdirSync(home, { recursive: true });
+  const db = new DatabaseSync(join(home, 'conversation_summaries.db'));
+  db.exec('create table conversation_summaries (conversation_id text primary key, workspace_uris text, parent_conversation_id text)');
+  db.prepare('insert into conversation_summaries values (?,?,?)').run('c_old', JSON.stringify([repo]), '');
+  db.close();
+  const oldMs = T0 - 50_000;
+  const logs = join(home, 'brain', 'c_old', '.system_generated', 'logs');
+  mkdirSync(logs, { recursive: true });
+  writeFileSync(join(logs, 'transcript.jsonl'), JSON.stringify({
+    type: 'USER_INPUT', created_at: new Date(oldMs).toISOString(), content: '<USER_REQUEST>older agy under failed discovery</USER_REQUEST>',
+  }) + '\n');
+  const saved = process.env.ORCA_USER_DATA_PATH;
+  process.env.ORCA_USER_DATA_PATH = data;
+  try {
+    chmodSync(sessionsBase, 0o000);
+    let readable = true;
+    try { readdirSync(sessionsBase); } catch { readable = false; }
+    if (readable) { chmodSync(sessionsBase, 0o755); t.skip('directory mode does not deny read'); return; }
+    const issues: Array<{ cli: string; sid: string; cwd: string; reason: string }> = [];
+    const first = readOwnerMessages({
+      inGroup: cwd => cwd === repo,
+      sinceMs: 0,
+      untilMs,
+      claudeRoots: [],
+      opencodeDb: join(base, 'none.db'),
+      home: join(base, 'unused-home'),
+      onIssue: i => issues.push(i),
+    });
+    assert.deepEqual(first, []);
+    const issue = issues.find(i => i.cli === 'agy');
+    assert.ok(issue);
+    assert.equal(issue.sid, join(realpathSync(data), 'agy-sessions'));
+    chmodSync(sessionsBase, 0o755);
+    const retried = readOwnerMessages({
+      inGroup: cwd => cwd === repo,
+      sinceMs: T0,
+      untilMs,
+      claudeRoots: [],
+      opencodeDb: join(base, 'none.db'),
+      retry: [{ cli: 'agy', sid: issue.sid, cwd: '', since: new Date(oldMs - 1000).toISOString() }],
+    });
+    assert.deepEqual(retried.map(m => m.msg), ['older agy under failed discovery']);
+  } finally {
+    chmodSync(sessionsBase, 0o755);
+    if (saved === undefined) delete process.env.ORCA_USER_DATA_PATH;
+    else process.env.ORCA_USER_DATA_PATH = saved;
+  }
 });

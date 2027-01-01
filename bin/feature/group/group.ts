@@ -30,7 +30,31 @@ function sessionId() {
   return '';
 }
 
-function sourceLinkFor(session: string, group: GroupConfig, now: number) {
+const LINK_STOPWORDS = new Set([
+  'and', 'any', 'are', 'but', 'can', 'did', 'does', 'for', 'from', 'had', 'has', 'have', 'her', 'him', 'his',
+  'into', 'its', 'not', 'our', 'out', 'she', 'should', 'that', 'the', 'their', 'them', 'then', 'there', 'these',
+  'they', 'this', 'those', 'too', 'use', 'used', 'using', 'very', 'was', 'were', 'what', 'when', 'where', 'which',
+  'who', 'why', 'will', 'with', 'would', 'you', 'your',
+]);
+
+function linkTokens(text: string) {
+  const out = new Set<string>();
+  for (const word of String(text).toLowerCase().split(/[^\p{L}\p{N}]+/u)) {
+    if (word.length < 3 || LINK_STOPWORDS.has(word)) continue;
+    out.add(word.endsWith('ies') && word.length > 4
+      ? `${word.slice(0, -3)}y`
+      : (word.endsWith('s') && !word.endsWith('ss') ? word.slice(0, -1) : word));
+  }
+  return out;
+}
+
+function messageMatchesInbox(ownerText: string, inboxText: string) {
+  const owner = linkTokens(ownerText);
+  const shared = [...linkTokens(inboxText)].filter(t => owner.has(t));
+  return shared.length >= 2 || shared.some(t => t.length >= 5);
+}
+
+function sourceLinkFor(session: string, text: string, group: GroupConfig, now: number) {
   if (!session) return null;
   let messages;
   try {
@@ -45,6 +69,7 @@ function sourceLinkFor(session: string, group: GroupConfig, now: number) {
   const atLatest = candidates.filter(m => m.ms === latest);
   if (new Set(atLatest.map(m => m.sourceId)).size !== 1) return null;
   const hit = atLatest[0];
+  if (!messageMatchesInbox(hit.msg, text)) return null;
   return { sourceId: hit.sourceId, session: hit.session, sourceEventId: hit.sourceEventId };
 }
 
@@ -86,7 +111,7 @@ export async function groupMain(args: string[] = [], stdin?: string): Promise<nu
         const session = sessionId();
         const cwd = process.cwd();
         const repo = repoRoot(cwd) || cwd;
-        const sourceLink = sourceLinkFor(session, group, Date.now());
+        const sourceLink = sourceLinkFor(session, parsed.text, group, Date.now());
         appendInbox(picked.name, parsed.text, {
           bank: bankDir(),
           meta: {

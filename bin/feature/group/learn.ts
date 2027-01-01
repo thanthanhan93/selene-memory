@@ -15,7 +15,7 @@ import {
 } from '../../entity/group-memory.ts';
 import {
   readCursor, writeCursor, dedupeIssues, attachPendingSince,
-  mergeSeen, messageFingerprint,
+  mergeSeen, messageFingerprint, legacyMessageFingerprint,
 } from '../../entity/learn-cursor.ts';
 import { readOwnerMessages } from '../../entity/owner-messages.ts';
 import { buildOwnerEvent, evRefFor, storeEvidence, updateEventGroupState } from '../../entity/owner-events.ts';
@@ -213,7 +213,7 @@ function loadGroupInputs({ name, bank, group, reader, resolvedSince, untilMs, pr
   const inGroup = buildInGroup(group);
   const issues: PendingIssue[] = [];
   const rawMessages = reader({ inGroup, sinceMs: resolvedSince, untilMs: untilMs + 1, retry: prevPending, onIssue: (i: PendingIssue) => issues.push(i) });
-  const messages = rawMessages.filter(r => !prevSeenSet.has(messageFingerprint(r)));
+  const messages = rawMessages.filter(r => !prevSeenSet.has(messageFingerprint(r)) && !prevSeenSet.has(legacyMessageFingerprint(r)));
   const linkedInboxItems: LinkedInboxItem[] = [];
   const inboxItems: InboxItem[] = [];
   for (const it of rawInboxItems) {

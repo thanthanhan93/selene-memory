@@ -188,6 +188,26 @@ test('group inbox links the owner message when the session is known and learn co
   assert.equal(state.events[inboxKey].groups.cds.state, 'skipped');
 });
 
+test('group inbox writes no sourceLink when the latest session message is unrelated to the inbox text', async () => {
+  const { home, bank, repo } = fixture('grp-inbox-unrelated-');
+  const projects = join(home, '.claude', 'projects', 'p');
+  mkdirSync(projects, { recursive: true });
+  writeFileSync(join(projects, 's.jsonl'), JSON.stringify({
+    type: 'user',
+    uuid: 'u1',
+    sessionId: 'ses-blue',
+    timestamp: new Date(Date.now() - 5000).toISOString(),
+    cwd: repo,
+    message: { content: 'use blue icons' },
+  }) + '\n');
+  const env = envOf(home, bank, { CLAUDE_SESSION_ID: 'ses-blue' });
+  const r = await runBank(['group', 'inbox', 'Never delete tickets'], { env, cwd: repo });
+  assert.equal(r.status, 0, r.stderr);
+  const row = JSON.parse(readFileSync(join(bank, 'groups/cds/inbox.jsonl'), 'utf8').trim());
+  assert.equal(row.sourceLink, undefined);
+  assert.match(row.sourceEventId, /^inbox:/);
+});
+
 test('group inbox writes no sourceLink when the latest matching message is unclear', async () => {
   const { home, bank, repo } = fixture('grp-inbox-unclear-');
   const stamp = new Date(Date.now() - 5000).toISOString();

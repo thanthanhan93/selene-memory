@@ -32,8 +32,7 @@ type RetryFloors = Map<string, number | null>;
 function retryFor(retryFloors: RetryFloors, cli: string, ids: string[]): RetryState {
   let retried = false;
   let floor: number | null | undefined;
-  for (const id of ids) {
-    const key = `${cli}\0${id}`;
+  for (const key of retryKeys(cli, ids)) {
     if (!retryFloors.has(key)) continue;
     retried = true;
     const f = retryFloors.get(key) ?? null;
@@ -42,6 +41,18 @@ function retryFor(retryFloors: RetryFloors, cli: string, ids: string[]): RetrySt
     else floor = Math.min(floor, f);
   }
   return { retried, floor: floor === undefined ? null : floor };
+}
+
+function* retryKeys(cli: string, ids: string[]) {
+  for (const id of ids) {
+    let path = id;
+    for (;;) {
+      yield `${cli}\0${path}`;
+      const cut = path.lastIndexOf('/');
+      if (cut <= 0) break;
+      path = path.slice(0, cut);
+    }
+  }
 }
 
 function retryFloorMap(retry: unknown): RetryFloors {
@@ -77,16 +88,21 @@ function nextBlockIndex(lines: string[], start: number) {
 
 const MARKDOWN_BODY = /^\s*(?:#{1,6}\s|[-*+]\s|\d+[.)]\s|>|\||```)/;
 
-function ownerTailStart(lines: string[], start: number, end: number) {
-  let last = end - 1;
-  while (last > start && !lines[last].trim()) last--;
-  for (let j = last - 1; j > start; j--) {
-    if (lines[j].trim()) continue;
-    if (!lines.slice(start + 1, j).some(l => l.trim())) return -1;
-    const first = lines.slice(j + 1, last + 1).find(l => l.trim()) ?? '';
-    return MARKDOWN_BODY.test(first) ? -1 : j + 1;
+function paragraphStarts(lines: string[], start: number, end: number) {
+  const starts: number[] = [];
+  for (let j = start + 1; j < end; j++) {
+    if (!lines[j].trim()) continue;
+    if (j === start + 1 || !lines[j - 1].trim()) starts.push(j);
   }
-  return -1;
+  return starts;
+}
+
+function ownerTailStart(lines: string[], start: number, end: number) {
+  const starts = paragraphStarts(lines, start, end);
+  const markdownParagraphs = starts.filter(s => MARKDOWN_BODY.test(lines[s]));
+  if (!markdownParagraphs.length) return -1;
+  const lastMarkdown = markdownParagraphs[markdownParagraphs.length - 1];
+  return starts.find(s => s > lastMarkdown) ?? -1;
 }
 
 function fenceEnd(lines: string[], start: number) {
@@ -565,6 +581,55 @@ function agyTranscriptFile(agyPath: string, id: string) {
   return '';
 }
 
+function readAgyConversation({ agyPath, conv, cwd, timeCols, sinceMs, retryFloors, onIssue }: {
+  agyPath: string;
+  conv: any;
+  cwd: string;
+  timeCols: string[];
+  sinceMs: number;
+  retryFloors: RetryFloors;
+  onIssue: (issue: ReadIssue) => void;
+}) {
+  const conversationId = conv.conversation_id;
+  const rows: any[] = [];
+  const retry = retryFor(retryFloors, 'agy', [conversationId, agyPath]);
+  const effectiveSince = retry.retried ? (retry.floor ?? 0) : sinceMs;
+  const times = timeCols.map(col => agyTimeMs(conv[col])).filter(Number.isFinite);
+  if (!retry.retried && times.length && Math.max(...times) < effectiveSince) return rows;
+  const file = agyTranscriptFile(agyPath, conversationId);
+  if (!file) {
+    onIssue({ cli: 'agy', sid: conversationId, cwd, reason: 'transcript not found' });
+    return rows;
+  }
+  if (!retry.retried && statSync(file).mtimeMs < effectiveSince) return rows;
+  const entries = readJsonl(file, reason => onIssue({ cli: 'agy', sid: conversationId, cwd, reason }));
+  let before = '';
+  for (const { rec, lineIndex } of entries) {
+    const text = textOf(rec.content);
+    if (rec.type === 'PLANNER_RESPONSE') { if (text && text.trim() !== 'NO_REPLY') before = text; continue; }
+    if (rec.type !== 'USER_INPUT' || !text) continue;
+    const m = text.match(/<USER_REQUEST>([\s\S]*?)<\/USER_REQUEST>/);
+    const sourceEventId = typeof rec.id === 'string' && rec.id
+      ? rec.id
+      : (typeof rec.event_id === 'string' && rec.event_id
+        ? rec.event_id
+        : (rec.step_index != null ? `step:${rec.step_index}` : `line:${lineIndex}`));
+    rows.push({
+      ms: Date.parse(rec.created_at),
+      cli: 'agy',
+      sid: conversationId,
+      session: conversationId,
+      sourceEventId,
+      cwd,
+      before,
+      msg: m ? m[1] : text,
+      retried: retry.retried,
+      retryFloor: retry.floor,
+    });
+  }
+  return rows;
+}
+
 function readAgyRows(agyPath: string, inGroup: (cwd: string) => boolean, sinceMs: number, retryFloors: RetryFloors, onIssue: (issue: ReadIssue) => void) {
   if (!agyPath) return [];
   const dbPath = join(agyPath, 'conversation_summaries.db');
@@ -584,45 +649,10 @@ function readAgyRows(agyPath: string, inGroup: (cwd: string) => boolean, sinceMs
     for (const c of convs) {
       const cwd = parseAgyCwd(c.workspace_uris);
       if (!cwd || !inGroup(cwd)) continue;
-      const retry = retryFor(retryFloors, 'agy', [c.conversation_id, agyPath]);
-      const effectiveSince = retry.retried ? (retry.floor ?? 0) : sinceMs;
-      const times = timeCols.map(col => agyTimeMs(c[col])).filter(Number.isFinite);
-      if (!retry.retried && times.length && Math.max(...times) < effectiveSince) continue;
-      const file = agyTranscriptFile(agyPath, c.conversation_id);
-      if (!file) {
-        onIssue({ cli: 'agy', sid: c.conversation_id, cwd, reason: 'transcript not found' });
-        continue;
-      }
-      let st;
-      try { st = statSync(file); }
-      catch (e) { onIssue({ cli: 'agy', sid: c.conversation_id, cwd, reason: errorText(e) }); continue; }
-      if (!retry.retried && st.mtimeMs < effectiveSince) continue;
-      let entries;
-      try { entries = readJsonl(file, reason => onIssue({ cli: 'agy', sid: c.conversation_id, cwd, reason })); }
-      catch (e) { onIssue({ cli: 'agy', sid: c.conversation_id, cwd, reason: errorText(e) }); continue; }
-      let before = '';
-      for (const { rec, lineIndex } of entries) {
-        const text = textOf(rec.content);
-        if (rec.type === 'PLANNER_RESPONSE') { if (text && text.trim() !== 'NO_REPLY') before = text; continue; }
-        if (rec.type !== 'USER_INPUT' || !text) continue;
-        const m = text.match(/<USER_REQUEST>([\s\S]*?)<\/USER_REQUEST>/);
-        const sourceEventId = typeof rec.id === 'string' && rec.id
-          ? rec.id
-          : (typeof rec.event_id === 'string' && rec.event_id
-            ? rec.event_id
-            : (rec.step_index != null ? `step:${rec.step_index}` : `line:${lineIndex}`));
-        out.push({
-          ms: Date.parse(rec.created_at),
-          cli: 'agy',
-          sid: c.conversation_id,
-          session: c.conversation_id,
-          sourceEventId,
-          cwd,
-          before,
-          msg: m ? m[1] : text,
-          retried: retry.retried,
-          retryFloor: retry.floor,
-        });
+      try {
+        out.push(...readAgyConversation({ agyPath, conv: c, cwd, timeCols, sinceMs, retryFloors, onIssue }));
+      } catch (e) {
+        onIssue({ cli: 'agy', sid: c.conversation_id, cwd, reason: errorText(e) });
       }
     }
   } catch (e) {
