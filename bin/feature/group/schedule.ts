@@ -2,10 +2,10 @@
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { cfg } from '../../infra/config.ts';
-import { writeAtomic } from '../../infra/fs.ts';
+import { writeAtomic, underDir } from '../../infra/fs.ts';
 import { usageError } from '../../infra/help.ts';
 import { orcaCall } from '../../infra/orca.ts';
-import { cfgDir, homeDir } from '../../infra/roots.ts';
+import { bankDir, cfgDir, homeDir } from '../../infra/roots.ts';
 import { orcaBotsDir } from '../../entity/bot.ts';
 import { isRecord } from '../../infra/util.ts';
 
@@ -134,7 +134,7 @@ function buildPrecheck(reportDir: string): string {
   const pathPart = reportDir.startsWith(`${home}/`)
     ? `$HOME/${escapeDoubleQuoted(reportDir.slice(home.length + 1))}`
     : escapeDoubleQuoted(reportDir);
-  return `test ! -e "${pathPart}/$(date +%F).md"`;
+  return `test ! -e "${pathPart}/$(date +%F).verified.json"`;
 }
 
 type OrcaBot = { id?: string; name: string; server?: boolean };
@@ -226,6 +226,10 @@ export function runSchedule(args: string[] = []): number {
     const resolved = resolveReportDir(bot);
     if ('error' in resolved) return failUsage(resolved.error);
     reportDir = resolved.reportDir;
+  }
+  const bank = bankDir();
+  if (underDir(reportDir, bank)) {
+    return failUsage(`bank: group schedule: report directory ${reportDir} must be local-only outside the bank (${bank})`);
   }
   const precheck = buildPrecheck(reportDir);
   const prompt = `Read ~/.config/luna-bank/framework/prompts/learn/cron.md and follow every step. Report folder: ${reportDir}.`;

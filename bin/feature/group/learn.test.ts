@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmp, SCRIPT, snapshotTree } from '../../testkit.ts';
 import { spawnProc } from '../../testkit/proc.ts';
@@ -2158,4 +2158,68 @@ test('an unaccepted handoff is counted in unclear and listed inside the affected
     assert.match(section, /Facts: 0; unclear: 1\./);
     assert.match(section, /- unsure: handed off by alpha, beta and accepted by no group \(owner words: "unaccepted handoff words"\)/);
   }
+});
+
+test('dry run repeat shows not counted and writes no incident record', async () => {
+  const { bank, repo } = setup();
+  seedCursor(bank, 'cds', { runs: 1 });
+  acceptGuideSmokeRule(bank, '2026-12-20T09:00:00.000Z');
+  const res = await learnGroup({
+    name: 'cds', bank, dry: true, nowMs: NOW, sinceMs: 0,
+    ask: repeatAsk({ id: 'p1', kind: 'repeat', signal: 'correction', cause: 'violation', existingRuleId: 'guide#L3', evidenceIds: [], reason: 'Run the smoke test before opening a PR.' }),
+    reader: () => [msg(repo, 'you forgot the smoke test again', { session: 's1', sourceEventId: 'e1', at: '2026-12-23T10:00:00.000Z' })],
+  });
+  assert.equal(res.error, undefined);
+  assert.match(res.report, /## Repeats\n- Run the smoke test before opening a PR\. in groups\/cds\/guide\.md \(owner words: "you forgot the smoke test again"\) - not counted as a repeat record/);
+  assert.deepEqual(readIncidents(bank, { group: 'cds' }), []);
+});
+
+test('duplicate repeat points sharing one incidentKey mark only the written record as counted', async () => {
+  const { bank, repo } = setup();
+  seedCursor(bank, 'cds', { runs: 1 });
+  acceptGuideSmokeRule(bank, '2026-12-20T09:00:00.000Z');
+  const res = await learnGroup({
+    name: 'cds', bank, nowMs: NOW, sinceMs: 0,
+    ask: async req => {
+      if (req.model === scanModel) return { text: JSON.stringify({ id: '1', result: 'keep', reason: 'repeat', pages: [], repos: [] }), cost: 0 };
+      return {
+        text: JSON.stringify({
+          events: [{ id: '1', pointIds: ['p1', 'p2'] }],
+          points: [
+            { id: 'p1', kind: 'repeat', signal: 'correction', cause: 'violation', existingRuleId: 'guide#L3', evidenceIds: [], reason: 'Run the smoke test before opening a PR.' },
+            { id: 'p2', kind: 'repeat', signal: 'correction', cause: 'violation', existingRuleId: 'guide#L3', evidenceIds: [], reason: 'Run the smoke test before opening a PR.' },
+          ],
+          requests: [],
+        }),
+        cost: 0,
+      };
+    },
+    reader: () => [msg(repo, 'you forgot the smoke test again', { session: 's1', sourceEventId: 'e1', at: '2026-12-23T10:00:00.000Z' })],
+  });
+  assert.equal(res.error, undefined);
+  const rule = 'Run the smoke test before opening a PR\\. in groups/cds/guide\\.md \\(owner words: "you forgot the smoke test again"\\)';
+  assert.match(res.report, new RegExp(`## Repeats\n- ${rule} - counted as a repeat record\n- ${rule} - not counted as a repeat record`));
+  assert.equal(readIncidents(bank, { group: 'cds' }).length, 1);
+});
+
+test('runLearn preserves a recoverable report snapshot when out throws after commit', async () => {
+  const { bank, repo } = setup();
+  seedCursor(bank, 'cds', { runs: 1 });
+  acceptGuideSmokeRule(bank, '2026-12-20T09:00:00.000Z');
+  const code = await runLearn(['--now', new Date(NOW).toISOString()], {
+    bank,
+    out: () => { throw new Error('stdout broken'); },
+    ask: repeatAsk({ id: 'p1', kind: 'repeat', signal: 'correction', cause: 'violation', existingRuleId: 'guide#L3', evidenceIds: [], reason: 'Run the smoke test before opening a PR.' }),
+    reader: () => [msg(repo, 'you forgot the smoke test again', { session: 's1', sourceEventId: 'e1', at: '2026-12-23T10:00:00.000Z' })],
+  });
+  assert.equal(code, 1);
+  const reportsDir = join(bank, '.cache', 'group-learn', 'reports');
+  assert.equal(existsSync(reportsDir), true);
+  const files = readdirSync(reportsDir).filter(f => f.endsWith('.md'));
+  assert.equal(files.length, 1);
+  const reportFile = join(reportsDir, files[0]);
+  assert.equal(statSync(reportFile).mode & 0o777, 0o600);
+  const saved = readFileSync(reportFile, 'utf8');
+  assert.match(saved, /# Group cds/);
+  assert.match(saved, /counted as a repeat record/);
 });

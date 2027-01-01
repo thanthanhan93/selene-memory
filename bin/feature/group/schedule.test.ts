@@ -162,7 +162,7 @@ test('create when none exists, then second run edits the same id', async () => {
   assert.equal(st1.automations[0].runsIn, 'new');
   assert.equal(st1.automations[0].resultsTo, 'chat');
   assert.match(st1.automations[0].prompt, /prompts\/learn\/cron\.md/);
-  assert.match(st1.automations[0].precheck, /test ! -e "\$HOME\/\.orca\/bots\/demo-bot\/memory\/hoc-moi-sang\/\$\(date \+%F\)\.md"/);
+  assert.match(st1.automations[0].precheck, /test ! -e "\$HOME\/\.orca\/bots\/demo-bot\/memory\/hoc-moi-sang\/\$\(date \+%F\)\.verified\.json"/);
 
   const gs1 = s.readGroupState();
   assert.equal(gs1.version, 1);
@@ -360,7 +360,7 @@ test('resolves report folder from bot.json id and fails when missing', async () 
   assert.equal(r.status, 0, r.stderr);
   assert.match(
     s.readOrcaState().automations[0].precheck,
-    /test ! -e "\$HOME\/\.orca\/bots\/custom-folder\/memory\/hoc-moi-sang\/\$\(date \+%F\)\.md"/,
+    /test ! -e "\$HOME\/\.orca\/bots\/custom-folder\/memory\/hoc-moi-sang\/\$\(date \+%F\)\.verified\.json"/,
   );
 
   const missing = setupEnv({
@@ -422,6 +422,27 @@ test('a slow orca past BANK_ORCA_TIMEOUT_MS exits 2 with ETIMEDOUT and changes n
   assert.equal(s.readOrcaState().automations.length, 0);
 });
 
-test('prompts/learn/cron.md exists', () => {
+test('prompts/learn/cron.md writes the report before the verified marker and sums counts across groups', () => {
   assert.equal(existsSync(CRON_PROMPT), true);
+  const text = readFileSync(CRON_PROMPT, 'utf8');
+  const reportWriteIdx = text.indexOf('atomically write the captured stdout and stderr to <report folder>/<YYYY-MM-DD>.md');
+  const verifiedWriteIdx = text.indexOf('atomically write <report folder>/<YYYY-MM-DD>.verified.json');
+  assert.ok(reportWriteIdx >= 0, 'expected atomic report write step');
+  assert.ok(verifiedWriteIdx > reportWriteIdx, 'expected report write before verified marker write');
+  assert.match(text, /Sum the `Facts` and `unclear` counts across all groups/);
+});
+
+test('rejects --report-dir inside the synced bank with exit 2', async () => {
+  const s = setupEnv();
+  const inside = join(s.bank, 'reports');
+  const rInside = await s.run(['--bot', 'demo-bot', '--time', '07:30', '--report-dir', inside]);
+  assert.equal(rInside.status, 2);
+  assert.match(rInside.stderr, /outside the bank/i);
+
+  const rRoot = await s.run(['--bot', 'demo-bot', '--time', '07:30', '--report-dir', s.bank]);
+  assert.equal(rRoot.status, 2);
+  assert.match(rRoot.stderr, /outside the bank/i);
+
+  assert.equal(s.readOrcaState().automations.length, 0);
+  assert.equal(existsSync(s.groupStateFile), false);
 });
