@@ -744,6 +744,40 @@ test('message copy pruning waits for the proposal lock before collecting referen
   assert.equal(existsSync(evFile), false);
 });
 
+test('repeat rule ids on me.md keep the file line numbers when me.md starts with a blank line', async () => {
+  const { bank, repo } = setup();
+  seedCursor(bank, 'cds', { runs: 1 });
+  writeFileSync(join(bank, 'me.md'), '\n# How I work (me.md)\n\n- Keep replies short.\n');
+  recordProposalsWithRefs('2026-12-20', [{
+    op: 'add',
+    targets: [{ group: 'cds', target: 'me.md', before: '', text: '- Keep replies short.', ownerWords: '', agentReply: '' }],
+    status: 'accepted',
+  }], { bank, now: '2026-12-20T09:00:00.000Z' });
+  let sortInput = '';
+  const res = await learnGroup({
+    name: 'cds', bank, nowMs: NOW, sinceMs: Date.parse('2026-12-21T00:00:00.000Z'),
+    reader: () => [msg(repo, 'keep it short', { session: 's1', sourceEventId: 'e1', at: '2026-12-21T10:00:00.000Z' })],
+    ask: async req => {
+      if (req.model === scanModel) return { text: JSON.stringify({ id: '1', result: 'keep', reason: 'kept repeating short replies' }), cost: 0 };
+      sortInput = req.input;
+      return {
+        text: JSON.stringify({
+          events: [{ id: '1', pointIds: ['r1'] }],
+          points: [{ id: 'r1', kind: 'repeat', signal: 'correction', cause: 'unknown', existingRuleId: 'me#L4', evidenceIds: [], reason: 'Keep replies short.' }],
+          requests: [],
+        }),
+        cost: 0,
+      };
+    },
+  });
+  assert.equal(res.error, undefined);
+  assert.ok(sortInput.includes('- me#L4: - Keep replies short.'), sortInput);
+  const incidents = readIncidents(bank);
+  assert.equal(incidents.length, 1);
+  assert.equal(incidents[0].target, 'me.md');
+  assert.equal(incidents[0].sourceId, 'claude:s1:e1');
+});
+
 test('two correction events linked to one repeat point record one incident per source', async () => {
   const { bank, repo } = setup();
   seedCursor(bank, 'cds', { runs: 1 });

@@ -1008,14 +1008,15 @@ export async function sortDirectives({
   const byN = new Map<number, LearnMessage>(messages.map(m => [m.n, m]));
   const repoLabel = makeRepoLabel(group);
   const mp = mePath(bank);
-  const meText = existsSync(mp) ? readFileSync(mp, 'utf8').trim() : '';
+  const meRaw = existsSync(mp) ? readFileSync(mp, 'utf8') : '';
+  const meText = meRaw.trim();
   const botFiles = readBotFiles(group);
   const repoDocs = readRepoDocFiles(group);
   const frameworkFiles = readFrameworkFiles();
   const catalog = buildEvidenceCatalog({ meText, files, botFiles, repoDocs, frameworkFiles });
   const catalogEntries = [...catalog.values()].map(({ id, label }) => ({ id, label }));
   const catalogIds = new Set(catalog.keys());
-  const { ruleIds, rulesList } = buildRuleIds(files, meText);
+  const { ruleIds, rulesList } = buildRuleIds(files, meRaw);
   const targetIds = new Set(['me', ...files.keys()]);
 
   const groupPrefix = `groups/${name}/`;
