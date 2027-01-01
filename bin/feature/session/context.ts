@@ -14,7 +14,10 @@ import { usageError } from '../../infra/help.ts';
 const GROUP_PROTOCOL = new URL('../../../prompts/group-protocol.md', import.meta.url);
 const BANK_BIN = fileURLToPath(new URL('../../bank.ts', import.meta.url));
 const BANK_REF = fileURLToPath(new URL('../../../prompts/protocol', import.meta.url)).replace(/\/$/, '');
-const resolve = (t: string) => t.trim().replaceAll('${MEMORY_BANK:-$HOME/bank}', bankDir()).replaceAll('${BANK_BIN}', BANK_BIN).replaceAll('${BANK_REF}', BANK_REF);
+const resolve = (t: string) => t.trim()
+  .replaceAll('${MEMORY_BANK:-$HOME/bank}', () => bankDir())
+  .replaceAll('${BANK_BIN}', () => BANK_BIN)
+  .replaceAll('${BANK_REF}', () => BANK_REF);
 export const groupProtocol = () => resolve(load2(GROUP_PROTOCOL));
 const PROTOCOL_PART_LIMIT = 10000;
 

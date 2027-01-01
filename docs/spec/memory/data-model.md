@@ -57,6 +57,7 @@ A repo without a remote starts a new project under its new folder name.
 | --- | --- |
 | The folder is inside a repo of the group, or is a worktree of it | The session belongs to that group. |
 | No repo matches, and the folder is inside a bot's home | The session belongs to every group that names the bot. |
+| A path in `group.json` is missing on the machine reading it | That path is skipped without a message; the group still matches through its other paths. |
 | Nothing matches | The session has no group. |
 
 ## 3. What the bank holds
@@ -119,8 +120,8 @@ A group's `group.json` holds:
 
 | Field | Meaning |
 | --- | --- |
-| `repos` | Required. Full paths of the group's repos. A repo used on two machines has one path for each. |
-| `bots` | Required, can be empty. Full paths of the home folders of the group's bots. |
+| `repos` | Required. Full paths of the group's repos. A path may start with `~/`, which expands to the home folder of the machine that reads it. A repo used on two machines has one path for each. |
+| `bots` | Required, can be empty. Full paths of the home folders of the group's bots; a path may start with `~/`, the same as in `repos`. |
 | `autoApply` | Optional. Kept for a later choice to let Learning write rules without approval. It has no effect today. |
 
 A group's `guide.md` holds an index that says when to read each topic page, then rules for all of the group's repos, then rules for one repo where needed.

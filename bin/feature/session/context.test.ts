@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { SCRIPT, mkrepo, put, spawnBank, tmp } from '../../testkit.ts';
+import { SCRIPT, g, mkrepo, put, spawnBank, tmp } from '../../testkit.ts';
 import { runBank } from '../../testkit/cli.ts';
 import { spawnProc } from '../../testkit/proc.ts';
 import { writeRoleEntry } from '../../entity/role-map.ts';
@@ -611,6 +611,51 @@ test('context lead loads dropped me sections and inbox only for a promoted worke
   const orcaLog = join(binDir, 'orca.log');
   assert.ok(existsSync(orcaLog), 'orca calls recorded by fake stub');
   assert.match(readFileSync(orcaLog, 'utf8'), /^orchestration worker-list --limit 100 --full --json$/m);
+});
+
+test('context protocol matches a group whose paths start with ~/ and skips a path missing on this machine', async () => {
+  const base = tmp('ctx-tilde-');
+  const home = join(base, 'home');
+  const bank = join(base, 'bank');
+  const repo = join(home, 'workspace/proj');
+  mkdirSync(repo, { recursive: true });
+  g(repo, 'init', '-q');
+  g(repo, 'commit', '-q', '--allow-empty', '-m', 'i');
+  put(bank, 'groups/demo/group.json', JSON.stringify({ repos: ['~/workspace/proj', '/nonexistent/other-machine/repo'], bots: [] }));
+  put(bank, 'groups/demo/guide.md', '## Guide\n- GUIDE_DEMO\n');
+  const env = envOf(home, bank, { ORCA_TERMINAL_HANDLE: '', ORCA_AGENT_SESSION_ID: '' });
+
+  const p1 = await runBank(['context', 'protocol', '--part', '1'], { env, cwd: repo });
+  assert.equal(p1.status, 0, p1.stderr);
+  assert.equal(p1.stderr, '');
+  assert.match(p1.stdout, /# Group memory protocol/);
+  assert.equal(p1.stdout.split(bank).length - 1, 3, 'all three bank references use the selected bank');
+  assert.equal(p1.stdout.includes('${MEMORY_BANK'), false);
+  assert.doesNotMatch(p1.stdout, /~\/bank/);
+
+  const p2 = await runBank(['context', 'protocol', '--part', '2'], { env, cwd: repo });
+  assert.equal(p2.status, 0, p2.stderr);
+  assert.equal(p2.stderr, '');
+  assert.match(p2.stdout, /# Group demo guide[\s\S]*GUIDE_DEMO/);
+});
+
+test('context protocol keeps a bank path containing $& intact in every substitution', async () => {
+  const base = tmp('ctx-dollar-');
+  const home = join(base, 'home');
+  const oddBank = join(base, 'sm103-$&-bank');
+  const repo = join(home, 'workspace/proj');
+  mkdirSync(repo, { recursive: true });
+  g(repo, 'init', '-q');
+  g(repo, 'commit', '-q', '--allow-empty', '-m', 'i');
+  put(oddBank, 'groups/demo/group.json', JSON.stringify({ repos: [repo], bots: [] }));
+  put(oddBank, 'groups/demo/guide.md', '## Guide\n- GUIDE_DEMO\n');
+  const env = envOf(home, oddBank, { ORCA_TERMINAL_HANDLE: '', ORCA_AGENT_SESSION_ID: '' });
+
+  const p1 = await runBank(['context', 'protocol', '--part', '1'], { env, cwd: repo });
+  assert.equal(p1.status, 0, p1.stderr);
+  assert.equal(p1.stderr, '');
+  assert.ok(p1.stdout.includes(`${oddBank}/knowledge/`), 'stdout keeps the bank path with $&');
+  assert.equal(p1.stdout.includes('${MEMORY_BANK'), false);
 });
 
 test('context rules with no bank explains the fix on stderr only and exits 0', () => {
