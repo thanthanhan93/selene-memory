@@ -238,21 +238,23 @@ export function addRuleLine(content: string, line: string, section?: string): Ru
 }
 
 function insertTopicPagesSection(lines: string[], heading: string, entry: string) {
-  const firstSection = lines.findIndex(l => {
+  const next = lines.findIndex(l => {
     const h = headingOf(l);
     return h !== null && h.level >= 2;
   });
-  const nextSection = firstSection < 0 ? lines.length : firstSection;
-  const hasFollowingSection = nextSection < lines.length;
-  let at = nextSection;
-  while (at > 0 && lines[at - 1].trim() === '') at -= 1;
-  const createdSeparator = at > 0;
-  lines.splice(at, nextSection - at);
-  const headingAt = at + (createdSeparator ? 1 : 0);
-  lines.splice(at, 0, ...(createdSeparator ? [''] : []), `## ${heading}`);
-  const placed = insertRuleLine(lines, headingAt + 1, entry);
-  if (hasFollowingSection) lines.splice(headingAt + 2, 0, '');
-  return { ...placed, createdSeparator };
+  const at = next < 0 ? lines.length : next;
+  const createdSeparator = at > 0 && lines[at - 1].trim() !== '';
+  const pointer = `- ${entry}`;
+  const block = [...(createdSeparator ? [''] : []), `## ${heading}`, pointer, ...(next < 0 ? [] : [''])];
+  lines.splice(at, 0, ...block);
+  const index = at + (createdSeparator ? 2 : 1);
+  return {
+    line: pointer,
+    index,
+    prevLine: lines[index - 1] ?? null,
+    nextLine: index < lines.length - 1 ? lines[index + 1] : null,
+    createdSeparator,
+  };
 }
 
 export function addGuidePointer(content: string, line: string, group: string): RuleAddResult {
@@ -352,10 +354,7 @@ export function removeRuleLine(content: string, line: string, {
   }
   if (createdHeading) {
     const created = findSectionHeading(lines, createdHeading);
-    if (created >= 0) {
-      const bodyHasBlank = lines.slice(created + 1, sectionBodyEnd(lines, created)).some(l => l.trim() === '');
-      removeSectionIfEmpty(lines, created, createdSeparator !== false && !bodyHasBlank);
-    }
+    if (created >= 0) removeSectionIfEmpty(lines, created, createdSeparator !== false);
   }
 
   return { content: joinDoc(lines, eol, hasTrailing), changed: true, found: true };

@@ -516,6 +516,11 @@ test('a guide without a Topic pages section gets that heading first holding the 
     { guide: '# Alpha', want: `# Alpha\n\n## ${heading}\n${pointer}` },
     { guide: '## Rules\n- Rule one.\n', want: `## ${heading}\n${pointer}\n\n## Rules\n- Rule one.\n` },
     { guide: '## Rules\r\n- Rule one.\r\n', want: `## ${heading}\r\n${pointer}\r\n\r\n## Rules\r\n- Rule one.\r\n` },
+    { guide: '# G\n## Rules\n- Rule\n', want: `# G\n\n## ${heading}\n${pointer}\n\n## Rules\n- Rule\n` },
+    { guide: '# G\n\n\n## Rules\n- Rule\n', want: `# G\n\n\n## ${heading}\n${pointer}\n\n## Rules\n- Rule\n` },
+    { guide: '\n\n## Rules\n- Rule\n', want: `\n\n## ${heading}\n${pointer}\n\n## Rules\n- Rule\n` },
+    { guide: '# G\n\n', want: `# G\n\n## ${heading}\n${pointer}\n` },
+    { guide: '# G\n\n\n', want: `# G\n\n\n## ${heading}\n${pointer}\n` },
     { guide: `${existing}\n## Rules\n- Rule one.\n`, want: `${existing}${pointer}\n\n## Rules\n- Rule one.\n` },
     {
       guide: '## Rules\n- Rule one.\n\n### Topic pages in `~/bank/groups/alpha/howto/`\n- When reviewing, read `review.md` first.\n',
@@ -559,7 +564,36 @@ test('old accepted me.md proposal under Newly learned removes the line and empty
   assert.equal(readFileSync(me, 'utf8'), '# Me\n');
 });
 
-test('old accepted record with written edits and a guide pointer pair still reverts without section metadata', () => {
+test('old accepted record with written edits and a preamble guide pointer reverts without section metadata', () => {
+  const { bank } = makeBank();
+  const guide = join(bank, 'groups', 'alpha', 'guide.md');
+  const howto = join(bank, 'groups', 'alpha', 'howto', 'deploy-check.md');
+  const pointer = '- When deploying, read ~/bank/groups/alpha/howto/deploy-check.md first.';
+  writeFileSync(guide, `# Alpha\n${pointer}\n\n## Rules\n- Rule one.\n`);
+  writeFileSync(howto, '- Verify staging health before prod.\n');
+  const entries = [
+    { group: 'alpha', target: 'groups/alpha/howto/deploy-check.md', before: '', text: '- Verify staging health before prod.' },
+    { group: 'alpha', target: 'groups/alpha/guide.md', before: '', text: pointer },
+  ];
+  writeRawProposal(DAY, {
+    day: DAY,
+    number: 1,
+    op: 'add',
+    targets: entries,
+    writtenEntries: entries,
+    writtenEdits: [{ written: true }, { written: true }],
+    writtenDeduped: true,
+    writtenCaseFold: true,
+    guidePointer: pointer,
+    decision: { status: 'accepted', at: AT },
+  }, bank);
+  const res = applyDecision(DAY, { numbers: [1], status: 'rejected', at: AT }, { bank });
+  assert.equal(res[0].decision.status, 'rejected');
+  assert.equal(readFileSync(howto, 'utf8'), '');
+  assert.equal(readFileSync(guide, 'utf8'), '# Alpha\n\n## Rules\n- Rule one.\n');
+});
+
+test('old accepted record with written edits and a guide pointer under Topic pages reverts without section metadata', () => {
   const { bank } = makeBank();
   const guide = join(bank, 'groups', 'alpha', 'guide.md');
   const howto = join(bank, 'groups', 'alpha', 'howto', 'deploy-check.md');
