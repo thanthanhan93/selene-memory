@@ -11,6 +11,7 @@ import { parse } from '../../infra/frontmatter.ts';
 import { isRecord } from '../../infra/util.ts';
 import { secretHits } from '../../infra/secrets.ts';
 import { noteProblems, summaryWarns, isInvalid, isInvalidFactLine, extractFactSource, isOverview, notesRoot, noteRel, overviewPath } from '../../entity/note.ts';
+import { projectList } from '../../entity/project.ts';
 import { readGuards, guardFoldersWithoutDecl } from '../../entity/guard.ts';
 import { guardProblems, folderProblems } from '../../entity/guard-lint.ts';
 import { runFixtures } from '../guard/guard-check.ts';
@@ -29,17 +30,9 @@ function knowledgeNoteFiles(): Array<{ scope: string; file: string; rel: string 
     .sort((a, b) => a.rel.localeCompare(b.rel));
 }
 
-function knowledgeScopes(): string[] {
-  const root = notesRoot();
-  if (!existsSync(root)) return [];
-  let entries;
-  try { entries = readdirSync(root, { withFileTypes: true }); } catch { return []; }
-  return entries.filter(e => e.isDirectory()).map(e => e.name).sort();
-}
-
-/** Repos in the bank that have no overview.md yet. */
+/** Repos in the bank that have no overview.md yet; knowledge/global is not a repo. */
 function overviewWarns(): string[] {
-  return knowledgeScopes().filter(scope => !existsSync(overviewPath(scope))).map(scope => `warn: knowledge/${scope}: no overview.md`);
+  return projectList(bankDir()).filter(project => !existsSync(overviewPath(project))).map(project => `warn: knowledge/${project}: no overview.md`);
 }
 
 export function protocolProblems(root: string = ROOT): string[] {
