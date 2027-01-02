@@ -63,8 +63,8 @@
   function targetDiffHtml(t, newFile) {
     /** @type {string[]} */
     const diffs = [];
-    if (t.before) diffs.push(`<div class="del">- ${cardText(t.before)}</div>`);
-    if (t.text) diffs.push(`<div class="add">+ ${cardText(t.text)}</div>`);
+    if (t.before) diffs.push(`<div class="del">- ${diffText(t.before)}</div>`);
+    if (t.text) diffs.push(`<div class="add">+ ${diffText(t.text)}</div>`);
     const label = t.target
       ? (newFile === 'pending'
         ? `<button class="open" data-learn-newfile="${esc(t.target)}" title="File mới, tạo khi bấm Nhận">${esc(t.target)}</button>`
@@ -117,6 +117,8 @@
   /** @param {unknown} v */
   const cardText = v => esc(String(v ?? '').replace(/ev:[0-9a-f]{16}/g, '').replace(/\s{2,}/g, ' ').trim());
   /** @param {unknown} v */
+  const diffText = v => esc(String(v ?? '').replace(/[ \t]*ev:[0-9a-f]{16}/g, '').replace(/[ \t]+(?=$|\n)/g, '').trimEnd());
+  /** @param {unknown} v */
   const cleanText = v => String(v ?? '').replace(/ev:[0-9a-f]{16}/g, '').replace(/\s{2,}/g, ' ').trim();
   /** @param {string} d */
   const shortDay = d => dmy(String(d || '').slice(0, 10)).slice(0, 5);
@@ -130,20 +132,39 @@
   function quotesOf(p) {
     /** @type {Array<{ date: string, text: string }>} */
     const out = [];
-    const seen = new Set();
+    const seenDated = new Set();
+    const textIndex = new Map();
     /** @param {unknown} text @param {unknown} at */
     const push = (text, at) => {
       const t = cleanText(text);
-      if (!t || seen.has(t)) return;
-      seen.add(t);
-      out.push({ date: typeof at === 'string' && at.length >= 10 ? at.slice(0, 10) : '', text: t });
+      if (!t) return;
+      const date = typeof at === 'string' && at.length >= 10 ? at.slice(0, 10) : '';
+      if (date) {
+        const key = `${date}\0${t}`;
+        if (seenDated.has(key)) return;
+        seenDated.add(key);
+        const existing = textIndex.get(t);
+        if (existing !== undefined && !out[existing].date) {
+          out[existing].date = date;
+          return;
+        }
+        if (existing === undefined) textIndex.set(t, out.length);
+        out.push({ date, text: t });
+        return;
+      }
+      if (textIndex.has(t)) return;
+      textIndex.set(t, out.length);
+      out.push({ date: '', text: t });
     };
-    for (const s of Array.isArray(p.sources) ? p.sources : []) push(s && s.ownerWords, s && s.at);
+    const sources = Array.isArray(p.sources) ? p.sources : [];
+    for (const s of sources) {
+      if (!s || typeof s !== 'object') continue;
+      push(s.ownerWords, s.at);
+    }
+    if (out.length) return out;
     for (const t of Array.isArray(p.targets) ? p.targets : []) push(t && t.ownerWords, '');
     for (const t of Array.isArray(p.edits) ? p.edits : []) push(t && t.ownerWords, '');
-    if (typeof p.ownerWords === 'string') {
-      for (const part of cleanText(p.ownerWords).split(' · ')) push(part, '');
-    }
+    if (!out.length && typeof p.ownerWords === 'string') push(p.ownerWords, '');
     return out;
   }
 
@@ -159,19 +180,29 @@
   function priorDecisionHtml(p) {
     const pd = p.priorDecision;
     if (!pd || typeof pd !== 'object') return '';
-    const rejected = pd.status === 'rejected';
-    if (!rejected && pd.status !== 'accepted') return '';
-    const dateRaw = typeof pd.at === 'string' && pd.at.length >= 10
-      ? pd.at.slice(0, 10)
-      : (typeof pd.day === 'string' && pd.day ? pd.day : '');
+    const status = typeof pd.status === 'string' ? pd.status : '';
+    const rejected = status === 'rejected';
+    const accepted = status === 'accepted';
+    const waiting = status === 'waiting';
+    const dateRaw = typeof pd.at === 'string' && pd.at.length >= 10 ? pd.at.slice(0, 10) : '';
     const date = dateRaw ? shortDay(dateRaw) : '';
     const rule = cleanText(pd.rule);
-    const warn = pd.unavailable ? '<p class="warn">Thiếu dữ liệu gốc cục bộ</p>' : '';
-    if (!date && !rule && !warn) return '';
-    const label = rejected ? 'Đã bỏ' : 'Đã nhận';
+    const refLabel = !rule && typeof pd.day === 'string' && pd.day && Number.isInteger(pd.number)
+      ? `${shortDay(pd.day)} #${pd.number}`
+      : '';
+    const statusNote = !rejected && !accepted
+      ? (waiting ? 'Chờ duyệt' : (status && status !== 'unknown' ? status : 'Không rõ'))
+      : '';
+    const body = rule || [refLabel, statusNote].filter(Boolean).join(' · ');
+    const warn = pd.unavailable || !date ? '<p class="warn">Thiếu dữ liệu gốc cục bộ</p>' : '';
+    if (!date && !body && !warn) return '';
+    const label = rejected ? 'Đã bỏ' : accepted ? 'Đã nhận' : 'Quyết định cũ';
     const dtClass = rejected ? ' class="old"' : '';
     const ddClass = rejected ? ' class="old ctx"' : ' class="ctx"';
-    return `<dt${dtClass}>${label}</dt><dd${ddClass}><ul class="row"><li${date ? '' : ' class="nodate"'}>${date ? `<time>${esc(date)}</time>` : ''}${rule ? `<div>${esc(rule)}</div>` : ''}</li></ul>${warn}</dd>`;
+    const li = (date || body)
+      ? `<ul class="row"><li${date ? '' : ' class="nodate"'}>${date ? `<time>${esc(date)}</time>` : ''}${body ? `<div>${esc(body)}</div>` : ''}</li></ul>`
+      : '';
+    return `<dt${dtClass}>${label}</dt><dd${ddClass}>${li}${warn}</dd>`;
   }
 
   /** @param {unknown} answer @param {number} i */

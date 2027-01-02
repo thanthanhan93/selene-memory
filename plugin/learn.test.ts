@@ -1789,7 +1789,7 @@ test('learnDay maps the prior rejected rule and quote dates from referenced reco
   const f = start();
   const res = await f.handlers.learnDay({ day });
   const line = res.lines[0];
-  assert.equal(line.targets[0].ownerWords, '');
+  assert.equal(line.targets[0].ownerWords, 'Quote dated');
   assert.equal(line.sources?.[0].ownerWords, 'Quote dated');
   assert.equal(line.sources?.[0].at, '2027-01-01T09:00:00.000Z');
   assert.equal(line.priorDecision?.status, 'rejected');

@@ -3898,7 +3898,7 @@ test('learn card quotes use evidence dates matched by evidence ref and hide raw 
     agentReply: '',
   }], { bank: bankDir });
   const data = learnDay({ day }, { bank: bankDir });
-  assert.equal(data.lines[0].targets[0].ownerWords, '');
+  assert.equal(data.lines[0].targets[0].ownerWords, 'Quote with date');
   const html = B.learnDayHtml(data, { expanded: new Set(), busy: false });
   assert.ok(html.includes('<ul class="quote"><li><time>01/01</time><div>“Quote with date”</div></li><li class="nodate"><div>“Quote without date”</div></li></ul><p class="warn">Thiếu dữ liệu gốc cục bộ</p>'));
   assert.equal(html.includes('ev:'), false);
@@ -3943,10 +3943,12 @@ test('learn card shows the prior rejected rule from a referenced proposal and to
   const html = B.learnDayHtml(data, { expanded: new Set(), busy: false });
   assert.ok(html.includes('<dt class="old">Đã bỏ</dt><dd class="old ctx"><ul class="row"><li><time>27/12</time><div>Trước khi giao probe, hỏi xem bot tự làm hay dùng subagent.</div></li></ul></dd>'));
   const missingCard = cardSlice(html, `${day}#2`, `${day}#3`);
-  assert.ok(missingCard.includes('<dt class="old">Đã bỏ</dt><dd class="old ctx"><ul class="row"><li><time>01/12</time></li></ul><p class="warn">Thiếu dữ liệu gốc cục bộ</p></dd>'));
+  assert.equal(missingCard.includes('<time>'), false);
+  assert.ok(missingCard.includes('<dt class="old">Đã bỏ</dt><dd class="old ctx"><ul class="row"><li class="nodate"><div>01/12 #9</div></li></ul><p class="warn">Thiếu dữ liệu gốc cục bộ</p></dd>'));
   assert.equal(missingCard.includes('fabricated'), false);
   const acceptedCard = cardSlice(html, `${day}#3`);
-  assert.ok(acceptedCard.includes('<dt>Đã nhận</dt><dd class="ctx"><ul class="row"><li><time>27/12</time><div>Trước khi giao probe, hỏi xem bot tự làm hay dùng subagent.</div></li></ul></dd>'));
+  assert.ok(acceptedCard.includes('<dt>Đã nhận</dt><dd class="ctx"><ul class="row"><li class="nodate"><div>01/12 #1</div></li></ul><p class="warn">Thiếu dữ liệu gốc cục bộ</p></dd>'.replace('01/12', '27/12')));
+  assert.equal(acceptedCard.includes('Trước khi giao probe'), false);
   assert.equal(acceptedCard.includes('Đã bỏ'), false);
 });
 
@@ -3984,38 +3986,46 @@ test('prior decision date prefers the decision timestamp over the proposal day',
   assert.equal(html.includes('01/12'), false);
 });
 
-test('learn card merges dated source quotes with legacy target quotes without duplicates', async () => {
+test('learn card keeps duplicate quotes on different dates, does not split middle-dot quotes, and falls back to legacy quotes', async () => {
   const { B } = loadReader();
   await B.ready;
   const base = makeDay().lines[0];
-  const line = {
-    ...base,
-    ownerWords: 'nguồn có ngày · câu cũ của target',
-    targets: [{ ...base.targets[0], ownerWords: 'câu cũ của target' }],
-    sources: [{ sourceId: 'claude:s1:e1', ownerWords: 'nguồn có ngày', at: '2027-01-01T09:00:00.000Z' }],
-  };
-  const html = B.learnDayHtml(makeDay({ count: 1, waiting: 1, recommendedCount: 0, lines: [line] }), { expanded: new Set(), busy: false });
-  assert.ok(html.includes('<ul class="quote"><li><time>01/01</time><div>“nguồn có ngày”</div></li><li class="nodate"><div>“câu cũ của target”</div></li></ul><p class="warn">Thiếu dữ liệu gốc cục bộ</p>'));
-  assert.equal(html.split('câu cũ của target').length - 1, 1);
-  assert.equal(html.split('nguồn có ngày').length - 1, 1);
 
-  const combinedLine = {
+  const dupLine = {
     ...base,
-    ownerWords: 'A quote · B quote',
-    targets: [{ ...base.targets[0], ownerWords: '' }],
+    ownerWords: 'Same words',
     sources: [
-      { sourceId: 's1', ownerWords: 'A quote', at: '2027-01-01T09:00:00.000Z' },
-      { sourceId: 's2', ownerWords: 'B quote', at: '2027-01-02T09:00:00.000Z' },
+      { sourceId: 's1', evidenceRef: 'ev:aaaaaaaaaaaaaaaa', ownerWords: 'Same words', at: '2027-01-01T09:00:00.000Z' },
+      { sourceId: 's2', evidenceRef: 'ev:bbbbbbbbbbbbbbbb', ownerWords: 'Same words', at: '2027-01-02T09:00:00.000Z' },
     ],
   };
-  const combinedHtml = B.learnDayHtml(makeDay({ count: 1, waiting: 1, recommendedCount: 0, lines: [combinedLine] }), { expanded: new Set(), busy: false });
-  assert.equal(combinedHtml.includes('A quote · B quote'), false);
-  assert.equal(combinedHtml.split('A quote').length - 1, 1);
-  assert.equal(combinedHtml.split('B quote').length - 1, 1);
-  assert.equal(combinedHtml.includes('Thiếu dữ liệu gốc cục bộ'), false);
+  const dupHtml = B.learnDayHtml(makeDay({ count: 1, waiting: 1, recommendedCount: 0, lines: [dupLine] }), { expanded: new Set(), busy: false });
+  assert.ok(dupHtml.includes('<li><time>01/01</time><div>“Same words”</div></li><li><time>02/01</time><div>“Same words”</div></li>'));
+  assert.equal(dupHtml.includes('Thiếu dữ liệu gốc cục bộ'), false);
+
+  const sepLine = {
+    ...base,
+    ownerWords: 'Alpha · Beta',
+    targets: [{ ...base.targets[0], ownerWords: 'Alpha · Beta' }],
+    sources: [{ sourceId: 's1', ownerWords: 'Alpha · Beta', at: '2027-01-01T09:00:00.000Z' }],
+  };
+  const sepHtml = B.learnDayHtml(makeDay({ count: 1, waiting: 1, recommendedCount: 0, lines: [sepLine] }), { expanded: new Set(), busy: false });
+  assert.ok(sepHtml.includes('<ul class="quote"><li><time>01/01</time><div>“Alpha · Beta”</div></li></ul>'));
+  assert.equal(sepHtml.includes('“Alpha”'), false);
+  assert.equal(sepHtml.includes('“Beta”'), false);
+  assert.equal(sepHtml.includes('Thiếu dữ liệu gốc cục bộ'), false);
+
+  const legacyLine = {
+    ...base,
+    sources: [],
+    ownerWords: 'Alpha · Beta',
+    targets: [{ ...base.targets[0], ownerWords: 'legacy quote' }],
+  };
+  const legacyHtml = B.learnDayHtml(makeDay({ count: 1, waiting: 1, recommendedCount: 0, lines: [legacyLine] }), { expanded: new Set(), busy: false });
+  assert.ok(legacyHtml.includes('<ul class="quote"><li class="nodate"><div>“legacy quote”</div></li></ul><p class="warn">Thiếu dữ liệu gốc cục bộ</p>'));
 });
 
-test('learn card hides raw evidence ids from titles, reasons and target text', async () => {
+test('learn card preserves multiline diff indentation and hides raw ids from titles, reasons and targets', async () => {
   const { B } = loadReader();
   await B.ready;
   const evId = 'ev:0123456789abcdef';
@@ -4026,14 +4036,37 @@ test('learn card hides raw evidence ids from titles, reasons and target text', a
       number: 1,
       title: `Sửa ${evId} xong`,
       decision: { status: 'waiting', reason: `Ghi lỗi ${evId} ở bước cuối` },
-      targets: [{ ...base.targets[0], ownerWords: '', text: `- Kiểm tra ${evId}` }],
+      targets: [{ ...base.targets[0], ownerWords: '', before: '- Parent\n  - Child', text: `- Kiểm tra ${evId}\n  - Nested` }],
     },
   ];
   const html = B.learnDayHtml(makeDay({ count: 1, waiting: 1, recommendedCount: 0, lines }), { expanded: new Set(), busy: false });
   assert.equal(html.includes('ev:'), false);
   assert.ok(html.includes('<b>Sửa xong</b>'));
   assert.ok(html.includes('Chưa ghi được: Ghi lỗi ở bước cuối'));
-  assert.ok(html.includes('<div class="add">+ - Kiểm tra</div>'));
+  assert.ok(html.includes('<div class="del">- - Parent\n  - Child</div>'));
+  assert.ok(html.includes('<div class="add">+ - Kiểm tra\n  - Nested</div>'));
+});
+
+test('learn card preserves waiting and unavailable prior decisions without raw dec ids', async () => {
+  const { B } = loadReader();
+  await B.ready;
+  const base = makeDay().lines[0];
+  const lines = [
+    {
+      ...base,
+      number: 1,
+      priorDecision: { day: '2026-12-01', number: 2, status: 'waiting', at: '2026-12-01T10:00:00.000Z' },
+    },
+    {
+      ...base,
+      number: 2,
+      priorDecision: { day: '2026-12-27', number: 1, status: 'unknown', unavailable: true },
+    },
+  ];
+  const html = B.learnDayHtml(makeDay({ count: 2, waiting: 2, recommendedCount: 0, lines }), { expanded: new Set(), busy: false });
+  assert.equal(html.includes('dec:'), false);
+  assert.ok(html.includes('<dt>Quyết định cũ</dt><dd class="ctx"><ul class="row"><li><time>01/12</time><div>01/12 #2 · Chờ duyệt</div></li></ul></dd>'));
+  assert.ok(html.includes('<dt>Quyết định cũ</dt><dd class="ctx"><ul class="row"><li class="nodate"><div>27/12 #1 · Không rõ</div></li></ul><p class="warn">Thiếu dữ liệu gốc cục bộ</p></dd>'));
 });
 
 test('learn card puts the write failure box below the fields and keeps decided cards free of action buttons', async () => {
