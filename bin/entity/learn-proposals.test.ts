@@ -17,6 +17,7 @@ import {
   listProposalDays,
   listProposalsByFile,
   hydrateProposal,
+  resolvePriorDecision,
 } from './learn-proposals.ts';
 import { applyDecisionsBatch } from './learn-decisions.ts';
 import { evRefFor, storeEvidence } from './owner-events.ts';
@@ -860,6 +861,162 @@ test('hydrateProposal collects evidence quotes from both sources and proposal.ev
   }, bank);
 
   assert.equal(hydrated.ownerWords, 'quote from source · quote from evidenceIds');
+});
+
+test('hydrateProposal dates source quotes by evidence ref and preserves CLI target hydration', () => {
+  const bank = makeBank();
+  const ref1 = evRefFor('claude:s1:e1');
+  const ref2 = evRefFor('claude:s2:e2');
+  const ref3 = evRefFor('claude:s3:e3');
+  storeEvidence(bank, 'claude:s1:e1', { msg: 'first quote', before: '', at: AT });
+  storeEvidence(bank, 'claude:s2:e2', { msg: 'second quote', before: '', at: AT2 });
+  storeEvidence(bank, 'claude:s3:e3', { msg: 'third quote', before: '' });
+
+  const hydrated = hydrateProposal({
+    op: 'add',
+    targets: [
+      { group: 'alpha', target: 'groups/alpha/guide.md', text: '- A', ownerWords: '', agentReply: '' },
+      { group: 'alpha', target: 'groups/alpha/howto/ops.md', text: '- B', ownerWords: '', agentReply: '' },
+    ],
+    sources: [{ sourceId: 'claude:s1:e1', evidenceRef: ref1 }, { sourceId: 'claude:s2:e2', evidenceRef: ref2 }],
+    evidenceIds: [ref3],
+  }, bank);
+
+  assert.deepEqual(hydrated.targets.map((t: any) => [t.ownerWords, t.agentReply]), [['first quote', ''], ['second quote', '']]);
+  assert.deepEqual(hydrated.sources.map((s: any) => [s.evidenceRef, s.ownerWords, s.at]), [
+    [ref1, 'first quote', AT],
+    [ref2, 'second quote', AT2],
+    [ref3, 'third quote', undefined],
+  ]);
+  assert.equal(hydrated.ownerWords, 'first quote · second quote · third quote');
+
+  const missing = hydrateProposal({
+    op: 'add',
+    targets: [{ group: 'alpha', target: 'groups/alpha/guide.md', text: '- A', ownerWords: '', agentReply: '' }],
+    evidenceIds: [ref3],
+  }, bank);
+  assert.equal(missing.ownerWords, 'third quote');
+  assert.equal(missing.missingEvidence, undefined);
+});
+
+test('resolvePriorDecision returns matching rules, flags status mismatches, and reports missing or corrupt dec refs', () => {
+  const bank = makeBank();
+  recordProposalsWithRefs(DAY, [{
+    op: 'add',
+    group: 'alpha',
+    target: 'groups/alpha/guide.md',
+    before: '',
+    text: '- Old rule.',
+    rule: 'Quy tắc cũ',
+    ownerWords: '',
+    agentReply: '',
+  }], { bank, now: AT });
+  applyDecisionsBatch(DAY, { numbers: [1], status: 'rejected', at: AT2 }, { bank });
+
+  assert.deepEqual(resolvePriorDecision({ evidenceIds: [`dec:${DAY}#1`] }, { bank }), {
+    day: DAY,
+    number: 1,
+    status: 'rejected',
+    at: AT2,
+    rule: 'Quy tắc cũ',
+  });
+  assert.deepEqual(resolvePriorDecision({ priorDecision: { day: DAY, number: 1, status: 'rejected' } }, { bank }), {
+    day: DAY,
+    number: 1,
+    status: 'rejected',
+    at: AT2,
+    rule: 'Quy tắc cũ',
+  });
+  assert.deepEqual(resolvePriorDecision({ priorDecision: { day: DAY, number: 1, status: 'accepted' } }, { bank }), {
+    day: DAY,
+    number: 1,
+    status: 'accepted',
+    unavailable: true,
+  });
+  assert.deepEqual(resolvePriorDecision({ priorDecision: { day: '2026-12-01', number: 9, status: 'rejected' } }, { bank }), {
+    day: '2026-12-01',
+    number: 9,
+    status: 'rejected',
+    unavailable: true,
+  });
+  assert.deepEqual(resolvePriorDecision({ evidenceIds: [`dec:${DAY}#9`] }, { bank }), {
+    day: DAY,
+    number: 9,
+    status: 'unknown',
+    unavailable: true,
+  });
+  assert.deepEqual(resolvePriorDecision({ evidenceIds: ['dec:2026-12-01#1'] }, { bank }), {
+    day: '2026-12-01',
+    number: 1,
+    status: 'unknown',
+    unavailable: true,
+  });
+
+  const corruptDay = '2026-12-02';
+  mkdirSync(join(bank, 'groups', 'learn'), { recursive: true });
+  writeFileSync(proposalDayPath(corruptDay, bank), '{not json\n');
+  assert.deepEqual(resolvePriorDecision({ evidenceIds: [`dec:${corruptDay}#1`] }, { bank }), {
+    day: corruptDay,
+    number: 1,
+    status: 'unknown',
+    unavailable: true,
+  });
+  assert.deepEqual(resolvePriorDecision({ priorDecision: { day: corruptDay, number: 1, status: 'rejected' } }, { bank }), {
+    day: corruptDay,
+    number: 1,
+    status: 'rejected',
+    unavailable: true,
+  });
+
+  applyDecisionsBatch(DAY, { numbers: [1], status: 'waiting', at: AT2 }, { bank });
+  applyDecisionsBatch(DAY, { numbers: [1], status: 'accepted', at: AT2 }, { bank });
+  assert.deepEqual(resolvePriorDecision({ evidenceIds: [`dec:${DAY}#1`] }, { bank }), {
+    day: DAY,
+    number: 1,
+    status: 'accepted',
+    at: AT2,
+    rule: 'Quy tắc cũ',
+  });
+});
+
+test('resolvePriorDecision reads a cases.jsonl rule by timestamp and target text and flags unresolved rows', () => {
+  const bank = makeBank();
+  const dir = join(bank, 'groups', 'alpha');
+  mkdirSync(dir, { recursive: true });
+  const at = '2026-12-22T10:00:00.000Z';
+  const proposal = {
+    priorDecision: { status: 'rejected', at, source: 'cases.jsonl' },
+    targets: [{ group: 'alpha', target: 'groups/alpha/guide.md' }],
+  };
+  writeFileSync(join(dir, 'cases.jsonl'), JSON.stringify({ rule: 'Bỏ qua lint.', date: at }) + '\n');
+  assert.deepEqual(resolvePriorDecision(proposal, { bank }), {
+    status: 'rejected',
+    at,
+    source: 'cases.jsonl',
+    rule: 'Bỏ qua lint.',
+  });
+  writeFileSync(join(dir, 'cases.jsonl'), [
+    JSON.stringify({ rule: 'Một.', date: at }),
+    JSON.stringify({ rule: 'Hai.', date: at }),
+  ].join('\n') + '\n');
+  const ambiguous = resolvePriorDecision(proposal, { bank });
+  assert.ok(ambiguous);
+  assert.equal(ambiguous.unavailable, true);
+  assert.equal(ambiguous.rule, undefined);
+  const batchMatch = resolvePriorDecision({
+    priorDecision: { status: 'rejected', at, source: 'cases.jsonl' },
+    targets: [{ group: 'alpha', target: 'groups/alpha/guide.md', text: '- Hai.' }],
+  }, { bank });
+  assert.deepEqual(batchMatch, {
+    status: 'rejected',
+    at,
+    source: 'cases.jsonl',
+    rule: 'Hai.',
+  });
+  writeFileSync(join(dir, 'cases.jsonl'), JSON.stringify({ rule: 'Khác ngày.', date: '2026-12-23T10:00:00.000Z' }) + '\n');
+  const unmatched = resolvePriorDecision(proposal, { bank });
+  assert.ok(unmatched);
+  assert.equal(unmatched.unavailable, true);
 });
 
 test('transiently unreadable day recovers when permissions are restored without changing size or mtimeMs', () => {

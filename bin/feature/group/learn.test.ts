@@ -133,7 +133,9 @@ test('learn persists explained waiting proposals even when autoApply is true, cl
 
   const ref = evRefFor('claude:s1:e1');
   assert.equal(proposals[0].sources[0].evidenceRef, ref);
-  assert.equal(hydrateProposal(proposals[0], bank).targets[0].ownerWords, 'always run the smoke test');
+  const hydrated = hydrateProposal(proposals[0], bank);
+  assert.equal(hydrated.targets[0].ownerWords, 'always run the smoke test');
+  assert.equal(hydrated.sources[0].ownerWords, 'always run the smoke test');
   const evData = readEvidence(bank, ref);
   assert.ok(evData);
   assert.equal(evData.msg, 'always run the smoke test');
@@ -1596,10 +1598,13 @@ test('privacy canary stays out of raw day JSONL, cases.jsonl, and receipt while 
   const cliRows = JSON.parse(cli.out);
   assert.equal(cliRows[0].targets[0].ownerWords, `rule ${ownerCanary}`);
   assert.equal(cliRows[0].targets[0].agentReply, `reply ${replyCanary}`);
+  assert.equal(cliRows[0].sources[0].ownerWords, `rule ${ownerCanary}`);
+  assert.equal(cliRows[0].sources[0].agentReply, `reply ${replyCanary}`);
   assert.match(cliRows[0].sources[0].evidenceRef, /^ev:[0-9a-f]{16}$/);
 
   const hydratedDay = learnDay({ day }, { bank });
   assert.equal(hydratedDay.lines[0].targets[0].ownerWords, `rule ${ownerCanary}`);
+  assert.equal(hydratedDay.lines[0].sources?.[0].ownerWords, `rule ${ownerCanary}`);
   assert.equal(hydratedDay.lines[0].missingEvidence, undefined);
 
   const ref = evRefFor('claude:ses-priv:ev-priv');

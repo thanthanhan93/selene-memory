@@ -1760,3 +1760,40 @@ test('edit and delete proposals expose their section on targets and edits', asyn
   assert.equal(day.lines[1].targets[0].section, 'Rules');
   assert.equal(day.lines[1].edits[0].section, 'Rules');
 });
+
+test('learnDay maps the prior rejected rule and quote dates from referenced records', async () => {
+  const day = '2027-01-02';
+  const evA = storeEvidence(bank, 'claude:s1:e1', { msg: 'Quote dated', before: '', at: '2027-01-01T09:00:00.000Z' });
+  recordProposalsWithRefs('2026-12-27', [{
+    op: 'add',
+    group: 'alpha',
+    target: 'groups/alpha/guide.md',
+    before: '',
+    text: '- Old rule.',
+    rule: 'Quy tắc cũ',
+    ownerWords: '',
+    agentReply: '',
+  }], { bank });
+  applyDecisionsBatch('2026-12-27', { numbers: [1], status: 'rejected', at: '2026-12-27T10:00:00.000Z' }, { bank });
+  recordProposalsWithRefs(day, [{
+    op: 'add',
+    group: 'alpha',
+    target: 'groups/alpha/guide.md',
+    before: '',
+    text: '- New rule.',
+    sources: [{ sourceId: 'claude:s1:e1', evidenceRef: evA }],
+    evidenceIds: ['dec:2026-12-27#1'],
+    ownerWords: '',
+    agentReply: '',
+  }], { bank });
+  const f = start();
+  const res = await f.handlers.learnDay({ day });
+  const line = res.lines[0];
+  assert.equal(line.targets[0].ownerWords, 'Quote dated');
+  assert.equal(line.sources?.[0].ownerWords, 'Quote dated');
+  assert.equal(line.sources?.[0].at, '2027-01-01T09:00:00.000Z');
+  assert.equal(line.priorDecision?.status, 'rejected');
+  assert.equal(line.priorDecision?.day, '2026-12-27');
+  assert.equal(line.priorDecision?.number, 1);
+  assert.equal(line.priorDecision?.rule, 'Quy tắc cũ');
+});

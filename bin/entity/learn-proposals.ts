@@ -8,7 +8,7 @@ import { withLock } from '../infra/lock.ts';
 import { redact, secretHits } from '../infra/secrets.ts';
 import { DATE_RE } from '../infra/time.ts';
 import { cacheRoot, initCacheDir } from './cache.ts';
-import { groupsRoot } from './group-memory.ts';
+import { groupsRoot, readCases } from './group-memory.ts';
 import { readEvidence } from './owner-events.ts';
 import { ruleKey } from './rule-text.ts';
 
@@ -329,16 +329,36 @@ export function hydrateProposal(proposal: Record<string, any>, bank: string = ba
     }
     return {
       ...s,
-      ownerWords: typeof s.ownerWords === 'string' && s.ownerWords ? s.ownerWords : String(rec.msg ?? ''),
-      agentReply: typeof s.agentReply === 'string' && s.agentReply ? s.agentReply : String(rec.before ?? ''),
+      ownerWords: typeof s.ownerWords === 'string' && s.ownerWords ? s.ownerWords : redact(String(rec.msg ?? '')),
+      agentReply: typeof s.agentReply === 'string' && s.agentReply ? s.agentReply : redact(String(rec.before ?? '')),
       ...(s.at ? {} : (rec.at ? { at: rec.at } : {})),
       ...(s.repo ? {} : (rec.repo ? { repo: rec.repo } : {})),
       ...(s.session ? {} : (rec.session ? { session: rec.session } : {})),
     };
   });
 
-  const evidenceWords = distinctWords(rawEvRefs.map(ref => loaded.get(ref)?.msg));
+  const coveredRefs = new Set(sources.map((s: any) => (typeof s?.evidenceRef === 'string' ? s.evidenceRef : '')));
+  const extraSources: Array<Record<string, any>> = [];
+  for (const ref of rawEvRefs) {
+    if (coveredRefs.has(ref)) continue;
+    const rec = loaded.get(ref);
+    if (!rec) {
+      extraSources.push({ evidenceRef: ref, missingEvidence: true });
+      continue;
+    }
+    const msg = redact(String(rec.msg ?? ''));
+    extraSources.push({
+      evidenceRef: ref,
+      ...(msg ? { ownerWords: msg } : {}),
+      ...(rec.at ? { at: rec.at } : {}),
+      ...(rec.before ? { agentReply: redact(String(rec.before)) } : {}),
+      ...(rec.repo ? { repo: rec.repo } : {}),
+      ...(rec.session ? { session: rec.session } : {}),
+    });
+  }
+  const allSources = [...hydratedSources, ...extraSources];
 
+  const evidenceWords = distinctWords(rawEvRefs.map(ref => loaded.get(ref)?.msg));
   const firstLoadedRef = rawEvRefs.find(ref => loaded.has(ref));
   const firstLoaded = firstLoadedRef ? loaded.get(firstLoadedRef) : null;
   const targets = Array.isArray(proposal.targets)
@@ -349,19 +369,19 @@ export function hydrateProposal(proposal: Record<string, any>, bank: string = ba
       if (!firstLoaded) return t;
       return {
         ...t,
-        ownerWords: hasWords ? t.ownerWords : (evidenceWords[index] ?? ''),
-        agentReply: hasReply ? t.agentReply : String(firstLoaded.before ?? ''),
+        ownerWords: hasWords ? t.ownerWords : redact(evidenceWords[index] ?? ''),
+        agentReply: hasReply ? t.agentReply : redact(String(firstLoaded.before ?? '')),
       };
     })
     : proposal.targets;
-  const carriedWords = [...(Array.isArray(targets) ? targets : []), ...hydratedSources].map((entry: any) => entry?.ownerWords);
+  const carriedWords = [...(Array.isArray(targets) ? targets : []), ...allSources].map((entry: any) => entry?.ownerWords);
   const ownerWords = distinctWords([...carriedWords, ...evidenceWords]).join(' · ');
 
   return {
     ...proposal,
     targets,
     ...(ownerWords ? { ownerWords } : {}),
-    ...(sources.length ? { sources: hydratedSources } : {}),
+    ...(allSources.length ? { sources: allSources } : {}),
     ...(missingEvidenceRefs.length ? { missingEvidence: true, missingEvidenceRefs } : {}),
   };
 }
@@ -695,6 +715,148 @@ export function resolveDecisionHistory(proposals: Array<Record<string, any>>, { 
       ...(typeof p.decision.reason === 'string' && p.decision.reason ? { reason: p.decision.reason } : {}),
     },
   };
+}
+
+const DEC_ID_RE = /^dec:(\d{4}-\d{2}-\d{2})#(\d+)$/;
+
+function decisionRefsOf(proposal: Record<string, any>): Array<{ day: string; number: number }> {
+  const refs: Array<{ day: string; number: number }> = [];
+  const pd = proposal?.priorDecision;
+  if (pd && typeof pd === 'object' && typeof pd.day === 'string' && Number.isInteger(pd.number)) {
+    refs.push({ day: pd.day, number: pd.number });
+  }
+  for (const id of Array.isArray(proposal?.evidenceIds) ? proposal.evidenceIds : []) {
+    if (typeof id !== 'string') continue;
+    const m = DEC_ID_RE.exec(id);
+    if (m) refs.push({ day: m[1], number: Number(m[2]) });
+  }
+  return refs;
+}
+
+function readProposalByNumber(day: string, number: number, bank: string): Record<string, any> | null {
+  try {
+    if (!DATE_RE.test(day)) return null;
+    const file = proposalDayPath(day, bank);
+    if (!existsSync(file)) return null;
+    return readDayFile(file, day).find(p => Number(p.number) === number) ?? null;
+  } catch {
+    return null;
+  }
+}
+
+function targetGroups(proposal: Record<string, any>): string[] {
+  const out: string[] = [];
+  for (const t of Array.isArray(proposal?.targets) ? proposal.targets : []) {
+    const group = t && typeof t.group === 'string' ? t.group : '';
+    if (group && group !== LEARN_DIR_NAME && !out.includes(group)) out.push(group);
+  }
+  return out;
+}
+
+function sameTimestamp(a: unknown, b: unknown): boolean {
+  const x = typeof a === 'string' ? a.trim() : '';
+  const y = typeof b === 'string' ? b.trim() : '';
+  if (!x || !y) return false;
+  if (x === y) return true;
+  const mx = Date.parse(x);
+  const my = Date.parse(y);
+  return Number.isFinite(mx) && Number.isFinite(my) && mx === my;
+}
+
+function caseRuleAt(proposal: Record<string, any>, at: unknown, bank: string): string | null {
+  if (typeof at !== 'string' || !at) return null;
+  const targetKeys = new Set<string>();
+  for (const t of Array.isArray(proposal?.targets) ? proposal.targets : []) {
+    const k = ruleKey(t?.text || t?.before || '');
+    if (k) targetKeys.add(k);
+  }
+  const allMatches = new Set<string>();
+  const targetMatches = new Set<string>();
+  for (const group of targetGroups(proposal)) {
+    let rows: Array<{ rule: string; date: string }>;
+    try {
+      rows = readCases(group, bank);
+    } catch {
+      return null;
+    }
+    for (const row of rows) {
+      const rule = String(row.rule ?? '').trim();
+      if (!rule || !sameTimestamp(row.date, at)) continue;
+      allMatches.add(rule);
+      if (targetKeys.has(ruleKey(rule))) targetMatches.add(rule);
+    }
+  }
+  if (targetMatches.size === 1) return [...targetMatches][0];
+  if (targetMatches.size > 1) return null;
+  return allMatches.size === 1 ? [...allMatches][0] : null;
+}
+
+function copyFoundFields(out: Record<string, any>, found: Record<string, any>) {
+  const at = typeof found.decision?.at === 'string' ? found.decision.at : '';
+  if (at) out.at = at;
+  const rule = typeof found.rule === 'string' ? found.rule.trim() : '';
+  if (rule && !out.rule) out.rule = rule;
+  const reason = typeof found.decision?.reason === 'string' ? found.decision.reason : '';
+  if (reason && !out.reason) out.reason = reason;
+}
+
+function resolveRefEntry(proposal: Record<string, any>, bank: string) {
+  const refs = decisionRefsOf(proposal);
+  if (!refs.length) return null;
+  let fallback: Record<string, any> | null = null;
+  for (const ref of refs) {
+    const found = readProposalByNumber(ref.day, ref.number, bank);
+    if (!found) continue;
+    const status = typeof found.decision?.status === 'string' ? found.decision.status : 'unknown';
+    const out: Record<string, any> = { day: ref.day, number: ref.number, status };
+    copyFoundFields(out, found);
+    if (status === 'rejected') return out;
+    if (!fallback) fallback = out;
+  }
+  if (fallback) return fallback;
+  const first = refs[0];
+  return { day: first.day, number: first.number, status: 'unknown', unavailable: true };
+}
+
+export function resolvePriorDecision(proposal: Record<string, any>, { bank = bankDir() }: { bank?: string } = {}) {
+  const pd = isPlainObject(proposal?.priorDecision) ? proposal.priorDecision : null;
+  if (pd) {
+    const out: Record<string, any> = { ...pd };
+    let unavailable = false;
+    if (typeof pd.day === 'string' && Number.isInteger(pd.number)) {
+      const found = readProposalByNumber(pd.day, pd.number, bank);
+      if (found) {
+        const foundStatus = typeof found.decision?.status === 'string' ? found.decision.status : '';
+        if (!pd.status || foundStatus === pd.status) {
+          if (!out.status && foundStatus) out.status = foundStatus;
+          copyFoundFields(out, found);
+        } else {
+          unavailable = true;
+        }
+      } else {
+        unavailable = true;
+      }
+    } else if (pd.source === 'cases.jsonl') {
+      const rule = caseRuleAt(proposal, pd.at, bank);
+      if (rule) {
+        if (!out.rule) out.rule = rule;
+      } else {
+        unavailable = true;
+      }
+    } else if (pd.status === 'rejected' || pd.status === 'accepted') {
+      const ref = resolveRefEntry(proposal, bank);
+      if (ref && ref.status === pd.status) {
+        if (ref.at) out.at = ref.at;
+        if (ref.rule && !out.rule) out.rule = ref.rule;
+        if (ref.reason && !out.reason) out.reason = ref.reason;
+      } else if (ref) {
+        unavailable = true;
+      }
+    }
+    if (unavailable) out.unavailable = true;
+    return out;
+  }
+  return resolveRefEntry(proposal, bank);
 }
 
 export function orderDayProposals(day: string, { bank = bankDir() }: { bank?: string } = {}) {

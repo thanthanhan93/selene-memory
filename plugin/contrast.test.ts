@@ -399,28 +399,75 @@ test('sidebar default-file colors use 7 distinct tokens with WCAG AA pill labels
   }
 });
 
-test('learn card 4A text classes resolve to theme vars and keep WCAG AA contrast in every theme', () => {
+test('learn card text, chip and target classes resolve to theme vars and keep WCAG AA contrast in every theme', () => {
   const css = readFileSync(new URL('./ui/theme.css', import.meta.url), 'utf8');
   const readerCss = readFileSync(new URL('./ui/reader.css', import.meta.url), 'utf8');
   const rules = rulesOf(readerCss);
+  const wanted: Array<[string, string, string]> = [
+    ['ctx', '.ctx', '--soft'],
+    ['quote', '.quote', '--soft'],
+    ['why', '.why', '--soft'],
+    ['rule', '.f .rule', '--fg'],
+    ['open', '.open', '--cy'],
+    ['warn', '.warn', '--amb'],
+    ['old date', '.f .old time', '--red'],
+    ['chip yes', '.f .p.yes', '--green'],
+    ['chip no', '.f .p.no', '--red'],
+    ['chip unk', '.f .p.unk', '--amb'],
+  ];
   const expected: Record<string, string> = {};
-  for (const cls of ['ctx-text', 'quote', 'rule-text']) {
-    const rule = rules.find(r => r.selector === `.kv .${cls}`);
-    assert.ok(rule, `.kv .${cls} rule exists`);
-    const m = /^var\((--[\w-]+)\)$/.exec(rule.decls.color || '');
-    assert.ok(m, `.kv .${cls} color is a theme var: ${rule.decls.color}`);
-    expected[cls] = m[1];
+  for (const [label, selector, token] of wanted) {
+    const rule = rules.find(r => r.selector === selector);
+    assert.ok(rule, `${selector} rule exists`);
+    assert.equal(rule.decls.color, `var(${token})`, `${label} ${selector} color`);
+    expected[label] = token;
   }
-  assert.deepEqual(expected, { 'ctx-text': '--soft', quote: '--soft', 'rule-text': '--fg' });
   const themes = allThemes(css);
   assert.deepEqual(Object.keys(themes).sort(), ['dark', 'ember', 'forest', 'indigo', 'light', 'orca-dark', 'orca-light', 'paper', 'rose', 'sea', 'terminal']);
   for (const [name, t] of Object.entries(themes)) {
     const card = colorValue(t, t['--card']);
-    for (const [cls, v] of Object.entries(expected)) {
-      const c = contrast(colorValue(t, t[v]), card);
-      assert.ok(c >= 4.5, `${name}: .kv .${cls} (${v}) on --card contrast ${c.toFixed(2)} < 4.5`);
+    for (const [label, token] of Object.entries(expected)) {
+      const c = contrast(colorValue(t, t[token]), card);
+      assert.ok(c >= 4.5, `${name}: ${label} (${token}) on --card contrast ${c.toFixed(2)} < 4.5`);
     }
   }
+});
+
+test('card chip rules stay scoped so primary action buttons keep their own padding, font and cursor', () => {
+  const readerCss = readFileSync(new URL('./ui/reader.css', import.meta.url), 'utf8');
+  const rules = cascadeRules(readerCss, 0);
+  const body: CascadeEl = { tag: 'body', classes: [] };
+  const action: CascadeEl[] = [body, { tag: 'button', classes: ['go', 'p'] }];
+  assert.equal(winningDecl(rules, action, 'font-size'), '13px');
+  assert.equal(winningDecl(rules, action, 'padding'), '6px 14px');
+  assert.equal(winningDecl(rules, action, 'cursor'), undefined);
+  const chip: CascadeEl[] = [body, { tag: 'dl', classes: ['f'] }, { tag: 'span', classes: ['p', 'unk'] }];
+  assert.equal(winningDecl(rules, chip, 'font-size'), '12px');
+  assert.equal(winningDecl(rules, chip, 'padding'), '2px 8px');
+  assert.equal(winningDecl(rules, chip, 'cursor'), 'help');
+});
+
+test('wait margin rule is scoped to the reader warning paragraph and never shifts sidebar badges or dots', () => {
+  const themeCss = readFileSync(new URL('./ui/theme.css', import.meta.url), 'utf8');
+  const sidebarCss = readFileSync(new URL('./ui/sidebar.css', import.meta.url), 'utf8');
+  const readerCss = readFileSync(new URL('./ui/reader.css', import.meta.url), 'utf8');
+  const themeRules = cascadeRules(themeCss, 0);
+  const sidebarRules = cascadeRules(sidebarCss, 100000);
+  const readerRules = [...themeRules, ...cascadeRules(readerCss, 200000)];
+  const body: CascadeEl = { tag: 'body', classes: [] };
+  const dayButton: CascadeEl = { tag: 'button', classes: ['nv', 'lr-day', 'hot'] };
+  const bold: CascadeEl = { tag: 'b', classes: [] };
+  const badge: CascadeEl[] = [body, dayButton, bold, { tag: 'span', classes: ['rstat', 'wait', 'num'] }];
+  const dot: CascadeEl[] = [...badge, { tag: 'span', classes: ['dot', 'wait'] }];
+  const tag: CascadeEl[] = [body, dayButton, bold, { tag: 'span', classes: ['tag', 'wait'] }];
+  const sidebarAll = [...themeRules, ...sidebarRules];
+  const readerTag: CascadeEl[] = [body, { tag: 'div', classes: ['grp-3b-h'] }, { tag: 'span', classes: ['tag', 'wait'] }];
+  assert.equal(winningDecl(sidebarAll, badge, 'margin-bottom'), undefined);
+  assert.equal(winningDecl(sidebarAll, dot, 'margin-bottom'), undefined);
+  assert.equal(winningDecl(sidebarAll, tag, 'margin-bottom'), undefined);
+  assert.equal(winningDecl(readerRules, readerTag, 'margin-bottom'), undefined);
+  const warnParagraph: CascadeEl[] = [body, { tag: 'p', classes: ['wait'] }];
+  assert.equal(winningDecl(readerRules, warnParagraph, 'margin-bottom'), '10px');
 });
 
 test('selected sidebar rows and lỗi rows keep WCAG AA contrast in every theme', () => {
