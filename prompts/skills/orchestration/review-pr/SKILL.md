@@ -9,6 +9,7 @@ description: Review a PR with an independent reviewer, verify one set of fixes, 
 - If `origin/<default-branch>` moved: the author merges it (never rebase) and runs the tests on the head to review.
 - Each time work is assigned: review it after implementation, and allow one set of fixes in response.
 - After a stop under this skill, wait for the owner to authorize more work.
+- Work the owner authorizes after a stop is newly assigned: writing it is implementation, and its next review is a first review.
 - A handoff does not grant another set of fixes.
 
 ## Reviewer brief
