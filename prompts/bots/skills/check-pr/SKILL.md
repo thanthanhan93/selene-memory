@@ -13,7 +13,7 @@ On `worker_done`, verify all three:
 - the session log exists.
 
 Incomplete: send what is missing back to the same lead.
-Complete and stopped per `review-pr`: report the PR or branch, open findings, what to clarify or the technical limit, and the lead's `Knowledge:` line to the owner. Do not move the ticket to `review`.
+Complete and stopped per `review-pr`: report the PR or branch, open findings, and the lead's `Knowledge:` line to the owner. Do not move the ticket to `review`.
 Complete with a PR and no stop: move the ticket to `review`, do `Verify the PR`, and add the lead's `Knowledge:` line to that report.
 
 ## Verify the PR

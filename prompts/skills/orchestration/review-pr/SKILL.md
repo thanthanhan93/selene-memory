@@ -26,8 +26,6 @@ description: Review a PR with an independent reviewer, verify one set of fixes, 
 - The recheck still returns `CHANGES`: stop without another fix. If no PR exists, push the branch without opening a PR.
 - Any review returns `REJECT`: stop immediately.
 - When you stop: report the open findings to the owner, through the coordinator if present. Link the PR if one exists.
-- If a requirement is unclear: say what the owner needs to clarify.
-- If a technical limit blocks progress: explain it briefly and give a next step if one is known.
 
 ## Head changed after approval
 

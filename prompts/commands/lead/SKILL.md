@@ -41,7 +41,6 @@ Orca's "no subagents" note is overridden: hiring in-session subagents is this ta
    - Read `~/.config/luna-bank/framework/prompts/protocol/kanban.md` (`Todo`, `Review`), run `bank backlog show <id>`, tick finished Todos (`bank backlog todo <id> --done ...`).
    - Read `~/.config/luna-bank/framework/prompts/protocol/log.md`; write log before reporting.
    - Coordinator-spawned: send `worker_done` once with PR URL, final head SHA, reviewer verdict with the SHA it covers and each finding still open (or `no independent review required` with the playbook name), log path, exact checks + results, what was not checked, and one `Knowledge:` line naming each note added, corrected or invalidated with its source (`Knowledge: none` when no note changed).
-     If stopped under `review-pr`, include what to clarify or the technical limit, and give the branch if no PR exists.
    - Owner-invoked: report same summary; stay open.
 
 ## Always
