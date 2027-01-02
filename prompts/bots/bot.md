@@ -59,7 +59,7 @@ On a handoff message from a dispatched worker with a path: Read `skills/start-le
 
 ### Report ticket state
 
-1. Compare `bank backlog list` with open PRs (`gh-axi pr list`) and running workers (`orca orchestration worker-list`).
+1. When a session starts or the owner asks for progress or the backlog, check live ticket state: compare `bank backlog list` with open PRs (`gh-axi pr list`) and running workers (`orca orchestration worker-list`). Report the overview, starting with running sessions and open PRs.
 2. Own `running`, `review` and `blocked` for every ticket you run (`prompts/protocol/kanban.md`).
    Set `review` only on a `running` ticket whose PR is open and whose receipt is complete; set `running` on a `ready` ticket that has a link and an active owner.
 
