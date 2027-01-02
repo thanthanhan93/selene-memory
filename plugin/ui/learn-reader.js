@@ -61,19 +61,21 @@
 
   /** @param {import('../protocol.ts').LearnTarget} t @param {string} [newFile] */
   function targetDiffHtml(t, newFile) {
-    /** @type {import('../protocol.ts').LearnDiffLine[]} */
+    /** @type {string[]} */
     const diffs = [];
-    if (t.before) diffs.push({ sign: '-', text: t.before });
-    if (t.text) diffs.push({ sign: '+', text: t.text });
+    if (t.before) diffs.push(`<div class="del">- ${esc(t.before)}</div>`);
+    if (t.text) diffs.push(`<div class="add">+ ${esc(t.text)}</div>`);
     const label = t.target
       ? (newFile === 'pending'
-        ? `<button class="ref num" data-learn-newfile="${esc(t.target)}" title="File mới, tạo khi bấm Nhận">${esc(t.target)}</button>`
+        ? `<button class="open" data-learn-newfile="${esc(t.target)}" title="File mới, tạo khi bấm Nhận">${esc(t.target)}</button>`
         : newFile === 'missing'
-          ? `<button class="ref num" data-learn-missing-file="${esc(t.target)}" title="File mới, chưa được tạo">${esc(t.target)}</button>`
-          : `<button class="ref num" data-f="${esc(t.target)}">${esc(t.target)}</button>`)
+          ? `<button class="open" data-learn-missing-file="${esc(t.target)}" title="File mới, chưa được tạo">${esc(t.target)}</button>`
+          : `<button class="open" data-f="${esc(t.target)}">${esc(t.target)}</button>`)
       : '';
-    const section = typeof t.section === 'string' && t.section ? `<div class="sec">Mục: ${esc(t.section)}</div>` : '';
-    return `<div class="tgt">${label}${section}${diffLinesHtml(diffs)}</div>`;
+    const section = typeof t.section === 'string' && t.section ? ` <span class="soft">›</span> <b>${esc(t.section)}</b>` : '';
+    const pendingTag = newFile === 'pending' ? ' <span class="tag wait">file mới, tạo khi bấm Nhận</span>' : '';
+    const dif = diffs.length ? `<div class="dif">${diffs.join('')}</div>` : '';
+    return `<div class="tgt">${label}${section}${pendingTag}${dif}</div>`;
   }
 
   /** @param {import('../protocol.ts').LearnLine} p */
@@ -112,28 +114,132 @@
     return (first && (first.text || first.target)) || `Đề xuất #${p.number}`;
   }
 
-  /** @param {import('../protocol.ts').LearnLine} p */
-  function ownerWordsOf(p) {
-    if (p.ownerWords) return p.ownerWords;
-    /** @type {string[]} */
-    const words = [];
-    /** @type {(w: string | undefined) => void} */
-    const push = w => {
-      if (typeof w === 'string' && w && !words.includes(w)) words.push(w);
-    };
-    for (const t of Array.isArray(p.targets) ? p.targets : []) push(t && t.ownerWords);
-    for (const s of Array.isArray(p.sources) ? p.sources : []) push(s && s.ownerWords);
-    return words.join(' · ');
+  /** @param {unknown} v */
+  const cardText = v => esc(String(v ?? '').replace(/ev:[0-9a-f]{16}/g, '').replace(/\s{2,}/g, ' ').trim());
+  /** @param {unknown} v */
+  const cleanText = v => String(v ?? '').replace(/ev:[0-9a-f]{16}/g, '').replace(/\s{2,}/g, ' ').trim();
+  /** @param {string} d */
+  const shortDay = d => dmy(String(d || '').slice(0, 10)).slice(0, 5);
+
+  /** @param {string} text */
+  function chipText(text) {
+    return esc(text).replace(/(^|[\s(])((?:[\w.-]+\/)*[\w-]+\.md(?:#L\d+)?|dec:[\d-]+#\d+|me#L\d+|howto:[\w.#-]+)/g, '$1<code>$2</code>');
   }
 
-  /** @param {unknown} answers */
-  function answersHtml(answers) {
-    if (!Array.isArray(answers) || answers.length !== 4) return '';
-    return `<div class="q-pills">${answers.map((a, i) => {
-      const cls = a === 'yes' ? 'yes' : a === 'no' ? 'no' : 'unk';
-      const sym = a === 'yes' ? '✓' : a === 'no' ? '✗' : '?';
-      return `<span class="qp ${cls}" tabindex="0" title="${esc(QUESTIONS[i].full)}">${sym} ${esc(QUESTIONS[i].short)}<span class="qp-q">${esc(QUESTIONS[i].full)}</span></span>`;
-    }).join('')}</div>`;
+  /** @param {import('../protocol.ts').LearnLine} p */
+  function quotesOf(p) {
+    /** @type {Array<{ date: string, text: string }>} */
+    const out = [];
+    const seen = new Set();
+    /** @param {unknown} text @param {unknown} at */
+    const push = (text, at) => {
+      const t = cleanText(text);
+      if (!t || seen.has(t)) return;
+      seen.add(t);
+      out.push({ date: typeof at === 'string' && at.length >= 10 ? at.slice(0, 10) : '', text: t });
+    };
+    const sources = Array.isArray(p.sources) ? p.sources : [];
+    for (const s of sources) push(s && s.ownerWords, s && s.at);
+    if (out.length) return out;
+    if (typeof p.ownerWords === 'string') push(p.ownerWords, '');
+    for (const t of Array.isArray(p.targets) ? p.targets : []) push(t && t.ownerWords, '');
+    for (const t of Array.isArray(p.edits) ? p.edits : []) push(t && t.ownerWords, '');
+    return out;
+  }
+
+  /** @param {Array<{ date: string, text: string }>} quotes */
+  function quoteListHtml(quotes) {
+    return `<ul class="quote">${quotes.map(q => {
+      const day = q.date ? shortDay(q.date) : '';
+      return `<li${day ? '' : ' class="nodate"'}>${day ? `<time>${esc(day)}</time>` : ''}<div>“${esc(q.text)}”</div></li>`;
+    }).join('')}</ul>`;
+  }
+
+  /** @param {import('../protocol.ts').LearnLine} p */
+  function priorRejectionHtml(p) {
+    const pd = p.priorDecision;
+    if (!pd || typeof pd !== 'object' || pd.status !== 'rejected') return '';
+    const dateRaw = typeof pd.day === 'string' && pd.day ? pd.day : (typeof pd.at === 'string' ? pd.at.slice(0, 10) : '');
+    const date = dateRaw ? shortDay(dateRaw) : '';
+    const rule = cleanText(pd.rule);
+    if (!date && !rule) return '';
+    return `<dt class="old">Đã bỏ</dt><dd class="old ctx"><ul class="row"><li${date ? '' : ' class="nodate"'}>${date ? `<time>${esc(date)}</time>` : ''}${rule ? `<div>${esc(rule)}</div>` : ''}</li></ul></dd>`;
+  }
+
+  /** @param {unknown} answer @param {number} i */
+  function pillHtml(answer, i) {
+    const cls = answer === 'yes' ? 'yes' : answer === 'no' ? 'no' : 'unk';
+    const sym = answer === 'yes' ? '✓' : answer === 'no' ? '✗' : '?';
+    const label = answer === 'yes' ? 'Đạt' : answer === 'no' ? 'Không đạt' : 'Chưa rõ';
+    const q = QUESTIONS[i].full;
+    return `<span class="p ${cls}" tabindex="0" data-q="${esc(q)}" aria-label="${esc(label)}: ${esc(q)}">${sym} ${esc(QUESTIONS[i].short)}</span>`;
+  }
+
+  /** @param {string} text */
+  const hasQuestionRef = text => /câu(?:\s+hỏi)?\s*(?:số\s*)?\d+/i.test(text);
+
+  const Q_MARKER_RE = /(?:câu(?:\s+hỏi)?\s*(?:số\s*)?(\d+)\s*(?:cũng\s+)?(?:chưa rõ|không rõ)|(?:chưa rõ|không rõ)\s*(?:ở|là|tại)?\s*câu(?:\s+hỏi)?\s*(?:số\s*)?(\d+))\s*(?:(?:vì|là|do|bởi|:|-|–)\s*)?/gi;
+
+  /** @param {string} reason @param {number[]} openNums */
+  function splitReasonPerQuestion(reason, openNums) {
+    if (typeof reason !== 'string' || !reason.trim() || !openNums.length) return null;
+    const markers = [...reason.matchAll(Q_MARKER_RE)].map(m => ({
+      start: m.index || 0,
+      end: (m.index || 0) + m[0].length,
+      num: Number(m[1] ?? m[2]),
+    }));
+    if (!markers.length) return null;
+    const leadRaw = reason.slice(0, markers[0].start).trim();
+    let lead = '';
+    if (leadRaw) {
+      if (!/[:.]$/.test(leadRaw) || hasQuestionRef(leadRaw)) return null;
+      lead = leadRaw;
+    }
+    /** @type {Map<number, string>} */
+    const reasons = new Map();
+    for (let i = 0; i < markers.length; i++) {
+      const m = markers[i];
+      if (!Number.isInteger(m.num) || reasons.has(m.num)) return null;
+      const stop = i + 1 < markers.length ? markers[i + 1].start : reason.length;
+      let body = reason.slice(m.end, stop).trim();
+      if (i + 1 < markers.length) {
+        if (!/[.;]$/.test(body)) return null;
+        body = body.replace(/[.;]$/, '').trim();
+      }
+      if (!body || hasQuestionRef(body)) return null;
+      reasons.set(m.num, body);
+    }
+    if (reasons.size !== openNums.length) return null;
+    for (const n of openNums) if (!reasons.has(n)) return null;
+    return { lead, reasons };
+  }
+
+  /** @param {import('../protocol.ts').LearnLine} p */
+  function suggestionHtml(p) {
+    const answers = Array.isArray(p.answers) ? p.answers : [];
+    const reason = cleanText(p.reason);
+    if (answers.length !== 4) return reason ? `<p class="why">${chipText(reason)}</p>` : '';
+    const open = [0, 1, 2, 3].filter(i => answers[i] !== 'yes');
+    const passed = [0, 1, 2, 3].filter(i => answers[i] === 'yes');
+    const passedHtml = passed.length ? `<div class="pills">${passed.map(i => pillHtml(answers[i], i)).join('')}</div>` : '';
+    /** @type {string[]} */
+    const parts = [];
+    if (!open.length) {
+      if (reason) parts.push(`<p class="why">${chipText(reason)}</p>`);
+      parts.push(passedHtml);
+      return parts.join('');
+    }
+    const split = reason ? splitReasonPerQuestion(reason, open.map(i => i + 1)) : null;
+    if (split) {
+      if (split.lead) parts.push(`<p class="why">${chipText(split.lead)}</p>`);
+      parts.push(`<div class="tg">${open.map(i => pillHtml(answers[i], i) + `<p>${chipText(split.reasons.get(i + 1) || '')}</p>`).join('')}</div>`);
+      parts.push(passedHtml);
+      return parts.join('');
+    }
+    parts.push(`<div class="pills open">${open.map(i => pillHtml(answers[i], i)).join('')}</div>`);
+    if (reason) parts.push(`<p class="why">${chipText(reason)}</p>`);
+    parts.push(passedHtml);
+    return parts.join('');
   }
 
   /** @param {import('../protocol.ts').LearnLine} p @returns {import('../protocol.ts').LearnTarget[]} */
@@ -143,44 +249,41 @@
   }
 
   /** @param {import('../protocol.ts').LearnLine} p */
-  function kvHtml(p) {
-    const words = ownerWordsOf(p);
-    const meOnly = isMeOnly(p);
+  function cardFieldsHtml(p) {
     const rows = [];
-    if (meOnly) {
+    if (isMeOnly(p)) {
       const groups = contributingGroups(p);
       if (groups.length) rows.push(`<dt>Nhóm đề xuất</dt><dd>${esc(groupLabels(groups).join(', '))}</dd>`);
     }
-    if (p.situation) rows.push(`<dt>Lúc đó</dt><dd class="ctx-text">${esc(p.situation)}</dd>`);
-    if (words) rows.push(`<dt>Bạn nói</dt><dd><div class="quote">“${esc(words)}”</div></dd>`);
-    if (p.rule) {
-      if (rows.length) rows.push('<div class="sep"></div>');
-      rows.push(`<dt>Sẽ ghi</dt><dd class="rule-text">${esc(p.rule)}</dd>`);
+    if (p.situation) rows.push(`<dt>Lúc đó</dt><dd class="ctx">${cardText(p.situation)}</dd>`);
+    const quotes = quotesOf(p);
+    if (quotes.length || p.missingEvidence) {
+      rows.push(`<dt>Bạn nói</dt><dd>${quotes.length ? quoteListHtml(quotes) : ''}${p.missingEvidence ? '<p class="warn">Thiếu dữ liệu gốc cục bộ</p>' : ''}</dd>`);
     }
-    if (p.reason) rows.push(`<dt>Vì sao</dt><dd>${esc(p.reason)}</dd>`);
-    if (Array.isArray(p.answers) && p.answers.length === 4) {
-      rows.push(`<dt>4 câu hỏi</dt><dd>${answersHtml(p.answers)}</dd>`);
+    const old = priorRejectionHtml(p);
+    if (old) rows.push(old);
+    const block2 = [];
+    if (p.rule) block2.push(`<dt>Sẽ ghi</dt><dd class="rule">${cardText(p.rule)}</dd>`);
+    const shownTargets = renderedTargets(p);
+    if (shownTargets.length) block2.push(`<dt>Ghi vào</dt><dd>${shownTargets.map(t => targetDiffHtml(t, newFileState(p, t))).join('')}</dd>`);
+    const block3 = [];
+    const suggestion = suggestionHtml(p);
+    if (suggestion) {
+      const recLabel = p.recommendation === 'accept' ? 'Nhận' : p.recommendation === 'reject' ? 'Bỏ' : '';
+      block3.push(`<dt>Gợi ý${recLabel ? ` ${recLabel}` : ''}</dt><dd>${suggestion}</dd>`);
     }
     if (Array.isArray(p.notChecked) && p.notChecked.length) {
-      rows.push(`<dt>Chưa kiểm</dt><dd>${esc(p.notChecked.join(', '))}</dd>`);
+      block3.push(`<dt>Chưa kiểm</dt><dd>${cardText(p.notChecked.join(', '))}</dd>`);
     }
-    if (p.priorDecision) {
-      const pd = p.priorDecision;
-      const text = pd.day && pd.number
-        ? `${pd.day} #${pd.number} (${pd.status || ''})`
-        : [pd.status || '', dmy(String(pd.at || '').slice(0, 10)), pd.source || ''].filter(Boolean).join(' · ');
-      if (text) rows.push(`<dt>Quyết định cũ</dt><dd class="num">${esc(text)}</dd>`);
+    if (block2.length) {
+      if (rows.length) rows.push('<div class="sep"></div>');
+      rows.push(...block2);
     }
-    if (Array.isArray(p.evidenceIds) && p.evidenceIds.length) {
-      rows.push(`<dt>Bằng chứng</dt><dd class="num">${esc(p.evidenceIds.join(', '))}</dd>`);
+    if (block3.length) {
+      if (rows.length) rows.push('<div class="sep"></div>');
+      rows.push(...block3);
     }
-    if (p.missingEvidence) {
-      const refs = Array.isArray(p.missingEvidenceRefs) && p.missingEvidenceRefs.length ? ` (${esc(p.missingEvidenceRefs.join(', '))})` : '';
-      rows.push(`<dt>Dữ liệu gốc</dt><dd class="soft">Thiếu dữ liệu gốc cục bộ${refs}</dd>`);
-    }
-    const shownTargets = renderedTargets(p);
-    if (shownTargets.length) rows.push(`<dt>Ghi vào</dt><dd>${shownTargets.map(t => targetDiffHtml(t, newFileState(p, t))).join('')}</dd>`);
-    return rows.length ? `<dl class="kv">${rows.join('')}</dl>` : '';
+    return rows.length ? `<dl class="f">${rows.join('')}</dl>` : '';
   }
 
   /** @param {string} status @param {Record<string, string[]>} map */
@@ -205,11 +308,12 @@
       + tagHtml('waiting', DEC_TAG)
       + (rec ? `<span class="tag">${esc(rec)}</span>` : '')
       + `</header>`
+      + cardFieldsHtml(p)
       + errReason
-      + kvHtml(p)
-      + `<div class="act">`
+      + `<div class="acts">`
       + `<button class="go p" data-learn-decide="accepted" data-day="${esc(day)}" data-num="${esc(p.number)}"${busy ? ' disabled' : ''}>Nhận</button>`
       + `<button class="go" data-learn-decide="rejected" data-day="${esc(day)}" data-num="${esc(p.number)}"${busy ? ' disabled' : ''}>Bỏ</button>`
+      + `<span class="soft" role="status"></span>`
       + `</div>`
       + `</article>`;
   }
@@ -277,7 +381,7 @@
       + tagHtml(status, DEC_TAG)
       + `<span class="num soft">${esc(tCount)} file</span>`
       + `</button>`
-      + (isOpen ? `<div class="lr-body">${reasonHtml}${kvHtml(p)}</div>` : '')
+      + (isOpen ? `<div class="lr-body">${cardFieldsHtml(p)}${reasonHtml}</div>` : '')
       + `</div>`;
   }
 

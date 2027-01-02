@@ -329,39 +329,43 @@ export function hydrateProposal(proposal: Record<string, any>, bank: string = ba
     }
     return {
       ...s,
-      ownerWords: typeof s.ownerWords === 'string' && s.ownerWords ? s.ownerWords : String(rec.msg ?? ''),
-      agentReply: typeof s.agentReply === 'string' && s.agentReply ? s.agentReply : String(rec.before ?? ''),
+      ownerWords: typeof s.ownerWords === 'string' && s.ownerWords ? s.ownerWords : redact(String(rec.msg ?? '')),
+      agentReply: typeof s.agentReply === 'string' && s.agentReply ? s.agentReply : redact(String(rec.before ?? '')),
       ...(s.at ? {} : (rec.at ? { at: rec.at } : {})),
       ...(s.repo ? {} : (rec.repo ? { repo: rec.repo } : {})),
       ...(s.session ? {} : (rec.session ? { session: rec.session } : {})),
     };
   });
 
-  const evidenceWords = distinctWords(rawEvRefs.map(ref => loaded.get(ref)?.msg));
+  const coveredRefs = new Set(sources.map((s: any) => (typeof s?.evidenceRef === 'string' ? s.evidenceRef : '')));
+  const extraSources: Array<Record<string, any>> = [];
+  for (const ref of rawEvRefs) {
+    if (coveredRefs.has(ref)) continue;
+    const rec = loaded.get(ref);
+    if (!rec) {
+      extraSources.push({ evidenceRef: ref, missingEvidence: true });
+      continue;
+    }
+    const msg = redact(String(rec.msg ?? ''));
+    extraSources.push({
+      evidenceRef: ref,
+      ...(msg ? { ownerWords: msg } : {}),
+      ...(rec.at ? { at: rec.at } : {}),
+      ...(rec.before ? { agentReply: redact(String(rec.before)) } : {}),
+      ...(rec.repo ? { repo: rec.repo } : {}),
+      ...(rec.session ? { session: rec.session } : {}),
+    });
+  }
+  const allSources = [...hydratedSources, ...extraSources];
 
-  const firstLoadedRef = rawEvRefs.find(ref => loaded.has(ref));
-  const firstLoaded = firstLoadedRef ? loaded.get(firstLoadedRef) : null;
-  const targets = Array.isArray(proposal.targets)
-    ? proposal.targets.map((t: any, index: number) => {
-      const hasWords = typeof t.ownerWords === 'string' && t.ownerWords !== '';
-      const hasReply = typeof t.agentReply === 'string' && t.agentReply !== '';
-      if (hasWords && hasReply) return t;
-      if (!firstLoaded) return t;
-      return {
-        ...t,
-        ownerWords: hasWords ? t.ownerWords : (evidenceWords[index] ?? ''),
-        agentReply: hasReply ? t.agentReply : String(firstLoaded.before ?? ''),
-      };
-    })
-    : proposal.targets;
-  const carriedWords = [...(Array.isArray(targets) ? targets : []), ...hydratedSources].map((entry: any) => entry?.ownerWords);
+  const evidenceWords = distinctWords(rawEvRefs.map(ref => loaded.get(ref)?.msg));
+  const carriedWords = [...(Array.isArray(proposal.targets) ? proposal.targets : []), ...allSources].map((entry: any) => entry?.ownerWords);
   const ownerWords = distinctWords([...carriedWords, ...evidenceWords]).join(' · ');
 
   return {
     ...proposal,
-    targets,
     ...(ownerWords ? { ownerWords } : {}),
-    ...(sources.length ? { sources: hydratedSources } : {}),
+    ...(allSources.length ? { sources: allSources } : {}),
     ...(missingEvidenceRefs.length ? { missingEvidence: true, missingEvidenceRefs } : {}),
   };
 }
@@ -695,6 +699,53 @@ export function resolveDecisionHistory(proposals: Array<Record<string, any>>, { 
       ...(typeof p.decision.reason === 'string' && p.decision.reason ? { reason: p.decision.reason } : {}),
     },
   };
+}
+
+const DEC_ID_RE = /^dec:(\d{4}-\d{2}-\d{2})#(\d+)$/;
+
+function decisionRefsOf(proposal: Record<string, any>): Array<{ day: string; number: number }> {
+  const refs: Array<{ day: string; number: number }> = [];
+  const pd = proposal?.priorDecision;
+  if (pd && typeof pd === 'object' && typeof pd.day === 'string' && Number.isInteger(pd.number)) {
+    refs.push({ day: pd.day, number: pd.number });
+  }
+  for (const id of Array.isArray(proposal?.evidenceIds) ? proposal.evidenceIds : []) {
+    if (typeof id !== 'string') continue;
+    const m = DEC_ID_RE.exec(id);
+    if (m) refs.push({ day: m[1], number: Number(m[2]) });
+  }
+  return refs;
+}
+
+function readProposalByNumber(day: string, number: number, bank: string): Record<string, any> | null {
+  try {
+    if (!DATE_RE.test(day)) return null;
+    const file = proposalDayPath(day, bank);
+    if (!existsSync(file)) return null;
+    return readDayFile(file, day).find(p => Number(p.number) === number) ?? null;
+  } catch {
+    return null;
+  }
+}
+
+export function resolvePriorRejection(proposal: Record<string, any>, { bank = bankDir() }: { bank?: string } = {}) {
+  for (const ref of decisionRefsOf(proposal)) {
+    const found = readProposalByNumber(ref.day, ref.number, bank);
+    if (!found) continue;
+    const status = typeof found.decision?.status === 'string' ? found.decision.status : '';
+    if (status !== 'rejected') continue;
+    const rule = typeof found.rule === 'string' ? found.rule.trim() : '';
+    const at = typeof found.decision?.at === 'string' ? found.decision.at : '';
+    return {
+      day: ref.day,
+      number: ref.number,
+      status,
+      ...(at ? { at } : {}),
+      ...(typeof found.decision?.reason === 'string' && found.decision.reason ? { reason: found.decision.reason } : {}),
+      ...(rule ? { rule } : {}),
+    };
+  }
+  return null;
 }
 
 export function orderDayProposals(day: string, { bank = bankDir() }: { bank?: string } = {}) {

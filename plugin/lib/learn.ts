@@ -18,6 +18,7 @@ import {
   proposalDayPath,
   readDayProposals,
   readLearnIndex,
+  resolvePriorRejection,
 } from '../../bin/entity/learn-proposals.ts';
 import { invalid } from './clip.ts';
 import { fileGitHistoryPage, gitHead, listUnapprovedFiles } from './learn-git.ts';
@@ -172,9 +173,18 @@ function withFileState(entries: LearnTarget[], bank: string): LearnTarget[] {
   });
 }
 
+function priorDecisionOf(p: Record<string, any>, bank: string) {
+  const pd = p.priorDecision && typeof p.priorDecision === 'object' ? { ...p.priorDecision } : null;
+  if (pd && pd.status !== 'rejected') return pd;
+  const found = resolvePriorRejection(p, { bank });
+  if (found) return { ...(pd ?? {}), ...found };
+  return pd;
+}
+
 function mapProposal(raw: Record<string, any>, bank: string = bankDir()): LearnLine {
   const p = hydrateProposal(raw, bank);
   const rawTargets = Array.isArray(p.targets) ? p.targets : [];
+  const priorDecision = priorDecisionOf(p, bank);
   return {
     day: p.day,
     number: p.number,
@@ -190,7 +200,7 @@ function mapProposal(raw: Record<string, any>, bank: string = bankDir()): LearnL
     ...(Array.isArray(p.notChecked) ? { notChecked: p.notChecked } : {}),
     ...(p.missingEvidence ? { missingEvidence: true as const } : {}),
     ...(Array.isArray(p.missingEvidenceRefs) && p.missingEvidenceRefs.length ? { missingEvidenceRefs: p.missingEvidenceRefs } : {}),
-    ...(p.priorDecision && typeof p.priorDecision === 'object' ? { priorDecision: p.priorDecision } : {}),
+    ...(priorDecision ? { priorDecision } : {}),
     ...(typeof p.guidePointer === 'string' && p.guidePointer ? { guidePointer: p.guidePointer } : {}),
     ...(typeof p.ownerWords === 'string' && p.ownerWords ? { ownerWords: p.ownerWords } : {}),
     decision: p.decision ?? { status: 'waiting' },

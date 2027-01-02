@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import vm from 'node:vm';
 import { tmp } from '../bin/testkit.ts';
@@ -1109,7 +1109,7 @@ test('day view groups headings with Chung cho mọi repo last and keeps stored n
   assert.ok(html.includes('#3'));
 });
 
-test('learn-reader day cards show 4-question chips with full-question tooltips', async () => {
+test('learn-reader day cards show 4-question chips with tooltips, aria labels and passed chips after open ones', async () => {
   const { B } = loadReader();
   await B.ready;
   const base = makeDay().lines[0];
@@ -1117,50 +1117,62 @@ test('learn-reader day cards show 4-question chips with full-question tooltips',
     count: 1,
     waiting: 1,
     recommendedCount: 0,
-    lines: [{ ...base, answers: ['yes', 'no', 'unknown', 'yes'] }],
+    lines: [{ ...base, recommendation: null, reason: 'Lý do chung', answers: ['yes', 'no', 'unknown', 'yes'] }],
   }), { expanded: new Set(), busy: false });
 
-  assert.equal(countButtons(html, 'class="qp '), 4);
-  assert.equal(countButtons(html, 'class="qp yes"'), 2);
-  assert.equal(countButtons(html, 'class="qp no"'), 1);
-  assert.equal(countButtons(html, 'class="qp unk"'), 1);
+  assert.equal(countButtons(html, '<span class="p '), 4);
+  assert.equal(countButtons(html, 'class="p yes"'), 2);
+  assert.equal(countButtons(html, 'class="p no"'), 1);
+  assert.equal(countButtons(html, 'class="p unk"'), 1);
   assert.ok(html.includes('✓ 1. Bằng chứng'));
   assert.ok(html.includes('✗ 2. Lâu dài'));
   assert.ok(html.includes('? 3. Cần sửa'));
   assert.ok(html.includes('✓ 4. Hiệu quả'));
-  assert.ok(html.includes('title="Lời bạn nói có ủng hộ thay đổi này không?"'));
-  assert.ok(html.includes('title="Có áp dụng vượt ra ngoài tác vụ hiện tại không?"'));
-  assert.ok(html.includes('title="Có thật sự cần sửa hướng dẫn (chưa trùng/chưa có guard) không?"'));
-  assert.ok(html.includes('title="Thay đổi này có cải thiện hành vi sau này không?"'));
+  assert.ok(html.includes('data-q="Lời bạn nói có ủng hộ thay đổi này không?"'));
+  assert.ok(html.includes('data-q="Có áp dụng vượt ra ngoài tác vụ hiện tại không?"'));
+  assert.ok(html.includes('data-q="Có thật sự cần sửa hướng dẫn (chưa trùng/chưa có guard) không?"'));
+  assert.ok(html.includes('data-q="Thay đổi này có cải thiện hành vi sau này không?"'));
   assert.equal(countButtons(html, 'tabindex="0"'), 4);
-  assert.ok(html.includes('<span class="qp yes" tabindex="0" title="Lời bạn nói có ủng hộ thay đổi này không?">✓ 1. Bằng chứng<span class="qp-q">Lời bạn nói có ủng hộ thay đổi này không?</span></span>'));
-  assert.ok(html.includes('<span class="qp-q">Có áp dụng vượt ra ngoài tác vụ hiện tại không?</span>'));
-  assert.ok(html.includes('<span class="qp-q">Có thật sự cần sửa hướng dẫn (chưa trùng/chưa có guard) không?</span>'));
-  assert.ok(html.includes('<span class="qp-q">Thay đổi này có cải thiện hành vi sau này không?</span>'));
+  assert.ok(html.includes('<span class="p no" tabindex="0" data-q="Có áp dụng vượt ra ngoài tác vụ hiện tại không?" aria-label="Không đạt: Có áp dụng vượt ra ngoài tác vụ hiện tại không?">✗ 2. Lâu dài</span>'));
+  assert.ok(html.includes('<span class="p unk" tabindex="0" data-q="Có thật sự cần sửa hướng dẫn (chưa trùng/chưa có guard) không?" aria-label="Chưa rõ: Có thật sự cần sửa hướng dẫn (chưa trùng/chưa có guard) không?">? 3. Cần sửa</span>'));
+  assert.equal(/title="Lời bạn nói/.test(html), false);
+  assert.equal(html.includes('class="qp'), false);
+  assert.ok(html.includes('<dt>Gợi ý</dt><dd><div class="pills open"><span class="p no"'));
+  assert.ok(html.includes('</div><p class="why">Lý do chung</p><div class="pills"><span class="p yes"'));
+  assert.ok(html.indexOf('✗ 2. Lâu dài') < html.indexOf('✓ 1. Bằng chứng'));
   assert.equal(html.includes('yes / no'), false);
 
   const partial = B.learnDayHtml(makeDay({
     count: 1,
     waiting: 1,
     recommendedCount: 0,
-    lines: [{ ...base, answers: ['yes', 'no'] }],
+    lines: [{ ...base, recommendation: null, reason: 'Lý do chung', answers: ['yes', 'no'] }],
   }), { expanded: new Set(), busy: false });
-  assert.equal(countButtons(partial, 'class="qp '), 0);
+  assert.equal(countButtons(partial, 'class="p '), 0);
   assert.equal(partial.includes('q-pills'), false);
   assert.equal(partial.includes('4 câu hỏi'), false);
+  assert.ok(partial.includes('<dt>Gợi ý</dt><dd><p class="why">Lý do chung</p></dd>'));
+
+  const allYes = B.learnDayHtml(makeDay({
+    count: 1,
+    waiting: 1,
+    recommendedCount: 0,
+    lines: [{ ...base, recommendation: 'accept', reason: 'Đủ cả 4', answers: ['yes', 'yes', 'yes', 'yes'] }],
+  }), { expanded: new Set(), busy: false });
+  assert.ok(allYes.includes('<dt>Gợi ý Nhận</dt><dd><p class="why">Đủ cả 4</p><div class="pills">'));
+  assert.equal(allYes.includes('pills open'), false);
+  assert.equal(allYes.includes('class="tg"'), false);
 });
 
-test('learn-reader focused question chips reveal the full question visibly', () => {
+test('learn-reader chip tooltips show on hover and keyboard focus through generated content', () => {
   const readerCss = readFileSync(new URL('./ui/reader.css', import.meta.url), 'utf8');
-  const focusRule = /\.qp:focus \.qp-q\{([^}]*)\}/.exec(readerCss);
-  assert.ok(focusRule, 'focus rule for .qp-q exists');
-  assert.match(focusRule[1], /position:static/);
-  assert.match(focusRule[1], /width:auto/);
-  assert.match(focusRule[1], /height:auto/);
-  assert.match(focusRule[1], /overflow:visible/);
-  assert.match(focusRule[1], /clip:auto/);
-  assert.match(focusRule[1], /white-space:normal/);
-  assert.match(readerCss, /\.qp:focus\{[^}]*outline:/);
+  const tip = /\.p:hover::after,\.p:focus::after\{([^}]*)\}/.exec(readerCss);
+  assert.ok(tip, 'tooltip rule for chips exists');
+  assert.match(tip[1], /content:attr\(data-q\)/);
+  assert.match(tip[1], /position:absolute/);
+  assert.match(tip[1], /max-width:260px/);
+  assert.match(tip[1], /white-space:normal/);
+  assert.match(readerCss, /\.p:focus-visible\{[^}]*outline:/);
 });
 
 test('learn-reader day view renders sticky group headers, counts, and the group filter bar', async () => {
@@ -1394,10 +1406,10 @@ test('sidebar and reader CSS keep day label left-aligned and header status tag v
   assert.match(readerCss, /\.lh\{[^}]*align-items:center/);
   assert.match(readerCss, /\.lh h1\{[^}]*line-height:1\.25/);
   assert.match(readerCss, /\.lh \.tag\{[^}]*line-height:1\.25/);
-  assert.match(readerCss, /\.tag\.wait\{[^}]*margin-bottom:0/);
+  assert.doesNotMatch(readerCss, /\.tag\.wait\{[^}]*margin-bottom/);
 });
 
-test('reader CSS styles sticky group headers, filter pills, chips, and 4A card typography', () => {
+test('reader CSS styles sticky group headers, filter pills, and the three-block learn card', () => {
   const readerCss = readFileSync(new URL('./ui/reader.css', import.meta.url), 'utf8');
   assert.match(readerCss, /\.jump-bar\{[^}]*display:flex/);
   assert.match(readerCss, /\.jp\{[^}]*background:var\(--card\)/);
@@ -1410,19 +1422,34 @@ test('reader CSS styles sticky group headers, filter pills, chips, and 4A card t
   assert.match(readerCss, /\.grp-3b-h\{[^}]*backdrop-filter:blur\(6px\)/);
   assert.match(readerCss, /\.grp-3b-h h3\{[^}]*margin:0/);
   assert.equal(readerCss.includes('.lgrp'), false);
-  assert.match(readerCss, /\.kv\{[^}]*grid-template-columns:86px minmax\(0,1fr\)/);
-  assert.match(readerCss, /\.kv\{[^}]*gap:10px 14px/);
-  assert.match(readerCss, /\.kv\{[^}]*line-height:1\.6/);
-  assert.match(readerCss, /\.kv dt\{[^}]*text-transform:uppercase/);
-  assert.match(readerCss, /\.kv \.ctx-text\{color:var\(--soft\)\}/);
-  assert.match(readerCss, /\.kv \.quote\{[^}]*font-style:italic/);
-  assert.match(readerCss, /\.kv \.quote\{[^}]*border-left:2px solid color-mix\(in srgb,var\(--pri\) 55%,var\(--line\)\)/);
-  assert.match(readerCss, /\.kv \.sep\{[^}]*grid-column:1 \/ -1/);
-  assert.match(readerCss, /\.kv \.rule-text\{[^}]*font-weight:560/);
-  assert.match(readerCss, /\.qp\{[^}]*cursor:help/);
-  assert.match(readerCss, /\.qp-q\{[^}]*position:absolute/);
-  assert.match(readerCss, /\.qp-q\{[^}]*overflow:hidden/);
-  assert.match(readerCss, /\.qp-q\{[^}]*white-space:nowrap/);
+  assert.match(readerCss, /\.lin\{[^}]*container-type:inline-size/);
+  assert.match(readerCss, /\.f\{[^}]*grid-template-columns:100px minmax\(0,1fr\)/);
+  assert.match(readerCss, /\.f\{[^}]*row-gap:8px/);
+  assert.match(readerCss, /\.f\{[^}]*border-top:1px solid var\(--line\)/);
+  assert.match(readerCss, /\.f dt\{[^}]*text-transform:uppercase/);
+  assert.match(readerCss, /\.f dt\.old\{color:var\(--red\)\}/);
+  assert.match(readerCss, /\.f \.old\{[^}]*text-decoration:none/);
+  assert.match(readerCss, /\.f \.old time\{[^}]*color:var\(--red\)/);
+  assert.match(readerCss, /\.f \.sep\{[^}]*grid-column:1 \/ -1/);
+  assert.match(readerCss, /\.ctx\{color:var\(--soft\)\}/);
+  assert.match(readerCss, /\.quote\{[^}]*border-left:2px solid color-mix\(in srgb,var\(--pri\) 60%,var\(--line\)\)/);
+  assert.match(readerCss, /\.quote li,\.row li\{[^}]*grid-template-columns:44px minmax\(0,1fr\)/);
+  assert.match(readerCss, /\.quote li\.nodate,\.row li\.nodate\{grid-template-columns:minmax\(0,1fr\)\}/);
+  assert.match(readerCss, /\.quote div\{font-style:italic\}/);
+  assert.match(readerCss, /\.f \.rule\{[^}]*font-weight:600/);
+  assert.match(readerCss, /\.tgt\+\.tgt\{margin-top:12px\}/);
+  assert.match(readerCss, /\.open\{[^}]*color:var\(--cy\)/);
+  assert.match(readerCss, /\.dif \.add\{[^}]*var\(--green\) 13%/);
+  assert.match(readerCss, /\.dif \.del\{[^}]*var\(--red\) 13%/);
+  assert.match(readerCss, /\.tg\{[^}]*grid-template-columns:max-content minmax\(0,1fr\)/);
+  assert.match(readerCss, /\.pills\{[^}]*display:flex/);
+  assert.match(readerCss, /\.pills\.open\{margin-bottom:6px\}/);
+  assert.match(readerCss, /\.p\{[^}]*position:relative/);
+  assert.match(readerCss, /@container \(max-width:520px\)\{/);
+  assert.match(readerCss, /@container \(max-width:520px\)\{\s*\.f\{grid-template-columns:minmax\(0,1fr\);row-gap:2px\}/);
+  assert.match(readerCss, /@container \(max-width:520px\)\{[\s\S]*\.f dd\{margin-bottom:8px\}/);
+  assert.match(readerCss, /@container \(max-width:520px\)\{[\s\S]*\.tg\{grid-template-columns:minmax\(0,1fr\);gap:4px\}/);
+  assert.match(readerCss, /@container \(max-width:520px\)\{[\s\S]*\.tg \.p\{justify-self:start\}/);
 });
 
 test('file view shows day per row and clicking a waiting line opens its day', async () => {
@@ -2936,7 +2963,7 @@ test('learn-reader file view offers Mở file gốc and clickable Ghi vào targe
   assert.ok(fileHtml.includes('data-f="groups/alpha/howto/deploy.md">Mở file gốc</button>'));
 
   const dayHtml = B.learnDayHtml(makeDay(), { expanded: new Set(), busy: false });
-  assert.ok(dayHtml.includes('<button class="ref num" data-f="groups/alpha/howto/deploy.md">groups/alpha/howto/deploy.md</button>'));
+  assert.ok(dayHtml.includes('<button class="open" data-f="groups/alpha/howto/deploy.md">groups/alpha/howto/deploy.md</button>'));
   assert.ok(dayHtml.includes('data-learn-key="2026-12-25#1"'));
 });
 
@@ -3182,22 +3209,22 @@ test('global card lists source groups once first-seen, escapes names, and leaves
   assert.ok(html.includes('<dt>Nhóm đề xuất</dt><dd>alpha-one, alpha_one</dd>'));
 
   const repeatedCard = cardSlice(html, '2026-12-25#1', '2026-12-25#2');
-  assert.ok(repeatedCard.includes('<dl class="kv"><dt>Nhóm đề xuất</dt><dd>Beta, Alpha</dd>'));
+  assert.ok(repeatedCard.includes('<dl class="f"><dt>Nhóm đề xuất</dt><dd>Beta, Alpha</dd>'));
   assert.equal(countButtons(repeatedCard, '<div class="tgt">'), 1);
-  assert.equal(repeatedCard.split('<div class="dl a">+ - Same write</div>').length - 1, 1);
+  assert.equal(repeatedCard.split('<div class="add">+ - Same write</div>').length - 1, 1);
 
   const escapedCard = cardSlice(html, '2026-12-25#2', '2026-12-25#3');
   assert.equal(countButtons(escapedCard, '<div class="tgt">'), 1);
-  assert.equal(escapedCard.split('<div class="dl a">+ Y</div>').length - 1, 1);
+  assert.equal(escapedCard.split('<div class="add">+ Y</div>').length - 1, 1);
 
   const collidingCard = cardSlice(html, '2026-12-25#3');
   assert.equal(countButtons(collidingCard, '<div class="tgt">'), 1);
-  assert.equal(collidingCard.split('<div class="dl a">+ - Shared</div>').length - 1, 1);
+  assert.equal(collidingCard.split('<div class="add">+ - Shared</div>').length - 1, 1);
 
   const scopedCard = cardSlice(html, '2026-12-25#4', '2026-12-25#1');
   assert.equal(scopedCard.includes('Nhóm đề xuất'), false);
   assert.equal(countButtons(scopedCard, '<div class="tgt">'), 1);
-  assert.ok(scopedCard.includes('<dt>Ghi vào</dt><dd><div class="tgt"><button class="ref num" data-f="groups/alpha/howto/deploy.md">groups/alpha/howto/deploy.md</button><div class="dif"><div class="dl a">+ - Scoped rule</div></div></div></dd>'));
+  assert.ok(scopedCard.includes('<dt>Ghi vào</dt><dd><div class="tgt"><button class="open" data-f="groups/alpha/howto/deploy.md">groups/alpha/howto/deploy.md</button><div class="dif"><div class="add">+ - Scoped rule</div></div></div></dd>'));
 });
 
 test('global card renders deduped write previews while keeping distinct edits, deletes and evidence rows', async () => {
@@ -3229,26 +3256,28 @@ test('global card renders deduped write previews while keeping distinct edits, d
 
   const deduped = cardSlice(html, '2026-12-25#1', '2026-12-25#2');
   assert.equal(countButtons(deduped, '<div class="tgt">'), 2);
-  assert.equal(deduped.split('<div class="dl a">+ - Same rule</div>').length - 1, 1);
-  assert.ok(deduped.includes('<div class="dl a">+ - Other rule</div>'));
+  assert.equal(deduped.split('<div class="add">+ - Same rule</div>').length - 1, 1);
+  assert.ok(deduped.includes('<div class="add">+ - Other rule</div>'));
   assert.ok(deduped.includes('<dt>Nhóm đề xuất</dt><dd>Alpha, Beta, Gamma</dd>'));
 
   const distinctCard = cardSlice(html, '2026-12-25#2', '2026-12-25#3');
   assert.ok(distinctCard.includes('<dt>Nhóm đề xuất</dt><dd>Alpha, Beta</dd>'));
   assert.equal(countButtons(distinctCard, '<div class="tgt">'), 3);
-  assert.equal(distinctCard.split('<div class="dl a">+ - First edit</div>').length - 1, 2);
-  assert.ok(distinctCard.includes('<div class="dl d">- - Old line</div>'));
-  assert.ok(distinctCard.includes('<div class="dl a">+ - Second edit</div>'));
-  assert.ok(distinctCard.includes('<dt>Bằng chứng</dt><dd class="num">ev-1, ev-2</dd>'));
+  assert.equal(distinctCard.split('<div class="add">+ - First edit</div>').length - 1, 2);
+  assert.ok(distinctCard.includes('<div class="del">- - Old line</div>'));
+  assert.ok(distinctCard.includes('<div class="add">+ - Second edit</div>'));
+  assert.equal(distinctCard.includes('Bằng chứng'), false);
+  assert.equal(distinctCard.includes('ev-1'), false);
+  assert.equal(distinctCard.includes('ev-2'), false);
 
   const deleteCard = cardSlice(html, '2026-12-25#3', '2026-12-25#4');
-  assert.ok(deleteCard.includes('<div class="dl d">- unused</div>'));
-  assert.ok(deleteCard.includes('<div class="dl a">+ Rule</div>'));
-  assert.equal(deleteCard.includes('<div class="dl d">- - Rule</div>'), false);
+  assert.ok(deleteCard.includes('<div class="del">- unused</div>'));
+  assert.ok(deleteCard.includes('<div class="add">+ Rule</div>'));
+  assert.equal(deleteCard.includes('<div class="del">- - Rule</div>'), false);
 
   const repeatedCard = cardSlice(html, '2026-12-25#4');
   assert.equal(countButtons(repeatedCard, '<div class="tgt">'), 1);
-  assert.equal(repeatedCard.split('<div class="dl a">+ - Same</div>').length - 1, 1);
+  assert.equal(repeatedCard.split('<div class="add">+ - Same</div>').length - 1, 1);
   assert.ok(repeatedCard.includes('<dt>Nhóm đề xuất</dt><dd>Alpha, Beta, Gamma</dd>'));
 });
 
@@ -3306,8 +3335,8 @@ test('group-scoped card renders the deduplicated edits so the card matches what 
   const html = B.learnDayHtml(makeDay({ state: 'done', count: 1, waiting: 0, recommendedCount: 0, lines: [scoped] }), { expanded: new Set(['2026-12-25#1']), busy: false });
 
   assert.equal(countButtons(html, '<div class="tgt">'), 1);
-  assert.equal(html.split('<div class="dl d">- unused</div>').length - 1, 1);
-  assert.equal(html.split('<div class="dl a">+ - Same rule</div>').length - 1, 1);
+  assert.equal(html.split('<div class="del">- unused</div>').length - 1, 1);
+  assert.equal(html.split('<div class="add">+ - Same rule</div>').length - 1, 1);
   assert.ok(html.includes('<span class="num soft">1 file</span>'));
 });
 
@@ -3345,7 +3374,7 @@ test('accepted, rejected and missing-line cards show stored edits in Ghi vào', 
     lines: [makeGlobalLine(1, acceptedTargets, { decision: { status: 'accepted' }, edits: [acceptedTargets[0]] })],
   }), { expanded: new Set(['2026-12-25#1']), busy: false });
   assert.equal(countButtons(acceptedHtml, '<div class="tgt">'), 1);
-  assert.equal(acceptedHtml.split('<div class="dl a">+ - Shared</div>').length - 1, 1);
+  assert.equal(acceptedHtml.split('<div class="add">+ - Shared</div>').length - 1, 1);
   assert.ok(acceptedHtml.includes('<dt>Nhóm đề xuất</dt><dd>Alpha, Beta</dd>'));
 
   const rejectedTarget = { group: 'alpha', target: 'me.md', before: '', text: '- Existing' };
@@ -3356,7 +3385,7 @@ test('accepted, rejected and missing-line cards show stored edits in Ghi vào', 
     recommendedCount: 0,
     lines: [makeGlobalLine(1, [rejectedTarget], { decision: { status: 'rejected' }, edits: [rejectedTarget] })],
   }), { expanded: new Set(['2026-12-25#1']), busy: false });
-  assert.ok(rejectedHtml.includes('<dt>Ghi vào</dt><dd><div class="tgt"><button class="ref num" data-f="me.md">me.md</button><div class="dif"><div class="dl a">+ - Existing</div></div></div></dd>'));
+  assert.ok(rejectedHtml.includes('<dt>Ghi vào</dt><dd><div class="tgt"><button class="open" data-f="me.md">me.md</button><div class="dif"><div class="add">+ - Existing</div></div></div></dd>'));
 
   const missingTarget = { group: 'alpha', target: 'me.md', before: 'Missing', text: 'New' };
   const missingHtml = B.learnDayHtml(makeDay({
@@ -3365,8 +3394,8 @@ test('accepted, rejected and missing-line cards show stored edits in Ghi vào', 
     recommendedCount: 0,
     lines: [makeGlobalLine(1, [missingTarget], { op: 'edit', edits: [missingTarget] })],
   }), { expanded: new Set(), busy: false });
-  assert.ok(missingHtml.includes('<div class="dl d">- Missing</div>'));
-  assert.ok(missingHtml.includes('<div class="dl a">+ New</div>'));
+  assert.ok(missingHtml.includes('<div class="del">- Missing</div>'));
+  assert.ok(missingHtml.includes('<div class="add">+ New</div>'));
 });
 
 test('card shows each distinct owner message once from real merged sources', async () => {
@@ -3455,7 +3484,7 @@ test('card does not repeat an evidence quote whose carried copy was redacted', a
   assert.equal(html.includes('ghp_'), false);
 });
 
-test('card shows Quyết định cũ for a rule rejected earlier in cases.jsonl', async () => {
+test('card shows Đã bỏ with the prior date for a rule rejected earlier in cases.jsonl', async () => {
   const { B } = loadReader();
   await B.ready;
   const day = '2026-12-25';
@@ -3506,9 +3535,9 @@ test('card shows Quyết định cũ for a rule rejected earlier in cases.jsonl'
   const data = learnDay({ day }, { bank: bankDir });
   assert.equal(data.lines[0].priorDecision?.source, 'cases.jsonl');
   const html = B.learnDayHtml(data, { expanded: new Set(), busy: false });
-  assert.ok(html.includes('<dt>Quyết định cũ</dt>'));
-  assert.ok(html.includes('cases.jsonl'));
-  assert.ok(html.includes('22/12/2026'));
+  assert.ok(html.includes('<dt class="old">Đã bỏ</dt><dd class="old ctx"><ul class="row"><li><time>22/12</time></li></ul></dd>'));
+  assert.equal(html.includes('Quyết định cũ'), false);
+  assert.equal(html.includes('cases.jsonl'), false);
 });
 
 test('a line returned to waiting with a reason shows a neutral note, not Ghi thất bại', async () => {
@@ -3607,6 +3636,7 @@ test('card explains a new howto path is created on Nhận instead of opening it'
   const html = B.learnDayHtml(data, { expanded: new Set(), busy: false });
   assert.equal(html.includes(`data-f="${newPath}"`), false);
   assert.ok(html.includes(`data-learn-newfile="${newPath}"`));
+  assert.ok(html.includes('<span class="tag wait">file mới, tạo khi bấm Nhận</span>'));
   assert.ok(html.includes('data-f="groups/alpha/guide.md"'));
 
   fireClick(listeners, { target: { closest: (sel) => (sel === '[data-learn-newfile]' ? { dataset: { learnNewfile: newPath } } : null) } });
@@ -3720,8 +3750,8 @@ test('learn-reader shows the target section escaped next to the target diff', as
       targets: [{ ...base.targets[0], section: 'Quy tắc <b>' }],
     }],
   }), { expanded: new Set(), busy: false });
-  assert.ok(html.includes('Mục: Quy tắc &lt;b&gt;'));
-  assert.equal(/Mục: Quy tắc <b>/.test(html), false);
+  assert.ok(html.includes(' <span class="soft">›</span> <b>Quy tắc &lt;b&gt;</b>'));
+  assert.equal(/›<\/span> <b>Quy tắc <b>/.test(html), false);
 });
 
 test('learn-reader shows the section for an edit target on the Học card', async () => {
@@ -3740,7 +3770,206 @@ test('learn-reader shows the section for an edit target on the Học card', asyn
       edits: [editTarget],
     }],
   }), { expanded: new Set(), busy: false });
-  assert.ok(html.includes('Mục: Rules'));
-  assert.ok(html.includes('- One.'));
-  assert.ok(html.includes('- Uno.'));
+  assert.ok(html.includes(' <span class="soft">›</span> <b>Rules</b>'));
+  assert.ok(html.includes('<div class="del">- - One.</div>'));
+  assert.ok(html.includes('<div class="add">+ - Uno.</div>'));
+});
+
+test('learn card renders the three-block layout with quotes, diffs, chips and actions', async () => {
+  const { B } = loadReader();
+  await B.ready;
+  const line = {
+    ...makeDay().lines[0],
+    number: 4,
+    title: 'Quy tắc <b>',
+    situation: 'Chủ nhờ <i>probe</i>',
+    rule: 'Kiểm tra trước khi gửi',
+    reason: 'Lần sau làm đúng.',
+    recommendation: 'reject',
+    answers: ['yes', 'unknown', 'unknown', 'yes'],
+    sources: [
+      { sourceId: 'claude:s1:e1', ownerWords: 'tại sao bạn chuyển cho lead?', at: '2027-01-01T09:00:00.000Z' },
+      { sourceId: 'claude:s1:e2', ownerWords: 'câu nói không ngày', at: '' },
+    ],
+    targets: [
+      { group: 'alpha', target: 'groups/alpha/guide.md', section: 'All repos', before: '- Cũ', text: '- Mới', ownerWords: '' },
+      { group: 'alpha', target: 'groups/alpha/howto/new-page.md', text: '- Trang mới', ownerWords: '' },
+    ],
+  };
+  const html = B.learnDayHtml(makeDay({ count: 1, waiting: 1, recommendedCount: 1, lines: [line] }), { expanded: new Set(), busy: false });
+  assert.ok(html.includes('<dl class="f">'));
+  assert.equal(countButtons(html, '<div class="sep"></div>'), 2);
+  assert.ok(html.includes('<dt>Lúc đó</dt><dd class="ctx">Chủ nhờ &lt;i&gt;probe&lt;/i&gt;</dd>'));
+  assert.ok(html.includes('<dt>Bạn nói</dt><dd><ul class="quote"><li><time>01/01</time><div>“tại sao bạn chuyển cho lead?”</div></li><li class="nodate"><div>“câu nói không ngày”</div></li></ul></dd>'));
+  assert.ok(html.includes('<dt>Sẽ ghi</dt><dd class="rule">Kiểm tra trước khi gửi</dd>'));
+  assert.ok(html.includes('<div class="tgt"><button class="open" data-f="groups/alpha/guide.md">groups/alpha/guide.md</button> <span class="soft">›</span> <b>All repos</b><div class="dif"><div class="del">- - Cũ</div><div class="add">+ - Mới</div></div></div>'));
+  assert.ok(html.includes('<div class="tgt"><button class="open" data-f="groups/alpha/howto/new-page.md">groups/alpha/howto/new-page.md</button><div class="dif"><div class="add">+ - Trang mới</div></div></div>'));
+  assert.ok(html.includes('<dt>Gợi ý Bỏ</dt>'));
+  assert.ok(html.includes('<div class="pills open"><span class="p unk" tabindex="0" data-q="Có áp dụng vượt ra ngoài tác vụ hiện tại không?" aria-label="Chưa rõ: Có áp dụng vượt ra ngoài tác vụ hiện tại không?">? 2. Lâu dài</span>'));
+  assert.ok(html.includes('<p class="why">Lần sau làm đúng.</p>'));
+  assert.ok(html.includes('<div class="pills"><span class="p yes"'));
+  assert.ok(html.indexOf('? 2. Lâu dài') < html.indexOf('✓ 1. Bằng chứng'));
+  assert.ok(html.includes('<header class="wh"><span class="num soft">#4</span><b>Quy tắc &lt;b&gt;</b><span class="tag wait">Chờ duyệt</span><span class="tag">Gợi ý: Bỏ</span></header>'));
+  assert.ok(html.includes('<div class="acts"><button class="go p" data-learn-decide="accepted" data-day="2026-12-25" data-num="4">Nhận</button><button class="go" data-learn-decide="rejected" data-day="2026-12-25" data-num="4">Bỏ</button><span class="soft" role="status"></span></div>'));
+  assert.equal(/<i>probe<\/i>|<b>Quy tắc <b>/.test(html), false);
+});
+
+test('learn card splits a reason per open question only for reliable observed forms', async () => {
+  const { B } = loadReader();
+  await B.ready;
+  const base = { ...makeDay().lines[0], situation: 'S', rule: 'R', recommendation: 'reject' };
+  const render = (answers: string[], reason: string, recommendation: string | null = 'reject') => B.learnDayHtml(makeDay({
+    count: 1,
+    waiting: 1,
+    recommendedCount: 1,
+    lines: [{ ...base, answers, reason, recommendation }],
+  }), { expanded: new Set(), busy: false });
+
+  const leadSplit = render(['yes', 'unknown', 'unknown', 'yes'], 'Bác cho guide.md: câu 2 chưa rõ vì thiếu bằng chứng; câu 3 chưa rõ vì trùng guard.');
+  assert.ok(leadSplit.includes('<p class="why">Bác cho <code>guide.md</code>:</p>'));
+  assert.ok(leadSplit.includes('<div class="tg"><span class="p unk"'));
+  assert.ok(leadSplit.includes('</span><p>thiếu bằng chứng</p><span class="p unk"'));
+  assert.ok(leadSplit.includes('</span><p>trùng guard.</p></div><div class="pills"><span class="p yes"'));
+  assert.equal(leadSplit.includes('câu 2 chưa rõ'), false);
+  assert.ok(leadSplit.indexOf('thiếu bằng chứng') < leadSplit.indexOf('✓ 1. Bằng chứng'));
+
+  const sentenceSplit = render(['yes', 'unknown', 'unknown', 'yes'], 'Chưa rõ ở câu 2 vì thiếu bằng chứng. Câu 3 cũng chưa rõ vì trùng guard.');
+  assert.ok(sentenceSplit.includes('<div class="tg"><span class="p unk"'));
+  assert.ok(sentenceSplit.includes('</span><p>thiếu bằng chứng</p>'));
+  assert.ok(sentenceSplit.includes('</span><p>trùng guard.</p></div>'));
+  assert.equal(sentenceSplit.includes('<p class="why">'), false);
+
+  const colon = render(['yes', 'unknown', 'yes', 'yes'], 'Câu hỏi 2 chưa rõ: thiếu bằng chứng.');
+  assert.ok(colon.includes('<div class="tg"><span class="p unk"'));
+  assert.ok(colon.includes('</span><p>thiếu bằng chứng.</p></div><div class="pills"><span class="p yes"'));
+  const vì = render(['yes', 'unknown', 'yes', 'yes'], 'Câu hỏi 2 chưa rõ vì thiếu bằng chứng.');
+  assert.ok(vì.includes('</span><p>thiếu bằng chứng.</p></div>'));
+
+  const combined = render(['no', 'unknown', 'yes', 'yes'], 'Câu 1 là không và câu 2 chưa rõ; lý do được viết liền nên giữ nguyên cả đoạn.');
+  assert.equal(combined.includes('class="tg"'), false);
+  assert.ok(combined.includes('<div class="pills open"><span class="p no"'));
+  assert.ok(combined.includes('</div><p class="why">Câu 1 là không và câu 2 chưa rõ; lý do được viết liền nên giữ nguyên cả đoạn.</p>'));
+
+  const multi = render(['unknown', 'yes', 'yes', 'unknown'], 'Câu 1 và câu 4 chưa rõ vì chưa chốt hướng.');
+  assert.equal(multi.includes('class="tg"'), false);
+  assert.ok(multi.includes('<p class="why">Câu 1 và câu 4 chưa rõ vì chưa chốt hướng.</p>'));
+
+  const missing = render(['yes', 'unknown', 'unknown', 'yes'], 'Câu 2 chưa rõ vì thiếu bằng chứng.');
+  assert.equal(missing.includes('class="tg"'), false);
+  assert.ok(missing.includes('<div class="pills open"><span class="p unk"'));
+  assert.ok(missing.includes('<p class="why">Câu 2 chưa rõ vì thiếu bằng chứng.</p>'));
+});
+
+test('learn card chips render file and decision refs as code and escape text', async () => {
+  const { B } = loadReader();
+  await B.ready;
+  const line = {
+    ...makeDay().lines[0],
+    recommendation: 'reject',
+    answers: ['yes', 'unknown', 'yes', 'yes'],
+    reason: 'Câu hỏi 2 chưa rõ: thiếu xem prompts/bots/bot.md, dec:2026-12-27#2, me#L69, howto:agent-files.md#L14 và <b>nhãn</b>.',
+  };
+  const html = B.learnDayHtml(makeDay({ count: 1, waiting: 1, recommendedCount: 1, lines: [line] }), { expanded: new Set(), busy: false });
+  assert.ok(html.includes('<p>thiếu xem <code>prompts/bots/bot.md</code>, <code>dec:2026-12-27#2</code>, <code>me#L69</code>, <code>howto:agent-files.md#L14</code> và &lt;b&gt;nhãn&lt;/b&gt;.</p>'));
+  assert.equal(/<b>nhãn<\/b>/.test(html), false);
+});
+
+test('learn card quotes use evidence dates matched by evidence ref and hide raw evidence ids when local data is missing', async () => {
+  const { B } = loadReader();
+  await B.ready;
+  const day = '2027-01-02';
+  const bankDir = tmp('hoc-quotes-date-');
+  mkdirSync(join(bankDir, 'groups', 'alpha'), { recursive: true });
+  writeFileSync(join(bankDir, 'groups', 'alpha', 'guide.md'), '# Alpha\n- Existing\n');
+  const evA = storeEvidence(bankDir, 'claude:s1:e1', { msg: 'Quote with date', before: '', at: '2027-01-01T09:00:00.000Z' });
+  const evB = storeEvidence(bankDir, 'claude:s2:e2', { msg: 'Quote without date', before: '' });
+  recordProposalsWithRefs(day, [{
+    op: 'add',
+    group: 'alpha',
+    target: 'groups/alpha/guide.md',
+    before: '',
+    text: '- Rule.',
+    rule: 'Quy tắc.',
+    reason: 'Lý do ev:0123456789abcdef xong.',
+    sources: [{ sourceId: 'claude:s1:e1', evidenceRef: evA }],
+    evidenceIds: [evB, evA],
+    ownerWords: '',
+    agentReply: '',
+  }], { bank: bankDir });
+  const data = learnDay({ day }, { bank: bankDir });
+  assert.equal(data.lines[0].targets[0].ownerWords, '');
+  const html = B.learnDayHtml(data, { expanded: new Set(), busy: false });
+  assert.ok(html.includes('<ul class="quote"><li><time>01/01</time><div>“Quote with date”</div></li><li class="nodate"><div>“Quote without date”</div></li></ul>'));
+  assert.equal(html.includes('ev:'), false);
+  assert.equal(html.includes('0123456789abcdef'), false);
+
+  rmSync(join(bankDir, '.cache', 'owner-evidence', `${evA.slice(3)}.json`));
+  const missing = learnDay({ day }, { bank: bankDir });
+  assert.equal(missing.lines[0].missingEvidence, true);
+  const missingHtml = B.learnDayHtml(missing, { expanded: new Set(), busy: false });
+  assert.ok(missingHtml.includes('<p class="warn">Thiếu dữ liệu gốc cục bộ</p>'));
+  assert.equal(missingHtml.includes('ev:'), false);
+  assert.equal(missingHtml.includes(evA), false);
+});
+
+test('learn card shows the prior rejected rule from a referenced proposal and tolerates missing days', async () => {
+  const { B } = loadReader();
+  await B.ready;
+  const day = '2027-01-02';
+  const bankDir = tmp('hoc-prior-');
+  mkdirSync(join(bankDir, 'groups', 'alpha'), { recursive: true });
+  writeFileSync(join(bankDir, 'groups', 'alpha', 'guide.md'), '# Alpha\n- Existing\n');
+  recordProposalsWithRefs('2026-12-27', [{
+    op: 'add',
+    group: 'alpha',
+    target: 'groups/alpha/guide.md',
+    before: '',
+    text: '- Old rule.',
+    rule: 'Trước khi giao probe, hỏi xem bot tự làm hay dùng subagent.',
+    ownerWords: '',
+    agentReply: '',
+  }], { bank: bankDir });
+  const rej = applyDecisionsBatch('2026-12-27', { numbers: [1], status: 'rejected', at: '2026-12-27T10:00:00.000Z' }, { bank: bankDir });
+  assert.equal(rej.ok, true);
+  recordProposalsWithRefs(day, [
+    { op: 'add', group: 'alpha', target: 'groups/alpha/guide.md', before: '', text: '- New rule.', evidenceIds: ['dec:2026-12-27#1'], ownerWords: '', agentReply: '' },
+    { op: 'add', group: 'alpha', target: 'groups/alpha/guide.md', before: '', text: '- Missing day.', priorDecision: { day: '2026-12-01', number: 9, status: 'rejected' }, ownerWords: '', agentReply: '' },
+    { op: 'add', group: 'alpha', target: 'groups/alpha/guide.md', before: '', text: '- Accepted prior.', priorDecision: { day: '2026-12-27', number: 1, status: 'accepted' }, ownerWords: '', agentReply: '' },
+  ], { bank: bankDir });
+  const data = learnDay({ day }, { bank: bankDir });
+  const found = data.lines.find(l => l.number === 1);
+  assert.equal(found?.priorDecision?.rule, 'Trước khi giao probe, hỏi xem bot tự làm hay dùng subagent.');
+  const html = B.learnDayHtml(data, { expanded: new Set(), busy: false });
+  assert.ok(html.includes('<dt class="old">Đã bỏ</dt><dd class="old ctx"><ul class="row"><li><time>27/12</time><div>Trước khi giao probe, hỏi xem bot tự làm hay dùng subagent.</div></li></ul></dd>'));
+  const missingCard = cardSlice(html, `${day}#2`, `${day}#3`);
+  assert.ok(missingCard.includes('<dt class="old">Đã bỏ</dt><dd class="old ctx"><ul class="row"><li><time>01/12</time></li></ul></dd>'));
+  assert.equal(missingCard.includes('fabricated'), false);
+  const acceptedCard = cardSlice(html, `${day}#3`);
+  assert.equal(acceptedCard.includes('Đã bỏ'), false);
+});
+
+test('learn card puts the write failure box below the fields and keeps decided cards free of action buttons', async () => {
+  const { B } = loadReader();
+  await B.ready;
+  const failedHtml = B.learnDayHtml(makeDay({
+    state: 'failed',
+    waiting: 0,
+    failed: 1,
+    recommendedCount: 0,
+    lines: [{ ...makeDay().lines[0], decision: { status: 'failed', reason: 'writer crashed' } }],
+  }), { expanded: new Set(['2026-12-25#1']), busy: false });
+  const dlEnd = failedHtml.indexOf('</dl>');
+  const badAt = failedHtml.indexOf('<div class="bad"><b>Ghi thất bại:</b> writer crashed</div>');
+  assert.ok(dlEnd > 0 && badAt > dlEnd);
+  assert.equal(failedHtml.includes('data-learn-decide'), false);
+
+  const doneHtml = B.learnDayHtml(makeDay({
+    state: 'done',
+    waiting: 0,
+    recommendedCount: 0,
+    lines: [{ ...makeDay().lines[0], recommendation: null, decision: { status: 'accepted' } }],
+  }), { expanded: new Set(['2026-12-25#1']), busy: false });
+  assert.ok(doneHtml.includes('class="tag ok">Đã nhận</span>'));
+  assert.equal(doneHtml.includes('data-learn-decide'), false);
+  assert.equal(doneHtml.includes('class="acts"'), false);
 });
