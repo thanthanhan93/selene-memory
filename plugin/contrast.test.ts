@@ -411,9 +411,9 @@ test('learn card text, chip and target classes resolve to theme vars and keep WC
     ['open', '.open', '--cy'],
     ['warn', '.warn', '--amb'],
     ['old date', '.f .old time', '--red'],
-    ['chip yes', '.p.yes', '--green'],
-    ['chip no', '.p.no', '--red'],
-    ['chip unk', '.p.unk', '--amb'],
+    ['chip yes', '.f .p.yes', '--green'],
+    ['chip no', '.f .p.no', '--red'],
+    ['chip unk', '.f .p.unk', '--amb'],
   ];
   const expected: Record<string, string> = {};
   for (const [label, selector, token] of wanted) {
@@ -431,6 +431,20 @@ test('learn card text, chip and target classes resolve to theme vars and keep WC
       assert.ok(c >= 4.5, `${name}: ${label} (${token}) on --card contrast ${c.toFixed(2)} < 4.5`);
     }
   }
+});
+
+test('card chip rules stay scoped so primary action buttons keep their own padding, font and cursor', () => {
+  const readerCss = readFileSync(new URL('./ui/reader.css', import.meta.url), 'utf8');
+  const rules = cascadeRules(readerCss, 0);
+  const body: CascadeEl = { tag: 'body', classes: [] };
+  const action: CascadeEl[] = [body, { tag: 'button', classes: ['go', 'p'] }];
+  assert.equal(winningDecl(rules, action, 'font-size'), '13px');
+  assert.equal(winningDecl(rules, action, 'padding'), '6px 14px');
+  assert.equal(winningDecl(rules, action, 'cursor'), undefined);
+  const chip: CascadeEl[] = [body, { tag: 'dl', classes: ['f'] }, { tag: 'span', classes: ['p', 'unk'] }];
+  assert.equal(winningDecl(rules, chip, 'font-size'), '12px');
+  assert.equal(winningDecl(rules, chip, 'padding'), '2px 8px');
+  assert.equal(winningDecl(rules, chip, 'cursor'), 'help');
 });
 
 test('wait margin rule is scoped to the reader warning paragraph and never shifts sidebar badges or dots', () => {

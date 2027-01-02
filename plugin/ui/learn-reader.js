@@ -63,8 +63,8 @@
   function targetDiffHtml(t, newFile) {
     /** @type {string[]} */
     const diffs = [];
-    if (t.before) diffs.push(`<div class="del">- ${esc(t.before)}</div>`);
-    if (t.text) diffs.push(`<div class="add">+ ${esc(t.text)}</div>`);
+    if (t.before) diffs.push(`<div class="del">- ${cardText(t.before)}</div>`);
+    if (t.text) diffs.push(`<div class="add">+ ${cardText(t.text)}</div>`);
     const label = t.target
       ? (newFile === 'pending'
         ? `<button class="open" data-learn-newfile="${esc(t.target)}" title="File mới, tạo khi bấm Nhận">${esc(t.target)}</button>`
@@ -72,7 +72,7 @@
           ? `<button class="open" data-learn-missing-file="${esc(t.target)}" title="File mới, chưa được tạo">${esc(t.target)}</button>`
           : `<button class="open" data-f="${esc(t.target)}">${esc(t.target)}</button>`)
       : '';
-    const section = typeof t.section === 'string' && t.section ? ` <span class="soft">›</span> <b>${esc(t.section)}</b>` : '';
+    const section = typeof t.section === 'string' && t.section ? ` <span class="soft">›</span> <b>${cardText(t.section)}</b>` : '';
     const pendingTag = newFile === 'pending' ? ' <span class="tag wait">file mới, tạo khi bấm Nhận</span>' : '';
     const dif = diffs.length ? `<div class="dif">${diffs.join('')}</div>` : '';
     return `<div class="tgt">${label}${section}${pendingTag}${dif}</div>`;
@@ -138,12 +138,12 @@
       seen.add(t);
       out.push({ date: typeof at === 'string' && at.length >= 10 ? at.slice(0, 10) : '', text: t });
     };
-    const sources = Array.isArray(p.sources) ? p.sources : [];
-    for (const s of sources) push(s && s.ownerWords, s && s.at);
-    if (out.length) return out;
-    if (typeof p.ownerWords === 'string') push(p.ownerWords, '');
+    for (const s of Array.isArray(p.sources) ? p.sources : []) push(s && s.ownerWords, s && s.at);
     for (const t of Array.isArray(p.targets) ? p.targets : []) push(t && t.ownerWords, '');
     for (const t of Array.isArray(p.edits) ? p.edits : []) push(t && t.ownerWords, '');
+    if (typeof p.ownerWords === 'string') {
+      for (const part of cleanText(p.ownerWords).split(' · ')) push(part, '');
+    }
     return out;
   }
 
@@ -156,14 +156,22 @@
   }
 
   /** @param {import('../protocol.ts').LearnLine} p */
-  function priorRejectionHtml(p) {
+  function priorDecisionHtml(p) {
     const pd = p.priorDecision;
-    if (!pd || typeof pd !== 'object' || pd.status !== 'rejected') return '';
-    const dateRaw = typeof pd.day === 'string' && pd.day ? pd.day : (typeof pd.at === 'string' ? pd.at.slice(0, 10) : '');
+    if (!pd || typeof pd !== 'object') return '';
+    const rejected = pd.status === 'rejected';
+    if (!rejected && pd.status !== 'accepted') return '';
+    const dateRaw = typeof pd.at === 'string' && pd.at.length >= 10
+      ? pd.at.slice(0, 10)
+      : (typeof pd.day === 'string' && pd.day ? pd.day : '');
     const date = dateRaw ? shortDay(dateRaw) : '';
     const rule = cleanText(pd.rule);
-    if (!date && !rule) return '';
-    return `<dt class="old">Đã bỏ</dt><dd class="old ctx"><ul class="row"><li${date ? '' : ' class="nodate"'}>${date ? `<time>${esc(date)}</time>` : ''}${rule ? `<div>${esc(rule)}</div>` : ''}</li></ul></dd>`;
+    const warn = pd.unavailable ? '<p class="warn">Thiếu dữ liệu gốc cục bộ</p>' : '';
+    if (!date && !rule && !warn) return '';
+    const label = rejected ? 'Đã bỏ' : 'Đã nhận';
+    const dtClass = rejected ? ' class="old"' : '';
+    const ddClass = rejected ? ' class="old ctx"' : ' class="ctx"';
+    return `<dt${dtClass}>${label}</dt><dd${ddClass}><ul class="row"><li${date ? '' : ' class="nodate"'}>${date ? `<time>${esc(date)}</time>` : ''}${rule ? `<div>${esc(rule)}</div>` : ''}</li></ul>${warn}</dd>`;
   }
 
   /** @param {unknown} answer @param {number} i */
@@ -258,9 +266,10 @@
     if (p.situation) rows.push(`<dt>Lúc đó</dt><dd class="ctx">${cardText(p.situation)}</dd>`);
     const quotes = quotesOf(p);
     if (quotes.length || p.missingEvidence) {
-      rows.push(`<dt>Bạn nói</dt><dd>${quotes.length ? quoteListHtml(quotes) : ''}${p.missingEvidence ? '<p class="warn">Thiếu dữ liệu gốc cục bộ</p>' : ''}</dd>`);
+      const warn = p.missingEvidence || quotes.some(q => !q.date);
+      rows.push(`<dt>Bạn nói</dt><dd>${quotes.length ? quoteListHtml(quotes) : ''}${warn ? '<p class="warn">Thiếu dữ liệu gốc cục bộ</p>' : ''}</dd>`);
     }
-    const old = priorRejectionHtml(p);
+    const old = priorDecisionHtml(p);
     if (old) rows.push(old);
     const block2 = [];
     if (p.rule) block2.push(`<dt>Sẽ ghi</dt><dd class="rule">${cardText(p.rule)}</dd>`);
@@ -298,13 +307,13 @@
     const failed = p.decision && p.decision.status === 'failed';
     const errReason = p.decision && p.decision.reason
       ? (failed
-        ? `<div class="bad"><b>Ghi thất bại:</b> ${esc(p.decision.reason)}</div>`
-        : `<div class="soft">Chưa ghi được: ${esc(p.decision.reason)}</div>`)
+        ? `<div class="bad"><b>Ghi thất bại:</b> ${cardText(p.decision.reason)}</div>`
+        : `<div class="soft">Chưa ghi được: ${cardText(p.decision.reason)}</div>`)
       : '';
     return `<article class="wl" data-learn-key="${esc(day)}#${esc(p.number)}">`
       + `<header class="wh">`
       + `<span class="num soft">#${esc(p.number)}</span>`
-      + `<b>${esc(proposalTitle(p))}</b>`
+      + `<b>${cardText(proposalTitle(p))}</b>`
       + tagHtml('waiting', DEC_TAG)
       + (rec ? `<span class="tag">${esc(rec)}</span>` : '')
       + `</header>`
@@ -361,7 +370,7 @@
       return `<div class="lr-wrap">`
         + `<button class="lr" data-learn-open-day="${esc(p.day)}" title="Mở ngày ${esc(dmy(p.day))}">`
         + `<span class="num soft">#${esc(p.number)}</span>`
-        + `<span class="el">${esc(proposalTitle(p))}</span>`
+        + `<span class="el">${cardText(proposalTitle(p))}</span>`
         + tagHtml(status, DEC_TAG)
         + `<span class="num soft">${esc(tCount)} file</span>`
         + `</button>`
@@ -371,13 +380,13 @@
     const isOpen = expanded && expanded.has(key);
     const reasonHtml = p.decision && p.decision.reason
       ? (status === 'failed'
-        ? `<div class="bad"><b>Ghi thất bại:</b> ${esc(p.decision.reason)}</div>`
-        : `<div class="soft">${esc(p.decision.reason)}</div>`)
+        ? `<div class="bad"><b>Ghi thất bại:</b> ${cardText(p.decision.reason)}</div>`
+        : `<div class="soft">${cardText(p.decision.reason)}</div>`)
       : '';
     return `<div class="lr-wrap" data-learn-key="${esc(key)}">`
       + `<button class="lr" data-learn-toggle="${esc(key)}" aria-expanded="${isOpen ? 'true' : 'false'}">`
       + `<span class="num soft">#${esc(p.number)}</span>`
-      + `<span class="el">${esc(proposalTitle(p))}</span>`
+      + `<span class="el">${cardText(proposalTitle(p))}</span>`
       + tagHtml(status, DEC_TAG)
       + `<span class="num soft">${esc(tCount)} file</span>`
       + `</button>`
