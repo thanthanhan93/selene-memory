@@ -1,6 +1,6 @@
 ---
 name: review-pr
-description: Review a PR with an independent reviewer, handle round 1 and round 2 verdicts, and check head changes after approval. Use when a PR needs independent review, when round 1 returns CHANGES, or when the head changes after approval.
+description: Review a PR with an independent reviewer, handle verdicts, and check head changes after approval. Use when a PR needs independent review, when round 1 returns CHANGES, when the head changes after approval, or when the owner authorizes a new fix attempt after a stop.
 ---
 
 # Review a PR

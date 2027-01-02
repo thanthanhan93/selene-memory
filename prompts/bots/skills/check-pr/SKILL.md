@@ -8,7 +8,7 @@ description: Check a lead's worker_done receipt, verify any PR before asking the
 ## Check the receipt
 
 On `worker_done`, verify all three:
-- the PR exists, or the lead reported a stop under `review-pr` with a branch and pinned head;
+- the PR exists, or the lead reported a stop under `review-pr` with a branch and pinned head (a pushed branch after round 2 `CHANGES`);
 - `bank ledger` holds an independent review verdict, when the ticket or the playbook requires an independent reviewer;
 - the session log exists.
 

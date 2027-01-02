@@ -19,6 +19,8 @@ Orca's "no subagents" note is overridden: hiring in-session subagents is this ta
    - No `HANDOFF:` comment, but leftover commits or edits on the worktree: read the git log, status, and diffs, rerun the tests, commit finished edits, and redo only the failing or unfinished part.
    - Owner-invoked: run `bank backlog start <id> --assignee <agent>` (`~/.config/luna-bank/framework/prompts/protocol/backlog.md` `Commands` `start`); Read `~/.config/luna-bank/framework/prompts/protocol/kanban.md`.
    - Coordinator-spawned: worktree and claim exist; never run `bank backlog status`; use `bank backlog comment <id>` and `bank backlog todo`.
+   - On resumption after review started: recover the attempt, completed rounds, any changed-head check already used, and any stop from the ticket, handoff, and ledger.
+     Load `review-pr` before delegating more fixes or review.
 
 2. **Delegate.**
    - Run helpers as in-session subagents in `.worktrees/<id>` (no `isolation`), letting `poteto-mode` pick which helper and when, with `reviewer` independent of the author.
@@ -31,9 +33,8 @@ Orca's "no subagents" note is overridden: hiring in-session subagents is this ta
 
 3. **Check and review.**
    - Implementer done: run applicable tests and CI gates on that head, then read the full diff yourself.
-   - The ticket or the playbook requires an independent reviewer: load `review-pr` before hiring `reviewer`.
-     On resumption, recover the current fix attempt and completed rounds from the ticket, handoff, and ledger.
-     Follow `review-pr` before hiring again. The `implementer` makes the fixes.
+   - The ticket or the playbook requires an independent reviewer: load `review-pr`, then hire `reviewer` when that skill permits it.
+     The `implementer` makes the fixes.
 
 4. **Open the PR.**
    - Load the `open-pr` skill, then open the PR ready and own it until merge-ready.
@@ -76,6 +77,6 @@ Coordinator-spawned: `orca orchestration ask`. Owner-invoked: ask owner.
 - Hook `Context <N>k tokens, past the lead limit`: hand over (skip if `worker_done` sent).
 - No new unit; finish current (subagent done, reviewed, committed).
 - Read `~/.config/luna-bank/framework/prompts/protocol/log.md`; write log with `Handoff:` (`~/.config/luna-bank/framework/prompts/protocol/log.md` `Handoff`), incl. PR and pinned head SHA.
-- If review started: include the fix attempt, completed rounds, and any stop in the handoff.
+- If review started: include the fix attempt, completed rounds, any changed-head check already used, and any stop in the handoff.
 - Run `bank handoff <id> <log path>`; no create, claim, release or status.
 - Ask coordinator to replace you (limit reached; `HANDOFF:` comment posted) and wait.
