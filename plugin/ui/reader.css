@@ -104,7 +104,7 @@
 .tg p{margin:0;color:var(--soft)}
 .why{margin:0 0 8px;color:var(--soft)}
 .pills{display:flex;flex-wrap:wrap;gap:6px}
-.pills.open{margin-bottom:6px}
+.pills.todo{margin-bottom:6px}
 .f .p{position:relative;display:inline-block;padding:2px 8px;border-radius:6px;font-size:12px;font-weight:600;border:1px solid;white-space:nowrap;cursor:help}
 .f .p.yes{color:var(--green)}
 .f .p.no{color:var(--red)}

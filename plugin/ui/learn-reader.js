@@ -275,7 +275,7 @@
       parts.push(passedHtml);
       return parts.join('');
     }
-    parts.push(`<div class="pills open">${open.map(i => pillHtml(answers[i], i)).join('')}</div>`);
+    parts.push(`<div class="pills todo">${open.map(i => pillHtml(answers[i], i)).join('')}</div>`);
     if (reason) parts.push(`<p class="why">${chipText(reason)}</p>`);
     parts.push(passedHtml);
     return parts.join('');

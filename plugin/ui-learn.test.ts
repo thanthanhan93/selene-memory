@@ -1137,7 +1137,7 @@ test('learn-reader day cards show 4-question chips with tooltips, aria labels an
   assert.ok(html.includes('<span class="p unk" tabindex="0" data-q="Có thật sự cần sửa hướng dẫn (chưa trùng/chưa có guard) không?" aria-label="Chưa rõ: Có thật sự cần sửa hướng dẫn (chưa trùng/chưa có guard) không?">? 3. Cần sửa</span>'));
   assert.equal(/title="Lời bạn nói/.test(html), false);
   assert.equal(html.includes('class="qp'), false);
-  assert.ok(html.includes('<dt>Gợi ý</dt><dd><div class="pills open"><span class="p no"'));
+  assert.ok(html.includes('<dt>Gợi ý</dt><dd><div class="pills todo"><span class="p no"'));
   assert.ok(html.includes('</div><p class="why">Lý do chung</p><div class="pills"><span class="p yes"'));
   assert.ok(html.indexOf('✗ 2. Lâu dài') < html.indexOf('✓ 1. Bằng chứng'));
   assert.equal(html.includes('yes / no'), false);
@@ -1160,7 +1160,7 @@ test('learn-reader day cards show 4-question chips with tooltips, aria labels an
     lines: [{ ...base, recommendation: 'accept', reason: 'Đủ cả 4', answers: ['yes', 'yes', 'yes', 'yes'] }],
   }), { expanded: new Set(), busy: false });
   assert.ok(allYes.includes('<dt>Gợi ý Nhận</dt><dd><p class="why">Đủ cả 4</p><div class="pills">'));
-  assert.equal(allYes.includes('pills open'), false);
+  assert.equal(allYes.includes('pills todo'), false);
   assert.equal(allYes.includes('class="tg"'), false);
 });
 
@@ -1443,7 +1443,7 @@ test('reader CSS styles sticky group headers, filter pills, and the three-block 
   assert.match(readerCss, /\.dif \.del\{[^}]*var\(--red\) 13%/);
   assert.match(readerCss, /\.tg\{[^}]*grid-template-columns:max-content minmax\(0,1fr\)/);
   assert.match(readerCss, /\.pills\{[^}]*display:flex/);
-  assert.match(readerCss, /\.pills\.open\{margin-bottom:6px\}/);
+  assert.match(readerCss, /\.pills\.todo\{margin-bottom:6px\}/);
   assert.match(readerCss, /\.f \.p\{[^}]*position:relative/);
   assert.match(readerCss, /@container \(max-width:520px\)\{/);
   assert.match(readerCss, /@container \(max-width:520px\)\{\s*\.f\{grid-template-columns:minmax\(0,1fr\);row-gap:2px\}/);
@@ -3806,7 +3806,7 @@ test('learn card renders the three-block layout with quotes, diffs, chips and ac
   assert.ok(html.includes('<div class="tgt"><button class="open" data-f="groups/alpha/guide.md">groups/alpha/guide.md</button> <span class="soft">›</span> <b>All repos</b><div class="dif"><div class="del">- - Cũ</div><div class="add">+ - Mới</div></div></div>'));
   assert.ok(html.includes('<div class="tgt"><button class="open" data-f="groups/alpha/howto/new-page.md">groups/alpha/howto/new-page.md</button><div class="dif"><div class="add">+ - Trang mới</div></div></div>'));
   assert.ok(html.includes('<dt>Gợi ý Bỏ</dt>'));
-  assert.ok(html.includes('<div class="pills open"><span class="p unk" tabindex="0" data-q="Có áp dụng vượt ra ngoài tác vụ hiện tại không?" aria-label="Chưa rõ: Có áp dụng vượt ra ngoài tác vụ hiện tại không?">? 2. Lâu dài</span>'));
+  assert.ok(html.includes('<div class="pills todo"><span class="p unk" tabindex="0" data-q="Có áp dụng vượt ra ngoài tác vụ hiện tại không?" aria-label="Chưa rõ: Có áp dụng vượt ra ngoài tác vụ hiện tại không?">? 2. Lâu dài</span>'));
   assert.ok(html.includes('<p class="why">Lần sau làm đúng.</p>'));
   assert.ok(html.includes('<div class="pills"><span class="p yes"'));
   assert.ok(html.indexOf('? 2. Lâu dài') < html.indexOf('✓ 1. Bằng chứng'));
@@ -3848,7 +3848,7 @@ test('learn card splits a reason per open question only for reliable observed fo
 
   const combined = render(['no', 'unknown', 'yes', 'yes'], 'Câu 1 là không và câu 2 chưa rõ; lý do được viết liền nên giữ nguyên cả đoạn.');
   assert.equal(combined.includes('class="tg"'), false);
-  assert.ok(combined.includes('<div class="pills open"><span class="p no"'));
+  assert.ok(combined.includes('<div class="pills todo"><span class="p no"'));
   assert.ok(combined.includes('</div><p class="why">Câu 1 là không và câu 2 chưa rõ; lý do được viết liền nên giữ nguyên cả đoạn.</p>'));
 
   const multi = render(['unknown', 'yes', 'yes', 'unknown'], 'Câu 1 và câu 4 chưa rõ vì chưa chốt hướng.');
@@ -3857,7 +3857,7 @@ test('learn card splits a reason per open question only for reliable observed fo
 
   const missing = render(['yes', 'unknown', 'unknown', 'yes'], 'Câu 2 chưa rõ vì thiếu bằng chứng.');
   assert.equal(missing.includes('class="tg"'), false);
-  assert.ok(missing.includes('<div class="pills open"><span class="p unk"'));
+  assert.ok(missing.includes('<div class="pills todo"><span class="p unk"'));
   assert.ok(missing.includes('<p class="why">Câu 2 chưa rõ vì thiếu bằng chứng.</p>'));
 });
 
