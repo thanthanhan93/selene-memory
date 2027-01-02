@@ -8,13 +8,12 @@ description: Check a lead's worker_done receipt, verify any PR before asking the
 ## Check the receipt
 
 On `worker_done`, verify all three:
-- the PR exists, or the lead reported a stop under `review-pr` with a branch and pinned head (a pushed branch after round 2 `CHANGES`);
+- the PR exists, or the lead stopped per `review-pr` with the branch pushed;
 - `bank ledger` holds an independent review verdict, when the ticket or the playbook requires an independent reviewer;
 - the session log exists.
 
-Incomplete: ask the same lead for the missing receipt details.
-Complete and stopped under `review-pr`: report the PR or branch, open findings, and the lead's `Knowledge:` line to the owner.
-Do not treat the PR as ready or move the ticket to `review` on that receipt.
+Incomplete: send what is missing back to the same lead.
+Complete and stopped per `review-pr`: report the PR or branch, open findings, what to clarify or the technical limit, and the lead's `Knowledge:` line to the owner. Do not move the ticket to `review`.
 Complete with a PR and no stop: move the ticket to `review`, do `Verify the PR`, and add the lead's `Knowledge:` line to that report.
 
 ## Verify the PR
@@ -34,11 +33,6 @@ Load the `review-pr` skill.
 ## Report to the owner
 
 Report the PR, the result, each finding still open, and whether commits were added after the check.
-
-## Resume a stopped fix attempt
-
-Load `review-pr` before sending more fixes to a lead stopped under that skill.
-Record the owner's approval for a new attempt and the agreed fixes on the ticket before handing the work back.
 
 ## After the owner approves the merge
 
